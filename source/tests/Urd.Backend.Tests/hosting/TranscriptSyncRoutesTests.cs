@@ -16,7 +16,7 @@ public sealed class TranscriptSyncRoutesTests {
   public async Task CombinedRegistrationWatchesChildThroughWatchedPrimary() {
     using var database = new TemporaryDatabase();
     Guid root, other, child;
-    using (var store = UrdStore.Open(database.Path)) {
+    using (var store = TestStore.Open(database)) {
       root = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       child = store.Sessions.CreateSubagent(Guid.NewGuid(), root, "child").Id;
@@ -141,7 +141,7 @@ public sealed class TranscriptSyncRoutesTests {
   public async Task DistantSeekReturnsBoundedPartsAndStaleRevisionCannotClaimSuccess() {
     using var database = new TemporaryDatabase();
     Guid session, placed, reply = Guid.NewGuid();
-    using (var store = UrdStore.Open(database.Path)) {
+    using (var store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       var run = TranscriptWorkFixture.Begin(store, session);
       Guid request = TranscriptWorkFixture.StartRequest(store, run);

@@ -17,7 +17,7 @@ public sealed class BrowserCatalogTests {
   [InlineData(true)]
   public async Task BrowserAvailabilityMatchesConfiguration(bool configured) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(token => Complete(token));
     string directory = Path.GetDirectoryName(database.Path)!;
     var extraTool = new TestAgentTool("fixture_tool", (_, _, _) => Task.FromResult(new ToolOutput("unused", [])));

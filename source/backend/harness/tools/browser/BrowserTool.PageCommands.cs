@@ -19,7 +19,7 @@ internal sealed partial class BrowserTool {
   // Playwright cannot cancel dispatched commands. Drain them on cancellation so the caller
   // remains active until they settle. A dialog must remain answerable, so retain its blocked
   // command on the interaction instead of waiting for it here.
-  private static async Task<PageCommandResult> RunPagedCommandAsync(BrowserInteraction interaction, Func<Task> command,
+  private async Task<PageCommandResult> RunPagedCommandAsync(BrowserInteraction interaction, Func<Task> command,
       CancellationToken cancellation, List<string>? actionNotes = null, bool allowGrace = false) {
     cancellation.ThrowIfCancellationRequested();
     using CancellationTokenSource waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -47,7 +47,7 @@ internal sealed partial class BrowserTool {
       cancellation.ThrowIfCancellationRequested();
       NavigationWait navigation = NavigationWait.Ready;
       if (actionNotes is not null) {
-        Task<NavigationWait> loading = interaction.Navigation.WaitAfterAsync(before, allowGrace, waiting.Token);
+        Task<NavigationWait> loading = interaction.Navigation.WaitAfterAsync(before, allowGrace, waiting.Token, clock);
         if (await Task.WhenAny(loading, dialogPending).ConfigureAwait(false) == loading)
           navigation = await loading.ConfigureAwait(false);
       }

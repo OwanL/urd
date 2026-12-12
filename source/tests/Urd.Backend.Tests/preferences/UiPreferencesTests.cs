@@ -10,7 +10,7 @@ public sealed class UiPreferencesTests {
   [Fact]
   public void DefaultsAndPartialUpdatesPersistAcrossReopenAndOtherPreferenceChanges() {
     using var database = new TemporaryDatabase();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.Equal(new UiPreferences(null, null), preferences.Read().Ui);
       Assert.Throws<ArgumentException>(() => preferences.SetUi(null, null));
@@ -19,7 +19,7 @@ public sealed class UiPreferencesTests {
       preferences.SetCompactionTriggerTokenCount(4096);
     }
 
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.Equal(new UiPreferences(true, null), preferences.Read().Ui);
       Assert.Equal(4096, preferences.Read().CompactionTriggerTokenCount);
@@ -29,7 +29,7 @@ public sealed class UiPreferencesTests {
       Assert.Equal(new UiPreferences(false, false), preferences.Read().Ui);
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     var saved = new PreferenceManager(reopened);
     Assert.Equal(new UiPreferences(false, false), saved.Read().Ui);
     Assert.Equal(4096, saved.Read().CompactionTriggerTokenCount);
@@ -38,7 +38,7 @@ public sealed class UiPreferencesTests {
   [Fact]
   public async Task ConcurrentPartialUpdatesDoNotLoseEitherFlag() {
     using var database = new TemporaryDatabase();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var first = new PreferenceManager(store);
       var second = new PreferenceManager(store);
       await Task.WhenAll(
@@ -48,14 +48,14 @@ public sealed class UiPreferencesTests {
       Assert.Equal(new UiPreferences(true, false), second.Read().Ui);
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     Assert.Equal(new UiPreferences(true, false), new PreferenceManager(reopened).Read().Ui);
   }
 
   [Fact]
   public void FailedWriteDoesNotPublishUiChanges() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var first = new PreferenceManager(store);
     var second = new PreferenceManager(store);
     first.SetUi(true, false);

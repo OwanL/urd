@@ -5,7 +5,7 @@ namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Snapshots))]
-public sealed class BrowserToolLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
+public sealed class BrowserToolLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
   [Fact]
   public async Task ActionResultRepeatsOnlyWhatChangedOnThePage() {
     ToolOutput navigated = await NavigateAsync("/grow");
@@ -168,6 +168,8 @@ public sealed class BrowserToolLoopbackTests(BrowserTestDriver driver) : Browser
 
   [Fact]
   public async Task ActingOnAStaleRefFailsAndPointsToTheSnapshotAction() {
+    Assert.Equal(10_000, BrowserTool.DefaultElementTimeoutMilliseconds);
+    ElementTimeoutMilliseconds = 500;
     ToolOutput navigated = await NavigateAsync("/stale");
     string target = RefFor(navigated.Text, "Target");
 

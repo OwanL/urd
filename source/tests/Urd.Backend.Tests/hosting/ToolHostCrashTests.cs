@@ -24,9 +24,8 @@ public sealed class ToolHostCrashTests {
     Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
   };
 
-  [Theory]
-  [InlineData(true)]
-  public async Task HostTerminationStopsToolChildWithoutReplay(bool crashRoot) {
+  [Fact]
+  public async Task HostTerminationStopsToolChildWithoutReplay() {
     if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
       return;
 
@@ -105,41 +104,19 @@ public sealed class ToolHostCrashTests {
       Assert.False(child.SafeHandle.IsInvalid);
       Assert.False(child.HasExited);
 
-      if (crashRoot)
-        await server.CrashRootAsync();
-      else {
-        string stopPath = $"/api/sessions/{sessionId}/executions/{executionId}/stop";
-        using HttpResponseMessage stop = await client.PostAsJsonAsync(stopPath, new { expectedAction = "interrupt" }, json);
-        stop.EnsureSuccessStatusCode();
-        StopReceipt receiptBody = (await stop.Content.ReadFromJsonAsync<StopReceipt>(json))!;
-        Assert.Equal(StopAction.Interrupt, receiptBody.Action);
-        Assert.NotNull(receiptBody.InterruptId);
-        using var timeout = new CancellationTokenSource(TestTimeout);
-        string snapshotPath = $"/api/sessions/{sessionId}/snapshot";
-        while (await client.GetFromJsonAsync<SessionSnapshot>(snapshotPath, json, timeout.Token) is not
-            { StopRequested: false, InterruptId: { } observed } || observed != receiptBody.InterruptId)
-          await Task.Delay(10, timeout.Token);
-        using HttpResponseMessage end = await client.PostAsJsonAsync(stopPath,
-            new { expectedAction = "endPaused", expectedInterruptId = receiptBody.InterruptId }, json);
-        end.EnsureSuccessStatusCode();
-        Assert.Equal(StopAction.EndPaused, (await end.Content.ReadFromJsonAsync<StopReceipt>(json))!.Action);
-      }
+      await server.CrashRootAsync();
       await child.WaitForExitAsync().WaitAsync(TestTimeout);
       Assert.True(child.HasExited);
 
-      HttpClient observedClient = client;
       HttpClient? recoveredClient = null;
       ServerProcess? restarted = null;
       try {
-        if (crashRoot) {
-          restarted = new ServerProcess(serverArguments);
-          recoveredClient = CreateClient(await restarted.WaitForReadyAsync());
-          observedClient = recoveredClient;
-        }
-        using HttpResponseMessage snapshotResponse = await observedClient.GetAsync($"/api/sessions/{sessionId}/snapshot");
+        restarted = new ServerProcess(serverArguments);
+        recoveredClient = CreateClient(await restarted.WaitForReadyAsync());
+        using HttpResponseMessage snapshotResponse = await recoveredClient.GetAsync($"/api/sessions/{sessionId}/snapshot");
         snapshotResponse.EnsureSuccessStatusCode();
         SessionSnapshot snapshot = (await snapshotResponse.Content.ReadFromJsonAsync<SessionSnapshot>(json))!;
-        ExecutionOutcome expectedOutcome = crashRoot ? ExecutionOutcome.Failed : ExecutionOutcome.Cancelled;
+        const ExecutionOutcome expectedOutcome = ExecutionOutcome.Failed;
         Assert.Null(snapshot.UnsettledExecutionId);
         Assert.Equal(executionId, snapshot.LastSettlement?.ExecutionId);
         Assert.Equal(expectedOutcome, snapshot.LastSettlement?.Outcome);
@@ -150,18 +127,15 @@ public sealed class ToolHostCrashTests {
         StoredTool tool = Assert.Single(StoredTools.Read(database));
         Assert.True(tool.Started);
         Assert.Equal(expectedOutcome, tool.Outcome);
-        if (crashRoot) {
-          Assert.Contains("interrupted", tool.Error ?? "", StringComparison.OrdinalIgnoreCase);
-          Assert.Contains("Do not automatically retry", tool.Error ?? "", StringComparison.Ordinal);
-        }
+        Assert.Contains("interrupted", tool.Error ?? "", StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Do not automatically retry", tool.Error ?? "", StringComparison.Ordinal);
         Assert.Equal(1, Volatile.Read(ref mainProviderCalls));
         Assert.Equal("x", await File.ReadAllTextAsync(Path.Combine(workingDirectory, "effect.marker")));
       } finally {
         recoveredClient?.Dispose();
         if (restarted is not null)
           await restarted.DisposeAsync();
-        if (crashRoot)
-          await server.ReadErrorsAsync();
+        await server.ReadErrorsAsync();
       }
     } finally {
       if (child is not null) {

@@ -248,7 +248,7 @@ internal sealed class BrowserViewerStreams {
   // next compositor damage restarts the real stream of frames.
   private async Task FirstFrameAsync(PageStream stream, ICDPSession devTools, CancellationToken cancellation) {
     try {
-      await Task.Delay(InitialFrameGrace, cancellation);
+      await Task.Delay(InitialFrameGrace, clock, cancellation);
     } catch (OperationCanceledException) {
       return;
     }
@@ -388,9 +388,9 @@ internal sealed class BrowserViewerStreams {
       if (!pending.Blocked)
         return;
       if (pending.Command.IsCompleted)
-        await Task.Delay(ActivityInterval);
+        await Task.Delay(ActivityInterval, clock);
       else
-        await pending.Command.WaitAsync(ActivityInterval).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await pending.Command.WaitAsync(ActivityInterval, clock).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
   }
 
@@ -758,8 +758,8 @@ internal sealed class BrowserViewerStreams {
     }
   }
 
-  private static async Task RenewWhileWatchingAsync(BrowserHost host, Guid ownerId, Guid pageId, CancellationToken cancellation) {
-    using var timer = new PeriodicTimer(ActivityInterval);
+  private async Task RenewWhileWatchingAsync(BrowserHost host, Guid ownerId, Guid pageId, CancellationToken cancellation) {
+    using var timer = new PeriodicTimer(ActivityInterval, clock);
     try {
       do {
         host.Touch(ownerId, pageId);

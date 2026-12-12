@@ -242,7 +242,7 @@ public sealed class ModelPriceCatalogTests {
   [Fact]
   public async Task SettlementPinsRatesAndFinishedUnknownRowsAcrossPriceChanges() {
     using var database = new TemporaryDatabase("urd-usage-price-settlement");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     using var handler = new ModelsDevFeed(async (call, token) => {

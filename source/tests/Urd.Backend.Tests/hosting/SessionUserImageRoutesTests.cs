@@ -57,7 +57,7 @@ public sealed class SessionUserImageRoutesTests {
     using var database = new TemporaryDatabase();
     Guid childId = Guid.NewGuid(), parentId = Guid.NewGuid(), childImage = Guid.NewGuid(), parentImage = Guid.NewGuid();
     byte[] png = CreatePng(8);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(parentId);
       store.Sessions.CreateSubagent(childId, parentId, "child-image");
       await store.UserImages.SaveAsync(parentId, parentImage, png, default);

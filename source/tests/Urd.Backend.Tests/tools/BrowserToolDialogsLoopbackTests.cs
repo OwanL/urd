@@ -5,7 +5,7 @@ namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Navigation))]
-public sealed class BrowserToolDialogsLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
+public sealed class BrowserToolDialogsLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
   [Fact]
   public async Task DialogInActionNavigationIsReportedBeforeTheNewDocumentLoads() {
     Site.Add("/depart", "<a href='/alert-load'>Depart</a>");

@@ -26,7 +26,7 @@ public sealed class UsageCaptureTests {
     using var client = new ScriptedChatClient(Respond);
     Guid sessionId;
     Guid[] retainedUsageIds;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var manager = new SessionManager(store,
           connection => new UsageChatClient(client, store.Usage, connection));
       try {
@@ -59,7 +59,7 @@ public sealed class UsageCaptureTests {
       }
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     var restored = new SessionManager(reopened,
         connection => new UsageChatClient(client, reopened.Usage, connection));
     try {
@@ -84,7 +84,7 @@ public sealed class UsageCaptureTests {
   [Fact]
   public async Task InterruptFinalizesObservedUsageInsteadOfDiscardingIt() {
     using var database = new TemporaryDatabase("urd-usage-stop");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var observed = Signal();
     async IAsyncEnumerable<ChatResponseUpdate> Held([EnumeratorCancellation] CancellationToken token) {
       yield return new() { Contents = [new UsageContent(Details(17, 2))] };
@@ -116,7 +116,7 @@ public sealed class UsageCaptureTests {
   public async Task FinalUsageReplacesLiveEstimateAndMissingCacheStaysMarkedIncomplete() {
     using var database = new TemporaryDatabase("urd-usage-stream");
     await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var liveWritten = Signal();
     var release = Signal();
     int calls = 0;
@@ -191,7 +191,7 @@ public sealed class UsageCaptureTests {
   public async Task MissingUsageNeedsResponseEvidenceBeforeQuotingACharge(bool completed) {
     using var database = new TemporaryDatabase("urd-usage-no-evidence");
     await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     static async IAsyncEnumerable<ChatResponseUpdate> EmptyResponse() {
       yield return new() { FinishReason = ChatFinishReason.Stop };
     }
@@ -218,7 +218,7 @@ public sealed class UsageCaptureTests {
   public async Task LiveProviderSnapshotCanBeCorrectedDownWithoutKeepingStaleCountsOrCharges() {
     using var database = new TemporaryDatabase();
     await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var connection = new ProviderConnection(Guid.NewGuid(), "OpenAI", ProviderRoute.OpenAI,
         LlmApi.OpenAIResponses, new Uri("https://api.openai.com/v1/"), AuthenticationMethod.None);
     var session = Guid.NewGuid();
@@ -249,7 +249,7 @@ public sealed class UsageCaptureTests {
   [InlineData(12, 3)]
   public void ContradictoryTerminalCountsDoNotSettleAsMeasured(long total, long reasoning) {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var connection = new ProviderConnection(Guid.NewGuid(), "OpenAI", ProviderRoute.OpenAI,
         LlmApi.OpenAIResponses, new Uri("https://api.openai.com/v1/"), AuthenticationMethod.None);
     var session = Guid.NewGuid();

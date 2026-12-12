@@ -13,7 +13,7 @@ public sealed class LanHostingRoutesTests {
   private const string Path = "/api/hosting/lan";
 
   [Fact]
-  public async Task StatusAndDisableReturnLocalLanState() {
+  public async Task StatusDisableAndValidationPreserveLocalLanState() {
     using var database = new TemporaryDatabase();
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
@@ -31,27 +31,14 @@ public sealed class LanHostingRoutesTests {
       AssertDisabled(await response.Content.ReadFromJsonAsync<JsonElement>());
     }
 
-    using HttpResponseMessage current = await RequestAsync(server.Client, HttpMethod.Get, Path);
-    AssertDisabled(await current.Content.ReadFromJsonAsync<JsonElement>());
-  }
-
-  [Theory]
-  [InlineData("{}")]
-  [InlineData("{\"enabled\":null}")]
-  [InlineData("{\"enabled\":\"true\"}")]
-  [InlineData("{\"enabled\":1}")]
-  [InlineData("[]")]
-  public async Task InvalidEnabledDoesNotChangeState(string body) {
-    using var database = new TemporaryDatabase();
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
-    await server.WaitForReadyAsync();
-
-    using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Post, Path, JsonBody(body));
-    Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-    AssertPrivateResponse(response);
-    using HttpResponseMessage current = await RequestAsync(server.Client, HttpMethod.Get, Path);
-    Assert.Equal(HttpStatusCode.OK, current.StatusCode);
-    AssertDisabled(await current.Content.ReadFromJsonAsync<JsonElement>());
+    foreach (string body in new[] { "{}", "{\"enabled\":null}", "{\"enabled\":\"true\"}", "{\"enabled\":1}", "[]" }) {
+      using HttpResponseMessage invalid = await RequestAsync(server.Client, HttpMethod.Post, Path, JsonBody(body));
+      Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+      AssertPrivateResponse(invalid);
+      using HttpResponseMessage current = await RequestAsync(server.Client, HttpMethod.Get, Path);
+      Assert.Equal(HttpStatusCode.OK, current.StatusCode);
+      AssertDisabled(await current.Content.ReadFromJsonAsync<JsonElement>());
+    }
   }
 
   [Fact]

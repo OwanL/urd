@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.AI;
+using ModelContextProtocol.Authentication;
 using Urd.Core.Sessions;
 using Urd.Core.Security;
 using Urd.Core.Storage;
@@ -26,6 +27,8 @@ namespace Urd.Backend.Tests.Hosting;
 public sealed class McpRoutesTests {
   private const string Secret = "synthetic-mcp-secret-never-persist-plaintext";
   private const string UnsupportedCredentialsMessage = "MCP credential protection is unavailable.";
+  private const string OAuthClientId = "test-client";
+  private static readonly Uri TestCallback = new("http://127.0.0.1:4444/mcp/auth/callback");
 
   [Fact]
   public async Task PublicConnectionsWorkWhenCredentialStorageIsUnsupported() {
@@ -77,18 +80,21 @@ public sealed class McpRoutesTests {
     string encrypted = CreateTestProtector()!.Protect(Secret);
     var saved = new SavedMcpServer(Guid.NewGuid(), "Test MCP server", peer.Endpoint.AbsoluteUri,
         oauth ? "automatic" : "bearerToken", ["lookup"], null, oauth ? null : encrypted, oauth ? encrypted : null);
-    using (var store = TestProfileSecrets.Open(database.Path))
+    using (var store = TestStore.Open(database)) {
       Assert.True(store.McpServers.Save(saved, false));
-
-    await using (var server = new RunningServer(RunningServer.OptionsFor(database),
-        testProfileProtector: UnavailableProfileSecretProtector.Instance)) {
-      await server.WaitForReadyAsync();
-      JsonElement reconnect = await SendAsync(server.Client, HttpMethod.Post, $"/api/mcp-servers/{saved.Id}/reconnect", new { });
-      JsonElement failed = await WaitForOutcomeAsync(server.Client, reconnect.GetProperty("id").GetGuid(), "failed");
-      Assert.Equal(UnsupportedCredentialsMessage, failed.GetProperty("message").GetString());
+      string root = Path.GetDirectoryName(database.Path)!;
+      var connections = new McpConnections(store, () => TestCallback, root,
+          profileSecrets: UnavailableProfileSecretProtector.Instance);
+      try {
+        JsonElement failed = await WaitForDirectOutcomeAsync(connections, connections.Reconnect(saved.Id), "failed");
+        Assert.Equal(UnsupportedCredentialsMessage, failed.GetProperty("Message").GetString());
+        Assert.Equal(JsonValueKind.Null, failed.GetProperty("AuthorizationUrl").ValueKind);
+      } finally {
+        await connections.ShutdownAsync();
+      }
     }
     Assert.Empty(peer.Paths);
-    using var reopened = TestProfileSecrets.Open(database.Path);
+    using var reopened = TestStore.Open(database);
     var retained = Assert.IsType<SavedMcpServer>(reopened.McpServers.Find(saved.Id));
     Assert.Equal(saved.Credential, retained.Credential);
     Assert.Equal(saved.OAuthTokens, retained.OAuthTokens);
@@ -190,41 +196,42 @@ public sealed class McpRoutesTests {
   public async Task RotatedRefreshTokenSurvivesFailedToolsList() {
     using var database = new TemporaryDatabase("urd-mcp-oauth-rotation");
     await using var peer = await McpPeer.StartAsync(oauth: true, rotateTokens: true);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: CreateTestProtector());
-    await server.WaitForReadyAsync();
-    JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
-      url = peer.Endpoint.AbsoluteUri, authentication = "automatic", headerName = (string?)null, credential = (string?)null
+    using var profile = NewProfileProtector();
+    string root = Path.GetDirectoryName(database.Path)!;
+    IDataProtector? legacy = CreateTestProtector();
+    var protection = new McpSecretProtection(root, legacy, profile);
+    Guid id = Guid.NewGuid();
+    string tokens = JsonSerializer.Serialize(new TokenContainer {
+      AccessToken = "access-0", RefreshToken = "refresh-0", TokenType = "Bearer", ObtainedAt = DateTimeOffset.UtcNow,
+      ClientId = OAuthClientId, TokenEndpointAuthMethod = "none", AuthorizationServer = peer.Endpoint.GetLeftPart(UriPartial.Authority)
     });
-    Guid operationId = started.GetProperty("id").GetGuid();
-    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-    JsonElement operation;
-    while (true) {
-      operation = await SendAsync(server.Client, HttpMethod.Get, $"/api/mcp-operations/{operationId}");
-      string? state = operation.GetProperty("state").GetString();
-      Assert.NotEqual("failed", state);
-      if (state == "signIn") break;
-      await Task.Delay(25, deadline.Token);
-    }
-    var query = QueryHelpers.ParseQuery(new Uri(operation.GetProperty("authorizationUrl").GetString()!).Query);
-    using (var callback = await server.Client.GetAsync(QueryHelpers.AddQueryString(Assert.Single(query["redirect_uri"])!,
-        new Dictionary<string, string?> { ["state"] = Assert.Single(query["state"]), ["code"] = "test-code" })))
-      Assert.Equal(HttpStatusCode.OK, callback.StatusCode);
-    await ConnectedAsync(server.Client, operationId);
-    Guid serverId = Assert.Single((await SendAsync(server.Client, HttpMethod.Get, "/api/mcp-servers")).EnumerateArray())
-        .GetProperty("id").GetGuid();
+    var saved = new SavedMcpServer(id, "Test MCP server", peer.Endpoint.AbsoluteUri, "automatic", ["lookup"],
+        null, null, protection.Protect(id, "oauth-tokens", tokens));
 
-    peer.RejectAccessToken = true;
-    peer.FailToolsList = true;
-    JsonElement reconnect = await SendAsync(server.Client, HttpMethod.Post, $"/api/mcp-servers/{serverId}/reconnect", new { });
-    await WaitForOutcomeAsync(server.Client, reconnect.GetProperty("id").GetGuid(), "failed");
-    Assert.Equal(new[] { "refresh-0" }, peer.RefreshTokens.ToArray());
-    Assert.Contains(peer.Requests, request => request.Method == "tools/list" && request.Authorization == "Bearer access-1");
+    using (var store = TestStore.Open(database)) {
+      Assert.True(store.McpServers.Save(saved, false));
+      var connections = new McpConnections(store, () => TestCallback, root, legacy, profile);
+      try {
+        peer.RejectAccessToken = true;
+        peer.FailToolsList = true;
+        await WaitForDirectOutcomeAsync(connections, connections.Reconnect(id), "failed");
+        Assert.Equal(new[] { "refresh-0" }, peer.RefreshTokens.ToArray());
+        Assert.Contains(peer.Requests, request => request.Method == "tools/list" && request.Authorization == "Bearer access-1");
+      } finally {
+        await connections.ShutdownAsync();
+      }
+    }
 
     peer.FailToolsList = false;
     peer.RejectAccessToken = true;
-    reconnect = await SendAsync(server.Client, HttpMethod.Post, $"/api/mcp-servers/{serverId}/reconnect", new { });
-    await WaitForOutcomeAsync(server.Client, reconnect.GetProperty("id").GetGuid(), "connected");
-    Assert.Equal(new[] { "refresh-0", "refresh-1" }, peer.RefreshTokens.ToArray());
+    using var reopened = TestStore.Open(database);
+    var restarted = new McpConnections(reopened, () => TestCallback, root, legacy, profile);
+    try {
+      await WaitForDirectOutcomeAsync(restarted, restarted.Reconnect(id), "connected");
+      Assert.Equal(new[] { "refresh-0", "refresh-1" }, peer.RefreshTokens.ToArray());
+    } finally {
+      await restarted.ShutdownAsync();
+    }
   }
 
   [Theory]
@@ -418,7 +425,7 @@ public sealed class McpRoutesTests {
     using var profile = NewProfileProtector();
     IDataProtector legacy = new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests));
     Guid id = Guid.NewGuid();
-    string tokens = JsonSerializer.Serialize(new ModelContextProtocol.Authentication.TokenContainer {
+    string tokens = JsonSerializer.Serialize(new TokenContainer {
       AccessToken = Secret, TokenType = "Bearer", ObtainedAt = DateTimeOffset.UtcNow
     });
     var saved = new SavedMcpServer(id, "Test MCP server", peer.Endpoint.AbsoluteUri, "bearerToken", ["lookup"],
@@ -448,7 +455,7 @@ public sealed class McpRoutesTests {
       new(Guid.Parse("c2539083-735f-4e89-b28f-84f012bc886d"), Enumerable.Range(0, 32).Select(i => (byte)i).ToArray());
 
   private static McpConnections NewConnections(UrdStore store, string path, IProfileSecretProtector profile, IDataProtector? legacy = null) =>
-      new(store, () => new Uri("http://127.0.0.1:4444/mcp/auth/callback"), Path.GetDirectoryName(path)!, legacy ?? new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests)), profile);
+      new(store, () => TestCallback, Path.GetDirectoryName(path)!, legacy ?? new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests)), profile);
 
   private static string ReadProfileValue(ProfileSecretProtector profile, string value, string purpose) {
     const string prefix = "urd-secret-v1:";
@@ -456,14 +463,14 @@ public sealed class McpRoutesTests {
     return Encoding.UTF8.GetString(profile.Unprotect(Convert.FromBase64String(value[prefix.Length..]), purpose));
   }
 
-  private static async Task WaitForDirectOutcomeAsync(McpConnections connections, Guid operationId, string expected) {
+  private static async Task<JsonElement> WaitForDirectOutcomeAsync(McpConnections connections, Guid operationId, string expected) {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
     while (true) {
       JsonElement operation = JsonSerializer.SerializeToElement(connections.Get(operationId));
       string? state = operation.GetProperty("State").GetString();
       if (state is "connected" or "failed") {
         Assert.Equal(expected, state);
-        return;
+        return operation;
       }
       Assert.NotEqual("signIn", state);
       await Task.Delay(25, deadline.Token);
@@ -480,7 +487,7 @@ public sealed class McpRoutesTests {
   [Fact]
   public async Task LanPauseAndRemovalBlockCallsFromAnAlreadyDiscoveredCatalog() {
     using var database = new TemporaryDatabase("urd-mcp-agent-admission");
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     await using var peer = await McpPeer.StartAsync();
     Guid id = Guid.NewGuid();
     Assert.True(store.McpServers.Save(new(id, "Test MCP server", peer.Endpoint.AbsoluteUri, "automatic", ["lookup"], null, null, null), false));
@@ -646,7 +653,7 @@ public sealed class McpRoutesTests {
             registration_endpoint = origin + "/register", response_types_supported = new[] { "code" },
             code_challenge_methods_supported = new[] { "S256" }, token_endpoint_auth_methods_supported = new[] { "none" }
           },
-          "/register" => new { client_id = "test-client", token_endpoint_auth_method = "none" },
+          "/register" => new { client_id = OAuthClientId, token_endpoint_auth_method = "none" },
           "/token" => null,
           _ => null
         };

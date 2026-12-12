@@ -13,7 +13,7 @@ public sealed class TranscriptFoldViewportTests {
   [Fact]
   public async Task FoldNeighborsSkipHiddenEntriesAndCanonicalizeHiddenAnchors() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 2);
     turn.Settle(store);

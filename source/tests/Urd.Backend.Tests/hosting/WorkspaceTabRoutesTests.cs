@@ -12,7 +12,7 @@ public sealed class WorkspaceTabRoutesTests {
   public async Task RoutesValidateAndReturnAuthoritativeSnapshots() {
     using var database = new TemporaryDatabase();
     Guid a = Guid.NewGuid(), b = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(a);
       store.Sessions.CreatePrimary(b);
     }

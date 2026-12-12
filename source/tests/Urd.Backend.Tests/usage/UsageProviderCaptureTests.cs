@@ -20,7 +20,7 @@ public sealed class UsageProviderCaptureTests {
   public async Task NonStreamingIncompleteResponseKeepsReportedUsage(LlmApi api) {
     string response = IncompleteStream(api);
     using var database = new TemporaryDatabase("urd-provider-usage-response");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var handler = new ScriptedOpenAIHandler(response);
     var manager = Manager(store, handler);
     try {
@@ -54,7 +54,7 @@ public sealed class UsageProviderCaptureTests {
   [InlineData(null, false, false)]
   public async Task ChatAndDiagnosticUseLatestWireCounts(string? finish, bool trailer, bool terminalUsage) {
     using var database = new TemporaryDatabase("urd-chat-snapshots");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var handler = new ScriptedOpenAIHandler(ChatUsageChunks(finish, trailer, terminalUsage));
     var manager = Manager(store, handler);
     try {
@@ -94,7 +94,7 @@ public sealed class UsageProviderCaptureTests {
   [Fact]
   public async Task FactoryAccountsDirectAndExplicitPurposesWithoutSessionAttribution() {
     using var database = new TemporaryDatabase("urd-provider-usage-context");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var handler = new ScriptedOpenAIHandler(ProviderModelStreams.Responses(usage: new {
       input_tokens = 18, output_tokens = 2, total_tokens = 20,
       input_tokens_details = new { cached_tokens = 5 }
@@ -140,7 +140,7 @@ public sealed class UsageProviderCaptureTests {
     string wire = IncompleteStream(api).Replace("fixture-model", "gpt-4o-mini", StringComparison.Ordinal);
     using var database = new TemporaryDatabase("urd-provider-test-usage");
     await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var handler = new ScriptedOpenAIHandler(wire);
     var manager = Manager(store, handler, prices);
     try {
@@ -180,7 +180,7 @@ public sealed class UsageProviderCaptureTests {
         .Replace("fixture-model", "gpt-4o-mini", StringComparison.Ordinal);
     using var database = new TemporaryDatabase("urd-provider-usage-cache-counts");
     await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var handler = new ScriptedOpenAIHandler(wire);
     var manager = Manager(store, handler, prices);
     try {
@@ -208,7 +208,7 @@ public sealed class UsageProviderCaptureTests {
     const int input = 5000;
     const int cached = 100;
     using var database = new TemporaryDatabase("urd-prompt-cache-wire");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var handler = new ScriptedOpenAIHandler(ChatStream(usage: new {
       prompt_tokens = input, completion_tokens = 2, total_tokens = input + 2,
       prompt_tokens_details = new { cached_tokens = cached }
@@ -248,7 +248,7 @@ public sealed class UsageProviderCaptureTests {
   [Fact]
   public async Task CompatibleChatWithoutCacheDetailsDoesNotInventAZero() {
     using var database = new TemporaryDatabase("urd-ollama-cache-unreported");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var handler = new ScriptedOpenAIHandler(ChatStream(usage: new {
       prompt_tokens = 5000, completion_tokens = 2, total_tokens = 5002
     }));

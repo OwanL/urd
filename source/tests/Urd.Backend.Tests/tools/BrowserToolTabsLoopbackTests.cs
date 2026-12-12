@@ -6,29 +6,24 @@ namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Pages))]
-public sealed class BrowserToolTabsLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
+public sealed class BrowserToolTabsLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
   [Fact]
   public async Task TabsTreatsEmptyAndOmittedIdsAsListRequests() {
     string url = Site.Url("/click");
     await CallAsync("navigate", ("url", url));
 
-    ToolOutput omitted = await CallAsync("tabs");
-    string pageId = PageIdFor(omitted.Text, url);
-    Assert.Contains("Open pages (oldest first):", omitted.Text);
-    Assert.DoesNotContain("Act", omitted.Text);
-    Assert.DoesNotContain("idle", omitted.Text);
-
-    ToolOutput empty = await CallAsync("tabs", ("select", ""), ("close", ""));
-    Assert.Contains("Open pages (oldest first):", empty.Text);
-    Assert.Contains(pageId, empty.Text);
-    Assert.DoesNotContain("Act", empty.Text);
-    Assert.DoesNotContain("idle", empty.Text);
-
-    ToolOutput whitespace = await CallAsync("tabs", ("select", " "), ("close", "\t"));
-    Assert.Contains("Open pages (oldest first):", whitespace.Text);
-    Assert.Contains(pageId, whitespace.Text);
-    Assert.DoesNotContain("Act", whitespace.Text);
-    Assert.DoesNotContain("idle", whitespace.Text);
+    ToolOutput[] listings = [
+      await CallAsync("tabs"),
+      await CallAsync("tabs", ("select", ""), ("close", "")),
+      await CallAsync("tabs", ("select", " "), ("close", "\t"))
+    ];
+    string pageId = PageIdFor(listings[0].Text, url);
+    foreach (ToolOutput listing in listings) {
+      Assert.Contains("Open pages (oldest first):", listing.Text);
+      Assert.Equal(pageId, PageIdFor(listing.Text, url));
+      Assert.DoesNotContain("Act", listing.Text);
+      Assert.DoesNotContain("idle", listing.Text);
+    }
   }
 
   [Fact]
@@ -76,10 +71,8 @@ public sealed class BrowserToolTabsLoopbackTests(BrowserTestDriver driver) : Bro
 
   [Fact]
   public async Task TabsRejectsTwoPageIdsWithActionableGuidance() {
-    (string firstId, string secondId) = await OpenTwoTabsAsync(Site.Url("/click"), Site.Url("/targets"));
-
     ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(() =>
-        CallAsync("tabs", ("select", firstId), ("close", secondId)));
+        CallAsync("tabs", ("select", Guid.NewGuid().ToString()), ("close", Guid.NewGuid().ToString())));
 
     Assert.Equal("For tabs, omit both select and close to list pages, or supply only one with a page ID.", error.Message);
   }

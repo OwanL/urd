@@ -3,6 +3,8 @@ namespace Urd.Server;
 internal sealed record BuildHostOptions(
     string DataRoot, int Port, string BuildsRoot, string? SourceRoot, string StatePath,
     TimeSpan StartupTimeout, TimeSpan TrialTimeout, bool NoTray, string? GitBash) {
+  internal TimeSpan ProfileLeaseTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
   public static BuildHostOptions Parse(string[] args) {
     string? dataRoot = null, buildsRoot = null, sourceRoot = null, statePath = null, gitBash = null;
     int? port = null;

@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using Microsoft.Data.Sqlite;
+using Urd.Backend.Tests.Support;
 using Urd.Core.Context;
 using Xunit;
 
@@ -213,8 +213,9 @@ public sealed class InstructionResourceCatalogTests : IDisposable {
     string stale = Write("AGENTS.md");
     var entered = Signal();
     var release = Signal();
-    var recoveryStarted = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
-    var retryStarted = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var recoveryStarted = Signal();
+    var retryStarted = Signal();
+    var clock = new ManualProviderClock();
     int scans = 0;
     var watch = new ManualWatch();
     await using var catalog = new InstructionResourceCatalog(Database, async (directory, _, cancellation) => {
@@ -224,12 +225,12 @@ public sealed class InstructionResourceCatalogTests : IDisposable {
         entered.SetResult();
         await release.Task.WaitAsync(cancellation);
       } else if (attempt == 2) {
-        recoveryStarted.SetResult(Stopwatch.GetTimestamp());
+        recoveryStarted.SetResult();
       } else if (attempt == 3) {
-        retryStarted.SetResult(Stopwatch.GetTimestamp());
+        retryStarted.SetResult();
       }
       return snapshot;
-    }, watch.Open);
+    }, watch.Open, timeProvider: clock);
 
     var initial = catalog.FindPathsAsync(Project, CancellationToken.None);
     await entered.Task.WaitAsync(deadline);
@@ -244,7 +245,6 @@ public sealed class InstructionResourceCatalogTests : IDisposable {
 
     File.Delete(newPath);
     string missed = Write("APPEND-SYSTEM.md");
-    long lostAt = Stopwatch.GetTimestamp();
     watch.Lost();
     watch.Lost();
     InstructionResourceCatalogResult lastKnown = await catalog
@@ -252,18 +252,23 @@ public sealed class InstructionResourceCatalogTests : IDisposable {
     Assert.Equal([newPath], lastKnown.Paths);
     Assert.Equal(InstructionResourceIndexPhase.Refreshing, lastKnown.State.Phase);
 
-    long recoveredAt = await recoveryStarted.Task.WaitAsync(deadline);
-    Assert.True(Stopwatch.GetElapsedTime(lostAt, recoveredAt) >= TimeSpan.FromSeconds(1));
+    Assert.Equal(TimeSpan.FromMilliseconds(1500), await clock.NextDelayAsync());
+    clock.Advance(TimeSpan.FromMilliseconds(1499));
+    Assert.False(recoveryStarted.Task.IsCompleted);
+    clock.Advance(TimeSpan.FromMilliseconds(1));
+    await recoveryStarted.Task.WaitAsync(deadline);
     InstructionResourceCatalogResult reconciled = await MatchesIndexAsync(catalog, [missed]);
     Assert.Equal(InstructionResourceIndexPhase.Complete, reconciled.State.Phase);
     Assert.Equal(2, scans);
 
     File.Delete(missed);
     string next = Write("AGENTS.md");
-    long lostAgainAt = Stopwatch.GetTimestamp();
     watch.Lost();
-    long retriedAt = await retryStarted.Task.WaitAsync(deadline);
-    Assert.True(Stopwatch.GetElapsedTime(lostAgainAt, retriedAt) >= TimeSpan.FromSeconds(2.5));
+    Assert.Equal(TimeSpan.FromSeconds(3), await clock.NextDelayAsync());
+    clock.Advance(TimeSpan.FromMilliseconds(2999));
+    Assert.False(retryStarted.Task.IsCompleted);
+    clock.Advance(TimeSpan.FromMilliseconds(1));
+    await retryStarted.Task.WaitAsync(deadline);
     Assert.Equal([next], (await MatchesIndexAsync(catalog, [next])).Paths);
     Assert.Equal(3, scans);
   }

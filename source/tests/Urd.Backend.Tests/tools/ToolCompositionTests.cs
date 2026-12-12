@@ -23,7 +23,7 @@ public sealed class ToolCompositionTests {
     Directory.CreateDirectory(first);
     Directory.CreateDirectory(second);
     Guid sessionId, toolFreeId;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       toolFreeId = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       int round = 0;
       using var client = new ScriptedChatClient(token => ++round == 1
@@ -45,7 +45,7 @@ public sealed class ToolCompositionTests {
         await manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
       }
     }
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     int nextRound = 0;
     using var nextClient = new ScriptedChatClient(token => ++nextRound == 1
         ? ToolBatch(token, new FunctionCallContent("edit", "replace", new Dictionary<string, object?> {
@@ -74,7 +74,7 @@ public sealed class ToolCompositionTests {
   [Fact]
   public async Task WebToolsAreAvailableAndInvocableWithoutASavedFolder() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     int round = 0;
     using var client = new ScriptedChatClient(token => ++round == 1
         ? ToolBatch(token, new FunctionCallContent("web_read", "web_read", new Dictionary<string, object?> {

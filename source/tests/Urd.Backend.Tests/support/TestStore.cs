@@ -7,9 +7,11 @@ internal static class TestStore {
   private static readonly Lazy<byte[]> EmptySchema = new(CreateEmptySchema);
 
   internal static UrdStore Open(TemporaryDatabase database) {
-    Prepare(database.Path);
+    Prepare(database);
     return UrdStore.Open(database.Path);
   }
+
+  internal static void Prepare(TemporaryDatabase database) => Prepare(database.Path);
 
   internal static void Prepare(string path) {
     if (File.Exists(path))

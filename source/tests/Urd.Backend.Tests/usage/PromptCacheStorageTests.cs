@@ -12,7 +12,7 @@ public sealed class PromptCacheStorageTests {
   [Fact]
   public void SumsUnequalRequestsBeyondTheRecentLedgerLimit() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid priorTurn = StartTurn(store, session);
     FinishTurn(store, session, priorTurn);
@@ -33,7 +33,7 @@ public sealed class PromptCacheStorageTests {
   [Fact]
   public void ExcludesOtherWorkAndUnfinishedRequestsAndCountsUnreportedConversationAttempts() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid otherSession = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid turn = StartTurn(store, session);
@@ -66,7 +66,7 @@ public sealed class PromptCacheStorageTests {
   [Fact]
   public void SelectsTheLatestSuccessfulConversationIncludingContinuation() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid first = StartTurn(store, session);
     FinishTurn(store, session, first);
@@ -101,7 +101,7 @@ public sealed class PromptCacheStorageTests {
   [Fact]
   public void DistinguishesNoCompletedTurnFromALatestTurnWithoutMeasurements() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid first = StartTurn(store, session);
     Assert.Equal(new PromptCacheSummary(null, new(0, 0, 0, 0)), store.Usage.ReadPromptCache(session));
@@ -120,7 +120,7 @@ public sealed class PromptCacheStorageTests {
   [Fact]
   public void SuppressesWarningFromAnOlderHistoryOrCompaction() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var warning = new PromptCacheTotals(10_000, 0, 2, 2);
 

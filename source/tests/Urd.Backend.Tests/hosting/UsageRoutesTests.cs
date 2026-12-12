@@ -22,7 +22,7 @@ public sealed class UsageRoutesTests {
   public async Task ReadsSessionAndGlobalUsageWithBoundedAndTotalsOnlyPayloads() {
     using var database = new TemporaryDatabase();
     Guid sessionId = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       for (int index = 0; index < 70; index++) {
         DateTimeOffset started = At(1).AddSeconds(index);
         store.Usage.Begin(Request(sessionId, started, $"model-{index:D2}") with {
@@ -107,7 +107,7 @@ public sealed class UsageRoutesTests {
   public async Task ReadsPromptCacheForRequiredSession() {
     using var database = new TemporaryDatabase();
     Guid sessionId = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Usage.Begin(Request(sessionId, At(1)) with {
         Purpose = "conversation",
         ExecutionId = Guid.NewGuid(),

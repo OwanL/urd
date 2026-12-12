@@ -23,13 +23,21 @@ internal sealed class ManualProviderClock : TimeProvider {
     return timer;
   }
 
-  internal async Task<TimeSpan> NextDelayAsync(TimeSpan? atMost = null) {
+  internal int PendingTimers {
+    get {
+      lock (gate)
+        return timers.Count;
+    }
+  }
+
+  internal async Task<TimeSpan> NextDelayAsync(TimeSpan? atMost = null, TimeSpan? atLeast = null) {
     using var deadline = new CancellationTokenSource(TestTimeout);
     while (true) {
       var (timer, scheduledAt) = await scheduled.Reader.ReadAsync(deadline.Token);
       lock (gate) {
         TimeSpan delay = TimeSpan.FromTicks(scheduledAt - ticks);
-        if (timer.Deadline == scheduledAt && timers.Contains(timer) && (atMost is null || delay <= atMost))
+        if (timer.Deadline == scheduledAt && timers.Contains(timer)
+            && (atMost is null || delay <= atMost) && (atLeast is null || delay >= atLeast))
           return delay;
       }
     }
@@ -42,6 +50,8 @@ internal sealed class ManualProviderClock : TimeProvider {
       if (!fireTimers) return;
       due = timers.Where(timer => timer.Deadline <= ticks).ToList();
       timers.RemoveAll(timer => timer.Deadline <= ticks);
+      foreach (Timer timer in due)
+        timer.Reschedule();
     }
     foreach (Timer timer in due)
       timer.Fire();
@@ -49,22 +59,33 @@ internal sealed class ManualProviderClock : TimeProvider {
 
   private sealed class Timer(ManualProviderClock clock, TimerCallback callback, object? state) : ITimer {
     private TimerCallback? fire = callback;
+    private TimeSpan period;
     internal long Deadline { get; private set; }
     internal void Fire() => Volatile.Read(ref fire)?.Invoke(state);
 
     public bool Change(TimeSpan dueTime, TimeSpan period) {
-      Assert.Equal(Timeout.InfiniteTimeSpan, period);
       lock (clock.gate) {
         if (fire is null) return false;
+        this.period = period;
         clock.timers.Remove(this);
-        if (dueTime != Timeout.InfiniteTimeSpan) {
-          Deadline = clock.ticks + dueTime.Ticks;
-          clock.timers.Add(this);
-          Assert.True(clock.scheduled.Writer.TryWrite((this, Deadline)));
-        }
+        if (dueTime != Timeout.InfiniteTimeSpan)
+          Schedule(dueTime);
         return true;
       }
     }
+
+    // Caller holds the gate. Coalesce missed ticks like PeriodicTimer.
+    internal void Reschedule() {
+      if (period > TimeSpan.Zero)
+        Schedule(period);
+    }
+
+    private void Schedule(TimeSpan dueTime) {
+      Deadline = clock.ticks + dueTime.Ticks;
+      clock.timers.Add(this);
+      Assert.True(clock.scheduled.Writer.TryWrite((this, Deadline)));
+    }
+
     public void Dispose() {
       Interlocked.Exchange(ref fire, null);
       lock (clock.gate)

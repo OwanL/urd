@@ -17,8 +17,10 @@ public sealed class TranscriptWatchPublisherTests {
     var ordinary = host.Page;
     using var tall = new SessionEventPage(host.Sessions.BootId, _ => { }, transcriptPublisher: host.Publisher);
     Guid session = (await host.Sessions.CreatePrimaryAsync()).Id;
-    for (int index = 0; index < 25; index++)
-      TranscriptWorkFixture.Append(host.Store, session, toolCount: 0).Settle(host.Store);
+    var run = TranscriptWorkFixture.Begin(host.Store, session);
+    Guid provider = TranscriptWorkFixture.StartRequest(host.Store, run);
+    for (int index = 0; index < 50; index++)
+      Assert.True(host.Store.LlmResponses.RecordToolCall(run, provider, $"call-{index}", "fake"));
     await ordinary.UpdateAsync(host.Sessions, [session], [session], host.Deadline.Token);
     await tall.UpdateAsync(host.Sessions, [session], [session], host.Deadline.Token);
 
@@ -36,25 +38,9 @@ public sealed class TranscriptWatchPublisherTests {
     Assert.Equal(tallRows.Order().Distinct(), tallRows);
 
     async Task<long[]> ReadRowsAsync(SessionEventPage page, Guid request) {
-      var rows = new List<long>();
-      int parts = 0;
-      do {
-        var next = await page.ReadNextAsync(host.Deadline.Token);
-        Assert.False(next.Closed);
-        if (next.Transcript is not { } frame || frame.RequestId != request)
-          continue;
-        Assert.Equal("transcriptSnapshot", frame.Frame.Name);
-        using var json = JsonDocument.Parse(frame.Frame.Body);
-        var body = json.RootElement;
-        if (body.GetProperty("partIndex") is { ValueKind: JsonValueKind.Number } index)
-          Assert.Equal(parts, index.GetInt32());
-        parts++;
-        rows.AddRange(body.GetProperty("window").GetProperty("rows").EnumerateArray()
-            .Select(row => row.GetProperty("entryOrder").GetInt64()));
-        if (parts == (body.GetProperty("partCount") is { ValueKind: JsonValueKind.Number } count ? count.GetInt32() : 1))
-          return rows.ToArray();
-      } while (parts < 16);
-      throw new InvalidOperationException("Snapshot part limit exceeded.");
+      var snapshot = await ReadFrameAsync(page, "transcriptSnapshot", request, host.Deadline.Token);
+      return snapshot.GetProperty("window").GetProperty("rows").EnumerateArray()
+          .Select(row => row.GetProperty("entryOrder").GetInt64()).ToArray();
     }
   }
 

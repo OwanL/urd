@@ -13,7 +13,7 @@ public sealed class HiddenModelsTests {
     var first = new ModelIdentity(Guid.NewGuid(), "first");
     var second = new ModelIdentity(Guid.NewGuid(), "second");
     var favorite = new ModelFavorite(first.ConnectionId, first.ModelId);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       var other = new PreferenceManager(store);
       Assert.Empty(preferences.Read().HiddenModels);
@@ -32,7 +32,7 @@ public sealed class HiddenModelsTests {
       Assert.Equal(second, Assert.Single(preferences.Read().HiddenModels));
     }
 
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.Equal(second, Assert.Single(preferences.Read().HiddenModels));
       Assert.Equal(new[] { favorite }, preferences.Read().ModelFavorites);

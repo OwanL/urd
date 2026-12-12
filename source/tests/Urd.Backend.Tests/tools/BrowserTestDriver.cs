@@ -24,8 +24,13 @@ public sealed class BrowserTestDriver : IAsyncLifetime, IBrowserLaunchSource {
 
   public Task InitializeAsync() => Task.CompletedTask;
 
-  public Task DisposeAsync() {
+  internal void Retire() {
     driver?.Dispose();
+    driver = null;
+  }
+
+  public Task DisposeAsync() {
+    Retire();
     return Task.CompletedTask;
   }
 }

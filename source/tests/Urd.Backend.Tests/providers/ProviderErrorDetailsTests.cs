@@ -43,7 +43,7 @@ public sealed class ProviderErrorDetailsTests {
   public async Task HttpProviderMessageIsRetainedAfterKnownCredentialsAreRedacted() {
     const string message = "provider echoed api-key-secret access-token-secret refresh-token-secret id-token-secret nonce-secret";
     var error = await RequestFailureAsync($"{{\"error\":{{\"message\":\"{message}\",\"code\":\"invalid_request\",\"param\":\"input\"}}}}",
-        "application/json", HttpStatusCode.BadRequest);
+        HttpStatusCode.BadRequest);
 
     Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
     Assert.Contains("HTTP 400", error.Message);
@@ -65,15 +65,7 @@ public sealed class ProviderErrorDetailsTests {
   public async Task ResponsesStreamErrorMessageIsRetainedAndRedacted(string terminal) {
     string wire = OpenAIStreams.ResponseStream(terminal: terminal)
         .Replace("synthetic-private", "stream echoed api-key-secret", StringComparison.Ordinal);
-    using var handler = new ScriptedOpenAIHandler(wire);
-    using var http = new HttpClient(handler);
-
-    var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
-      await foreach (var _ in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
-          State(), [new ChatMessage(ChatRole.User, "hello")], new ChatOptions { ModelId = "fixture-model" }, default)) {
-        Assert.Null(_.FinishReason);
-      }
-    });
+    var error = await StreamFailureAsync(wire);
 
     Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
     Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
@@ -91,7 +83,7 @@ public sealed class ProviderErrorDetailsTests {
   [InlineData("{\"error\":{\"code\":\"billing_hard_limit_reached\"}}", false)]
   [InlineData("{\"error\":{\"type\":\"usage_limit_reached\"}}", false)]
   public async Task Http429ExcludesKnownQuotaErrors(string body, bool retryable) {
-    var error = await RequestFailureAsync(body, "application/json", HttpStatusCode.TooManyRequests, "12");
+    var error = await RequestFailureAsync(body, HttpStatusCode.TooManyRequests, "12");
     Assert.Equal(retryable ? ProviderFailure.RateLimited : ProviderFailure.ProviderUnavailable, error.Failure);
     Assert.Equal(retryable, error.IsRetryableRateLimit);
     Assert.Equal(retryable ? TimeSpan.FromSeconds(12) : null, error.RetryAfter);
@@ -103,14 +95,14 @@ public sealed class ProviderErrorDetailsTests {
   [InlineData("-1", null)]
   [InlineData("not-a-date", null)]
   public async Task RetryAfterSecondsAreValidated(string header, int? seconds) {
-    var error = await RequestFailureAsync("{}", "application/json", HttpStatusCode.TooManyRequests, header);
+    var error = await RequestFailureAsync("{}", HttpStatusCode.TooManyRequests, header);
     Assert.True(error.IsRetryableRateLimit);
     Assert.Equal(seconds is null ? null : TimeSpan.FromSeconds(seconds.Value), error.RetryAfter);
   }
 
   [Fact]
   public async Task OversizedRetryAfterIsNotDiscardedAsAnInvalidDelay() {
-    var error = await RequestFailureAsync("{}", "application/json", HttpStatusCode.TooManyRequests, "99999999999999999999");
+    var error = await RequestFailureAsync("{}", HttpStatusCode.TooManyRequests, "99999999999999999999");
     Assert.Equal(TimeSpan.MaxValue, error.RetryAfter);
   }
 
@@ -120,7 +112,7 @@ public sealed class ProviderErrorDetailsTests {
   [InlineData("ddd MMM d HH:mm:ss yyyy")]
   public async Task RetryAfterHttpDateIsSupported(string format) {
     string header = DateTimeOffset.UtcNow.AddMinutes(2).ToString(format, System.Globalization.CultureInfo.InvariantCulture);
-    var error = await RequestFailureAsync("{}", "application/json", HttpStatusCode.TooManyRequests, header);
+    var error = await RequestFailureAsync("{}", HttpStatusCode.TooManyRequests, header);
     Assert.InRange(error.RetryAfter!.Value, TimeSpan.FromSeconds(110), TimeSpan.FromMinutes(2));
   }
 
@@ -130,7 +122,7 @@ public sealed class ProviderErrorDetailsTests {
   [InlineData("Mon, 31 Dec 2029 23:59:00 GMT", 0)]
   public async Task RetryAfterUsesInjectedClockForBothProviders(string header, int seconds) {
     var clock = new FixedClock();
-    var openAI = await RequestFailureAsync("{}", "application/json", HttpStatusCode.TooManyRequests, header, clock);
+    var openAI = await RequestFailureAsync("{}", HttpStatusCode.TooManyRequests, header, clock);
     using var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("{}") };
     response.Headers.TryAddWithoutValidation("Retry-After", header);
     var anthropic = await AnthropicErrors.FromHttpAsync(response, null, default, clock);
@@ -148,22 +140,26 @@ public sealed class ProviderErrorDetailsTests {
   [InlineData("error")]
   public async Task StreamRateLimitIsTypedButNotSafeToReplay(string terminal) {
     string wire = OpenAIStreams.ResponseStream(terminal: terminal).Replace("server_error", "rate_limit_exceeded", StringComparison.Ordinal);
-    using var handler = new ScriptedOpenAIHandler(wire);
-    using var http = new HttpClient(handler);
-    var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
-      await foreach (var _ in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
-          State(), [new ChatMessage(ChatRole.User, "hello")], new ChatOptions { ModelId = "fixture-model" }, default)) {
-        Assert.Null(_.FinishReason);
-      }
-    });
+    var error = await StreamFailureAsync(wire);
     Assert.Equal(ProviderFailure.RateLimited, error.Failure);
     Assert.False(error.IsRetryableRateLimit);
     Assert.Null(error.RetryAfter);
   }
 
-  private static async Task<ProviderOperationException> RequestFailureAsync(string body, string contentType, HttpStatusCode status,
+  private static async Task<ProviderOperationException> StreamFailureAsync(string wire) {
+    using var handler = new ScriptedOpenAIHandler(wire);
+    using var http = new HttpClient(handler);
+    return await Assert.ThrowsAsync<ProviderOperationException>(async () => {
+      await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+          State(), [new ChatMessage(ChatRole.User, "hello")], new ChatOptions { ModelId = "fixture-model" }, default)) {
+        Assert.Null(update.FinishReason);
+      }
+    });
+  }
+
+  private static async Task<ProviderOperationException> RequestFailureAsync(string body, HttpStatusCode status,
       string? retryAfter = null, TimeProvider? clock = null) {
-    using var handler = new ErrorHandler(body, contentType, status, retryAfter);
+    using var handler = new ErrorHandler(body, status, retryAfter);
     using var http = new HttpClient(handler);
     return await Assert.ThrowsAsync<ProviderOperationException>(async () => {
       await foreach (var _ in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
@@ -173,10 +169,10 @@ public sealed class ProviderErrorDetailsTests {
     });
   }
 
-  private sealed class ErrorHandler(string body, string contentType, HttpStatusCode status, string? retryAfter) : HttpMessageHandler {
+  private sealed class ErrorHandler(string body, HttpStatusCode status, string? retryAfter) : HttpMessageHandler {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
       var response = new HttpResponseMessage(status) { RequestMessage = request, Content = new StringContent(body) };
-      response.Content.Headers.ContentType = new(contentType);
+      response.Content.Headers.ContentType = new("application/json");
       if (retryAfter is not null) response.Headers.TryAddWithoutValidation("Retry-After", retryAfter);
       return Task.FromResult(response);
     }

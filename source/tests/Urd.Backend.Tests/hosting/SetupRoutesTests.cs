@@ -16,7 +16,7 @@ public sealed class SetupRoutesTests {
     Directory.CreateDirectory(directory);
     string completed;
 
-    await using (var server = new RunningServer(RunningServer.OptionsFor(database))) {
+    await using (var server = new RunningServer(new(Path.GetDirectoryName(database.Path)!, 0))) {
       await server.WaitForReadyAsync();
       string initial = await StatusAsync(server.Client);
       AssertStatus(initial, true, false, false, false);

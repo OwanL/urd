@@ -27,7 +27,7 @@ public sealed class BrowserViewerRoutesTests {
   public async Task ListsPagesOnlyForExistingPrimarySessions() {
     using var database = new TemporaryDatabase();
     Guid primary, other, child;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       child = store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "child").Id;
@@ -59,7 +59,7 @@ public sealed class BrowserViewerRoutesTests {
   public async Task ViewerUpgradeRequiresExactOriginAndExistingPrimaryAndPage() {
     using var database = new TemporaryDatabase();
     Guid primary, other, child;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       child = store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "child").Id;
@@ -99,7 +99,7 @@ public sealed class BrowserViewerRoutesTests {
   [Fact]
   public async Task ExistingForeignPageIsNeitherListedNorViewable() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid foreign = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("Must not run."));

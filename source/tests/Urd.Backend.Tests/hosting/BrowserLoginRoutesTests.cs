@@ -26,7 +26,7 @@ public sealed class BrowserLoginRoutesTests {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
     CancellationToken cancellation = deadline.Token;
     using var database = new TemporaryDatabase("urd-browser-login-routes");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     string root = Path.GetDirectoryName(database.Path)!;
     var logins = new WindowsBrowserLoginStore(root);
     await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("Must not run."));

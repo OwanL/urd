@@ -1,79 +1,61 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Urd.Backend.Tests.Tools;
 
-internal sealed class BrowserLoopbackSite : IDisposable {
-  private static readonly Lock portBinding = new();
-  private readonly HttpListener listener = new();
+internal sealed class BrowserLoopbackSite : IAsyncDisposable {
+  private WebApplication? server;
+  private Uri? origin;
   private readonly ConcurrentDictionary<string, (string Body, Func<Task>? BeforeResponse, string ContentType)> pages = new();
   private readonly ConcurrentDictionary<string, (string Name, byte[] Body)> attachments = new();
-  private readonly Task serving;
 
-  public BrowserLoopbackSite() {
-    // Parallel fixtures cannot pick the same port between probing and starting the listener.
-    lock (portBinding) {
-      var probe = new TcpListener(IPAddress.Loopback, 0);
-      probe.Start();
-      int port = ((IPEndPoint)probe.LocalEndpoint).Port;
-      probe.Stop();
-      Base = new Uri($"http://127.0.0.1:{port}/");
-      listener.Prefixes.Add(Base.GetLeftPart(UriPartial.Authority) + "/");
-      listener.Start();
-    }
-    serving = ServeAsync();
+  public async Task StartAsync() {
+    if (server is not null)
+      throw new InvalidOperationException("The loopback site is already started.");
+    WebApplicationBuilder builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+    builder.WebHost.UseKestrelCore().ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+    server = builder.Build();
+    server.Run(RespondAsync);
+    await server.StartAsync();
+    IServerAddressesFeature addresses = server.Services.GetRequiredService<IServer>()
+        .Features.Get<IServerAddressesFeature>() ?? throw new InvalidOperationException("The loopback site has no address.");
+    origin = new Uri(addresses.Addresses.Single());
   }
 
-  public Uri Base { get; }
-
-  public string Url(string path) => new Uri(Base, path.TrimStart('/')).AbsoluteUri;
+  public string Url(string path) => new Uri(origin ?? throw new InvalidOperationException("The loopback site is not started."),
+      path.TrimStart('/')).AbsoluteUri;
 
   public void Add(string path, string body, Func<Task>? beforeResponse = null, string contentType = "text/html; charset=utf-8") =>
       pages[path] = (body, beforeResponse, contentType);
 
   public void AddAttachment(string path, string name, byte[] body) => attachments[path] = (name, body);
 
-  private async Task ServeAsync() {
-    while (listener.IsListening) {
-      HttpListenerContext context;
-      try {
-        context = await listener.GetContextAsync().ConfigureAwait(false);
-      } catch (HttpListenerException) when (!listener.IsListening) {
-        break;
-      }
-      await RespondAsync(context).ConfigureAwait(false);
+  private async Task RespondAsync(HttpContext context) {
+    string path = context.Request.Path.Value!;
+    if (attachments.TryGetValue(path, out (string Name, byte[] Body) attachment)) {
+      context.Response.StatusCode = StatusCodes.Status200OK;
+      context.Response.ContentType = "application/octet-stream";
+      context.Response.ContentLength = attachment.Body.Length;
+      context.Response.Headers.ContentDisposition = $"attachment; filename=\"{attachment.Name}\"";
+      await context.Response.Body.WriteAsync(attachment.Body, context.RequestAborted).ConfigureAwait(false);
+      return;
     }
+    bool known = pages.TryGetValue(path, out var page);
+    if (page.BeforeResponse is not null)
+      await page.BeforeResponse().ConfigureAwait(false);
+    byte[] body = Encoding.UTF8.GetBytes(known ? page.Body : "not found");
+    context.Response.StatusCode = known ? StatusCodes.Status200OK : StatusCodes.Status404NotFound;
+    context.Response.ContentType = known ? page.ContentType : "text/plain; charset=utf-8";
+    context.Response.ContentLength = body.Length;
+    await context.Response.Body.WriteAsync(body, context.RequestAborted).ConfigureAwait(false);
   }
 
-  private async Task RespondAsync(HttpListenerContext context) {
-    try {
-      string path = context.Request.Url!.AbsolutePath;
-      if (attachments.TryGetValue(path, out (string Name, byte[] Body) attachment)) {
-        context.Response.StatusCode = 200;
-        context.Response.ContentType = "application/octet-stream";
-        context.Response.ContentLength64 = attachment.Body.Length;
-        context.Response.AddHeader("Content-Disposition", $"attachment; filename=\"{attachment.Name}\"");
-        await context.Response.OutputStream.WriteAsync(attachment.Body).ConfigureAwait(false);
-        return;
-      }
-      bool known = pages.TryGetValue(path, out var page);
-      if (page.BeforeResponse is not null)
-        await page.BeforeResponse().ConfigureAwait(false);
-      byte[] body = Encoding.UTF8.GetBytes(known ? page.Body : "not found");
-      context.Response.StatusCode = known ? 200 : 404;
-      context.Response.ContentType = known ? page.ContentType : "text/plain; charset=utf-8";
-      context.Response.ContentLength64 = body.Length;
-      await context.Response.OutputStream.WriteAsync(body).ConfigureAwait(false);
-    } finally {
-      context.Response.Close();
-    }
-  }
-
-  public void Dispose() {
-    listener.Stop();
-    listener.Close();
-    GC.KeepAlive(serving);
-  }
+  public ValueTask DisposeAsync() => server?.DisposeAsync() ?? ValueTask.CompletedTask;
 }

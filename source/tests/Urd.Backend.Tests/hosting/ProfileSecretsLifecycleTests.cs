@@ -28,7 +28,7 @@ public sealed class ProfileSecretsLifecycleTests {
     byte[] ciphertext;
     ProviderConnection provider;
     var first = new ProfileSecrets(vault, Root(database));
-    using (UrdStore store = UrdStore.Open(database.Path, first)) {
+    using (UrdStore store = OpenCurrentProfile(database, first)) {
       using var owned = first;
       provider = AddProvider(store);
       database.Execute("""
@@ -68,7 +68,7 @@ public sealed class ProfileSecretsLifecycleTests {
     using var database = new TemporaryDatabase();
     var vault = new FakeVault { FailSet = failure == "set", ReadMode = failure };
     var secrets = new ProfileSecrets(vault, Root(database));
-    using UrdStore store = UrdStore.Open(database.Path, secrets);
+    using UrdStore store = OpenCurrentProfile(database, secrets);
     using var owned = secrets;
     if (failure == "binding")
       database.Execute("""
@@ -104,7 +104,7 @@ public sealed class ProfileSecretsLifecycleTests {
     using var database = new TemporaryDatabase();
     var vault = new FakeVault { ReadMode = mode };
     var secrets = new ProfileSecrets(vault, Root(database));
-    using UrdStore store = UrdStore.Open(database.Path, secrets);
+    using UrdStore store = OpenCurrentProfile(database, secrets);
     using var owned = secrets;
     byte[] key = RandomNumberGenerator.GetBytes(32);
     var binding = new ProfileKeyBinding(Guid.NewGuid(), Guid.NewGuid().ToString("N"), SHA256.HashData(key));
@@ -133,7 +133,7 @@ public sealed class ProfileSecretsLifecycleTests {
     using var database = new TemporaryDatabase();
     var vault = new FakeVault();
     var secrets = new ProfileSecrets(vault, Root(database));
-    using UrdStore store = UrdStore.Open(database.Path, secrets);
+    using UrdStore store = OpenCurrentProfile(database, secrets);
     using var owned = secrets;
     await File.WriteAllTextAsync(Path.Combine(Root(database), CookieFile), contents);
     secrets.Start(store.ProfileSecrets);
@@ -153,7 +153,7 @@ public sealed class ProfileSecretsLifecycleTests {
     string cookiePath = Path.Combine(Root(database), CookieFile);
     await File.WriteAllTextAsync(cookiePath, "[]");
     var secrets = new ProfileSecrets(vault, Root(database));
-    using (UrdStore store = UrdStore.Open(database.Path, secrets)) {
+    using (UrdStore store = OpenCurrentProfile(database, secrets)) {
       using var owned = secrets;
       if (failMarker)
         database.Execute("""
@@ -198,7 +198,7 @@ public sealed class ProfileSecretsLifecycleTests {
       release.Task.WaitAsync(TestTimeout).GetAwaiter().GetResult();
     };
     var secrets = new ProfileSecrets(vault, Root(database), TimeSpan.FromMilliseconds(100));
-    using UrdStore store = UrdStore.Open(database.Path, secrets);
+    using UrdStore store = OpenCurrentProfile(database, secrets);
     using var owned = secrets;
     try {
       secrets.Start(store.ProfileSecrets);
@@ -227,7 +227,7 @@ public sealed class ProfileSecretsLifecycleTests {
       release.Task.WaitAsync(TestTimeout).GetAwaiter().GetResult();
     };
     ProviderConnection provider;
-    using (UrdStore store = UrdStore.Open(database.Path))
+    using (UrdStore store = TestStore.Open(database))
       provider = AddProvider(store);
     await using var server = new RunningServer(RunningServer.OptionsFor(database), keyVault: vault);
     try {
@@ -282,7 +282,7 @@ public sealed class ProfileSecretsLifecycleTests {
     var requested = new SystemdProfileCredential(true, "test.service", () => master?.ToArray());
     byte[] ciphertext;
     using (var secrets = new ProfileSecrets(vault, Root(database), systemd: requested)) {
-      using UrdStore store = UrdStore.Open(database.Path, secrets);
+      using UrdStore store = OpenCurrentProfile(database, secrets);
       secrets.Start(store.ProfileSecrets);
       await WaitForStatusAsync(secrets, ProfileSecretsState.Unavailable);
       Assert.Null(secrets.Status.SetupCommand);
@@ -319,7 +319,7 @@ public sealed class ProfileSecretsLifecycleTests {
     var vault = new FakeVault { FailSet = true };
     var systemd = new SystemdProfileCredential(false, "test.service", () => throw new NotSupportedException());
     using var secrets = new ProfileSecrets(vault, Root(database), systemd: systemd);
-    using UrdStore store = UrdStore.Open(database.Path, secrets);
+    using UrdStore store = OpenCurrentProfile(database, secrets);
     secrets.Start(store.ProfileSecrets);
     await WaitForStatusAsync(secrets, ProfileSecretsState.Unavailable);
     string command = Assert.IsType<string>(secrets.Status.SetupCommand);
@@ -331,6 +331,11 @@ public sealed class ProfileSecretsLifecycleTests {
     await WaitForStatusAsync(secrets, ProfileSecretsState.KeyUnavailable);
     Assert.Null(secrets.Status.SetupCommand);
     Assert.Equal("original-native-slot", Assert.Single(vault.Reads));
+  }
+
+  private static UrdStore OpenCurrentProfile(TemporaryDatabase database, ProfileSecrets secrets) {
+    TestStore.Prepare(database);
+    return UrdStore.Open(database.Path, secrets);
   }
 
   private static ProviderConnection AddProvider(UrdStore store) => store.Providers.Add(new(Guid.NewGuid(), "Synthetic",

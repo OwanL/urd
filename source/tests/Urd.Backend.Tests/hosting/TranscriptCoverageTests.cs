@@ -23,7 +23,7 @@ public sealed class TranscriptCoverageTests {
   [Fact]
   public async Task SingleBlockAnchorKeepsTextAndCanReachItsMarker() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 1);
     turn.Settle(store);
@@ -45,7 +45,7 @@ public sealed class TranscriptCoverageTests {
   [Fact]
   public async Task AnchorIncludesEarlierBlocksInTheSameMessage() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var run = TranscriptWorkFixture.Begin(store, session);
     Guid request = TranscriptWorkFixture.StartRequest(store, run), message = Guid.NewGuid();
@@ -80,7 +80,7 @@ public sealed class TranscriptCoverageTests {
   [Fact]
   public async Task AnchorReservesEarlierRowsAndKeepsItsCanonicalDestination() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 20);
     turn.Settle(store);

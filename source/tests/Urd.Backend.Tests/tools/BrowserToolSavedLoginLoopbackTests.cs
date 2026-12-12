@@ -10,34 +10,30 @@ public sealed class BrowserToolSavedLoginLoopbackTests(BrowserTestDriver driver)
   [Fact]
   public async Task FillSavedLoginUsesTheSelectedOwnersPageAndCanonicalHttpsOrigin() {
     var fill = new RecordingLoginFill("filled");
-    SavedLoginFill = fill;
+    SetSavedLoginFill(fill);
     Guid otherOwner = Guid.NewGuid();
-    const string loginUrl = "https://login.example.test:443/sign-in";
+    const string origin = "https://login.example.test";
+    const string loginUrl = origin + ":443/sign-in";
     IPage page = await NavigateToHttpsAsync(loginUrl);
     IPage otherPage = await NavigateToHttpsAsync("https://other.example.test/sign-in", pageOwner: otherOwner);
 
-    ToolOutput result = await CallAsync("fill_saved_login", ("origin", "https://login.example.test"));
+    ToolOutput result = await CallAsync("fill_saved_login", ("origin", origin));
 
     Assert.Equal("filled", result.Text);
     Assert.Same(page, Assert.Single(fill.Pages));
-    Assert.Equal("https://login.example.test", Assert.Single(fill.Origins));
+    Assert.Equal(origin, Assert.Single(fill.Origins));
     Assert.DoesNotContain(loginUrl, result.Text);
+    Assert.DoesNotContain("sign-in page marker", result.Text);
     Assert.DoesNotContain("other.example.test", result.Text);
     Assert.NotSame(otherPage, fill.Pages[0]);
-  }
 
-  [Fact]
-  public async Task FillSavedLoginReturnsOnlyTheServiceStatusWithoutCapturingPageContent() {
-    var fill = new RecordingLoginFill("not-saved");
-    SavedLoginFill = fill;
-    await NavigateToHttpsAsync("https://login.example.test/sign-in");
-
-    ToolOutput result = await CallAsync("fill_saved_login", ("origin", "https://login.example.test"));
-
-    Assert.Equal("not-saved", result.Text);
-    Assert.DoesNotContain("sign-in page marker", result.Text);
-    Assert.DoesNotContain("https://login.example.test", result.Text);
-    Assert.Single(fill.Pages);
+    fill.Status = "not-saved";
+    ToolOutput unavailable = await CallAsync("fill_saved_login", ("origin", origin));
+    Assert.Equal("not-saved", unavailable.Text);
+    Assert.DoesNotContain("sign-in page marker", unavailable.Text);
+    Assert.DoesNotContain(origin, unavailable.Text);
+    Assert.Equal([page, page], fill.Pages);
+    Assert.Equal([origin, origin], fill.Origins);
   }
 
   [Fact]
@@ -47,7 +43,7 @@ public sealed class BrowserToolSavedLoginLoopbackTests(BrowserTestDriver driver)
     const string password = "dummy-password: keep this out";
     var fill = new RecordingLoginFill("filled", (page, site, cancellation) =>
         BrowserLoginForm.FillAsync(page, site, username, password, cancellation));
-    SavedLoginFill = fill;
+    SetSavedLoginFill(fill);
     IPage page = await NavigateToHttpsAsync(origin + "/sign-in", """
       <form>
         <input autocomplete="username" aria-label="User name">
@@ -71,7 +67,7 @@ public sealed class BrowserToolSavedLoginLoopbackTests(BrowserTestDriver driver)
   [Fact]
   public async Task FillSavedLoginRejectsMismatchedOriginWithoutCallingTheFillService() {
     var fill = new RecordingLoginFill("filled");
-    SavedLoginFill = fill;
+    SetSavedLoginFill(fill);
     await NavigateToHttpsAsync("https://login.example.test/sign-in");
 
     ToolOutput result = await CallAsync("fill_saved_login", ("origin", "https://other.example.test"));
@@ -85,12 +81,13 @@ public sealed class BrowserToolSavedLoginLoopbackTests(BrowserTestDriver driver)
       Func<IPage, string, CancellationToken, Task<string>>? fill = null) : IBrowserLoginFill {
     public List<IPage> Pages { get; } = [];
     public List<string> Origins { get; } = [];
+    public string Status { get; set; } = status;
 
     public Task<string> FillAsync(IPage page, string origin, CancellationToken cancellation) {
       cancellation.ThrowIfCancellationRequested();
       Pages.Add(page);
       Origins.Add(origin);
-      return fill?.Invoke(page, origin, cancellation) ?? Task.FromResult(status);
+      return fill?.Invoke(page, origin, cancellation) ?? Task.FromResult(Status);
     }
   }
 }

@@ -36,7 +36,10 @@ internal sealed class RunningServer : IAsyncDisposable {
             buildId: null, attemptId: null, supervisorBuildId: null));
   }
 
-  internal static ServerOptions OptionsFor(TemporaryDatabase database) => new(Path.GetDirectoryName(database.Path)!, 0);
+  internal static ServerOptions OptionsFor(TemporaryDatabase database) {
+    TestStore.Prepare(database);
+    return new(Path.GetDirectoryName(database.Path)!, 0);
+  }
 
   internal static ServerOptions OptionsForIsolatedWorkspace(TemporaryDatabase database) {
     string workspace = Path.Combine(Path.GetDirectoryName(database.Path)!, "workspace");

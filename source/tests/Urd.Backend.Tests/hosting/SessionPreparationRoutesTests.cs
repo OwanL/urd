@@ -66,7 +66,7 @@ public sealed class SessionPreparationRoutesTests {
         Assert.Equal(HttpStatusCode.Gone, closedRetry.StatusCode);
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     Assert.Equal(SessionPreparationStatus.Closed, reopened.Sessions.ReadPreparation(sessionId));
     Assert.Null(reopened.Sessions.Read(sessionId));
     Assert.Throws<SqliteException>(() => reopened.Sessions.CreatePrimary(sessionId));

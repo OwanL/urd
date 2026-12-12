@@ -234,7 +234,7 @@ public sealed class ProviderRoutesTests {
   }
 
   [Fact]
-  public async Task CopilotConnectionUsesBundledVsCodeOAuthConfiguration() {
+  public async Task CopilotConnectionUsesBundledOAuthAndSignInExposesOnlyUserCodeUntilCancelled() {
     using var database = new TemporaryDatabase();
     var handler = new ScriptedOpenAIHandler($$"""
         {"device_code":"{{Secret}}","user_code":"ABCD-EFGH","verification_uri":"https://github.com/login/device",
@@ -253,40 +253,23 @@ public sealed class ProviderRoutesTests {
     Assert.Equal("gitHubCopilot", binding.GetProperty("route").GetString());
     Assert.Equal("GitHub Copilot", binding.GetProperty("name").GetString());
 
-    ProviderSignIn signIn = await PostAsync<ProviderSignIn>(server.Client, PathFor(connection, "/sign-in"));
-    Assert.Equal(ProviderSignInStatus.Pending, signIn.Status);
-    Assert.Equal("ABCD-EFGH", signIn.UserCode);
-    ScriptedOpenAIRequest request = Assert.Single(handler.Requests);
-    Assert.Equal($"client_id={GitHubCopilotAuthentication.DefaultClientId}&scope=read%3Auser", request.Body);
-    await PostAsync<ProviderSignIn>(server.Client, $"/api/providers/sign-ins/{signIn.Id:D}/cancel");
-  }
-
-  [Fact]
-  public async Task CopilotSignInExposesOnlyTheUserCodeAndClearsItWhenCancelled() {
-    using var database = new TemporaryDatabase();
-    var handler = new ScriptedOpenAIHandler($$"""
-        {"device_code":"{{Secret}}","user_code":"ABCD-EFGH","verification_uri":"https://github.com/login/device",
-        "expires_in":600,"interval":60}
-        """, "application/json");
-    await using var server = new RunningServer(RunningServer.OptionsFor(database),
-        createProviders: (store, callbackUri) => new ProviderManager(store, callbackUri, handler,
-            copilotClientId: "synthetic-client-id"));
-    await server.WaitForReadyAsync();
-    ProviderConnection connection = await PostAsync<ProviderConnection>(server.Client, "/api/providers/github-copilot",
-        new { name = "GitHub Copilot" }, HttpStatusCode.Created);
-
     using var started = await SendAsync(server.Client, HttpMethod.Post, PathFor(connection, "/sign-in"));
     JsonElement signIn = await started.Content.ReadFromJsonAsync<JsonElement>(json);
+    ProviderSignIn typedSignIn = Assert.IsType<ProviderSignIn>(signIn.Deserialize<ProviderSignIn>(json));
+    Assert.Equal(ProviderSignInStatus.Pending, typedSignIn.Status);
+    Assert.Equal("ABCD-EFGH", typedSignIn.UserCode);
     Assert.Equal("pending", signIn.GetProperty("status").GetString());
     Assert.Equal("ABCD-EFGH", signIn.GetProperty("userCode").GetString());
     Assert.Equal("https://github.com/login/device", signIn.GetProperty("authorizationUrl").GetString());
     Assert.False(signIn.TryGetProperty("deviceCode", out _));
+    ScriptedOpenAIRequest request = Assert.Single(handler.Requests);
+    Assert.Equal($"client_id={GitHubCopilotAuthentication.DefaultClientId}&scope=read%3Auser", request.Body);
+    Assert.Equal("https://github.com/login/device/code", request.Uri.AbsoluteUri);
     string signInPath = $"/api/providers/sign-ins/{signIn.GetProperty("id").GetGuid():D}";
     ProviderSignIn cancelled = await PostAsync<ProviderSignIn>(server.Client, $"{signInPath}/cancel");
     Assert.Equal(ProviderSignInStatus.Cancelled, cancelled.Status);
     Assert.Null(cancelled.UserCode);
     Assert.Null(cancelled.AuthorizationUrl);
-    Assert.Equal("https://github.com/login/device/code", Assert.Single(handler.Requests).Uri.AbsoluteUri);
   }
 
   [Fact]

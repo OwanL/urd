@@ -7,12 +7,14 @@ namespace Urd.Core.Tools;
 // The model-facing browser tool over the shared BrowserHost: it opens, lists and drives the
 // owner's own pages, and answers page dialogs. Sign-ins live in the shared profile, so agents must not sign
 // accounts out; access challenges are reported and handed to the user, never bypassed.
-internal sealed partial class BrowserTool(BrowserHost host) : HarnessTool {
-  private const int ElementTimeoutMilliseconds = 10_000;
+internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock = null,
+    int elementTimeoutMilliseconds = BrowserTool.DefaultElementTimeoutMilliseconds) : HarnessTool {
+  internal const int DefaultElementTimeoutMilliseconds = 10_000;
   private const int SnapshotTimeoutMilliseconds = 30_000;
   private const int MaxWaitMilliseconds = 60_000;
 
   private readonly BrowserHost host = host;
+  private readonly TimeProvider? clock = clock;
   private readonly BrowserSnapshots snapshots = new();
 
   public override string Name => "browser";

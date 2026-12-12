@@ -1,4 +1,5 @@
 using Microsoft.Playwright;
+using Urd.Backend.Tests.Support;
 using Urd.Core.Tools;
 using Xunit;
 
@@ -6,7 +7,7 @@ namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Navigation))]
-public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
+public sealed class BrowserToolNavigationLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
   [Theory]
   [InlineData("press")]
   [InlineData("click")]
@@ -20,15 +21,26 @@ public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver)
     Site.Add("/slow-arrival", """
       <!doctype html><html><head><script defer src="/arrival-script"></script></head>
       <body><h1>New document</h1><p id="status">Loading</p></body></html>
-      """, () => Task.Delay(250));
-    Site.Add("/arrival-script", "document.getElementById('status').textContent = 'Arrival ready';",
-        () => Task.Delay(500), contentType: "text/javascript; charset=utf-8");
+      """);
+    TaskCompletionSource scriptRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    TaskCompletionSource releaseScript = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    Site.Add("/arrival-script", "document.getElementById('status').textContent = 'Arrival ready';", () => {
+      scriptRequested.TrySetResult();
+      return releaseScript.Task.WaitAsync(StepTimeout);
+    }, contentType: "text/javascript; charset=utf-8");
     ToolOutput before = await NavigateAsync("/depart");
     await Page.GetByRole(AriaRole.Textbox, new() { Name = "Search" }).FocusAsync();
 
-    ToolOutput result = action == "press"
-        ? await CallAsync("press", ("key", "Enter"))
-        : await ClickAsync(before, "Depart");
+    Task<ToolOutput> command = action == "press"
+        ? CallAsync("press", ("key", "Enter"))
+        : ClickAsync(before, "Depart");
+    try {
+      await scriptRequested.Task.WaitAsync(StepTimeout);
+      Assert.False(command.IsCompleted);
+    } finally {
+      releaseScript.TrySetResult();
+    }
+    ToolOutput result = await command;
 
     Assert.Contains(Site.Url("/slow-arrival"), result.Text);
     Assert.Contains("New document", result.Text);
@@ -38,7 +50,8 @@ public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver)
 
   [Fact]
   public async Task AbortedNavigationDoesNotEndTheWaitForItsSameUrlReplacement() {
-    using BrowserLoopbackSite trigger = new();
+    await using BrowserLoopbackSite trigger = new();
+    await trigger.StartAsync();
     TaskCompletionSource replace = new(TaskCreationOptions.RunContinuationsAsynchronously);
     trigger.Add("/replace", "", () => replace.Task.WaitAsync(StepTimeout));
     // Start a POST, then replace it with a GET to the same URL while the POST is still pending.
@@ -115,6 +128,8 @@ public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver)
 
   [Fact]
   public async Task ActionNavigationReportsATimeoutWhenAHeadScriptBlocksTheNewBody() {
+    var clock = new ManualProviderClock();
+    NavigationClock = clock;
     Site.Add("/depart", "<a href='/stalled'>Depart</a><h1>Old document</h1>");
     Site.Add("/stalled", """
       <!doctype html><html><head><script src="/held"></script></head><body>New document</body></html>
@@ -135,7 +150,10 @@ public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver)
     Task<ToolOutput> click = CallAsync("click", ("ref", @ref));
     try {
       await Task.WhenAll(requested.Task.WaitAsync(TimeSpan.FromSeconds(5)), committed);
-      ToolOutput result = await click.WaitAsync(TimeSpan.FromSeconds(15));
+      TimeSpan timeout = await clock.NextDelayAsync();
+      Assert.Equal(TimeSpan.FromSeconds(10), timeout);
+      clock.Advance(timeout);
+      ToolOutput result = await click.WaitAsync(StepTimeout);
       Assert.Contains($"Clicked {@ref}.", result.Text);
       Assert.Contains("Navigation did not reach DOMContentLoaded within 10 seconds", result.Text);
       Assert.Contains("Page view omitted", result.Text);

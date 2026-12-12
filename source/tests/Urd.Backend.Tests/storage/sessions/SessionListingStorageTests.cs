@@ -53,29 +53,31 @@ public sealed class SessionListingStorageTests {
     AssertSession(Assert.IsType<SessionRecord>(reopened.Sessions.Read(nested)), nested, SessionKind.Subagent, child, "call-2", null);
   }
 
-  [Theory]
-  [InlineData(60)]
-  [InlineData(65)]
-  public void PrimaryPagesExcludeInterleavedSubagents(int count) {
+  [Fact]
+  public void PrimaryPagesExcludeInterleavedSubagents() {
     using var database = new TemporaryDatabase();
-    Guid[] primaryIds = Enumerable.Range(1, count).Select(Id).ToArray();
-    using (UrdStore store = TestStore.Open(database)) {
-      foreach (Guid primary in primaryIds) {
+    Guid[] primaryIds = Enumerable.Range(1, 65).Select(Id).ToArray();
+    void AddSessions(UrdStore store, IEnumerable<Guid> ids) {
+      foreach (Guid primary in ids) {
         store.Sessions.CreatePrimary(primary);
         store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "spawn");
       }
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
-    SessionIdPage first = reopened.Sessions.ListPrimaryIds(null);
-    Assert.Equal(primaryIds.Reverse().Take(60), first.SessionIds);
-    if (count == 60) {
-      Assert.Null(first.NextCursor);
-      return;
+    using (UrdStore store = TestStore.Open(database))
+      AddSessions(store, primaryIds.Take(60));
+    using (UrdStore reopened = UrdStore.Open(database.Path)) {
+      SessionIdPage exact = reopened.Sessions.ListPrimaryIds(null);
+      Assert.Equal(primaryIds.Take(60).Reverse(), exact.SessionIds);
+      Assert.Null(exact.NextCursor);
+      AddSessions(reopened, primaryIds.Skip(60));
     }
 
+    using UrdStore final = UrdStore.Open(database.Path);
+    SessionIdPage first = final.Sessions.ListPrimaryIds(null);
+    Assert.Equal(primaryIds.Reverse().Take(60), first.SessionIds);
     Assert.NotNull(first.NextCursor);
-    SessionIdPage second = reopened.Sessions.ListPrimaryIds(first.NextCursor);
+    SessionIdPage second = final.Sessions.ListPrimaryIds(first.NextCursor);
     Assert.Equal(primaryIds.Reverse().Skip(60), second.SessionIds);
     Assert.Null(second.NextCursor);
   }

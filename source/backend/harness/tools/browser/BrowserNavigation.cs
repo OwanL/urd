@@ -41,7 +41,8 @@ internal sealed class BrowserNavigation {
 
   // Input can return just before Chromium emits its navigation event. Only give direct
   // click/key input a short grace, and stop it immediately when an event is received.
-  internal async Task<NavigationWait> WaitAfterAsync(int before, bool allowGrace, CancellationToken cancellation) {
+  internal async Task<NavigationWait> WaitAfterAsync(int before, bool allowGrace, CancellationToken cancellation,
+      TimeProvider? clock = null) {
     Task? start;
     lock (gate)
       start = before == version && allowGrace
@@ -57,7 +58,7 @@ internal sealed class BrowserNavigation {
       loading = (completion ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
     }
     try {
-      await loading.WaitAsync(LoadTimeout, cancellation).ConfigureAwait(false);
+      await loading.WaitAsync(LoadTimeout, clock ?? TimeProvider.System, cancellation).ConfigureAwait(false);
       return NavigationWait.Ready;
     } catch (TimeoutException) {
       lock (gate) {

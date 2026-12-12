@@ -14,7 +14,7 @@ public sealed class SessionMetricsPublisherTests {
   [Fact]
   public async Task PagesShareOneReaderAndCommitsRacingTheSeedCoalesceToOneTrailingRead() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var providerWaiting = Signal();
     var providerRelease = Signal();
     using var client = new ScriptedChatClient(token => ScriptedResponses.Paused(providerWaiting, providerRelease, token));
@@ -112,7 +112,7 @@ public sealed class SessionMetricsPublisherTests {
   [Fact]
   public async Task RegistrationBatchesBothInitialReadsAfterStatusWithoutWaitingForCoalescing() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var waitingFirst = Signal();
     var waitingSecond = Signal();
     var providerRelease = Signal();
@@ -222,7 +222,7 @@ public sealed class SessionMetricsPublisherTests {
   [Fact]
   public async Task AFailedProjectionKeepsItsLastValueAndRetriesOnTheNextInvalidation() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new FakeChatClient();
     await using var sessions = new SessionManager(store, _ => client);
     PrimarySession session = await sessions.CreatePrimaryAsync();
@@ -251,7 +251,7 @@ public sealed class SessionMetricsPublisherTests {
   [Fact]
   public async Task FailedInitialUsageKeepsSnapshotAndRetriesOnInvalidationWithoutInitialFallback() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new FakeChatClient();
     await using var sessions = new SessionManager(store, _ => client);
     PrimarySession session = await sessions.CreatePrimaryAsync();

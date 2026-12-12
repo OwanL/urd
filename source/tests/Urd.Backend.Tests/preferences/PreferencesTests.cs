@@ -14,7 +14,7 @@ public sealed class PreferencesTests {
     using var database = new TemporaryDatabase();
     var first = new ModelFavorite(Guid.NewGuid(), "missing-model");
     var second = new ModelFavorite(Guid.NewGuid(), "another-model");
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       var other = new PreferenceManager(store);
       Assert.Empty(preferences.Read().ModelFavorites);
@@ -31,34 +31,34 @@ public sealed class PreferencesTests {
       Assert.Throws<ArgumentException>(() => preferences.SetModelFavorites([null!]));
       Assert.Equal(new[] { first, second }, preferences.Read().ModelFavorites);
     }
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.Equal(new[] { first, second }, preferences.Read().ModelFavorites);
       preferences.SetModelFavorites([second]);
       Assert.Equal(new[] { second }, preferences.Read().ModelFavorites);
       preferences.SetModelFavorites([]);
     }
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     Assert.Empty(new PreferenceManager(reopened).Read().ModelFavorites);
   }
 
   [Fact]
   public void SubagentDepthDefaultsValidatesAndPersists() {
     using var database = new TemporaryDatabase();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.Equal(UserPreferences.DefaultMaxSubagentDepth, preferences.Read().MaxSubagentDepth);
       preferences.SetMaxSubagentDepth(0);
       Assert.Throws<ArgumentOutOfRangeException>(() => preferences.SetMaxSubagentDepth(-1));
       Assert.Equal(0, preferences.Read().MaxSubagentDepth);
     }
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.Equal(0, preferences.Read().MaxSubagentDepth);
       preferences.SetMaxSubagentDepth(int.MaxValue);
       preferences.SetLanHostingEnabled(true);
     }
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     Assert.Equal(int.MaxValue, new PreferenceManager(reopened).Read().MaxSubagentDepth);
     Assert.True(new PreferenceManager(reopened).Read().LanHostingEnabled);
   }
@@ -66,7 +66,7 @@ public sealed class PreferencesTests {
   [Fact]
   public void LanHostingPreferenceDefaultsToFalseAndPersistsIndependently() {
     using var database = new TemporaryDatabase();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.False(preferences.Read().LanHostingEnabled);
       preferences.SetCompactionTriggerTokenCount(4096);
@@ -74,7 +74,7 @@ public sealed class PreferencesTests {
       Assert.True(preferences.Read().LanHostingEnabled);
     }
 
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.True(preferences.Read().LanHostingEnabled);
       Assert.Equal(4096, preferences.Read().CompactionTriggerTokenCount);
@@ -83,7 +83,7 @@ public sealed class PreferencesTests {
       preferences.SetLanHostingEnabled(false);
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     var saved = new PreferenceManager(reopened);
     Assert.False(saved.Read().LanHostingEnabled);
     Assert.Equal(8192, saved.Read().CompactionTriggerTokenCount);
@@ -94,7 +94,7 @@ public sealed class PreferencesTests {
     using var database = new TemporaryDatabase();
     string directory = Path.Combine(Path.GetDirectoryName(database.Path)!, "working-directory");
     Directory.CreateDirectory(directory);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       string? fallback = Path.GetPathRoot(Environment.CurrentDirectory);
       Assert.Equal(fallback, preferences.Read().WorkingDirectory);
@@ -102,7 +102,7 @@ public sealed class PreferencesTests {
       Assert.Equal(Path.GetFullPath(directory), preferences.Read().WorkingDirectory);
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     var saved = new PreferenceManager(reopened);
     Assert.Equal(Path.GetFullPath(directory), saved.Read().WorkingDirectory);
     Assert.Throws<ArgumentException>(() => saved.SetWorkingDirectory("relative"));
@@ -114,21 +114,21 @@ public sealed class PreferencesTests {
   [Fact]
   public void CompactionTriggerPreferencePersistsAndCanBeReset() {
     using var database = new TemporaryDatabase();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.Null(preferences.Read().CompactionTriggerTokenCount);
       preferences.SetCompactionTriggerTokenCount(int.MaxValue);
       Assert.Equal(int.MaxValue, preferences.Read().CompactionTriggerTokenCount);
     }
 
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.Equal(int.MaxValue, preferences.Read().CompactionTriggerTokenCount);
       preferences.SetCompactionTriggerTokenCount(null);
       Assert.Null(preferences.Read().CompactionTriggerTokenCount);
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     Assert.Null(new PreferenceManager(reopened).Read().CompactionTriggerTokenCount);
   }
 
@@ -138,10 +138,10 @@ public sealed class PreferencesTests {
   public void BucketReasoningEffortSurvivesReopen(string effort) {
     using var database = new TemporaryDatabase();
     var model = new ConfiguredModel(Guid.NewGuid(), "fixture-model", effort);
-    using (UrdStore store = UrdStore.Open(database.Path))
+    using (UrdStore store = TestStore.Open(database))
       new PreferenceManager(store).SetBucketModels(ModelBucket.Medium, [model]);
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     Assert.Equal(model, Assert.Single(new PreferenceManager(reopened).Read().ModelChoices.Medium));
   }
 
@@ -152,7 +152,7 @@ public sealed class PreferencesTests {
     var another = new ConfiguredModel(Guid.NewGuid(), "another-model");
     string skillSource = Path.Combine(Path.GetTempPath(), "skills", "cleaner", "SKILL.md");
     string instructionSource = Path.Combine(Path.GetTempPath(), "AGENTS.md");
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       UserPreferences defaults = preferences.Read();
       Assert.Equal(ModelChoice.ForBucket(ModelBucket.Small), defaults.ModelChoices.Tools);
@@ -171,7 +171,7 @@ public sealed class PreferencesTests {
       Assert.Equal(ModelChoice.ForBucket(ModelBucket.Small), preferences.Read().ModelChoices.Tools);
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     UserPreferences saved = new PreferenceManager(reopened).Read();
     Assert.Equal(ModelChoice.ForBucket(ModelBucket.Small), saved.ModelChoices.Tools);
     Assert.Equal(ModelChoice.ForModel(model.ConnectionId, model.ModelId), saved.ModelChoices.Skills);
@@ -193,14 +193,14 @@ public sealed class PreferencesTests {
   [MemberData(nameof(SavedToolProtections))]
   public void DefaultAndExplicitToolProtectionsStayDistinctAfterReload(string[]? tools) {
     using var database = new TemporaryDatabase();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       preferences.SetProtectedItems(ProtectedResourceCategory.Skills, [Path.Combine(Path.GetTempPath(), "SKILL.md")]);
       if (tools is not null)
         preferences.SetProtectedItems(ProtectedResourceCategory.Tools, tools);
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     Assert.Equal(tools, new PreferenceManager(reopened).Read().ProtectedResources.Tools);
   }
 
@@ -208,13 +208,13 @@ public sealed class PreferencesTests {
   public void LegacyBucketEntriesWithoutReasoningEffortLoad() {
     using var database = new TemporaryDatabase();
     Guid connectionId = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path))
+    using (UrdStore store = TestStore.Open(database))
       new PreferenceManager(store).SetLanHostingEnabled(true);
     database.Execute($$"""
       UPDATE preferences SET model_choices_json = '{"Small":[{"ConnectionId":"{{connectionId}}","ModelId":"legacy"}]}'
       WHERE singleton = 1;
       """);
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     Assert.Equal(new ConfiguredModel(connectionId, "legacy"),
         Assert.Single(new PreferenceManager(reopened).Read().ModelChoices.Small));
   }
@@ -222,7 +222,7 @@ public sealed class PreferencesTests {
   [Fact]
   public void ModelAndProtectionPreferencesRejectInvalidChoicesWithoutChangingSavedValues() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var preferences = new PreferenceManager(store);
     preferences.SetModelChoice(AuxiliaryModelPurpose.Tools, ModelChoice.ForBucket(ModelBucket.Small));
     preferences.SetProtectedItems(ProtectedResourceCategory.Tools, ["bash"]);
@@ -242,7 +242,7 @@ public sealed class PreferencesTests {
   [Fact]
   public void BucketReplacementRejectsInvalidOrDuplicatePairsAndCopiesLists() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var preferences = new PreferenceManager(store);
     var model = new ConfiguredModel(Guid.NewGuid(), "model");
     var alternate = new ConfiguredModel(model.ConnectionId, "other-model");
@@ -265,7 +265,7 @@ public sealed class PreferencesTests {
   public void SubagentProviderPreferencePersistsNullEmptyAndSelectedListsSeparately() {
     using var database = new TemporaryDatabase();
     Guid first = Guid.NewGuid(), second = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.Null(preferences.Read().SubagentProviderConnectionIds);
       Guid[] input = [first, second];
@@ -276,19 +276,19 @@ public sealed class PreferencesTests {
       Assert.Equal(new[] { first, second }, preferences.Read().SubagentProviderConnectionIds);
     }
 
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.Equal(new[] { first, second }, preferences.Read().SubagentProviderConnectionIds);
       preferences.SetSubagentProviders([]);
     }
 
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       Assert.Empty(preferences.Read().SubagentProviderConnectionIds!);
       preferences.SetSubagentProviders(null);
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestStore.Open(database);
     Assert.Null(new PreferenceManager(reopened).Read().SubagentProviderConnectionIds);
   }
 
@@ -297,7 +297,7 @@ public sealed class PreferencesTests {
     using var database = new TemporaryDatabase();
     string directory = Path.Combine(Path.GetDirectoryName(database.Path)!, "shared-preference-directory");
     Directory.CreateDirectory(directory);
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var first = new PreferenceManager(store);
     var second = new PreferenceManager(store);
 
@@ -330,7 +330,7 @@ public sealed class PreferencesTests {
   [Fact]
   public async Task NewSessionsUsePreferenceThenFallbackWithoutChangingExistingSessions() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     string parent = Path.GetDirectoryName(database.Path)!;
     string firstDirectory = Path.Combine(parent, "first");
     string secondDirectory = Path.Combine(parent, "second");

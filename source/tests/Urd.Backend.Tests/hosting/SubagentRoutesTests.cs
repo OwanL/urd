@@ -15,7 +15,7 @@ public sealed class SubagentRoutesTests {
     using var database = new TemporaryDatabase();
     Guid primaryId = Guid.NewGuid();
     Guid childId = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(primaryId);
       store.Sessions.CreateSubagent(childId, primaryId, "retained-call", owningRequestId: Guid.NewGuid());
     }
@@ -50,7 +50,7 @@ public sealed class SubagentRoutesTests {
     Guid nestedRequestId = Guid.NewGuid();
     const string childCallId = "spawn/Ω";
     const string nestedCallId = "nested, %2F & Ω";
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(primaryId);
       store.Sessions.CreateSubagent(childId, primaryId, childCallId, owningRequestId: childRequestId);
       store.Sessions.CreateSubagent(nestedId, childId, nestedCallId, owningRequestId: nestedRequestId);
@@ -121,7 +121,7 @@ public sealed class SubagentRoutesTests {
     Guid leafRequestId = Guid.NewGuid();
     const string childCallId = "costed-child";
     DateTimeOffset started = new(2026, 11, 28, 10, 0, 0, TimeSpan.Zero);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(primaryId);
       store.Sessions.CreateSubagent(childId, primaryId, childCallId, owningRequestId: childRequestId);
       store.Sessions.CreateSubagent(nestedId, childId, "nested");
@@ -167,7 +167,7 @@ public sealed class SubagentRoutesTests {
     Guid child = Guid.NewGuid();
     Guid nested = Guid.NewGuid();
     Guid legacy = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(root);
       store.Sessions.CreatePrimary(unrelated);
       store.Sessions.CreateSubagent(child, root, "child");

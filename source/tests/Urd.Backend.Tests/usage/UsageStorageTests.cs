@@ -153,7 +153,7 @@ public sealed class UsageStorageTests {
   [Fact]
   public void GlobalHistoryCountsEveryArchivedAttemptWhenChoosingBuckets() {
     using var database = new TemporaryDatabase("urd-usage-tests");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid archived = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     DateTimeOffset first = At(1), middle = first.AddMinutes(105), last = first.AddHours(6);
     store.Usage.Begin(Request(archived, first, "shared") with { CostUsd = 0.000000001m, FinishedAt = first });

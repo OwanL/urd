@@ -11,10 +11,12 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class PreferencesRoutesTests {
   [Fact]
-  public async Task WorkingDirectoryPreferenceIsValidatedAndStampedOnNewSessionSnapshots() {
+  public async Task WorkingDirectoryPreferenceIsValidatedWarmsCatalogAndIsStampedOnNewSessions() {
     using var database = new TemporaryDatabase();
     string workingDirectory = Path.Combine(Path.GetDirectoryName(database.Path)!, "preferred-directory");
     Directory.CreateDirectory(workingDirectory);
+    await File.WriteAllTextAsync(Path.Combine(workingDirectory, "AGENTS.md"), "guidance");
+    string index = database.Path + ".instructions.sqlite";
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
 
@@ -35,6 +37,8 @@ public sealed class PreferencesRoutesTests {
           error.RootElement.GetProperty("error").GetString());
     }
 
+    Assert.False(File.Exists(index));
+
     using (HttpResponseMessage saved = await RequestAsync(server.Client, HttpMethod.Post,
         "/api/preferences/working-directory", JsonBody(JsonSerializer.Serialize(new { workingDirectory })))) {
       Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
@@ -42,6 +46,10 @@ public sealed class PreferencesRoutesTests {
       Assert.Equal(workingDirectory,
           (await saved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("workingDirectory").GetString());
     }
+
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    while (!File.Exists(index))
+      await Task.Delay(25, timeout.Token);
 
     using HttpResponseMessage created = await RequestAsync(server.Client, HttpMethod.Post, "/api/sessions", JsonBody("{}"));
     Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -54,41 +62,11 @@ public sealed class PreferencesRoutesTests {
   }
 
   [Fact]
-  public async Task SavingWorkingDirectoryWarmsCatalogDuringIncompleteSetup() {
-    using var database = new TemporaryDatabase();
-    string directory = Path.Combine(Path.GetDirectoryName(database.Path)!, "warm-project");
-    Directory.CreateDirectory(directory);
-    await File.WriteAllTextAsync(Path.Combine(directory, "AGENTS.md"), "guidance");
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
-    await server.WaitForReadyAsync();
-    string index = database.Path + ".instructions.sqlite";
-
-    using (HttpResponseMessage invalid = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/working-directory", JsonBody("{\"workingDirectory\":\"relative\"}")))
-      Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-    Assert.False(File.Exists(index));
-
-    using (HttpResponseMessage saved = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/working-directory", JsonBody(JsonSerializer.Serialize(new { workingDirectory = directory }))))
-      Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-
-    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-    while (!File.Exists(index))
-      await Task.Delay(25, timeout.Token);
-  }
-
-  [Fact]
   public async Task CompactionTriggerPreferenceValidatesInputAndReturnsFullPreferences() {
     using var database = new TemporaryDatabase();
-    string dataDirectory = Path.GetDirectoryName(database.Path)!;
-    string workingDirectory = Path.Combine(dataDirectory, "compaction-preference-directory");
-    Directory.CreateDirectory(workingDirectory);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    string workingDirectory = Path.Combine(Path.GetDirectoryName(database.Path)!, "workspace");
+    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));
     await server.WaitForReadyAsync();
-
-    using (HttpResponseMessage workingDirectoryResponse = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/working-directory", JsonBody(JsonSerializer.Serialize(new { workingDirectory }))))
-      Assert.Equal(HttpStatusCode.OK, workingDirectoryResponse.StatusCode);
 
     using (HttpResponseMessage saved = await RequestAsync(server.Client, HttpMethod.Post,
         "/api/preferences/compaction-trigger", JsonBody("{\"compactionTriggerTokenCount\":32768}"))) {

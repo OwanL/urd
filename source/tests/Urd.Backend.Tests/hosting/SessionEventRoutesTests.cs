@@ -101,7 +101,7 @@ public sealed class SessionEventRoutesTests {
   [Fact]
   public async Task CoalescedTailExtentRetainsStructuralRemovalAndQuestionWatermarks() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
     PrimarySession session = await sessions.CreatePrimaryAsync();
     using var page = new SessionEventPage(sessions.BootId, _ => { });
@@ -143,7 +143,7 @@ public sealed class SessionEventRoutesTests {
   [Fact]
   public async Task WatchedSessionIgnoresOversizedToolProgressAndKeepsSubsequentChanges() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
     PrimarySession session = await sessions.CreatePrimaryAsync();
     using var page = new SessionEventPage(sessions.BootId, _ => { });
@@ -171,7 +171,7 @@ public sealed class SessionEventRoutesTests {
   [Fact]
   public async Task OpenTabGetsQuestionChangesWhileItsTranscriptIsNotWatched() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
     PrimarySession root = await sessions.CreatePrimaryAsync();
     using var page = new SessionEventPage(sessions.BootId, _ => { });
@@ -202,7 +202,7 @@ public sealed class SessionEventRoutesTests {
   [Fact]
   public async Task WatchedSessionReplaysLatestToolDraft() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete);
     await using var sessions = new SessionManager(store, _ => client, [], Path.GetDirectoryName(database.Path)!);
     PrimarySession session = await sessions.CreatePrimaryAsync();

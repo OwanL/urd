@@ -150,7 +150,7 @@ public sealed class SessionHttpLifetimeTests {
       await stopped;
       Assert.Equal(1, client.DisposeCalls);
       Assert.Null(Assert.Single(StoredExecutions.Read(database)).Outcome);
-      using (UrdStore reopened = UrdStore.Open(database.Path))
+      using (UrdStore reopened = TestStore.Open(database))
         Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1),
             Assert.Single(reopened.Pauses.ReadNotices(sessionId)));
       using (var releasedLease = new FileStream(Path.Combine(dataRoot, "urd.lock"),

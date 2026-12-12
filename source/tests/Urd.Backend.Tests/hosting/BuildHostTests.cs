@@ -78,7 +78,7 @@ public sealed class BuildHostTests {
     using var lease = new FileStream(Path.Combine(fixture.Options.DataRoot, "urd.lock"), FileMode.OpenOrCreate,
         FileAccess.ReadWrite, FileShare.None);
     byte[] before = await File.ReadAllBytesAsync(fixture.Database);
-    await Assert.ThrowsAsync<IOException>(() => BuildHost.RunAsync(fixture.Options));
+    await Assert.ThrowsAsync<IOException>(() => BuildHost.RunAsync(fixture.Options with { ProfileLeaseTimeout = TimeSpan.Zero }));
     Assert.Equal(before, await File.ReadAllBytesAsync(fixture.Database));
     Assert.True(File.Exists(fixture.Backup));
     Assert.NotNull(fixture.Store.Read().ActiveTrial);
@@ -89,7 +89,7 @@ public sealed class BuildHostTests {
     if (OperatingSystem.IsWindows()) return;
     using var fixture = new HostFixture();
     fixture.Build("old", "if [ ! -e \"$URD_HOST_STATE.switched\" ]; then touch \"$URD_HOST_STATE.switched\"; while [ ! -e \"$URD_HOST_STATE.continue\" ]; do sleep 0.02; done; exit 42; fi; exit 0");
-    fixture.Build("candidate", "echo '{\"event\":\"urd-ready\"}'; sleep 1; exit 0");
+    fixture.Build("candidate", "echo '{\"event\":\"urd-ready\"}'; while [ ! -e \"$URD_HOST_STATE.confirmed\" ]; do sleep 0.02; done; exit 0");
     fixture.InitialState();
     Task<int> host = BuildHost.RunAsync(fixture.Options);
     await fixture.ReleaseTrialAsync();
@@ -97,6 +97,7 @@ public sealed class BuildHostTests {
       await Task.Delay(10);
     fixture.Store.Update(state => state.ActiveTrial?.Phase == BuildHostProtocol.AwaitingConfirmation
         ? state with { ActiveTrial = state.ActiveTrial with { Phase = BuildHostProtocol.Confirmed } } : state);
+    await fixture.ReleaseConfirmedAsync();
     Assert.Equal(0, await host.WaitAsync(TimeSpan.FromSeconds(10)));
     var result = fixture.Store.Read();
     Assert.Equal("candidate", result.CurrentBuildId);
@@ -150,7 +151,7 @@ public sealed class BuildHostTests {
     using var fixture = new HostFixture();
     await File.WriteAllTextAsync(fixture.Cookies, "[{\"name\":\"sid\",\"value\":\"before\"}]");
     fixture.Build("old", "if [ ! -e \"$URD_HOST_STATE.switched\" ]; then touch \"$URD_HOST_STATE.switched\"; while [ ! -e \"$URD_HOST_STATE.continue\" ]; do sleep 0.02; done; exit 42; fi; exit 0");
-    fixture.Build("candidate", "echo '{\"event\":\"urd-ready\"}'; sleep 1; exit 0");
+    fixture.Build("candidate", "echo '{\"event\":\"urd-ready\"}'; while [ ! -e \"$URD_HOST_STATE.confirmed\" ]; do sleep 0.02; done; exit 0");
     fixture.InitialState();
     Task<int> host = BuildHost.RunAsync(fixture.Options);
     await fixture.ReleaseTrialAsync();
@@ -159,6 +160,7 @@ public sealed class BuildHostTests {
     Assert.True(File.Exists(fixture.CookieBackup));
     fixture.Store.Update(state => state.ActiveTrial?.Phase == BuildHostProtocol.AwaitingConfirmation
         ? state with { ActiveTrial = state.ActiveTrial with { Phase = BuildHostProtocol.Confirmed } } : state);
+    await fixture.ReleaseConfirmedAsync();
     Assert.Equal(0, await host.WaitAsync(TimeSpan.FromSeconds(10)));
     Assert.False(File.Exists(fixture.Backup));
     Assert.False(File.Exists(fixture.CookieBackup));
@@ -250,6 +252,12 @@ public sealed class BuildHostTests {
       Assert.True(File.Exists(switched));
       Trial("pending");
       await File.WriteAllTextAsync(Options.StatePath + ".continue", "go");
+    }
+    internal async Task ReleaseConfirmedAsync() {
+      for (int i = 0; i < 500 && Store.Read().ActiveTrial is not null; i++)
+        await Task.Delay(10);
+      Assert.Null(Store.Read().ActiveTrial);
+      await File.WriteAllTextAsync(Options.StatePath + ".confirmed", "go");
     }
     public void Dispose() => Directory.Delete(root, recursive: true);
   }

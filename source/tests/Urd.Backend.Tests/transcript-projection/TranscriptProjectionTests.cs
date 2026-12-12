@@ -19,12 +19,11 @@ public sealed class TranscriptProjectionTests {
     var run = TranscriptWorkFixture.Begin(store, session);
     Guid request = TranscriptWorkFixture.StartRequest(store, run);
     Guid reply = Guid.NewGuid();
-    var source = new StringBuilder();
-    for (int i = 0; i < 100; i++) {
-      string segment = $"## Segment {i}\n\n{new string('x', 2900)}🙂\n\n";
-      source.Append(segment);
-      Assert.True(store.LlmResponses.Append(run, new(request, reply, i, segment, i == 99)));
-    }
+    string[] batches = Enumerable.Range(0, 100).Select(i => $"## Segment {i}\n\n{new string('x', 2900)}🙂\n\n")
+        .Chunk(5).Select(parts => string.Concat(parts)).ToArray();
+    string source = string.Concat(batches);
+    for (int i = 0; i < batches.Length; i++)
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, i, batches[i], i == batches.Length - 1)));
 
     var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 51_200);
     TranscriptBlockWindow tail, middle;
@@ -41,7 +40,7 @@ public sealed class TranscriptProjectionTests {
     Assert.All(middle.Blocks, block => Assert.Equal(reply, block.Markdown!.Identity.MessageId));
     Assert.Contains(middle.Blocks, block => block.Markdown!.Source.Start <= anchor.Utf8Offset
         && block.Markdown.Source.End >= anchor.Utf8Offset);
-    int sourceBytes = Encoding.UTF8.GetByteCount(source.ToString());
+    int sourceBytes = Encoding.UTF8.GetByteCount(source);
     Assert.InRange(tail.Blocks[^1].Markdown!.Source.End, sourceBytes - 2, sourceBytes);
 
     await using (var reopened = TranscriptProjectionReader.Open(store)) {
@@ -103,12 +102,12 @@ public sealed class TranscriptProjectionTests {
     const string suffix = "\r\n- A late loose item\r\n";
     var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
     await using (var projection = TranscriptProjectionReader.Open(store)) {
-      for (int i = 0; i < segments; i++)
-        Assert.True(store.LlmResponses.Append(run, new(request, reply, i, segment, false)));
+      for (int i = 0; i < segments / 3; i++)
+        Assert.True(store.LlmResponses.Append(run, new(request, reply, i, string.Concat(Enumerable.Repeat(segment, 3)), false)));
       var tight = Lists(await Read(projection, session));
       Assert.NotEmpty(tight);
       Assert.All(tight, context => Assert.False(context.Flags.HasFlag(TranscriptMarkdownContextState.Loose)));
-      Assert.True(store.LlmResponses.Append(run, new(request, reply, segments, suffix, true)));
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, segments / 3, suffix, true)));
       var loose = Lists(await Read(projection, session));
       Assert.NotEmpty(loose);
       Assert.All(loose, context => Assert.True(context.Flags.HasFlag(TranscriptMarkdownContextState.Loose)));
@@ -211,8 +210,8 @@ public sealed class TranscriptProjectionTests {
     Guid largeSession = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var largeRun = TranscriptWorkFixture.Begin(store, largeSession);
     Guid largeRequest = TranscriptWorkFixture.StartRequest(store, largeRun), largeReply = Guid.NewGuid();
-    for (int index = 0; index < 5; index++)
-      Assert.True(store.LlmResponses.Append(largeRun, new(largeRequest, largeReply, index, new string('x', 9000), index == 4)));
+    for (int index = 0; index < 3; index++)
+      Assert.True(store.LlmResponses.Append(largeRun, new(largeRequest, largeReply, index, new string('x', 15_000), index == 2)));
 
     using var release = new ManualResetEventSlim();
     var started = TestAsync.Signal();

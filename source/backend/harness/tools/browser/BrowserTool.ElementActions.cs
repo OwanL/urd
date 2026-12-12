@@ -49,15 +49,15 @@ internal sealed partial class BrowserTool {
         ILocator target = page.Page.GetByRef(field.Ref);
         switch (field.Kind) {
           case "text":
-            await target.FillAsync(field.Value, new LocatorFillOptions { Timeout = ElementTimeoutMilliseconds })
+            await target.FillAsync(field.Value, new LocatorFillOptions { Timeout = elementTimeoutMilliseconds })
                 .ConfigureAwait(false);
             break;
           case "checkbox":
-            await target.SetCheckedAsync(Ticked(field.Value), new LocatorSetCheckedOptions { Timeout = ElementTimeoutMilliseconds })
+            await target.SetCheckedAsync(Ticked(field.Value), new LocatorSetCheckedOptions { Timeout = elementTimeoutMilliseconds })
                 .ConfigureAwait(false);
             break;
           default: // "select" is validated when the form is read.
-            await target.SelectOptionAsync(field.Value, new LocatorSelectOptionOptions { Timeout = ElementTimeoutMilliseconds })
+            await target.SelectOptionAsync(field.Value, new LocatorSelectOptionOptions { Timeout = elementTimeoutMilliseconds })
                 .ConfigureAwait(false);
             break;
         }
@@ -80,7 +80,7 @@ internal sealed partial class BrowserTool {
     if (interaction.PendingDialog is not null)
       return await ResultAsync(owner, [], cancellation).ConfigureAwait(false);
     return await RunActionAsync(owner, interaction, $"Hovered {@ref}.", () => page.Page.GetByRef(@ref)
-        .HoverAsync(new LocatorHoverOptions { Timeout = ElementTimeoutMilliseconds }), cancellation).ConfigureAwait(false);
+        .HoverAsync(new LocatorHoverOptions { Timeout = elementTimeoutMilliseconds }), cancellation).ConfigureAwait(false);
   }
 
   private async Task<ToolOutput> PressAsync(Guid owner, JsonElement arguments, CancellationToken cancellation) {
@@ -101,7 +101,7 @@ internal sealed partial class BrowserTool {
     if (interaction.PendingDialog is not null)
       return await ResultAsync(owner, [], cancellation).ConfigureAwait(false);
     return await RunActionAsync(owner, interaction, $"Selected {string.Join(", ", values)} in {@ref}.",
-        () => page.Page.GetByRef(@ref).SelectOptionAsync(values, new() { Timeout = ElementTimeoutMilliseconds }),
+        () => page.Page.GetByRef(@ref).SelectOptionAsync(values, new() { Timeout = elementTimeoutMilliseconds }),
         cancellation).ConfigureAwait(false);
   }
 
@@ -137,14 +137,14 @@ internal sealed partial class BrowserTool {
       return full;
     }).ToArray();
     return await RunActionAsync(owner, interaction, $"Uploaded {files.Length} file(s) into {@ref}.",
-        () => page.Page.GetByRef(@ref).SetInputFilesAsync(files, new() { Timeout = ElementTimeoutMilliseconds }),
+        () => page.Page.GetByRef(@ref).SetInputFilesAsync(files, new() { Timeout = elementTimeoutMilliseconds }),
         cancellation).ConfigureAwait(false);
   }
 
   // The pinned Playwright still honors these flags despite the obsolete attributes. Let the
   // tool own the navigation wait instead of letting the input command time out before commit.
 #pragma warning disable CS0612
-  private static LocatorClickOptions InputClickOptions() => new() { Timeout = ElementTimeoutMilliseconds, NoWaitAfter = true };
-  private static LocatorPressOptions InputPressOptions() => new() { Timeout = ElementTimeoutMilliseconds, NoWaitAfter = true };
+  private LocatorClickOptions InputClickOptions() => new() { Timeout = elementTimeoutMilliseconds, NoWaitAfter = true };
+  private LocatorPressOptions InputPressOptions() => new() { Timeout = elementTimeoutMilliseconds, NoWaitAfter = true };
 #pragma warning restore CS0612
 }

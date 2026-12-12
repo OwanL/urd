@@ -15,12 +15,12 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class BrowserViewerStreamsTests {
   private static readonly byte[] ScreenshotBytes = [1, 2, 3, 4];
+  private static readonly TimeSpan FrameGrace = TimeSpan.FromMilliseconds(300);
+  private static readonly TimeSpan ActivityInterval = TimeSpan.FromSeconds(1);
 
   [Fact]
   public async Task InvalidUnicodeClosesAsInvalidPayload() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    await using var browser = new ViewerPage();
     using var socket = new ViewerSocket();
     using var end = new CancellationTokenSource(TestTimeout);
     Task watching = browser.WatchAsync(socket, end.Token);
@@ -32,9 +32,7 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task PointerMoveBurstsStayBoundedAndOnlyTheOwnerCanEndTheGesture() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    await using var browser = new ViewerPage();
     var pressed = Signal();
     browser.OnCdp = command => command == "mousePressed:1" ? pressed.Task : Task.CompletedTask;
     using var first = new ViewerSocket();
@@ -90,9 +88,7 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task CopyRepliesAreCorrelatedAndOnlySentToTheRequester() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    await using var browser = new ViewerPage();
     using var first = new ViewerSocket();
     using var second = new ViewerSocket();
     using var end = new CancellationTokenSource();
@@ -117,9 +113,7 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task DialogAbandonsTheHeldPointerBeforeInputResumes() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    await using var browser = new ViewerPage();
     var dialogOpened = Signal();
     var pressed = Signal();
     browser.OnCdp = command => {
@@ -158,9 +152,7 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task CopyRepliesDoNotAccumulateBehindAStalledSend() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    await using var browser = new ViewerPage();
     var sent = Signal();
     using var socket = new ViewerSocket { OnSend = type => type == WebSocketMessageType.Text ? sent.Task : Task.CompletedTask };
     using var end = new CancellationTokenSource();
@@ -187,9 +179,7 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task ViewerReopensWhileDialogStillBlocksInput() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    await using var browser = new ViewerPage();
     var stalled = Signal();
     browser.OnInput = command => {
       if (command != "ClickAsync")
@@ -246,9 +236,7 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task RetirementWaitsForResizeBeforeRestoringAndStartingAgain() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    await using var browser = new ViewerPage();
     var resize = Signal();
     browser.OnInput = command => command == "640x480" ? resize.Task : Task.CompletedTask;
     using var first = new ViewerSocket();
@@ -282,10 +270,8 @@ public sealed class BrowserViewerStreamsTests {
   [InlineData("Page.startScreencast", false)]
   [InlineData("Page.startScreencast", true)]
   public async Task RetirementHandlesAnInFlightRestart(string heldCommand, bool timeOut) {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
     var clock = new ManualProviderClock();
-    var browser = new ViewerPage(host, clock: timeOut ? clock : null);
+    await using var browser = new ViewerPage(clock: timeOut ? clock : null);
     var held = Signal();
     using var first = new ViewerSocket();
     using var second = new ViewerSocket();
@@ -305,7 +291,7 @@ public sealed class BrowserViewerStreamsTests {
       else
         browser.OpenDialog();
       if (timeOut) {
-        Assert.Equal(TimeSpan.FromSeconds(10), await clock.NextDelayAsync());
+        Assert.Equal(TimeSpan.FromSeconds(10), await clock.NextDelayAsync(atLeast: TimeSpan.FromSeconds(10)));
         clock.Advance(TimeSpan.FromSeconds(10));
         await first.ServerClosing.Task.WaitAsync(TestTimeout);
         Assert.Equal(WebSocketCloseStatus.InternalServerError, first.CloseStatus);
@@ -342,9 +328,7 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task ReopenWaitsForAnIssuedDeferredRestore() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    await using var browser = new ViewerPage();
     var click = Signal();
     var restore = Signal();
     browser.OnInput = command => {
@@ -400,9 +384,8 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task FinalCloseDefersRestoreForADialogWithoutAViewerCommand() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    var clock = new ManualProviderClock();
+    await using var browser = new ViewerPage(clock: clock);
     using var socket = new ViewerSocket();
     using var end = new CancellationTokenSource();
     Task watching = browser.WatchAsync(socket, end.Token);
@@ -414,8 +397,10 @@ public sealed class BrowserViewerStreamsTests {
       socket.CloseFromClient();
       await watching.WaitAsync(TestTimeout);
       await browser.ExpectAsync("Page.stopScreencast");
+      Assert.Equal(ActivityInterval, await clock.NextDelayAsync(atLeast: ActivityInterval));
       await browser.ExpectNoCommandAsync();
       Assert.True(await browser.Interaction.RespondDialogAsync(accept: true, promptText: null));
+      clock.Advance(ActivityInterval);
       await browser.ExpectAsync("1280x800");
     } finally {
       await browser.Interaction.RespondDialogAsync(accept: true, promptText: null);
@@ -426,9 +411,8 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task IdleViewerContinuesTouchingItsPageUntilClose() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    var clock = new ManualProviderClock();
+    await using var browser = new ViewerPage(clock: clock);
     using var socket = new ViewerSocket();
     using var end = new CancellationTokenSource();
     Task watching = browser.WatchAsync(socket, end.Token);
@@ -436,22 +420,25 @@ public sealed class BrowserViewerStreamsTests {
       await browser.ExpectAsync("Page.startScreencast");
       socket.SendText("{\"type\":\"text\",\"text\":\"ready\"}");
       await browser.ExpectAsync("InsertTextAsync:ready");
-      BrowserPage<IPage> other = host.Pages.Register(browser.Page.OwnerId, Proxy<IPage>((_, _) => null)).Page;
+      BrowserPage<IPage> other = browser.Host.Pages.Register(browser.Page.OwnerId, Proxy<IPage>((_, _) => null)).Page;
 
       // Register makes the other page most recent. With no more input the active
       // viewer must still move its own page back to most recent.
       using var timeout = new CancellationTokenSource(TestTimeout);
       for (int i = 0; i < 2; i++) {
-        Assert.True(host.Pages.Touch(other.OwnerId, other.Id));
-        while (host.Pages.List(other.OwnerId)[^1] != browser.Page)
-          await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
+        Assert.True(browser.Host.Pages.Touch(other.OwnerId, other.Id));
+        Assert.Equal(ActivityInterval, await clock.NextDelayAsync(atLeast: ActivityInterval));
+        clock.Advance(ActivityInterval);
+        while (browser.Host.Pages.List(other.OwnerId)[^1] != browser.Page)
+          await Task.Delay(TimeSpan.FromMilliseconds(5), timeout.Token);
       }
 
       socket.CloseFromClient();
       await watching.WaitAsync(TestTimeout);
-      Assert.True(host.Pages.Touch(other.OwnerId, other.Id));
-      await Task.Delay(TimeSpan.FromMilliseconds(1200), end.Token);
-      Assert.Equal(other, host.Pages.List(other.OwnerId)[^1]);
+      Assert.True(browser.Host.Pages.Touch(other.OwnerId, other.Id));
+      Assert.Equal(0, clock.PendingTimers);
+      clock.Advance(ActivityInterval);
+      Assert.Equal(other, browser.Host.Pages.List(other.OwnerId)[^1]);
     } finally {
       await end.CancelAsync();
       await DrainAsync(watching);
@@ -460,9 +447,7 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task StalledScreencastAcknowledgementsAreBounded() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    await using var browser = new ViewerPage();
     var stalled = Signal();
     int acknowledgements = 0;
     browser.OnCdp = async command => {
@@ -490,23 +475,23 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task QuietPageReceivesExactlyOneInitialFrame() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host, recordScreenshots: true);
+    var clock = new ManualProviderClock();
+    await using var browser = new ViewerPage(recordScreenshots: true, clock: clock);
     using var socket = new ViewerSocket();
     using var end = new CancellationTokenSource();
     Task watching = browser.WatchAsync(socket, end.Token);
     try {
       await browser.ExpectAsync("Page.startScreencast");
       // No compositor event: the stream stays empty until the bounded initial shot.
-      using var beforeGrace = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-      await Assert.ThrowsAnyAsync<OperationCanceledException>(
-          () => socket.Frames.Reader.WaitToReadAsync(beforeGrace.Token).AsTask());
+      Assert.Equal(FrameGrace, await clock.NextDelayAsync(atMost: FrameGrace));
+      clock.Advance(FrameGrace - TimeSpan.FromMilliseconds(1));
+      Assert.False(socket.Frames.Reader.TryRead(out _));
+      clock.Advance(TimeSpan.FromMilliseconds(1));
       await browser.ExpectAsync("Page.captureScreenshot");
       using var frameArrived = new CancellationTokenSource(TestTimeout);
       Assert.Equal(ScreenshotBytes, await socket.Frames.Reader.ReadAsync(frameArrived.Token));
       // One shot only: a still quiet page is never polled for more.
-      await Task.Delay(TimeSpan.FromMilliseconds(500), end.Token);
+      clock.Advance(FrameGrace);
       await browser.ExpectNoCommandAsync();
       Assert.False(socket.Frames.Reader.TryRead(out _));
     } finally {
@@ -517,20 +502,20 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task CompositorFrameSuppressesTheInitialShot() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host, recordScreenshots: true);
+    var clock = new ManualProviderClock();
+    await using var browser = new ViewerPage(recordScreenshots: true, clock: clock);
     using var socket = new ViewerSocket();
     using var end = new CancellationTokenSource();
     Task watching = browser.WatchAsync(socket, end.Token);
     try {
       await browser.ExpectAsync("Page.startScreencast");
+      Assert.Equal(FrameGrace, await clock.NextDelayAsync(atMost: FrameGrace));
       browser.EmitFrame(7, Convert.ToBase64String([4, 5, 6]));
       using var frameArrived = new CancellationTokenSource(TestTimeout);
       Assert.Equal(new byte[] { 4, 5, 6 }, await socket.Frames.Reader.ReadAsync(frameArrived.Token));
       await browser.ExpectAsync("Page.screencastFrameAck");
       // The one-shot window passes: the real frame already seeded the stream.
-      await Task.Delay(TimeSpan.FromMilliseconds(500), end.Token);
+      clock.Advance(FrameGrace);
       await browser.ExpectNoCommandAsync();
       Assert.False(socket.Frames.Reader.TryRead(out _));
     } finally {
@@ -541,9 +526,8 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task InitialShotDoesNotPublishOverACompositorFrame() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host, recordScreenshots: true);
+    var clock = new ManualProviderClock();
+    await using var browser = new ViewerPage(recordScreenshots: true, clock: clock);
     var held = Signal();
     browser.OnCdp = command => command == "Page.captureScreenshot" ? held.Task : Task.CompletedTask;
     using var socket = new ViewerSocket();
@@ -551,6 +535,8 @@ public sealed class BrowserViewerStreamsTests {
     Task watching = browser.WatchAsync(socket, end.Token);
     try {
       await browser.ExpectAsync("Page.startScreencast");
+      Assert.Equal(FrameGrace, await clock.NextDelayAsync(atMost: FrameGrace));
+      clock.Advance(FrameGrace);
       await browser.ExpectAsync("Page.captureScreenshot");
       browser.EmitFrame(9, Convert.ToBase64String([5, 6, 7]));
       using var frameArrived = new CancellationTokenSource(TestTimeout);
@@ -569,21 +555,21 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task ModalSuppressesTheInitialShotWithoutPolling() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host, recordScreenshots: true);
+    var clock = new ManualProviderClock();
+    await using var browser = new ViewerPage(recordScreenshots: true, clock: clock);
     using var socket = new ViewerSocket();
     using var end = new CancellationTokenSource();
     Task watching = browser.WatchAsync(socket, end.Token);
     try {
       await browser.ExpectAsync("Page.startScreencast");
+      Assert.Equal(FrameGrace, await clock.NextDelayAsync(atMost: FrameGrace));
       browser.OpenDialog();
       // The one-shot window passes under the modal: no screenshot is issued and none is
       // queued behind it, nor retried once the dialog is gone.
-      await Task.Delay(TimeSpan.FromMilliseconds(500), end.Token);
+      clock.Advance(FrameGrace);
       await browser.ExpectNoCommandAsync();
       Assert.True(await browser.Interaction.RespondDialogAsync(accept: true, promptText: null));
-      await Task.Delay(TimeSpan.FromMilliseconds(300), end.Token);
+      clock.Advance(FrameGrace);
       await browser.ExpectNoCommandAsync();
       Assert.False(socket.Frames.Reader.TryRead(out _));
     } finally {
@@ -595,9 +581,8 @@ public sealed class BrowserViewerStreamsTests {
 
   [Fact]
   public async Task RetiredStreamIsNotSeededByItsInitialShot() {
-    using var database = new TemporaryDatabase();
-    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host, recordScreenshots: true);
+    var clock = new ManualProviderClock();
+    await using var browser = new ViewerPage(recordScreenshots: true, clock: clock);
     var held = Signal();
     browser.OnCdp = command => command == "Page.captureScreenshot" ? held.Task : Task.CompletedTask;
     using var first = new ViewerSocket();
@@ -607,6 +592,8 @@ public sealed class BrowserViewerStreamsTests {
     Task secondWatch = Task.CompletedTask;
     try {
       await browser.ExpectAsync("Page.startScreencast");
+      Assert.Equal(FrameGrace, await clock.NextDelayAsync(atMost: FrameGrace));
+      clock.Advance(FrameGrace);
       await browser.ExpectAsync("Page.captureScreenshot");
       first.CloseFromClient();
       await firstWatch.WaitAsync(TestTimeout);
@@ -619,9 +606,11 @@ public sealed class BrowserViewerStreamsTests {
       browser.OnCdp = _ => Task.CompletedTask;
       secondWatch = browser.WatchAsync(second, end.Token);
       await browser.ExpectAsync("Page.startScreencast");
+      Assert.Equal(FrameGrace, await clock.NextDelayAsync(atMost: FrameGrace));
+      clock.Advance(FrameGrace);
+      await browser.ExpectAsync("Page.captureScreenshot");
       using var frameArrived = new CancellationTokenSource(TestTimeout);
       Assert.Equal(ScreenshotBytes, await second.Frames.Reader.ReadAsync(frameArrived.Token));
-      await browser.ExpectAsync("Page.captureScreenshot");
       second.CloseFromClient();
       await secondWatch.WaitAsync(TestTimeout);
       await browser.ExpectAsync("Page.stopScreencast");
@@ -637,9 +626,9 @@ public sealed class BrowserViewerStreamsTests {
   private static async Task DrainAsync(params Task[] watching) =>
       await Task.WhenAll(watching).WaitAsync(TestTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
-  private sealed class ViewerPage {
+  private sealed class ViewerPage : IAsyncDisposable {
     private readonly BrowserViewerStreams streams;
-    private readonly BrowserHost host;
+    private readonly TemporaryDatabase database = new();
     private readonly BrowserPage<IPage> registered;
     private readonly Channel<string> commands = Channel.CreateUnbounded<string>();
     private readonly List<EventHandler<IDialog>> dialogHandlers = [];
@@ -647,9 +636,9 @@ public sealed class BrowserViewerStreamsTests {
     private int sessionCount;
     private readonly bool recordScreenshots;
 
-    public ViewerPage(BrowserHost host, bool recordScreenshots = false, TimeProvider? clock = null) {
+    public ViewerPage(bool recordScreenshots = false, TimeProvider? clock = null) {
       streams = new BrowserViewerStreams(clock);
-      this.host = host;
+      Host = new(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
       this.recordScreenshots = recordScreenshots;
       ICDPSessionEvent frameEvent = Proxy<ICDPSessionEvent>((method, args) => {
         var handler = (EventHandler<JsonElement?>)args[0]!;
@@ -686,10 +675,11 @@ public sealed class BrowserViewerStreamsTests {
         _ => throw new NotSupportedException(method.Name)
       });
       ScreenshotData = Convert.ToBase64String(ScreenshotBytes);
-      registered = host.Pages.Register(Guid.NewGuid(), page).Page;
+      registered = Host.Pages.Register(Guid.NewGuid(), page).Page;
       Interaction = BrowserInteraction.For(page);
     }
 
+    public BrowserHost Host { get; }
     public BrowserPage<IPage> Page => registered;
     public BrowserInteraction Interaction { get; }
     public int SessionCount => Volatile.Read(ref sessionCount);
@@ -700,7 +690,13 @@ public sealed class BrowserViewerStreamsTests {
     public void EmitFrame(int sessionId, string? data = null) =>
         FrameReceived?.Invoke(this, JsonSerializer.SerializeToElement(new { sessionId, data }));
     public Task WatchAsync(WebSocket socket, CancellationToken cancellation) =>
-        streams.RunAsync(host, registered.OwnerId, registered, socket, cancellation);
+        streams.RunAsync(Host, registered.OwnerId, registered, socket, cancellation);
+
+    public async ValueTask DisposeAsync() {
+      await Host.DisposeAsync();
+      database.Dispose();
+    }
+
     public async Task ExpectResizeAsync(string dimensions) {
       await ExpectAsync(dimensions);
       await ExpectAsync("Page.stopScreencast");

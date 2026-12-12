@@ -11,6 +11,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
   private static readonly StringComparison pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
   private readonly string databasePath;
+  private readonly TimeProvider timeProvider;
   private readonly Func<string, Action<string>, CancellationToken, Task<string[]>> scan;
   private readonly Func<string[], CancellationToken, Task<string[]>> scanChanged;
   private readonly Func<string, Action<string, string?>, Action, IDisposable?> watch;
@@ -26,8 +27,9 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
 
   internal InstructionResourceCatalog(string databasePath, Func<string, Action<string>, CancellationToken, Task<string[]>> scan,
       Func<string, Action<string, string?>, Action, IDisposable?>? watch = null,
-      Func<string[], CancellationToken, Task<string[]>>? scanChanged = null) {
+      Func<string[], CancellationToken, Task<string[]>>? scanChanged = null, TimeProvider? timeProvider = null) {
     this.databasePath = Path.GetFullPath(databasePath);
+    this.timeProvider = timeProvider ?? TimeProvider.System;
     this.scan = scan;
     this.watch = watch ?? InstructionResourceCatalogWatch.TryOpen;
     this.scanChanged = scanChanged ?? ScanDirectoriesAsync;
@@ -352,7 +354,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
           break;
         }
       }
-      await Task.Delay(delay, cancellation);
+      await Task.Delay(TimeSpan.FromMilliseconds(delay), timeProvider, cancellation);
     }
     previous?.Dispose();
 
@@ -383,11 +385,11 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
     return previous;
   }
 
-  private static int RecoveryDelay(Root root) {
+  private int RecoveryDelay(Root root) {
     if (!root.Lost)
       return 0;
 
-    long now = Environment.TickCount64;
+    long now = TimestampMilliseconds();
     long quietPeriod = root.LastLossActivity + recoveryQuietMilliseconds - now;
     long backoff = root.LostAt + (recoveryQuietMilliseconds << (root.LossStreak - 1)) - now;
     long remaining = root.LostAt + maxRecoveryWaitMilliseconds - now;
@@ -395,12 +397,14 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
     return (int)Math.Clamp(Math.Min(Math.Max(quietPeriod, backoff), remaining), 0, maxRecoveryWaitMilliseconds);
   }
 
+  private long TimestampMilliseconds() => (long)timeProvider.GetElapsedTime(0, timeProvider.GetTimestamp()).TotalMilliseconds;
+
   private void Notify(Root root, long generation, string? path, string? renamedTo) {
     lock (gate) {
       if (root.Retired.Task.IsCompleted || root.Generation != generation)
         return;
       if (root.Lost) {
-        root.LastLossActivity = Environment.TickCount64;
+        root.LastLossActivity = TimestampMilliseconds();
         return;
       }
       if (path is not null)
@@ -408,7 +412,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
       if (renamedTo is not null)
         QueuePath(root, renamedTo);
       if (path is null || root.Pending.Count > maxPendingPaths) {
-        long now = Environment.TickCount64;
+        long now = TimestampMilliseconds();
         root.LossStreak = now - root.LostAt < recoveryStreakResetMilliseconds ? Math.Min(4, root.LossStreak + 1) : 1;
         root.LostAt = root.LastLossActivity = now;
         root.Lost = true;

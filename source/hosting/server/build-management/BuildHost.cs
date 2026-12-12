@@ -85,7 +85,7 @@ internal static class BuildHost {
         BuildCookieBackup? capturedCookies = trial.CookieBackup;
         bool capturedByHost = false;
         if (capturedCookies is null) {
-          using var lease = AcquireProfileLease(options.DataRoot);
+          using var lease = AcquireProfileLease(options.DataRoot, options.ProfileLeaseTimeout);
           capturedCookies = BuildHostRestore.CaptureCookies(options.DataRoot,
               BuildHostRestore.CookieBackupPath(trial.DbBackupPath));
           capturedByHost = true;
@@ -256,7 +256,7 @@ internal static class BuildHost {
   }
 
   private static void RollBack(BuildHostOptions options, BuildHostStateStore store, BuildTrialState trial, string reason, string? tail) {
-    using var lease = AcquireProfileLease(options.DataRoot);
+    using var lease = AcquireProfileLease(options.DataRoot, options.ProfileLeaseTimeout);
     BuildHostRestore.Profile(options.DataRoot, trial.DbBackupPath, trial.CookieBackup);
     BuildHostState result = store.Update(state => state.ActiveTrial?.AttemptId == trial.AttemptId
         ? state with { CurrentBuildId = trial.PreviousBuildId, ActiveTrial = null,
@@ -265,13 +265,13 @@ internal static class BuildHost {
       BuildHostRestore.TryDeleteBackup(trial.DbBackupPath, trial.CookieBackup);
   }
 
-  private static FileStream AcquireProfileLease(string dataRoot) {
+  private static FileStream AcquireProfileLease(string dataRoot, TimeSpan timeout) {
     string path = Path.Combine(dataRoot, "urd.lock");
     var elapsed = Stopwatch.StartNew();
     while (true) {
       try {
         return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-      } catch (IOException) when (elapsed.Elapsed < TimeSpan.FromSeconds(5)) {
+      } catch (IOException) when (elapsed.Elapsed < timeout) {
         // An orphaned child may still be draining after detecting its host's exit.
         Thread.Sleep(50);
       }

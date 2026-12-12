@@ -55,10 +55,8 @@ public sealed class SourceIgnoreRulesStorageTests {
     Assert.False(ignores.IsIgnored(Path.Combine(root, "CLAUDE.md"), skill: false));
   }
 
-  [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public void IncludesPersistAndMostSpecificPathWins(bool skill) {
+  [Fact]
+  public void IncludesPersistAndMostSpecificPathWins() {
     using var database = new TemporaryDatabase();
     string root = Path.GetDirectoryName(database.Path)!;
     string included = Path.Combine(root, "included");
@@ -73,13 +71,15 @@ public sealed class SourceIgnoreRulesStorageTests {
     SourceIgnoreRules rules = new PreferenceManager(reopened).Read().SourceIgnores;
     Assert.Equal(included, Assert.Single(rules.InstructionIncludes));
     Assert.Equal(included, Assert.Single(rules.SkillIncludes));
-    Assert.True(rules.IsIgnored(Path.Combine(root, "sibling", "AGENTS.md"), skill));
-    Assert.False(rules.IsIgnored(Path.Combine(included, "AGENTS.md"), skill));
-    Assert.True(rules.IsIgnored(Path.Combine(excluded, "AGENTS.md"), skill));
-    Assert.True(rules.IsIgnored(Path.Combine(root, "included-other", "AGENTS.md"), skill));
-    Assert.Equal(!skill, rules.IsIgnored(Path.Combine(included, "CLAUDE.md"), skill));
     SourceIgnoreRules tied = rules with { Instructions = [included], Skills = [included] };
-    Assert.False(tied.IsIgnored(Path.Combine(included, "AGENTS.md"), skill));
+    foreach (bool skill in new[] { false, true }) {
+      Assert.True(rules.IsIgnored(Path.Combine(root, "sibling", "AGENTS.md"), skill));
+      Assert.False(rules.IsIgnored(Path.Combine(included, "AGENTS.md"), skill));
+      Assert.True(rules.IsIgnored(Path.Combine(excluded, "AGENTS.md"), skill));
+      Assert.True(rules.IsIgnored(Path.Combine(root, "included-other", "AGENTS.md"), skill));
+      Assert.Equal(!skill, rules.IsIgnored(Path.Combine(included, "CLAUDE.md"), skill));
+      Assert.False(tied.IsIgnored(Path.Combine(included, "AGENTS.md"), skill));
+    }
   }
 
   [Fact]

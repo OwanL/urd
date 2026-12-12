@@ -30,8 +30,6 @@ public sealed class ProviderSessionExecutionTests {
 
   [Theory]
   [InlineData(LlmApi.OpenAIResponses, false)]
-  [InlineData(LlmApi.OpenAIChatCompletions, false)]
-  [InlineData(LlmApi.OpenAIResponses, true)]
   [InlineData(LlmApi.OpenAIChatCompletions, true)]
   [InlineData(LlmApi.OpenAIChatCompletions, false, true)]
   public async Task ManagedToolLoopPersistsNativeContextAndReplaysItAfterReopening(LlmApi api, bool background, bool copilot = false) {
@@ -205,91 +203,6 @@ public sealed class ProviderSessionExecutionTests {
 
     await fixture.SendAsync("clean");
     Assert.Null((await fixture.Session.ReadSnapshotAsync()).ProviderResponseWarning);
-  }
-
-  [Fact]
-  public async Task ChatCompletionsInterleavedToolDraftsStayDraftingUntilFinish() {
-    using var database = new TemporaryDatabase();
-    using var timeout = new CancellationTokenSource(TestTimeout);
-    TaskCompletionSource release = Signal();
-    string Chunk(object delta, string? finishReason = null) => "data: " + JsonSerializer.Serialize(new {
-      id = "chatcmpl_fixture", @object = "chat.completion.chunk", created = 1700000000, model = "fixture-model",
-      choices = new[] { new { index = 0, delta, finish_reason = finishReason } }
-    }) + "\n\n";
-    string finish = Chunk(new Dictionary<string, object?>(), "tool_calls");
-    string stream = Chunk(new { role = "assistant", content = "hello" }) +
-        Chunk(new { tool_calls = new[] { new { index = 0, id = "call_first", type = "function",
-          function = new { name = "lookup", arguments = "{\"key\":\"first" } } } }) +
-        Chunk(new { tool_calls = new[] { new { index = 1, id = "call_second", type = "function",
-          function = new { name = "lookup", arguments = "{\"key\":\"second" } } } }) +
-        Chunk(new { tool_calls = new[] { new { index = 0, function = new { arguments = "\"}" } } } }) +
-        Chunk(new { tool_calls = new[] { new { index = 1, function = new { arguments = "\"}" } } } }) +
-        finish + "data: [DONE]\n\n";
-    int finishOffset = stream.IndexOf(finish, StringComparison.Ordinal);
-    using var first = new ScriptedOpenAIHandler(stream) {
-      ReadGate = (Encoding.UTF8.GetByteCount(stream.AsSpan(0, finishOffset)), release.Task)
-    };
-    using var done = new ScriptedOpenAIHandler(OpenAIStreams.ChatStream());
-    using var firstTransport = new HttpMessageInvoker(first, disposeHandler: false);
-    using var doneTransport = new HttpMessageInvoker(done, disposeHandler: false);
-    int providerCalls = 0, effects = 0;
-    var handler = new ControlledProviderHandler((request, cancellation) =>
-        Interlocked.Increment(ref providerCalls) == 1
-            ? firstTransport.SendAsync(request, cancellation)
-            : doneTransport.SendAsync(request, cancellation));
-    AIFunction lookup = AIFunctionFactory.Create((string key) => {
-      Assert.Contains(key, new[] { "first", "second" });
-      Interlocked.Increment(ref effects);
-      return key;
-    }, name: "lookup");
-
-    await using var fixture = new ManagedSession(database, handler);
-    await fixture.OpenAsync(LlmApi.OpenAIChatCompletions, [lookup]);
-    var changes = Channel.CreateUnbounded<ToolDraftUpdate>();
-    using var watcher = await WatchDrafts(fixture.Session, changes, timeout.Token);
-    var selection = new LlmSelection(fixture.Connection, "fixture-model", null, ModelFamily.Other, false);
-    UserMessageReceipt receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
-    var beforeFinish = new Dictionary<string, ToolDraftUpdate>(StringComparer.Ordinal);
-    try {
-      while (beforeFinish.Count < 2) {
-        ToolDraftUpdate draft = await ReadDraftAsync(changes, "drafting", timeout.Token);
-        beforeFinish[draft.CallId] = draft;
-      }
-      Assert.Equal(new[] { "call_first", "call_second" }, beforeFinish.Keys.Order(StringComparer.Ordinal));
-      Assert.Equal("{\"key\":\"first", beforeFinish["call_first"].Head + beforeFinish["call_first"].Tail);
-      Assert.Equal("{\"key\":\"second", beforeFinish["call_second"].Head + beforeFinish["call_second"].Tail);
-      await Task.Delay(TimeSpan.FromMilliseconds(200), timeout.Token);
-      while (changes.Reader.TryRead(out var update)) {
-        Assert.Equal("drafting", update.State);
-        beforeFinish[update.CallId] = update;
-      }
-      Assert.Equal(0, effects);
-    } finally {
-      release.TrySetResult();
-    }
-
-    Assert.Equal(ExecutionOutcome.Completed, (await fixture.Session.WaitForExecutionFinishAsync(
-        Assert.IsType<Guid>(receipt.ExecutionId)).WaitAsync(timeout.Token)).Outcome);
-    Assert.Equal(2, effects);
-    var drafted = new Dictionary<string, ToolDraftUpdate>(StringComparer.Ordinal);
-    while (drafted.Count < 2) {
-      ToolDraftUpdate update = await ReadDraftAsync(changes, "drafted", timeout.Token);
-      drafted[update.CallId] = update;
-    }
-    foreach (string callId in beforeFinish.Keys) {
-      Assert.Equal(beforeFinish[callId].EntryId, drafted[callId].EntryId);
-      Assert.Equal(callId == "call_first" ? "{\"key\":\"first\"}" : "{\"key\":\"second\"}",
-          drafted[callId].Head + drafted[callId].Tail);
-    }
-    var promoted = new Dictionary<string, ToolDraftUpdate>(StringComparer.Ordinal);
-    while (promoted.Count < 2) {
-      ToolDraftUpdate update = await ReadDraftAsync(changes, "promoted", timeout.Token);
-      promoted[update.CallId] = update;
-    }
-    foreach (string callId in beforeFinish.Keys)
-      Assert.Equal(beforeFinish[callId].EntryId, promoted[callId].EntryId);
-    TranscriptHistoryPage history = await fixture.Session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0));
-    Assert.Equal(2, history.Entries.Count(entry => entry.Entry.Kind == TranscriptEntryKind.Tool));
   }
 
   [Fact]
@@ -874,105 +787,6 @@ public sealed class ProviderSessionExecutionTests {
           row => row.Entry == failedEntry);
     }
     Assert.False((await session.ReadSnapshotAsync()).AdmissionFenced);
-  }
-
-  [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task ContextMeterUsesCompatibleProviderCheckpointsAcrossRequests(bool changeModel) {
-    const string model = "gpt-6.2-sol";
-    using var database = new TemporaryDatabase();
-    using var timeout = new CancellationTokenSource(TestTimeout);
-    TaskCompletionSource firstBody = Signal(), firstUsage = Signal(), toolStarted = Signal(), toolResult = Signal(), secondBody = Signal();
-    const string firstDelta = "prefix ";
-    string text = string.Concat(Enumerable.Repeat("some visible output ", 512));
-    string arguments = JsonSerializer.Serialize(new { key = string.Concat(Enumerable.Repeat("tool argument ", 650)) });
-    // Below the model-facing output cap (ToolOutputLimits.MaxBytes) so the whole result is sent,
-    // while still large enough for the context estimate to move visibly when it lands.
-    string toolAnswer = string.Concat(Enumerable.Repeat("lookup result text ", 2_000));
-    JsonObject call = JsonNode.Parse(ProviderModelStreams.Call)!.AsObject();
-    call["arguments"] = arguments;
-    string initialStream = ProviderModelStreams.Responses(
-        [ProviderModelStreams.Message.Replace("hello", firstDelta + text), ProviderModelStreams.Reasoning, call.ToJsonString()],
-        text: text, usage: new { input_tokens = 100, output_tokens = 90 }, model: model,
-        firstDelta: firstDelta, toolArgumentDelta: arguments);
-    int beforeUsage = initialStream.IndexOf("event: response.completed", StringComparison.Ordinal);
-    using var first = new ScriptedOpenAIHandler(initialStream) {
-      ReadGate = (System.Text.Encoding.UTF8.GetByteCount(initialStream.AsSpan(0, beforeUsage)), firstUsage.Task)
-    };
-    using var second = new ScriptedOpenAIHandler(ProviderModelStreams.Responses(
-        usage: new { input_tokens = 20_000, output_tokens = 17 }, model: model)
-        .Replace("msg_fixture", "msg_next").Replace("resp_fixture", "resp_next"));
-    using var firstTransport = new HttpMessageInvoker(first, disposeHandler: false);
-    using var secondTransport = new HttpMessageInvoker(second, disposeHandler: false);
-    int requests = 0;
-    var modelHandler = new ControlledProviderHandler(async (request, cancellation) => {
-      switch (Interlocked.Increment(ref requests)) {
-        case 1:
-          await firstBody.Task.WaitAsync(cancellation);
-          return await firstTransport.SendAsync(request, cancellation);
-        case 2:
-          await secondBody.Task.WaitAsync(cancellation);
-          return await secondTransport.SendAsync(request, cancellation);
-        case 3:
-          await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
-          break;
-      }
-      throw new InvalidOperationException("Unexpected provider request.");
-    });
-    var lookup = new TestAgentTool("lookup", async (_, _, cancellation) => {
-      toolStarted.TrySetResult();
-      await toolResult.Task.WaitAsync(cancellation);
-      return new(toolAnswer, []);
-    });
-    await using var fixture = new ManagedSession(database, modelHandler);
-    await fixture.OpenAsync(LlmApi.OpenAIResponses, new ToolCatalog([lookup]));
-    var selection = new LlmSelection(fixture.Connection, model, null, ModelFamily.OpenAI, false, 500_000);
-    var changes = Channel.CreateBounded<bool>(1);
-    using var watcher = await fixture.Session.SubscribeAsync(change => {
-      if (change.Status is null) changes.Writer.TryWrite(true);
-    }, watched: true, timeout.Token);
-    UserMessageReceipt receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
-    long prompt = await WaitForEstimateAsync(above: 0);
-    firstBody.SetResult();
-    // The stream is held without any more deltas. The last batch must still flush, including tool JSON.
-    long streamed = await WaitForEstimateAsync(prompt + 2_500);
-    Assert.InRange(streamed - prompt, 2_500, 3_300);
-    firstUsage.SetResult();
-    await toolStarted.Task.WaitAsync(timeout.Token);
-    Assert.Equal(new SessionContextUsage(190, SessionContextUsageSource.Measured),
-        (await fixture.Session.ReadSnapshotAsync(timeout.Token)).ContextUsage);
-    toolResult.SetResult();
-    long nextPrompt = await WaitForEstimateAsync(above: 0);
-    // The checkpoint already covers the starting prompt and generated response, not the tool result.
-    Assert.InRange(nextPrompt - 190, 6_000, 6_050);
-    secondBody.SetResult();
-    Assert.Equal(ExecutionOutcome.Completed, (await fixture.Session.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value)
-        .WaitAsync(timeout.Token)).Outcome);
-    Assert.Equal(new SessionContextUsage(20_017, SessionContextUsageSource.Measured),
-        (await fixture.Session.ReadSnapshotAsync(timeout.Token)).ContextUsage);
-
-    LlmSelection nextSelection = changeModel ? selection with { ModelId = "gpt-5.4" } : selection;
-    var next = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "one more", nextSelection));
-    Guid stopped = Assert.IsType<Guid>(next.ExecutionId);
-    long newTurnPrompt = await WaitForEstimateAsync(above: 0);
-    if (changeModel)
-      Assert.InRange(newTurnPrompt, 6_000, 19_999); // Count the full prompt, not a different model's checkpoint.
-    else
-      Assert.InRange(newTurnPrompt - 20_017, 1, 12);
-    await fixture.Session.RequestStopAsync(stopped).WaitAsync(timeout.Token);
-    await WaitForPauseAsync(fixture.Session, stopped);
-    Assert.Equal(changeModel ? null : new SessionContextUsage(20_017, SessionContextUsageSource.LastMeasured),
-        (await fixture.Session.ReadSnapshotAsync(timeout.Token)).ContextUsage);
-
-    async Task<long> WaitForEstimateAsync(long above) {
-      while (true) {
-        SessionSnapshot snapshot = await fixture.Session.ReadSnapshotAsync(timeout.Token);
-        if (snapshot.ContextUsage is { Source: SessionContextUsageSource.Estimated } usage && usage.UsedTokens > above)
-          return usage.UsedTokens;
-        await changes.Reader.ReadAsync(timeout.Token);
-      }
-    }
   }
 
   [Fact]

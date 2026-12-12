@@ -6,7 +6,7 @@ namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Pages))]
-public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
+public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
   [Fact]
   public async Task ConsoleErrorsAndFailedRequestsAreReportedOncePerDocument() {
     string url = Site.Url("/click");
@@ -63,7 +63,8 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestDriver driver
 
     // The old document waits on a fetch that is answered only after the next navigation
     // request arrives. A separate listener holds the navigation response until we check dedup.
-    using BrowserLoopbackSite nextSite = new();
+    await using BrowserLoopbackSite nextSite = new();
+    await nextSite.StartAsync();
     TaskCompletionSource requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
     TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
     Site.Add("/trigger-history", "trigger", () => requested.Task.WaitAsync(StepTimeout));

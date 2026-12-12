@@ -31,7 +31,7 @@ public sealed class BrowserViewerLoopbackTests {
 
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(120));
     using var database = new TemporaryDatabase("urd-viewer-login");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid owner = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     string root = Path.GetDirectoryName(database.Path)!;
 
@@ -125,7 +125,7 @@ public sealed class BrowserViewerLoopbackTests {
 
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
     using var database = new TemporaryDatabase("urd-viewer-loopback");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid foreign = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("Must not run."));

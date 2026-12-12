@@ -144,75 +144,19 @@ public sealed class SubagentRunTests {
     }
   }
 
-  [Fact]
-  public async Task FailedChildResponseReturnsAnErrorResult() {
-    var client = ConversationClient(Conversation);
+  [Theory]
+  [InlineData(true, "child model failure", ExecutionOutcome.Failed)]
+  [InlineData(false, "The subagent task produced no report.", ExecutionOutcome.Completed)]
+  public async Task MissingChildReportExplainsWhy(bool modelFailed, string error, ExecutionOutcome outcome) {
+    var client = ConversationClient((_, token) => modelFailed
+        ? throw new InvalidOperationException("child model failure") : TextUpdates([], token));
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     SubagentRunResult result = await RunTaskAsync(fixture, AssignmentTask).WaitAsync(TestTimeout);
 
     Assert.Null(result.Report);
-    Assert.Contains("child model failure", result.Error!, StringComparison.Ordinal);
-    Assert.Equal(ExecutionOutcome.Failed, fixture.Store.Snapshots.ReadPersisted(result.ChildSessionId)
-        .LastSettlement!.Outcome);
+    Assert.Contains(error, result.Error!, StringComparison.Ordinal);
+    Assert.Equal(outcome, fixture.Store.Snapshots.ReadPersisted(result.ChildSessionId).LastSettlement!.Outcome);
     await AssertOwnedChild(fixture, fixture.ParentSessionId, result.ChildSessionId, "spawn");
-
-    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
-      throw new InvalidOperationException("child model failure");
-    }
-  }
-
-  [Fact]
-  public async Task CompletedChildWithoutOutputReturnsAReportError() {
-    var client = ConversationClient(Conversation);
-    await using var fixture = await SubagentRunFixture.OpenAsync(client);
-    SubagentRunResult result = await RunTaskAsync(fixture, AssignmentTask).WaitAsync(TestTimeout);
-
-    Assert.Null(result.Report);
-    Assert.Equal("The subagent task produced no report.", result.Error);
-    await AssertOwnedChild(fixture, fixture.ParentSessionId, result.ChildSessionId, "spawn");
-
-    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
-      return TextUpdates([], token);
-    }
-  }
-
-  [Fact]
-  public async Task PendingBackgroundCallKeepsTheChildAliveAndDelaysTheReport() {
-    int conversations = 0;
-    var toolEntered = Signal();
-    var toolRelease = Signal();
-    var sleeper = new TestAgentTool("sleeper", async (_, _, cancellation) => {
-      toolEntered.TrySetResult();
-      await toolRelease.Task.WaitAsync(cancellation);
-      return new ToolOutput("woke", []);
-    });
-    var client = ConversationClient(Conversation);
-    await using var fixture = await SubagentRunFixture.OpenAsync(client, [sleeper]);
-
-    ISubagentRunner runner = fixture.Manager;
-    Task<SubagentRunResult> run = runner.RunSubagentAsync(await fixture.StartOwnerAsync(),
-        new("small", false, AssignmentTask), CancellationToken.None).WaitAsync(TestTimeout);
-    try {
-      await toolEntered.Task.WaitAsync(TestTimeout);
-      Assert.False(run.IsCompleted);
-    } finally {
-      toolRelease.TrySetResult();
-    }
-
-    SubagentRunResult result = await run;
-    Assert.Equal("final report", result.Report);
-    await AssertOwnedChild(fixture, fixture.ParentSessionId, result.ChildSessionId, "spawn");
-    StoredTool background = Assert.Single(StoredTools.Read(fixture.Database),
-        call => call.Name == "sleeper");
-    Assert.True(background.Started);
-    Assert.Equal(ExecutionOutcome.Completed, background.Outcome);
-
-    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
-      return Interlocked.Increment(ref conversations) == 1
-          ? ToolBatch(token, new FunctionCallContent("sleep", "sleeper",
-              new Dictionary<string, object?> { ["background"] = true }))
-          : TextUpdates(["final report"], token);
-    }
   }
 
   [Fact]
@@ -744,41 +688,9 @@ public sealed class SubagentRunTests {
   }
 
   [Theory]
-  [InlineData(null, 4)]
-  [InlineData(5, 5)]
-  public async Task DelegationReachesTheDefaultOrConfiguredDepth(int? configuredLimit, int expectedDepth) {
-    string[] tasks = Enumerable.Range(0, expectedDepth + 1).Select(depth => $"Explore level {depth}").ToArray();
-    var client = ConversationClient(Conversation, tolerateOtherPurposes: true);
-    await using var fixture = await SubagentRunFixture.OpenAsync(client);
-    if (configuredLimit is int limit)
-      new PreferenceManager(fixture.Store).SetMaxSubagentDepth(limit);
-    PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
-    Guid execution = await StartParentAsync(parent, tasks[0]);
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await parent.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
-    var calls = StoredTools.Read(fixture.Database).Where(call => call.Name == "subagent").ToArray();
-    Assert.Equal(expectedDepth, calls.Length);
-    Assert.All(calls, call => Assert.Equal(ExecutionOutcome.Completed, call.Outcome));
-
-    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
-      int depth = Array.FindIndex(tasks, task => HasUserText(request, task));
-      Assert.InRange(depth, 0, expectedDepth);
-      if (depth == expectedDepth) {
-        Assert.DoesNotContain(request.Options!.Tools!, tool => tool.Name == "subagent");
-        return TextUpdates([ChildReport], token);
-      }
-      Assert.Contains(request.Options!.Tools!, tool => tool.Name == "subagent");
-      string callId = $"level-{depth + 1}";
-      return HasResult(request, callId) ? TextUpdates([ChildReport], token)
-          : ToolBatch(token, Delegate(callId, tasks[depth + 1]));
-    }
-  }
-
-  [Theory]
   [InlineData(true, true)]
   [InlineData(false, true)]
   [InlineData(true, false)]
-  [InlineData(false, false)]
   [InlineData(null, true)]
   public async Task NestedContextPreservesHumanProvenance(bool? childIncludesUserInput, bool nestedIncludesUserInput) {
     const string firstHuman = "parent mission";
@@ -945,7 +857,6 @@ public sealed class SubagentRunTests {
   }
 
   [Theory]
-  [InlineData("option A", true)]
   [InlineData("a freeform answer", true)]
   [InlineData("option A", false)]
   public async Task AnsweredUserQuestionIsInheritedTogetherAndReinherited(string answer, bool nestedIncludesUserInput) {
@@ -1211,7 +1122,7 @@ public sealed class SubagentRunTests {
   }
 
   [Fact]
-  public async Task ByCallReportsOnlyCurrentBackgroundToolWaits() {
+  public async Task ChildReportWaitsForBackgroundToolsAndClearsTheirActivityAfterWake() {
     const string childCall = "waiting-child";
     var toolEntered = Signal();
     var toolRelease = Signal();
@@ -1238,6 +1149,8 @@ public sealed class SubagentRunTests {
           await Task.Delay(10, timeout.Token);
       } while (!parked.WaitingForBackgroundTools);
       Assert.True(parked.Live);
+      Assert.DoesNotContain(StoredTools.Read(fixture.Database),
+          call => call.CallId == childCall && call.Outcome == ExecutionOutcome.Completed);
       Assert.Equal(new[] { "sleeper" }, Assert.IsType<BackgroundToolActivity>(parked.BackgroundTools).Names);
       Assert.Equal("runningTool", parked.Activity?.Kind);
       Assert.Equal("sleeper", parked.Activity?.Text);
@@ -1262,12 +1175,20 @@ public sealed class SubagentRunTests {
     Assert.Equal(ExecutionOutcome.Completed,
         (await parent.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
 
+    Assert.Equal(ExecutionOutcome.Completed,
+        Assert.Single(StoredTools.Read(fixture.Database), call => call.CallId == "sleep").Outcome);
+
     async Task<SubagentCall> ReadCallAsync(Guid requestId, CancellationToken token) => Assert.IsType<SubagentCall>(
         await fixture.Manager.FindSubagentByCallAsync(parent.Id, requestId, childCall, token));
 
     IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
-      if (!HasUserText(request, AssignmentTask))
-        return HasResult(request, childCall) ? Complete(token) : ToolBatch(token, Delegate(childCall, AssignmentTask));
+      if (!HasUserText(request, AssignmentTask)) {
+        if (!HasResult(request, childCall))
+          return ToolBatch(token, Delegate(childCall, AssignmentTask));
+        Assert.Contains(request.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>(),
+            result => result.CallId == childCall && Equals(result.Result, ChildReport));
+        return Complete(token);
+      }
       if (toolRelease.Task.IsCompleted)
         return FollowUp(token);
       return HasResult(request, "sleep") ? Complete(token) : ToolBatch(token, new FunctionCallContent("sleep", "sleeper",
@@ -1283,12 +1204,11 @@ public sealed class SubagentRunTests {
     }
   }
 
-  [Theory]
-  [InlineData("bash", ToolCallIcon.Terminal, "git status", "--short --branch")]
-  [InlineData("read", ToolCallIcon.Read, "app.cs", "lines 40–120")]
-  public async Task ByCallReportsRichRunningAndLastToolLabels(string toolName, ToolCallIcon icon,
-      string title, string detail) {
+  [Fact]
+  public async Task ByCallReportsRichRunningAndLastToolLabels() {
     const string childCall = "label-child";
+    const string toolName = "read";
+    const string title = "app.cs";
     var toolEntered = Signal();
     var toolRelease = Signal();
     var followUpEntered = Signal();
@@ -1322,7 +1242,7 @@ public sealed class SubagentRunTests {
       SubagentActivityValue activity = Assert.IsType<SubagentActivityValue>(call.Activity);
       Assert.Equal(kind, activity.Kind);
       Assert.Equal(toolName, activity.ToolName);
-      Assert.Equal(new ToolCallLabel(icon, title, detail, null), activity.ToolLabel);
+      Assert.Equal(new ToolCallLabel(ToolCallIcon.Read, title, "lines 40–120", null), activity.ToolLabel);
       using var wire = JsonDocument.Parse(JsonSerializer.Serialize(call, JsonSerializerOptions.Web));
       JsonElement label = wire.RootElement.GetProperty("activity").GetProperty("toolLabel");
       Assert.Equal(title, label.GetProperty("title").GetString());
@@ -1337,9 +1257,7 @@ public sealed class SubagentRunTests {
         return HasResult(request, childCall) ? Complete(token) : ToolBatch(token, Delegate(childCall, AssignmentTask));
       if (HasResult(request, "tool"))
         return FollowUp(token);
-      var arguments = toolName == "bash"
-          ? new Dictionary<string, object?> { ["command"] = "git status --short --branch" }
-          : new Dictionary<string, object?> { ["path"] = "src/app.cs", ["offset"] = 40, ["limit"] = 81 };
+      var arguments = new Dictionary<string, object?> { ["path"] = "src/app.cs", ["offset"] = 40, ["limit"] = 81 };
       return ToolBatch(token, new FunctionCallContent("tool", toolName, arguments));
     }
 

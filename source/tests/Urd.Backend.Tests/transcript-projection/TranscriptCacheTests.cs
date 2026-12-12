@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using Urd.Core.TranscriptProjection;
 using Urd.Core.TranscriptProjection.Cache;
 using Xunit;
 
@@ -102,10 +103,10 @@ public sealed class TranscriptCacheTests : IDisposable {
     var source = prior with { EntryId = Guid.NewGuid(), Identity = "new extent" };
     var token = cache.BeginMessage(cache.Open(source))!;
     var publication = new TranscriptCachePublication(cache, token);
-    var block = Urd.Core.TranscriptProjection.TranscriptMarkdownFormatter.Format("text",
-        new(Guid.NewGuid(), Guid.NewGuid(), 0), true, CancellationToken.None).Single();
+    var block = new TranscriptMarkdownBlock("block", 1, default, 1, TranscriptMarkdownBlockKind.Markdown,
+        default, "stamp", default, [], [], []);
     // A successful runner with a missing ordinal cannot certify the manifest.
-    publication.Add(block with { Order = 1 }, Urd.Core.TranscriptProjection.TranscriptMarkdownFormatter.Encode(block));
+    publication.Add(block, [1]);
     Assert.False(publication.Complete());
     Assert.True(publication.Failed);
     Assert.Null(cache.TotalLayoutBlocks(token));
@@ -130,13 +131,15 @@ public sealed class TranscriptCacheTests : IDisposable {
   }
 
   [Fact]
-  public void EvictionInvalidatesWholeMessageRatherThanExposingAPartialManifest() {
-    using var cache = new TranscriptCache(CachePath, 1, 768 * 1024);
+  public void EvictionInvalidatesWholeMessagesAndKeepsDiskUseWithinBudget() {
+    const long budget = 768 * 1024;
+    using var cache = new TranscriptCache(CachePath, 1, budget);
     var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "source");
     TranscriptCacheToken first = cache.BeginMessage(cache.Open(source))!;
     TranscriptCacheRecord[] pack = LargePack();
     Assert.True(cache.Publish(first, pack));
     Assert.True(cache.CompleteMessage(first, pack.Length));
+    Assert.True(Directory.GetFiles(directory).Sum(file => new FileInfo(file).Length) <= budget);
     var other = source with { EntryId = Guid.NewGuid() };
     TranscriptCacheToken second = cache.BeginMessage(cache.Open(other))!;
     Assert.True(cache.Publish(second, pack));
@@ -144,6 +147,15 @@ public sealed class TranscriptCacheTests : IDisposable {
     Assert.Null(cache.TotalLayoutBlocks(first));
     Assert.Empty(cache.ReadLayout(first, null, 10));
     Assert.Equal(10, cache.TotalLayoutBlocks(second));
+    Assert.True(Directory.GetFiles(directory).Sum(file => new FileInfo(file).Length) <= budget);
+    // Each roughly 160 KB pack exceeds half the 174 KiB payload budget, forcing eviction.
+    for (int i = 0; i < 6; i++) {
+      var next = source with { SessionId = Guid.NewGuid(), EntryId = Guid.NewGuid() };
+      TranscriptCacheToken token = cache.BeginMessage(cache.Open(next))!;
+      Assert.True(cache.Publish(token, pack));
+      Assert.True(cache.CompleteMessage(token, pack.Length));
+      Assert.True(Directory.GetFiles(directory).Sum(file => new FileInfo(file).Length) <= budget);
+    }
   }
 
   [Fact]
@@ -154,21 +166,6 @@ public sealed class TranscriptCacheTests : IDisposable {
     var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "revision");
     Assert.Null(cache.Find(source));
     Assert.True(new FileInfo(CachePath + ".v1").Length < 300 * 1024);
-  }
-
-  [Fact]
-  public void RepeatedEvictionsKeepAllocatedDatabaseAndJournalWithinBudget() {
-    const long budget = 768 * 1024;
-    using var cache = new TranscriptCache(CachePath, 1, budget);
-    TranscriptCacheRecord[] records = LargePack();
-    // Each roughly 160 KB pack exceeds half the 174 KiB payload budget, forcing eviction.
-    for (int i = 0; i < 8; i++) {
-      var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "revision");
-      TranscriptCacheToken token = cache.BeginMessage(cache.Open(source))!;
-      Assert.True(cache.Publish(token, records));
-      Assert.True(cache.CompleteMessage(token, records.Length));
-      Assert.True(Directory.GetFiles(directory).Sum(file => new FileInfo(file).Length) <= budget);
-    }
   }
 
   private static TranscriptCacheRecord[] LargePack() {

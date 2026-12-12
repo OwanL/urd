@@ -9,26 +9,35 @@ using Xunit;
 
 namespace Urd.Backend.Tests.Tools;
 
-// xUnit creates a new instance per case. Each case owns its own Chrome profile.
-public abstract class BrowserLoopbackFixture : IAsyncLifetime {
+public abstract class BrowserLoopbackFixture : IAsyncLifetime, IClassFixture<BrowserTestHost> {
   protected static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(30);
 
-  private readonly string profileRoot = Path.Combine(Path.GetTempPath(), "urd-browser-tests", Guid.NewGuid().ToString("N"));
+  private readonly BrowserTestHost browser;
+  private readonly bool ownsBrowser;
+  private readonly ConcurrentBag<Task> browserCommands = [];
   private readonly Guid owner = Guid.NewGuid();
+  private readonly HashSet<Guid> owners = [];
   private readonly ConcurrentBag<string> spills = [];
-  private readonly BrowserTestDriver driver;
-  private BrowserHost? host;
   private BrowserTool? tool;
 
   private protected BrowserLoopbackSite Site { get; } = new();
-  private protected IBrowserLoginFill? SavedLoginFill { get; set; }
+  private protected void SetSavedLoginFill(IBrowserLoginFill fill) {
+    if (!ownsBrowser)
+      throw new InvalidOperationException("Saved-login cases require an isolated browser profile.");
+    browser.SavedLoginFill = fill;
+  }
+  private protected TimeProvider? NavigationClock { get; set; }
+  private protected int ElementTimeoutMilliseconds { get; set; } = BrowserTool.DefaultElementTimeoutMilliseconds;
 
-  private BrowserHost Host => host ??= new(profileRoot, _ => Task.FromResult(false),
-      browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"), savedLoginFill: SavedLoginFill,
-      secretProtector: TestProfileSecrets.Protector, launchSource: driver);
+  private BrowserHost Host => browser.Host;
 
-  protected BrowserLoopbackFixture(BrowserTestDriver driver) {
-    this.driver = driver;
+  protected BrowserLoopbackFixture(BrowserTestDriver driver) : this(new BrowserTestHost(driver)) {
+    ownsBrowser = true;
+  }
+
+  protected BrowserLoopbackFixture(BrowserTestHost browser) {
+    this.browser = browser;
+    owners.Add(owner);
     Site.Add("/click", """
       <!doctype html><html><body>
       <button onclick="document.getElementById('out').textContent = 'clicked'">Act</button>
@@ -77,14 +86,14 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime {
     Site.Add("/many-change", """
       <!doctype html><html><body>
       <button onclick="for (let i = 1; i <= 6; i++) document.getElementById('row-' + i).textContent = 'Updated row ' + i + ': ' + 'changed '.repeat(12)">Change most</button>
-      <button id="row-1">Initial row 1: original original original original original original original original original original original original</button>
-      <button id="row-2">Initial row 2: original original original original original original original original original original original original</button>
-      <button id="row-3">Initial row 3: original original original original original original original original original original original original</button>
-      <button id="row-4">Initial row 4: original original original original original original original original original original original original</button>
-      <button id="row-5">Initial row 5: original original original original original original original original original original original original</button>
-      <button id="row-6">Initial row 6: original original original original original original original original original original original original</button>
-      <button id="row-7">Stable row 7: original original original original original original original original original original original original</button>
-      <button id="row-8">Stable row 8: original original original original original original original original original original original original</button>
+      <script>
+        for (let row = 1; row <= 8; row++) {
+          const button = document.createElement('button');
+          button.id = `row-${row}`;
+          button.textContent = `${row <= 6 ? 'Initial' : 'Stable'} row ${row}: ${'original '.repeat(12).trim()}`;
+          document.body.append(button);
+        }
+      </script>
       </body></html>
       """);
     Site.Add("/reload", """
@@ -139,37 +148,38 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime {
       """);
   }
 
-  Task IAsyncLifetime.InitializeAsync() => Task.CompletedTask;
+  Task IAsyncLifetime.InitializeAsync() => Site.StartAsync();
 
   async Task IAsyncLifetime.DisposeAsync() {
+    await using var site = Site;
     try {
-      if (host is not null)
-        await host.DisposeAsync();
+      if (browserCommands.IsEmpty)
+        return;
+      IPage[] pages = owners.SelectMany(usedOwner => Host.Pages.List(usedOwner)).Select(page => page.Page).ToArray();
+      foreach (Guid usedOwner in owners)
+        await Host.CloseOwnerAsync(usedOwner);
+      // Closing pages normally settles dispatched commands. Retire the whole driver if any
+      // work outlived its page, so a timed-out case cannot affect the next case.
+      if (pages.Any(page => !page.IsClosed) || browserCommands.Any(command => !command.IsCompleted))
+        await browser.RetireAsync();
+      Task drained = Task.WhenAll(browserCommands);
+      await drained.WaitAsync(StepTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+      Assert.True(drained.IsCompleted, "Browser commands did not settle after their pages closed.");
     } finally {
-      Site.Dispose();
+      if (ownsBrowser)
+        await browser.DisposeAsync();
       foreach (string spill in spills)
         File.Delete(spill);
-      await DeleteProfileAsync();
-    }
-  }
-
-  private async Task DeleteProfileAsync() {
-    for (int attempt = 0; attempt < 5 && Directory.Exists(profileRoot); attempt++) {
-      try {
-        Directory.Delete(profileRoot, recursive: true);
-        return;
-      } catch (IOException) {
-        await Task.Delay(200).ConfigureAwait(false);
-      } catch (UnauthorizedAccessException) {
-        return;
-      }
     }
   }
 
   private protected BrowserInteraction Interaction => BrowserInteraction.For(Page);
 
-  private protected Task<BrowserPage<IPage>> OpenPageAsync(Guid? pageOwner = null) =>
-      Host.OpenAsync(pageOwner ?? owner, CancellationToken.None).WaitAsync(StepTimeout);
+  private protected Task<BrowserPage<IPage>> OpenPageAsync(Guid? pageOwner = null) {
+    Guid target = pageOwner ?? owner;
+    owners.Add(target);
+    return WithinStepAsync(Host.OpenAsync(target, CancellationToken.None));
+  }
 
   private protected async Task<IPage> NavigateToHttpsAsync(string url, string html = "<h1>sign-in page marker</h1>",
       Guid? pageOwner = null) {
@@ -217,9 +227,8 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime {
     var context = new HarnessToolContext(pageOwner, ExecutionId ?? pageOwner, CallId ?? Guid.NewGuid().ToString(), null!) {
       RequestId = RequestId ?? Guid.NewGuid(), BrowserContextStamp = ContextStamp, Background = Background
     };
-    BrowserTool browser = tool ??= new(Host);
-    ToolOutput result = await browser.RunAsync(JsonSerializer.SerializeToElement(values), context, cancellation)
-        .WaitAsync(StepTimeout, CancellationToken.None);
+    BrowserTool browserTool = tool ??= new(Host, NavigationClock, ElementTimeoutMilliseconds);
+    ToolOutput result = await WithinStepAsync(browserTool.RunAsync(JsonSerializer.SerializeToElement(values), context, cancellation));
     // Production applies the shared output cap to every tool result; mirror it here so spill
     // behavior is exercised the way the model actually receives it.
     ToolOutput bounded = await ToolOutputLimit.ApplyAsync(result);
@@ -228,6 +237,11 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime {
         spills.Add(path);
     }
     return bounded;
+  }
+
+  private Task<T> WithinStepAsync<T>(Task<T> command) {
+    browserCommands.Add(command);
+    return command.WaitAsync(StepTimeout);
   }
 
   private protected async Task<ToolOutput> WaitForSnapshotTextAsync(string expected) {

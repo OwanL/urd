@@ -11,7 +11,7 @@ public sealed class SessionEventHubTests {
   [Fact]
   public async Task SessionListInvalidationCoalescesAcrossPrimaryCreationsAndClosureOnEveryPage() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     await using var sessions = new SessionManager(store, _ => new FakeChatClient());
     using var hub = new SessionEventHub(sessions);
     Assert.True(hub.TryCreate(out SessionEventPage first));
@@ -43,7 +43,7 @@ public sealed class SessionEventHubTests {
   [Fact]
   public async Task SwitchingWatchedChatReplaysUnchangedTabsWithoutWaitingForTheirSessionLocks() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     await using var sessions = new SessionManager(store, _ => new FakeChatClient());
     PrimarySession background = await sessions.CreatePrimaryAsync();
     PrimarySession first = await sessions.CreatePrimaryAsync();
@@ -71,7 +71,7 @@ public sealed class SessionEventHubTests {
   [Fact]
   public async Task AttentionIsLiveOnlyAndCoalescesPerKind() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     await using var sessions = new SessionManager(store, _ => new FakeChatClient());
     using var hub = new SessionEventHub(sessions);
     sessions.NotifyAttention(AttentionKind.Question);
@@ -100,7 +100,7 @@ public sealed class SessionEventHubTests {
   [Fact]
   public void RefusesPagesPastTheProcessLimit() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var sessions = new SessionManager(store, _ => new FakeChatClient());
     using var hub = new SessionEventHub(sessions);
     var pages = new List<SessionEventPage>();

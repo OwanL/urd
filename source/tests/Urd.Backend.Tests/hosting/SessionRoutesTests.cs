@@ -25,7 +25,7 @@ public sealed class SessionRoutesTests {
   public async Task SubmissionPresentationUsesTranscriptWireAndOnlyExposesAcceptedReceipts() {
     using var database = new TemporaryDatabase();
     Guid session, accepted = Guid.NewGuid(), refused = Guid.NewGuid(), attachment = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       using var bitmap = new SKBitmap(8, 6);
       using SKData png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
@@ -59,7 +59,7 @@ public sealed class SessionRoutesTests {
   public async Task OperationInterruptDoesNotNeedAnExecutionIdAndQueueHoldHasAnAddressedRelease() {
     using var database = new TemporaryDatabase();
     Guid sessionId = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path))
+    using (UrdStore store = TestStore.Open(database))
       store.Sessions.CreatePrimary(sessionId);
     await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database),
         testProfileProtector: UnavailableProfileSecretProtector.Instance);
@@ -136,7 +136,7 @@ public sealed class SessionRoutesTests {
   public async Task PromptQueueReceiptsAndRemovalAreSharedWhileInterrupted() {
     using var database = new TemporaryDatabase();
     Guid session, run = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "initial", TestLlmSelection.Default), true, run);
       store.Executions.RequestInterrupt(new(session, run, 0));
@@ -185,7 +185,7 @@ public sealed class SessionRoutesTests {
   public async Task WorkingTimeSnapshotUsesCamelCaseCategories() {
     using var database = new TemporaryDatabase();
     Guid session, run = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, run);
       var checkpoint = new WorkingTimeCheckpoint(30, [
@@ -261,7 +261,7 @@ public sealed class SessionRoutesTests {
   }
 
   [Fact]
-  public async Task CreateSendReceiptSnapshotAndContentKeepTheirWireShape() {
+  public async Task MessageAndContinuationReceiptsSnapshotAndContentKeepTheirWireShape() {
     using var database = new TemporaryDatabase();
     await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));
     await server.WaitForReadyAsync();
@@ -348,6 +348,44 @@ public sealed class SessionRoutesTests {
       savedText.Append(page.Text);
     }
     Assert.Equal(text, savedText.ToString());
+
+    await AssertContinuationRoutesAsync(server.Client, sessionId, snapshot);
+  }
+
+  private static async Task AssertContinuationRoutesAsync(HttpClient client, Guid sessionId, SessionSnapshot snapshot) {
+    Assert.True(snapshot.CanContinue);
+    var continuation = new ContinuationSubmission(Guid.NewGuid(), snapshot.HistoryRevision,
+        snapshot.LastSettlement!.ExecutionId, TestLlmSelection.Default, ResumePaused: false);
+    using HttpResponseMessage continued = await RequestAsync(client, HttpMethod.Post,
+        $"/api/sessions/{sessionId}/continuations", JsonContent.Create(continuation, options: json));
+    Assert.Equal(HttpStatusCode.OK, continued.StatusCode);
+    ContinuationReceipt continuationReceipt = (await continued.Content.ReadFromJsonAsync<ContinuationReceipt>(json))!;
+    Assert.Equal(continuation.OperationId, continuationReceipt.ExecutionId);
+    using (HttpResponseMessage retained = await RequestAsync(client, HttpMethod.Get,
+        $"/api/sessions/{sessionId}/continuations/{continuation.OperationId}")) {
+      Assert.Equal(HttpStatusCode.OK, retained.StatusCode);
+      Assert.Equal(continuationReceipt, await retained.Content.ReadFromJsonAsync<ContinuationReceipt>(json));
+    }
+    using (HttpResponseMessage absent = await RequestAsync(client, HttpMethod.Get,
+        $"/api/sessions/{sessionId}/continuations/{Guid.NewGuid()}")) {
+      Assert.Equal(HttpStatusCode.OK, absent.StatusCode);
+      Assert.Equal("null", await absent.Content.ReadAsStringAsync());
+    }
+
+    ContinuationSubmission stale = continuation with {
+      OperationId = Guid.NewGuid(), ExpectedHistoryRevision = snapshot.HistoryRevision + 1
+    };
+    using (HttpResponseMessage conflict = await RequestAsync(client, HttpMethod.Post,
+        $"/api/sessions/{sessionId}/continuations", JsonContent.Create(stale, options: json)))
+      Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+
+    await HttpTest.SettledAsync(continuationReceipt.ExecutionId, () => ReadSnapshotAsync(client, sessionId));
+    using (HttpResponseMessage missingInput = await RequestAsync(client, HttpMethod.Post,
+        $"/api/sessions/{sessionId}/executions/{continuationReceipt.ExecutionId}/pending-inputs/{Guid.NewGuid()}/remove",
+        JsonBody("{}"))) {
+      Assert.Equal(HttpStatusCode.OK, missingInput.StatusCode);
+      Assert.False(await missingInput.Content.ReadFromJsonAsync<bool>());
+    }
   }
 
   [Fact]
@@ -357,7 +395,7 @@ public sealed class SessionRoutesTests {
     string text = string.Concat(Enumerable.Repeat("not sent 🙂", 4000));
     var submission = new UserMessageSubmission(Guid.NewGuid(), 0, text, TestLlmSelection.Default);
     UserMessageReceipt receipt;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       sessionId = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       var identity = new ExecutionIdentity(sessionId, run, 0);
       receipt = store.UserMessages.Submit(sessionId, 0, submission, true, run).Receipt;
@@ -396,58 +434,6 @@ public sealed class SessionRoutesTests {
     using HttpResponseMessage missing = await RequestAsync(server.Client, HttpMethod.Get,
         $"/api/sessions/{Guid.NewGuid()}/not-sent");
     Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-  }
-
-  [Fact]
-  public async Task ContinuationReceiptIsRetainedAndMissingPendingInputRemovalReturnsFalse() {
-    using var database = new TemporaryDatabase();
-    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));
-    await server.WaitForReadyAsync();
-    using HttpResponseMessage created = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/sessions", JsonBody("{}"));
-    using JsonDocument createdBody = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
-    Guid sessionId = createdBody.RootElement.GetProperty("sessionId").GetGuid();
-
-    var message = new UserMessageSubmission(Guid.NewGuid(), 0, "initial", TestLlmSelection.Default);
-    using HttpResponseMessage sent = await RequestAsync(server.Client, HttpMethod.Post,
-        $"/api/sessions/{sessionId}/message-submissions", JsonContent.Create(message, options: json));
-    UserMessageReceipt accepted = (await sent.Content.ReadFromJsonAsync<UserMessageReceipt>(json))!;
-    SessionSnapshot completed = await HttpTest.SettledAsync(accepted.ExecutionId!.Value,
-        () => ReadSnapshotAsync(server.Client, sessionId));
-    Assert.True(completed.CanContinue);
-
-    var continuation = new ContinuationSubmission(Guid.NewGuid(), completed.HistoryRevision,
-        completed.LastSettlement!.ExecutionId, TestLlmSelection.Default, ResumePaused: false);
-    using HttpResponseMessage continued = await RequestAsync(server.Client, HttpMethod.Post,
-        $"/api/sessions/{sessionId}/continuations", JsonContent.Create(continuation, options: json));
-    Assert.Equal(HttpStatusCode.OK, continued.StatusCode);
-    ContinuationReceipt receipt = (await continued.Content.ReadFromJsonAsync<ContinuationReceipt>(json))!;
-    Assert.Equal(continuation.OperationId, receipt.ExecutionId);
-    using (HttpResponseMessage retained = await RequestAsync(server.Client, HttpMethod.Get,
-        $"/api/sessions/{sessionId}/continuations/{continuation.OperationId}")) {
-      Assert.Equal(HttpStatusCode.OK, retained.StatusCode);
-      Assert.Equal(receipt, await retained.Content.ReadFromJsonAsync<ContinuationReceipt>(json));
-    }
-    using (HttpResponseMessage absent = await RequestAsync(server.Client, HttpMethod.Get,
-        $"/api/sessions/{sessionId}/continuations/{Guid.NewGuid()}")) {
-      Assert.Equal(HttpStatusCode.OK, absent.StatusCode);
-      Assert.Equal("null", await absent.Content.ReadAsStringAsync());
-    }
-
-    ContinuationSubmission stale = continuation with {
-      OperationId = Guid.NewGuid(), ExpectedHistoryRevision = completed.HistoryRevision + 1
-    };
-    using (HttpResponseMessage conflict = await RequestAsync(server.Client, HttpMethod.Post,
-        $"/api/sessions/{sessionId}/continuations", JsonContent.Create(stale, options: json)))
-      Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
-
-    await HttpTest.SettledAsync(receipt.ExecutionId, () => ReadSnapshotAsync(server.Client, sessionId));
-    using (HttpResponseMessage missingInput = await RequestAsync(server.Client, HttpMethod.Post,
-        $"/api/sessions/{sessionId}/executions/{receipt.ExecutionId}/pending-inputs/{Guid.NewGuid()}/remove",
-        JsonBody("{}"))) {
-      Assert.Equal(HttpStatusCode.OK, missingInput.StatusCode);
-      Assert.False(await missingInput.Content.ReadFromJsonAsync<bool>());
-    }
   }
 
   private static async Task<SessionSnapshot> ReadSnapshotAsync(HttpClient client, Guid sessionId) {

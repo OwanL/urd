@@ -15,6 +15,9 @@ import { readTranscript } from "../support/ReadTranscript.ts";
 import { ServerProcess } from "../support/ServerProcess.ts";
 import { startLocalModelServer, type ModelRequest } from "../support/LocalModelServer.ts";
 
+const servers = ServerProcess.group();
+test.after(() => servers.stop());
+
 // Primary prepasses use separate providers; a child shares its bucket provider with its prepasses.
 async function setup(t: TestContext) {
   const first = await startLocalModelServer();
@@ -25,8 +28,7 @@ async function setup(t: TestContext) {
   t.after(() => auxiliary.close());
   const titles = await startLocalModelServer();
   t.after(() => titles.close());
-  const server = await ServerProcess.start();
-  t.after(() => server.stop());
+  const server = await servers.start();
   const directory = await mkdtemp(join(tmpdir(), "urd-agent-communication-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
 

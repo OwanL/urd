@@ -10,6 +10,9 @@ internal static class TestServerMain {
     if (OperatingSystem.IsLinux() && LinuxShellSupervisor.TryRun(args, out int supervisorExitCode))
       return supervisorExitCode;
 
+    if (args is ["--test-server-group", var root])
+      return await RunGroupAsync(root);
+
     bool runningServer = args.Contains("--test-running-server", StringComparer.Ordinal);
     ServerOptions options;
     try {
@@ -35,18 +38,38 @@ internal static class TestServerMain {
     try {
       if (stopping.IsCancellationRequested)
         return 0;
-      return await Program.RunServerAsync(options, (origin, _) => {
-        Console.Out.WriteLine(JsonSerializer.Serialize(new {
-          @event = "urd-ready",
-          origin = origin.GetLeftPart(UriPartial.Authority)
-        }));
-      }, null, stopping.Token, warmInstructions: true, testProfileProtector: TestProfileSecrets.Protector);
+      return await RunAsync(options, stopping.Token);
     } catch (Exception failure) {
       await Console.Error.WriteLineAsync(failure.ToString());
       return 1;
     } finally {
       await stopping.CancelAsync();
       await hostMonitor;
+    }
+  }
+
+  private static Task<int> RunAsync(ServerOptions options, CancellationToken stopping) =>
+      Program.RunServerAsync(options, (origin, _) => {
+        Console.Out.WriteLine(JsonSerializer.Serialize(new {
+          @event = "urd-ready",
+          origin = origin.GetLeftPart(UriPartial.Authority)
+        }));
+      }, null, stopping, warmInstructions: true, testProfileProtector: TestProfileSecrets.Protector);
+
+  // Each blank line requests a fresh profile. Any server exit ends the whole group.
+  private static async Task<int> RunGroupAsync(string root) {
+    var servers = new List<Task>();
+    while (true) {
+      var request = Task.Run(Console.ReadLine);
+      Task completed = await Task.WhenAny(servers.Append(request));
+      if (completed != request) {
+        await completed;
+        return 1;
+      }
+      if (await request != "")
+        return 0;
+      var options = new ServerOptions(Path.Combine(root, $"profile-{servers.Count}"), 0);
+      servers.Add(RunAsync(options, CancellationToken.None));
     }
   }
 }

@@ -46,13 +46,42 @@ export class ServerProcess {
   }
 
   static async start(options: { dataRoot?: string } = {}): Promise<ServerProcess> {
+    return (await ServerProcess.launch(options.dataRoot, false)).server;
+  }
+
+  static group() {
+    let host: ReturnType<typeof ServerProcess.launch> | undefined;
+    let pending: Promise<URL>;
+    return {
+      // Serialize only readiness so each caller gets a different, untouched server.
+      start() {
+        if (!host) {
+          host = ServerProcess.launch(undefined, true);
+          pending = host.then(({ server }) => server.origin);
+        } else {
+          const current = host;
+          pending = pending.then(async () => (await current).next());
+        }
+        return pending.then((origin) => ({ origin }));
+      },
+      async stop() {
+        if (!host) return;
+        const { server } = await host;
+        const exited = server.child.exitCode !== null || server.child.signalCode !== null;
+        await server.stop();
+        if (exited) throw new Error("Server group exited unexpectedly");
+      },
+    };
+  }
+
+  private static async launch(root: string | undefined, grouped: boolean) {
     if (basename(assembly) !== "Urd.Backend.Tests.dll")
       throw new Error(
         "URD_TEST_SERVER_ASSEMBLY must point to Urd.Backend.Tests.dll, not the production server",
       );
     await access(assembly);
-    const ownsDataRoot = options.dataRoot === undefined;
-    const dataRoot = options.dataRoot ?? (await mkdtemp(join(tmpdir(), "urd-ui-integration-")));
+    const ownsDataRoot = root === undefined;
+    const dataRoot = root ?? (await mkdtemp(join(tmpdir(), "urd-ui-integration-")));
     let child: ChildProcessWithoutNullStreams;
     const environment = Object.fromEntries(
       Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("URD_HOST_")),
@@ -60,7 +89,9 @@ export class ServerProcess {
     try {
       child = spawn(
         process.env.DOTNET_HOST_PATH ?? "dotnet",
-        [assembly, "--data-root", dataRoot, "--port", "0", "--no-tray"],
+        grouped
+          ? [assembly, "--test-server-group", dataRoot]
+          : [assembly, "--data-root", dataRoot, "--port", "0", "--no-tray"],
         {
           stdio: "pipe",
           windowsHide: true,
@@ -88,9 +119,10 @@ export class ServerProcess {
     child.on("error", (error) => {
       errors = (errors + String(error)).slice(-8_192);
     });
-    child.stdin.end();
-    try {
-      const origin = await new Promise<URL>((resolve, reject) => {
+    if (grouped) child.stdin.on("error", () => child.kill("SIGKILL"));
+    else child.stdin.end();
+    const next = () =>
+      new Promise<URL>((resolve, reject) => {
         const timer = setTimeout(() => finish(new Error("Server readiness timed out")), 30_000);
         const onError = (error: Error) => finish(error);
         const onClose = (code: number | null, signal: NodeJS.Signals | null) =>
@@ -140,16 +172,24 @@ export class ServerProcess {
         child.once("error", onError);
         child.once("close", onClose);
         lines.on("line", onLine);
+        if (grouped) {
+          if (child.exitCode !== null || child.signalCode !== null)
+            onClose(child.exitCode, child.signalCode);
+          else child.stdin.write("\n");
+        }
       });
+    try {
+      const origin = await next();
       if (child.pid === undefined) throw new Error("Server process did not expose a PID");
-      return new ServerProcess(origin, child, closed, dataRoot, ownsDataRoot, child.pid);
+      const server = new ServerProcess(origin, child, closed, dataRoot, ownsDataRoot, child.pid);
+      return { server, next };
     } catch (error) {
       await ServerProcess.reap(child, closed);
       if (ownsDataRoot)
         await rm(dataRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
       throw error;
     } finally {
-      lines.close();
+      if (!grouped) lines.close();
     }
   }
 

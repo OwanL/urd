@@ -43,6 +43,7 @@ internal sealed class SubagentRuns(
       return ReadReport(call.ChildId, settled);
 
     SubagentSession? child = null;
+    SubagentSession? started = null;
     try {
       child = await registry.WithChildAdmissionAsync<SubagentSession>(parent, async () => {
         cancellation.ThrowIfCancellationRequested();
@@ -56,7 +57,7 @@ internal sealed class SubagentRuns(
       if (child is not null) {
         if (beforeChildStart is not null)
           await beforeChildStart(child.Id);
-        SubagentSession? started = await registry.WithChildAdmissionAsync(parent, async () => {
+        started = await registry.WithChildAdmissionAsync(parent, async () => {
           RecoveredExecution run = store.Pauses.ReadExecution(child.Id)
               ?? throw new InvalidOperationException("The recovered subagent has no execution.");
           if (run.Id != call.ExecutionId)
@@ -65,13 +66,14 @@ internal sealed class SubagentRuns(
           return child;
         }, cancellation);
         if (started is not null)
-          return await WaitForChildAsync(child, call.ExecutionId, cancellation);
+          return await WaitForChildAsync(started, call.ExecutionId, cancellation);
       }
       // An ancestor or shutdown fenced admission before cancellation reached this call.
       // Keep the durable edge pending for the owner's cancellation or suspension decision.
       await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
       return null;
-    } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
+    } catch (OperationCanceledException) when (started is null && cancellation.IsCancellationRequested) {
+      // Only an unstarted child can be settled from storage by the parent.
       return null;
     } finally {
       if (child is not null)
@@ -188,19 +190,20 @@ internal sealed class SubagentRuns(
 
   private async Task<SubagentRunResult> WaitForChildAsync(SubagentSession child, Guid executionId,
       CancellationToken cancellation) {
-    bool settled = false;
     try {
       SessionExecutionResult outcome = await child.WaitForExecutionFinishAsync(executionId, cancellation);
-      SubagentRunResult report = ReadReport(child.Id, outcome);
-      settled = true;
-      return report;
+      return ReadReport(child.Id, outcome);
     } catch (OperationCanceledException failure) {
+      await StopChildAsync(child);
+      // A cancelled wait does not supersede a report the child already committed.
+      if (store.Executions.ReadSettlement(child.Id, executionId) is { Outcome: not ExecutionOutcome.Cancelled } saved)
+        return ReadReport(child.Id, saved);
       return Cancelled(child.Id) with {
         OwnerCancelled = failure.CancellationToken == cancellation && cancellation.IsCancellationRequested
       };
-    } finally {
-      if (!settled)
-        await StopChildAsync(child);
+    } catch {
+      await StopChildAsync(child);
+      throw;
     }
   }
 
@@ -230,7 +233,7 @@ internal sealed class SubagentRuns(
   private static SubagentRunResult Error(Guid childSessionId, string message) =>
       new(childSessionId, Report: null, Error: message);
 
-  private static SubagentRunResult Cancelled(Guid childSessionId) =>
+  internal static SubagentRunResult Cancelled(Guid childSessionId) =>
       new(childSessionId, Report: null, Error: "The subagent task was cancelled.", Cancelled: true);
 
   // One prepared bounded child: ownership, inherited directory and its whole assignment.

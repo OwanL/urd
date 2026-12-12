@@ -204,8 +204,103 @@ public sealed class PausedExecutionRecoveryTests {
         expectedShutdownError: SaveFailure);
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task CancellingBeforeRestoreSettlesOnlyTheSavedBranch(bool cancelPending) {
+    var registered = Signal();
+    var release = Signal();
+    int registrations = 0;
+    await WithPausedTreeAsync(async tree => {
+      try {
+        await tree.ResumeAsync();
+        await registered.Task.WaitAsync(TestTimeout);
+        if (cancelPending) {
+          await WaitUntilAsync(() => Task.FromResult(StoredTools.Read(tree.Database)
+              .Any(tool => tool.CallId == "cancel" && tool.Outcome is not null)));
+        } else {
+          await tree.CancelFirstChildAsync();
+        }
+      } finally {
+        release.TrySetResult();
+      }
+      Assert.Equal(ExecutionOutcome.Completed, (await tree.FinishAsync()).Outcome);
+      var tools = StoredTools.Read(tree.Database);
+      StoredTool cancelled = Assert.Single(tools, tool => tool.CallId == "first-child");
+      Assert.Equal(ExecutionOutcome.Cancelled, cancelled.Outcome);
+      Assert.Contains(cancelPending ? "The subagent task was cancelled." : "The user stopped this tool call",
+          cancelled.ResultJson, StringComparison.Ordinal);
+      Assert.Equal(ExecutionOutcome.Completed, Assert.Single(tools, tool => tool.CallId == "second-child").Outcome);
+      var children = StoredExecutions.Read(tree.Database).Where(run => run.SessionId != tree.Primary.Id).ToArray();
+      Assert.Equal(2, children.Count(run => run.Outcome == ExecutionOutcome.Cancelled));
+      Assert.Single(children, run => run.Outcome == ExecutionOutcome.Completed);
+      Assert.Equal(2, registrations); // The cancelled branch's nested child was never reopened.
+      Assert.Equal(0, tree.ProviderSends());
+      foreach (StoredExecution child in children)
+        Assert.False(await tree.Manager.IsSubagentLiveAsync(child.SessionId));
+    }, twoChildren: true, nested: true, firstChildBackground: cancelPending, cancelPendingOnResume: cancelPending,
+        recoveredReport: token => TextUpdates(["sibling report"], token), beforeStart: _ => {
+          if (Interlocked.Increment(ref registrations) != 1)
+            return Task.CompletedTask;
+          registered.TrySetResult();
+          return release.Task.WaitAsync(TestTimeout);
+        });
+  }
+
   [Fact]
-  public async Task AChildCancelledDuringRejoinIsCancelledInTheParentsToolResult() {
+  public async Task FailedSavedBranchCancellationRollsBackDescendantsAndDoesNotReportSuccess() {
+    const string failure = "saved branch cancellation rejected by fixture";
+    var registered = Signal();
+    var release = Signal();
+    await WithPausedTreeAsync(async tree => {
+      tree.Database.Execute($"""
+        CREATE TRIGGER fail_branch_stop BEFORE UPDATE OF outcome ON execution_runs
+        WHEN NEW.outcome IS NOT NULL AND OLD.session_id IN (SELECT session_id FROM sessions WHERE owning_call_id = 'first-child')
+        BEGIN SELECT RAISE(ABORT, '{failure}'); END;
+        """);
+      try {
+        await tree.ResumeAsync();
+        await registered.Task.WaitAsync(TestTimeout);
+        await tree.CancelFirstChildAsync();
+      } finally {
+        release.TrySetResult();
+      }
+      Exception fault = await Assert.ThrowsAnyAsync<Exception>(() => tree.FinishAsync());
+      Assert.Contains(failure, fault.ToString(), StringComparison.Ordinal);
+      Assert.True((await tree.Primary.ReadSnapshotAsync()).RequiresRecovery);
+      Assert.All(StoredExecutions.Read(tree.Database), run => Assert.Null(run.Outcome));
+      Assert.Null(Assert.Single(StoredTools.Read(tree.Database), tool => tool.CallId == "first-child").ResultJson);
+    }, nested: true, expectedShutdownError: failure, beforeStart: _ => {
+      registered.TrySetResult();
+      return release.Task.WaitAsync(TestTimeout);
+    });
+  }
+
+  [Fact]
+  public async Task CancelPendingStopsAnAlreadyRestoredChildAndDeliversOneResult() {
+    var streaming = Signal();
+    var finishSibling = Signal();
+    await WithPausedTreeAsync(async tree => {
+      try {
+        await tree.ResumeAsync();
+        await streaming.Task.WaitAsync(TestTimeout);
+        await WaitUntilAsync(async () => (await tree.Primary.ReadSnapshotAsync()).Pauses is { Count: 1 });
+      } finally {
+        finishSibling.TrySetResult(); // The parent's next request can now cancel the background child.
+      }
+      Assert.Equal(ExecutionOutcome.Completed, (await tree.FinishAsync()).Outcome);
+      StoredTool child = Assert.Single(StoredTools.Read(tree.Database), tool => tool.CallId == "first-child");
+      Assert.Equal(ExecutionOutcome.Cancelled, child.Outcome);
+      Assert.Single(tree.Client.LastRequest, message => message.Text.Contains("The subagent task was cancelled.", StringComparison.Ordinal));
+      Assert.Single(StoredExecutions.Read(tree.Database), run => run.Outcome == ExecutionOutcome.Cancelled);
+    }, twoChildren: true, firstChildBackground: true, cancelPendingOnResume: true,
+        recoveredReport: token => Paused(streaming, finishSibling, token));
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task AChildCancelledDuringRejoinIsCancelledInTheParentsToolResult(bool throughActivity) {
     var streaming = Signal();
     var release = Signal();
     try {
@@ -213,14 +308,19 @@ public sealed class PausedExecutionRecoveryTests {
         await tree.ResumeAsync();
         await streaming.Task.WaitAsync(TestTimeout);
         StoredExecution run = Assert.Single(StoredExecutions.Read(tree.Database), run => run.SessionId != tree.Primary.Id);
-        SubagentSession child = Assert.IsType<SubagentSession>(await tree.Manager.Registry.FindOpenAsync(run.SessionId));
-        Assert.Equal(StopStatus.Requested, (await child.RequestStopAsync(run.ExecutionId)).Status);
+        if (throughActivity) {
+          await tree.CancelFirstChildAsync();
+        } else {
+          SubagentSession child = Assert.IsType<SubagentSession>(await tree.Manager.Registry.FindOpenAsync(run.SessionId));
+          Assert.Equal(StopStatus.Requested, (await child.RequestStopAsync(run.ExecutionId)).Status);
+        }
         Assert.Equal(ExecutionOutcome.Completed, (await tree.FinishAsync()).Outcome);
         Assert.Equal(ExecutionOutcome.Cancelled,
             Assert.Single(StoredExecutions.Read(tree.Database), saved => saved.ExecutionId == run.ExecutionId).Outcome);
         StoredTool result = Assert.Single(StoredTools.Read(tree.Database), tool => tool.CallId == "first-child");
         Assert.Equal(ExecutionOutcome.Cancelled, result.Outcome);
-        Assert.Contains("The subagent task was cancelled.", result.ResultJson, StringComparison.Ordinal);
+        Assert.Contains(throughActivity ? "The user stopped this tool call" : "The subagent task was cancelled.",
+            result.ResultJson, StringComparison.Ordinal);
       }, recoveredReport: token => Paused(streaming, release, token));
     } finally {
       release.TrySetResult();
@@ -274,7 +374,8 @@ public sealed class PausedExecutionRecoveryTests {
 
   private static async Task WithPausedTreeAsync(Func<PausedTree, Task> verify, bool twoChildren = false,
       Func<Guid, Task>? beforeStart = null, Func<CancellationToken, IAsyncEnumerable<ChatResponseUpdate>>? recoveredReport = null,
-      string? expectedShutdownError = null, bool nested = false, bool firstChildBackground = false) {
+      string? expectedShutdownError = null, bool nested = false, bool firstChildBackground = false,
+      bool cancelPendingOnResume = false) {
     const string model = "fixture-model";
     using var database = new TemporaryDatabase();
     string directory = Path.GetDirectoryName(database.Path)!;
@@ -373,6 +474,9 @@ public sealed class PausedExecutionRecoveryTests {
           return recoveredReport(token);
         return providerClient!.GetStreamingResponseAsync(request.Messages, request.Options, token);
       }
+      if (restarted && cancelPendingOnResume && !request.Messages.SelectMany(message => message.Contents)
+          .OfType<FunctionResultContent>().Any(result => result.CallId == "cancel"))
+        return ToolBatch(token, new FunctionCallContent("cancel", "cancel_pending_calls", new Dictionary<string, object?>()));
       if (request.Messages.Any(message => message.Role == ChatRole.Tool))
         return Complete(token);
       FunctionCallContent completed = new("effect", "lookup", new Dictionary<string, object?>());
@@ -397,6 +501,13 @@ public sealed class PausedExecutionRecoveryTests {
       LlmSelection Selection, UserMessageReceipt QueuedInput, StoredTool CompletedEffect, ScriptedChatClient Client, Func<int> ProviderSends,
       Func<int> ChatRequests, Func<int> ToolStarts) {
     internal Task<SessionExecutionResult> FinishAsync() => Primary.WaitForExecutionFinishAsync(RunId).WaitAsync(TestTimeout);
+    internal async Task CancelFirstChildAsync() {
+      var root = Assert.IsType<ActivityNode>(await Manager.ReadActivityAsync(Primary.Id, RunId));
+      ActivityCall target = Assert.Single(root.Calls, call => call.CallId == "first-child");
+      Assert.True(await Manager.RequestCancelActivityCallAsync(Primary.Id, RunId, Primary.Id, RunId,
+          target.RequestId, target.CallId));
+    }
+
     internal async Task ResumeAsync() {
       SessionSnapshot paused = await Primary.ReadSnapshotAsync();
       var resume = new ContinuationSubmission(Guid.NewGuid(), 0, RunId, Selection,

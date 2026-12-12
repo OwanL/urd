@@ -28,10 +28,21 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   // Tool-specific saved arguments are not dispatched. The existing child and call are rejoined.
   internal IReadOnlyList<RecoveredDelegation> ReadRecoveredDelegations() => store.Pauses.ReadDelegations(Identity);
 
-  internal Task<SubagentRunResult?> RejoinSubagentAsync(RecoveredDelegation call, ModelBucket bucket,
-      CancellationToken cancellation) => ((SessionManager)subagents!).RejoinSubagentAsync(Identity, session.SubagentDepth + 1,
-          call, bucket, cancellation);
+  internal async Task<SubagentRunResult?> RejoinSubagentAsync(RecoveredDelegation call, ModelBucket bucket,
+      CancellationToken cancellation) {
+    SubagentRunResult? report = await ((SessionManager)subagents!).RejoinSubagentAsync(Identity, session.SubagentDepth + 1,
+        call, bucket, cancellation);
+    if (report is not null)
+      return report;
 
+    // Cancellation beat child startup. A whole-run stop owns its saved tree (and an
+    // interrupt must preserve it); only an individual cancellation ends this branch.
+    using var _ = await sessionLock.AcquireAsync(CancellationToken.None);
+    if (!session.CanRecordExecution(Identity))
+      return null;
+    session.WriteToStore(() => store.Executions.CancelSavedDelegation(Identity, call));
+    return SubagentRuns.Cancelled(call.ChildId) with { OwnerCancelled = true };
+  }
 
   // One calling context per tool call. The manager owns both bounded child runs and the
   // question broker, so ask support derives from the same instance as subagent runs.

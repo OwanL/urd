@@ -27,32 +27,23 @@ internal sealed class ListPendingCallsTool(PendingToolCalls pending, TimeProvide
 
   public override Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {
     IReadOnlyList<PendingToolCall> snapshot;
-    TimeSpan? repeatedAfter = null;
+    bool unchangedPoll;
     lock (pollGate) {
       snapshot = pending.List();
       long now = clock.GetTimestamp();
       // Background status checks can appear in the listing, but aren't work to wait for.
       PendingToolCall[] work = snapshot.Where(call => call.Name != Name).ToArray();
-      if (work.Length > 0 && work.AsSpan().SequenceEqual(lastPendingWork)) {
-        TimeSpan elapsed = clock.GetElapsedTime(lastPollAt, now);
-        if (elapsed < TimeSpan.FromMinutes(1))
-          repeatedAfter = elapsed;
-      }
+      unchangedPoll = work.Length > 0 && work.AsSpan().SequenceEqual(lastPendingWork)
+          && clock.GetElapsedTime(lastPollAt, now) < TimeSpan.FromMinutes(1);
       lastPollAt = now;
       lastPendingWork = work;
     }
 
+    if (unchangedPoll)
+      return Task.FromResult(new ToolOutput("Pending background work is unchanged. Do not poll. " +
+          "If you're only waiting, end your response without calling another tool. Urd will resume you when a result arrives.", []));
+
     JsonElement calls = JsonSerializer.SerializeToElement(snapshot, JsonSerializerOptions.Web);
-    string text = calls.GetRawText();
-    if (repeatedAfter is { } sinceLastPoll) {
-      string delay = sinceLastPoll.Seconds switch {
-        0 => "less than a second",
-        1 => "1 second",
-        int seconds => $"{seconds} seconds"
-      };
-      text += $"\n\nYou last checked {delay} ago, and the pending work hasn't changed. Do not keep polling. " +
-        "If you're only waiting for a tool result, end your turn with a short status message. Urd will resume you when a result arrives.";
-    }
-    return Task.FromResult(new ToolOutput(text, [], calls));
+    return Task.FromResult(new ToolOutput(calls.GetRawText(), [], calls));
   }
 }

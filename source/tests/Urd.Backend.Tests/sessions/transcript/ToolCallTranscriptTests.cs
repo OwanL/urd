@@ -25,7 +25,8 @@ public sealed class ToolCallTranscriptTests {
     ToolCallTranscript background = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
         0, calls.ReturnedRequest, "returned", returned: false));
     Assert.Equal("Background tool started: {\"request_id\":\"" + calls.ReturnedRequest.ToString("D")
-        + "\",\"call_id\":\"returned\"}. The result will be delivered separately.", background.Output);
+        + "\",\"call_id\":\"returned\"}. If you have no other work, end your response without calling another tool. "
+        + "Urd will resume you when a result arrives.", background.Output);
 
     ToolCallTranscript returned = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
         0, calls.ReturnedRequest, "returned", returned: true));

@@ -77,7 +77,7 @@ public sealed class PendingToolCallsTests {
   }
 
   [Fact]
-  public async Task QuickUnchangedPollsGetANudgeUntilAMinutePasses() {
+  public async Task QuickUnchangedPollsReturnOnlyTheWaitInstructionUntilAMinutePasses() {
     var pending = new PendingToolCalls();
     var clock = new ManualProviderClock();
     var list = new ListPendingCallsTool(pending, clock);
@@ -91,17 +91,16 @@ public sealed class PendingToolCallsTests {
 
       clock.Advance(TimeSpan.FromSeconds(59));
       ToolOutput repeated = await list.RunAsync(Arguments, context, CancellationToken.None);
-      Assert.Equal(first.Text, repeated.Details!.Value.GetRawText());
-      Assert.StartsWith(first.Text, repeated.Text, StringComparison.Ordinal);
-      Assert.Contains("59 seconds ago", repeated.Text, StringComparison.Ordinal);
-      Assert.Contains("Urd will resume you when a result arrives", repeated.Text, StringComparison.Ordinal);
+      Assert.Null(repeated.Details);
+      Assert.DoesNotContain(first.Text, repeated.Text, StringComparison.Ordinal);
+      Assert.Contains("without calling another tool", repeated.Text, StringComparison.Ordinal);
 
       var otherAgentList = new ListPendingCallsTool(pending, clock);
       Assert.Equal(first.Text, (await otherAgentList.RunAsync(Arguments, context, CancellationToken.None)).Text);
 
       clock.Advance(TimeSpan.FromSeconds(8));
       ToolOutput again = await list.RunAsync(Arguments, context, CancellationToken.None);
-      Assert.Contains("8 seconds ago", again.Text, StringComparison.Ordinal);
+      Assert.Equal(repeated.Text, again.Text);
 
       clock.Advance(TimeSpan.FromMinutes(1));
       Assert.Equal(first.Text, (await list.RunAsync(Arguments, context, CancellationToken.None)).Text);
@@ -129,8 +128,8 @@ public sealed class PendingToolCallsTests {
 
       pending.Add(checkExecution, context.RequestId, Call(context.CallId, list.Name), checkDone.Task, new CancellationTokenSource());
       ToolOutput backgroundCheck = await list.RunAsync(Arguments, context, CancellationToken.None);
-      Assert.Equal(2, backgroundCheck.Details!.Value.GetArrayLength());
-      Assert.Contains("the pending work hasn't changed", backgroundCheck.Text, StringComparison.Ordinal);
+      Assert.Null(backgroundCheck.Details);
+      Assert.Contains("unchanged", backgroundCheck.Text, StringComparison.Ordinal);
 
       workDone.SetResult();
       await pending.JoinExecutionAsync(workExecution).WaitAsync(TestTimeout);

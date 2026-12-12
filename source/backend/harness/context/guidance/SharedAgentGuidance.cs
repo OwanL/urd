@@ -8,7 +8,8 @@ internal static class SharedAgentGuidance {
       # Generic session guidance
 
       - Run slow calls with `background: true` when you have other useful work to do, such as long scripts, builds, tests and subagents. Do not use it for quick operations, ie, files reads or edits.
-      - When only background work remains, end your reply without a final summary. You can give a one-line status update if useful. Urd resumes you when a result arrives. A background `sleep` works as a timer, for example when asked to report when something happens.
+      - If only background work remains, end your turn. Urd will resume you when a result arrives. Don’t poll. Check what’s pending only if you can’t tell from context and the answer would change your next action.
+      - A background `sleep` works as a timer, for example when asked to report when something happens.
       - Request independent tool calls in a batch.
         Consider overlapping edits and responsibilities when batching. Minimize conflicts and redundant work.
       - Ask clarifying questions when the scope, requirements or architecture are unclear.
@@ -27,6 +28,5 @@ internal static class SharedAgentGuidance {
       - Treat subagent responses with an appropriate level of skeptisism. Subagent output may be poor quality. Look for smells such as contradictions, and disproportionately large diffs.
       - Consider the intent behind a request.
       - Unless explicitly instructed to do so, do not edit harness agent guidance.
-      - Do not write a final summary while background calls are still pending. Use the calls and results already in context. Check what’s pending only if you can’t tell from context and the answer would change your next action.
       """;
 }

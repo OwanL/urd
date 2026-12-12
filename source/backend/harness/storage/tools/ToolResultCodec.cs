@@ -36,7 +36,7 @@ internal sealed class ToolResultCodec(ToolImageStore images) {
 
   internal static string BackgroundStarted(Guid requestId, string callId) =>
       "Background tool started: " + JsonSerializer.Serialize(new { request_id = requestId, call_id = callId })
-      + ". The result will be delivered separately.";
+      + ". If you have no other work, end your response without calling another tool. Urd will resume you when a result arrives.";
 
   internal List<AIContent> ReadModelCompletion(
       string callId, string name, ExecutionOutcome outcome, string resultJson) {

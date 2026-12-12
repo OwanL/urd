@@ -607,7 +607,10 @@ event connection reads the queue again. The direct `message-submissions` route k
 admission receipts for clients using immediate admission.
 History entries include tool names and execution status. Inspect arguments/results on demand
 at `/api/sessions/{sessionId}/tool-calls/{requestId}/{callId}` with explicit `returned` and
-`full` flags. With `full=false`, reads retain at most 65,536 UTF-16 code units per field
+`full` flags. For a started background subagent, `returned=false` reads the start acknowledgement.
+`returned=true` reads the report as soon as it is saved, even while the parent is streaming.
+Inspection neither publishes the completion nor delivers it to the parent model.
+With `full=false`, reads retain at most 65,536 UTF-16 code units per field
 without splitting a surrogate pair. They stop once truncation is known, without measuring the
 remaining text or parsing inspection-only details. `truncated` means either field has more text.
 The nullable `inputTokens` and `outputTokens` estimate complete fields only; a truncated or

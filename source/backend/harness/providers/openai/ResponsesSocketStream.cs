@@ -9,7 +9,7 @@ namespace Urd.Core.Providers;
 internal sealed class ResponsesSocketStream(WebSocket socket, Action<JsonElement> completed, Func<string, bool>? acceptId = null,
     Action<ProviderStreamTerminal>? observeTerminal = null) : Stream {
   // A completed response can contain the full native output plus response metadata.
-  internal const int MaximumMessageBytes = LlmProviderContext.MaximumResponsesEnvelopeBytes;
+  internal const int MaximumMessageBytes = LlmProviderContext.MaximumEnvelopeBytes;
   private readonly byte[] receiveBuffer = new byte[8192];
   private byte[] pending = [];
   private int pendingOffset;

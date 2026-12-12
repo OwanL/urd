@@ -350,10 +350,11 @@ model, connection, generation or API changes, Urd builds history from the saved 
 and tool calls. Responses requests preserve known assistant phases (`commentary`, `final_answer`);
 Chat Completions gets the text without a phase. Calls keep their IDs so results stay paired.
 Private reasoning, provider item IDs and unrecognized metadata are not sent to the new scope.
-This also applies to the recent history retained after compaction. The UTF-8 limit per native response is
-16 MiB for OpenAI Responses (including ChatGPT) and 4 MiB for Chat Completions and Anthropic Messages.
-It includes encrypted reasoning. The Responses WebSocket event and stored context each allow
-1 MiB more for framing. Oversized payloads are rejected rather than truncated.
+This also applies to the recent history retained after compaction.
+
+All providers allow up to 16 MiB of UTF-8 output per native response, including encrypted reasoning.
+Stored context and Responses WebSocket events each allow 1 MiB more for framing. Urd rejects
+oversized output rather than truncating it.
 The codec retains appended-definition representations without implementing a discovery policy.
 The database stores this envelope in
 `execution_provider_context`, atomically with successful request completion and tool-call

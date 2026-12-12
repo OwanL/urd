@@ -302,7 +302,7 @@ public sealed class BackgroundToolExecutionTests {
       await Task.Yield();
       throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse) {
         OutputLimit = new("output-item-done", "reasoning", 1, 4096,
-            LlmProviderContext.MaximumResponsesBytes + 100, LlmProviderContext.MaximumResponsesBytes)
+            LlmProviderContext.MaximumOutputBytes + 100, LlmProviderContext.MaximumOutputBytes)
       };
     }
   }

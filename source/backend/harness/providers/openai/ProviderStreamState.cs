@@ -15,9 +15,8 @@ namespace Urd.Core.Providers;
 // Bounded completed state, never a transcript of streaming updates. Native terminals authorize completion.
 internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AITool>? tools, ProviderRoute route,
     ProviderCredentials? credentials, ToolDraftBuffer? drafts = null) {
+  private const int MaximumOutputBytes = LlmProviderContext.MaximumOutputBytes;
   private readonly HashSet<string> allowedFunctions = tools?.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal) ?? [];
-  private readonly int outputLimit = scope.Api == LlmApi.OpenAIResponses
-      ? LlmProviderContext.MaximumResponsesBytes : LlmProviderContext.MaximumBytes;
   private readonly SortedDictionary<int, string> completedItems = [];
   private readonly HashSet<int> chatCallIndexes = [];
   private readonly List<FunctionCallContent> chatCalls = [];
@@ -270,10 +269,10 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
 
     int bytes = Encoding.UTF8.GetByteCount(json);
     long total = (long)previousBytes + bytes;
-    if (total > outputLimit) {
+    if (total > MaximumOutputBytes) {
       throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse,
-          $"Completed output exceeded {outputLimit / (1024 * 1024)} MiB at {type} item {index} ({total} bytes total).") {
-        OutputLimit = new(stage, type, index, bytes, total, outputLimit)
+          $"Completed output exceeded {MaximumOutputBytes / (1024 * 1024)} MiB at {type} item {index} ({total} bytes total).") {
+        OutputLimit = new(stage, type, index, bytes, total, MaximumOutputBytes)
       };
     }
     return (int)total;
@@ -281,8 +280,8 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
 
   private void Count(string? value) => contentBytes = Add(contentBytes, Encoding.UTF8.GetByteCount(value ?? ""),
       "streamed content size limit exceeded");
-  private int Add(int total, int count, string reason) =>
-      count <= outputLimit - total ? total + count : throw Invalid(reason);
+  private static int Add(int total, int count, string reason) =>
+      count <= MaximumOutputBytes - total ? total + count : throw Invalid(reason);
   private static string Encode(ResponseItem item) => ModelReaderWriter.Write(item).ToString();
   private static ProviderOperationException Invalid(string reason, string? identifier = null) {
     if (IsSafeIdentifier(identifier)) reason += $" '{identifier}'";

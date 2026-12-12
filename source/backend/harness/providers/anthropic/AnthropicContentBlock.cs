@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
@@ -15,7 +16,7 @@ internal sealed class AnthropicContentBlock {
 
   internal AnthropicContentBlock(JsonElement block, int maximumBytes) {
     remainingBytes = maximumBytes;
-    Count(block.GetRawText());
+    Count(JsonMarshal.GetRawUtf8Value(block).Length);
     Type = RequiredString(block, "type");
     switch (Type) {
       case "text":
@@ -86,8 +87,10 @@ internal sealed class AnthropicContentBlock {
     }
   }
 
-  private void Count(string text) {
-    remainingBytes -= Encoding.UTF8.GetByteCount(text);
+  private void Count(string text) => Count(Encoding.UTF8.GetByteCount(text));
+
+  private void Count(int bytes) {
+    remainingBytes -= bytes;
     if (remainingBytes < 0) throw Invalid("Anthropic content exceeds the retained context limit");
   }
 
@@ -119,7 +122,7 @@ internal sealed class AnthropicContentBlock {
 
   internal static void Restore(JsonElement block, IList<AIContent> contents) {
     try {
-      var native = new AnthropicContentBlock(block, LlmProviderContext.MaximumBytes);
+      var native = new AnthropicContentBlock(block, LlmProviderContext.MaximumOutputBytes);
       switch (native.Type) {
         case "text":
           contents.Add(new TextContent(native.content.ToString()));

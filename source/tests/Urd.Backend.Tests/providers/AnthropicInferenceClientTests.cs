@@ -33,6 +33,25 @@ public sealed class AnthropicInferenceClientTests {
   private static readonly string messageStop = Event("message_stop", "{}");
 
   [Fact]
+  public async Task RetainsSixteenMiBBlockWithSeparateEventAndStorageFraming() {
+    const string emptyBlock = """{"type":"text","text":""}""";
+    string text = new('x', 16 * 1024 * 1024 - emptyBlock.Length);
+    string events = messageStart + textBlock.Replace("Found it.", text, StringComparison.Ordinal) + End();
+    var updates = await ReadStreamAsync(events);
+    var response = Assert.IsType<LlmProviderResponse>(LlmProviderContext.GetResponse(updates[^1]));
+    Assert.Equal(text, LlmProviderContext.Replay(response).Text);
+  }
+
+  [Fact]
+  public async Task RejectsContentAboveSixteenMiBEvenWhenItFitsTheEvent() {
+    string text = new('x', 16 * 1024 * 1024);
+    string events = messageStart + textBlock.Replace("Found it.", text, StringComparison.Ordinal) + End();
+    var error = await Assert.ThrowsAsync<ProviderOperationException>(() => ReadStreamAsync(events));
+    Assert.Equal(ProviderFailure.InvalidProviderResponse, error.Failure);
+    Assert.Equal("Anthropic content exceeds the retained context limit", error.Reason);
+  }
+
+  [Fact]
   public async Task NonEmptyInitialToolInputAppearsInTheProvisionalDraftPreview() {
     using var handler = new FakeHandler(Replies(
         new FixtureStream(messageStart + InitialToolBlock() + End("tool_use"))));

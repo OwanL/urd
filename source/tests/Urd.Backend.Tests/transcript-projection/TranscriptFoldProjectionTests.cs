@@ -10,7 +10,7 @@ public sealed class TranscriptFoldProjectionTests {
   [Fact]
   public async Task HiddenAnchorResolvesToMarkerAndOpeningShowsTheOriginalEntry() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 2);
     turn.Settle(store, workingMs: 1450);
@@ -38,7 +38,7 @@ public sealed class TranscriptFoldProjectionTests {
   [Fact]
   public async Task PreparationMovesToTheWorkMarkerAcrossSeparateWindows() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 2);
     Assert.True(store.Prepass.WritePruningProgress(turn.Run, Guid.Empty,
@@ -69,7 +69,7 @@ public sealed class TranscriptFoldProjectionTests {
   [Fact]
   public void FoldFactsIncludeAnswerAndUseRawTextExtent() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 2);
     turn.Settle(store, workingMs: 1450);
@@ -100,7 +100,7 @@ public sealed class TranscriptFoldProjectionTests {
   [Fact]
   public async Task FractionAndNeighborSeekInTheVisibleSequence() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 2);
     turn.Settle(store);
@@ -122,7 +122,7 @@ public sealed class TranscriptFoldProjectionTests {
   [Fact]
   public async Task BackwardNeighborUsesEndOfPreviousTextAndFillsEarlierRowsFirst() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var first = TranscriptWorkFixture.Append(store, session, 2);
     first.Settle(store);
@@ -144,7 +144,7 @@ public sealed class TranscriptFoldProjectionTests {
   [Fact]
   public async Task FractionSeeksInsideLargeTextRatherThanItsBeginning() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var run = TranscriptWorkFixture.Begin(store, session);
     Guid request = TranscriptWorkFixture.StartRequest(store, run);
@@ -162,7 +162,7 @@ public sealed class TranscriptFoldProjectionTests {
   [Fact]
   public async Task RawPositionsStillIncludeToolsHiddenByProjection() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 2);
     turn.Settle(store);
@@ -178,7 +178,7 @@ public sealed class TranscriptFoldProjectionTests {
   [Fact]
   public async Task ProjectedReadRejectsInvalidBoundsAndOptions() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     await using var reader = TranscriptProjectionReader.Open(store);
     var tail = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Tail);

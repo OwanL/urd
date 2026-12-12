@@ -10,7 +10,7 @@ public sealed class TranscriptFoldPositionMigrationTests {
   public void Schema61RollbackRetryAndReopenPreserveFoldsAndBackfillPositions() {
     using var database = new TemporaryDatabase();
     Guid session, other;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       TranscriptWorkFixture.Append(store, session, 2).Settle(store, 123);
@@ -59,7 +59,7 @@ public sealed class TranscriptFoldPositionMigrationTests {
   [Fact]
   public void MissingRawBoundFailsMigrationWithoutLosingSchema61Data() {
     using var database = new TemporaryDatabase();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       TranscriptWorkFixture.Append(store, session, 2).Settle(store);
     }
@@ -82,7 +82,7 @@ public sealed class TranscriptFoldPositionMigrationTests {
     using var database = new TemporaryDatabase();
     Guid session;
     TranscriptWorkFixture turn;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       turn = TranscriptWorkFixture.Append(store, session, 2);
       turn.Settle(store, 123);

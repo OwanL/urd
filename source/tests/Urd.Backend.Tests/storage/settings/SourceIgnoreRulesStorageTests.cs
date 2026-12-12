@@ -20,7 +20,7 @@ public sealed class SourceIgnoreRulesStorageTests {
       Filenames = ["agent-Instructions.MD", "AGENT_INSTRUCTIONS.md", "AGENT-INSTRUCTION.md"]
     };
 
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       preferences.SetSourceIgnores(rules);
       rules.Instructions[0] = "mutated";
@@ -63,7 +63,7 @@ public sealed class SourceIgnoreRulesStorageTests {
     string root = Path.GetDirectoryName(database.Path)!;
     string included = Path.Combine(root, "included");
     string excluded = Path.Combine(included, "excluded");
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       new PreferenceManager(store).SetSourceIgnores(new() {
         Instructions = [root, excluded], Skills = [root, excluded],
         InstructionIncludes = [included, included], SkillIncludes = [included], Filenames = ["CLAUDE.md"]
@@ -91,7 +91,7 @@ public sealed class SourceIgnoreRulesStorageTests {
     string descendant = Path.Combine(folder, "descendant");
     string sibling = Path.Combine(workspace, "folder-other");
     string skill = Path.Combine(folder, "SKILL.md");
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var first = new PreferenceManager(store);
       var second = new PreferenceManager(store);
       first.SetSourceIgnores(new() {
@@ -123,7 +123,7 @@ public sealed class SourceIgnoreRulesStorageTests {
   public void FailedSharedSelectionDoesNotPersistEitherCategory() {
     using var database = new TemporaryDatabase();
     string folder = Path.Combine(Path.GetDirectoryName(database.Path)!, "future");
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var preferences = new PreferenceManager(store);
       preferences.SetSourceIgnores(new());
       // Fail the complete change, but allow a half-write if a future version splits the update.
@@ -147,7 +147,7 @@ public sealed class SourceIgnoreRulesStorageTests {
   [Fact]
   public void RemovingAPathRuleLeavesTheOtherListsAndDescendantsIntact() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var preferences = new PreferenceManager(store);
     string path = Path.Combine(Path.GetDirectoryName(database.Path)!, "missing");
     string descendant = Path.Combine(path, "future");
@@ -169,7 +169,7 @@ public sealed class SourceIgnoreRulesStorageTests {
   [Fact]
   public void OlderJsonWithoutIncludesStillLoads() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     database.Execute("INSERT INTO preferences (singleton, source_ignores_json) VALUES (1, '{\"Instructions\":[],\"Skills\":[],\"Filenames\":[]}');"); // raw-sql: seed pre-includes JSON
     SourceIgnoreRules rules = new PreferenceManager(store).Read().SourceIgnores;
     Assert.Empty(rules.InstructionIncludes);
@@ -179,7 +179,7 @@ public sealed class SourceIgnoreRulesStorageTests {
   [Fact]
   public void RejectsInvalidRulesWithoutReplacingSavedPreferences() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var preferences = new PreferenceManager(store);
     preferences.SetSourceIgnores(new() { Filenames = [] });
 
@@ -199,7 +199,7 @@ public sealed class SourceIgnoreRulesStorageTests {
   [Fact]
   public void JsonNullUsesDefaultsAndExplicitEmptyFilenamesSurviveReopening() {
     using var database = new TemporaryDatabase();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       database.Execute("INSERT INTO preferences (singleton, source_ignores_json) VALUES (1, 'null');"); // raw-sql: seed JSON null separately from SQL NULL
       var preferences = new PreferenceManager(store);
       SourceIgnoreRules defaults = preferences.Read().SourceIgnores;
@@ -223,7 +223,7 @@ public sealed class SourceIgnoreRulesStorageTests {
   [InlineData("{\"Filenames\":[\"*.md\"]}")]
   public void RejectsMalformedStoredPayload(string payload) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     database.Execute($"INSERT INTO preferences (singleton, source_ignores_json) VALUES (1, '{payload}');"); // raw-sql: seed malformed stored JSON the manager will not write
     Assert.Throws<JsonException>(() => new PreferenceManager(store).Read());
   }

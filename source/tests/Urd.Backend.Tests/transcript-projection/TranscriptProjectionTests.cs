@@ -14,7 +14,7 @@ public sealed class TranscriptProjectionTests {
   [Fact]
   public async Task TailAndDistantAnchorReturnSameBlocksAfterReopenAndCacheLoss() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var run = TranscriptWorkFixture.Begin(store, session);
     Guid request = TranscriptWorkFixture.StartRequest(store, run);
@@ -63,7 +63,7 @@ public sealed class TranscriptProjectionTests {
   [Fact]
   public async Task OpenTailReadsOnlyCommittedAppendsAndSettlesToTheStoredProjection() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var run = TranscriptWorkFixture.Begin(store, session);
     Guid request = TranscriptWorkFixture.StartRequest(store, run);
@@ -93,7 +93,7 @@ public sealed class TranscriptProjectionTests {
   [Fact]
   public async Task LateListLoosenessRevisesLiveAndEarlierCachedSlices() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var run = TranscriptWorkFixture.Begin(store, session);
     Guid request = TranscriptWorkFixture.StartRequest(store, run);
@@ -133,7 +133,7 @@ public sealed class TranscriptProjectionTests {
   [Fact]
   public async Task ChecksSameRevisionRetractionAndRefusesOldRevisionEvenWithDerivedData() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var run = TranscriptWorkFixture.Begin(store, session);
     Guid request = TranscriptWorkFixture.StartRequest(store, run);
@@ -156,7 +156,7 @@ public sealed class TranscriptProjectionTests {
   [InlineData(true)]
   public async Task ACommitRetractingParkedFormatCannotPublishOldBlocks(bool edit) {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var run = TranscriptWorkFixture.Begin(store, session);
     Guid request = TranscriptWorkFixture.StartRequest(store, run), reply = Guid.NewGuid();
@@ -202,7 +202,7 @@ public sealed class TranscriptProjectionTests {
   [Fact]
   public async Task RetractionSweepsDiskWhileLargeFormattingIsParked() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var run = TranscriptWorkFixture.Begin(store, session);
     Guid request = TranscriptWorkFixture.StartRequest(store, run), reply = Guid.NewGuid();
@@ -239,7 +239,7 @@ public sealed class TranscriptProjectionTests {
   [Fact]
   public async Task WorkMarkerAndToolLabelsShareOneFlatOrder() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 2);
     turn.Settle(store, workingMs: 123);
@@ -255,7 +255,7 @@ public sealed class TranscriptProjectionTests {
   [Fact]
   public async Task SubagentTitleAndModelAreResolvedWithTheOwningToolRow() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid parent = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var run = TranscriptWorkFixture.Begin(store, parent);
     Guid request = TranscriptWorkFixture.StartRequest(store, run);
@@ -280,7 +280,7 @@ public sealed class TranscriptProjectionTests {
   [Fact]
   public async Task ColdFormattingDoesNotBlockAnotherEntryOrCachedAndEmptyViews() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var first = AddReply(store, "parked first reply");
     var second = AddReply(store, "parked second reply");
     var cold = AddReply(store, "independent cold reply");

@@ -279,7 +279,7 @@ public sealed class ManualCompactionTests {
     Guid compactionId = Guid.NewGuid();
     var submission = new UserMessageSubmission(Guid.NewGuid(), 0, "queued before interruption", Selection);
     UserMessageReceipt receipt;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(sessionId);
       Assert.NotNull(store.Compactions.Start(sessionId, new(compactionId, 0, Selection), accepting: true));
       receipt = store.UserMessages.Submit(sessionId, 0, submission, accepting: true, Guid.NewGuid(), compactionId).Receipt;

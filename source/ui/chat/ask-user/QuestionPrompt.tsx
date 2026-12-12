@@ -47,7 +47,11 @@ export function QuestionPrompt({
         <div class="user-question-heading">
           <div class="user-question-title">
             <div class="user-question-text">
-              <QuestionMarkdown text={question.question} blocks={question.questionMarkdown} />
+              <QuestionMarkdown
+                pending
+                text={question.question}
+                blocks={question.questionMarkdown}
+              />
             </div>
             {question.sourceTitle && (
               <span class="user-question-source">
@@ -58,7 +62,7 @@ export function QuestionPrompt({
           </div>
           {context && (
             <div class="user-question-context">
-              <QuestionMarkdown text={context} blocks={question.contextMarkdown} />
+              <QuestionMarkdown pending text={context} blocks={question.contextMarkdown} />
             </div>
           )}
         </div>

@@ -65,8 +65,13 @@ Its tab strip lists the chat's and its helpers' pages.
   frame scales locally; once settled, the most recently resized viewer sets the shared page's
   viewport. With no viewers it returns to 1280×800. Pointer positions map to the actual frame.
 - Opening: when a chat has pages, a globe tab appears on the composer's upper-right edge
-  without resizing the transcript. Select it to open or restore the window. The question card's
-  **Open browser** opens the same window. The window never opens by itself.
+  without resizing the transcript. Select it to open or restore the window. The window never
+  opens by itself.
+- A primary agent message or pending question can link to an exact live tab with
+  `[Label](urd:browser/<page-id>)`. A standalone link renders as a globe button; in a sentence
+  it looks like a link. Both open the same viewer. A closed tab stays closed and the link
+  reports that it is no longer open. User messages, answer choices and tool output don't
+  activate browser links.
 - Controls are minimal: the window is for watching and handoff, not general browsing. The top bar
   switches between the chat's and its helpers' tabs; there is no address bar, reload, new-tab or
   close button. Mouse side buttons go back and forward on the viewed page when the host lets the
@@ -77,7 +82,7 @@ Its tab strip lists the chat's and its helpers' pages.
   synced in the background.
 - Narrow screens: maximize to read a larger view, then minimize back to the chat. Tap to click or
   focus an input; drag with touch to scroll. Physical phone input is best-effort.
-- Tab selection: the window opens on the agent's active page; after that the user switches tabs
+- Tab selection: the globe initially opens the agent's active page; after that the user switches tabs
   independently, and the user's choice never changes the agent's active page. New pages appear in
   the tab strip without stealing the view, except a popup opened by the user's own input in the
   window, which is shown like in a normal browser.
@@ -103,7 +108,8 @@ Its tab strip lists the chat's and its helpers' pages.
 
 - There is no dedicated handoff action. The primary agent uses `ask_user` to say what the user
   should do ("Solve the captcha, then reply Done"); the question appears in the chat and Stop
-  cancels it. When the primary has pages, the question shows **Open browser**. The user enters
+  cancels it. Only explicit links appear in a question. Opening the viewer and returning to
+  the question do not submit an answer. The user enters
   secrets on the page, not in chat. For MFA, CAPTCHA or unavailable saved-login filling, wait for
   the user's reply without acting on the page, then take a fresh snapshot. A subagent notifies
   its parent via `ask_agent`; while the child

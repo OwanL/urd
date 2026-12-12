@@ -134,6 +134,7 @@ export const BlockContent = memo(function BlockContent({
     const markdown = block.markdown && (
       <MarkdownContent
         markdown={block.markdown}
+        browserLinks={entry.kind === "text" ? "message" : undefined}
         renderImage={(key, alt, canOpen) => {
           const image = row.managedImages.find((item) => item.key === key);
           return (

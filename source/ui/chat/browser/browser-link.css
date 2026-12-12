@@ -1,0 +1,59 @@
+.browser-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--text-secondary);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.browser-link .icon {
+  width: 0.92em;
+  height: 0.92em;
+  color: var(--text-secondary);
+}
+
+.browser-link:hover {
+  text-decoration-color: currentColor;
+}
+
+.browser-link[aria-busy="true"] {
+  cursor: progress;
+  color: var(--text-secondary);
+}
+
+p > .browser-link-anchor:only-child .browser-link {
+  min-height: 31px;
+  padding: 4px 9px 4px 7px;
+  gap: 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-6);
+  background: color-mix(in srgb, var(--surface-input), var(--surface-hover) 32%);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+p > .browser-link-anchor:only-child .browser-link .icon {
+  width: 15px;
+  height: 15px;
+}
+
+p > .browser-link-anchor:only-child .browser-link:hover {
+  border-color: var(--text-secondary);
+  background: var(--surface-hover);
+}
+
+@media (pointer: coarse) {
+  p > .browser-link-anchor:only-child .browser-link {
+    min-height: 40px;
+  }
+}

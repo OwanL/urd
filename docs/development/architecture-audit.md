@@ -63,6 +63,12 @@ The [session core decision](../architecture/sessions.md#session-core) supersedes
 
 Evidence: `ConversationRunner` already shares stream and tool handling with primary and subagent execution. [StartingResourcePruner](../../source/backend/harness/context/pruning/StartingResourcePruner.cs) runs one generic algorithm with `PruningCategory<T>` describing the variations. [StartingContextBuilder](../../source/backend/harness/context/runtime/StartingContextBuilder.cs) filters candidates before starting independent pruning operations in parallel. Preserve parallelism, instruction-only overflow retries and distinct fallback rules.
 
+### Conversation history query — planned, not implemented
+
+In [LlmContextReader.ReadRows](../../source/backend/harness/storage/execution/LlmContextReader.cs#L39), use `WITH requests AS MATERIALIZED` so SQLite selects eligible requests once and reuses them across the query. Keep history capture inside the request claim transaction and message preparation outside it. This optimisation does not depend on splitting the reader into separate classes.
+
+On synthetic histories using Urd’s .NET SQLite runtime (3.53.3), median CPU time for the query and row iteration fell from 1.16 to 0.84 ms at 16 requests and from 3.53 to 2.67 ms at 256 requests. Ordered rows matched. These are not end-to-end timings. Before shipping, recheck ordered results with provider responses, tool completions, continuation omissions and compaction boundaries. Measure the full claim separately to check the effect on time holding the writer lock.
+
 ### First design questions, not confirmed bugs
 
 **1. What does the provider need to know about its caller?** There are two distinct concepts hiding behind session IDs:

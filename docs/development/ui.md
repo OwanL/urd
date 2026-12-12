@@ -392,9 +392,8 @@ A pending `ask_user` replaces the tab’s working dot with a steady `?` without 
 or moving the tab. It stays until the last pending question is answered or withdrawn; a muted
 `?` shows the last known state while updates are paused. One question at a time appears at the
 end of the transcript and scrolls with it. When the question is below the viewport, **Jump to
-latest** shows a solid `?` badge. Hover or focus the button to preview the question. Use the
-question’s arrows to switch between pending questions. Suggested answers submit on click;
-custom answers are always available without touching the composer draft.
+latest** shows a solid `?` badge. Use the arrows to switch between pending questions. Suggested
+answers submit on click; custom answers are always available without touching the composer draft.
 Question and context use the shared Markdown renderer, including in answered tool inspection.
 Choice labels show inline formatting without interactive links; selecting a choice returns its original text.
 Only the primary agent can ask the user. Reload and reconnect read pending questions from the

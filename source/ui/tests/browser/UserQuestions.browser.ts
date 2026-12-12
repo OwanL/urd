@@ -287,10 +287,6 @@ void test("Jump to latest reveals pending questions and clears their badge when 
   await jump.waitFor();
   const badge = jump.locator(".jump-question-badge");
   await badge.waitFor();
-  await jump.hover();
-  const tooltip = page.getByRole("tooltip");
-  await tooltip.waitFor();
-  assert.ok((await tooltip.textContent())?.includes(short.question));
 
   // The badge clears as soon as the question enters view, before follow resumes.
   await port.evaluate((element) => {
@@ -352,8 +348,8 @@ void test("the selected question and draft survive paging and a trip through old
   const jump = page.getByRole("button", { name: "Jump to latest", exact: true });
   await jump.locator(".jump-question-badge").waitFor();
   await jump.focus();
-  await page.getByRole("tooltip").getByText(long.question).waitFor();
-  await jump.click();
+  assert.equal(await page.getByRole("tooltip").count(), 0);
+  await jump.press("Enter");
   await custom.waitFor();
   assert.equal(await custom.inputValue(), "draft for the second question");
 });

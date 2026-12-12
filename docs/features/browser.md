@@ -196,11 +196,16 @@ one may continue after the agent answers it, so check the page before repeating 
 New page interactions attempted while the dialog is open are rejected, not queued. Retry them
 only if still needed.
 
-Results also list new console errors and failed requests. Deduplication keys on trimmed text
-and resets on main-frame document commits, not fragment/history changes or downloads. Each deduplication
-set is also cleared wholesale when it reaches its 500-entry limit, so a long-lived document may
-report a previously seen error or failed request again. Drag is omitted as rare; the agent asks
-the user instead.
+Page views show the main document's HTTP status when known. A rendered 404 is still a
+usable page. The status belongs to the document, not the URL: a reload can change it, while
+moving to a fragment in the same document does not.
+
+Results also list new console errors and distinguish failed navigations from failures of
+other requests. A failed image does not mean the page failed to load. Deduplication uses
+trimmed text and resets on main-frame document commits, not fragment/history changes or
+downloads. Each set also resets at 500 entries, so a long-lived document may report a
+previously seen error or failed request again. Drag is omitted as rare; the agent asks the
+user instead.
 
 Downloads save to a per-session folder in the OS temp directory, removed when the chat closes;
 the agent moves files elsewhere if they should be kept. The action result gives the path. Headless

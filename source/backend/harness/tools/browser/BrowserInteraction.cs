@@ -265,10 +265,22 @@ internal sealed class BrowserInteraction : IAsyncDisposable {
 
   private void OnRequestFailed(object? sender, IRequest request) {
     string detail = string.IsNullOrWhiteSpace(request.Failure) ? "" : $" - {request.Failure}";
-    string text = Trim($"{request.Method} {request.Url}{detail}");
+    string outcome = request.Failure == "net::ERR_ABORTED" ? "aborted" : "failed";
+    string text = Trim($"{RequestLabel(request)} {outcome}: {request.Method} {request.Url}{detail}");
     lock (gate) {
       if (IsSeenOnce(seenRequests, text))
         Record(failedRequests, text, null);
+    }
+  }
+
+  private string RequestLabel(IRequest request) {
+    if (!request.IsNavigationRequest)
+      return $"Resource ({request.ResourceType})";
+    try {
+      return request.Frame == page.MainFrame ? "Main navigation request" : "Frame navigation request";
+    } catch (PlaywrightException) {
+      // An early navigation request may have no frame yet.
+      return "Navigation request";
     }
   }
 

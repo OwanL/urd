@@ -8,6 +8,42 @@ namespace Urd.Backend.Tests.Tools;
 [Collection(nameof(BrowserTestDriver.Pages))]
 public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
   [Fact]
+  public async Task StatusFollowsTheCommittedDocumentAcrossRedirectHistoryAndReload() {
+    Site.Add("/start", "<a href='/redirect'>Continue</a>");
+    ToolOutput start = await NavigateAsync("/start");
+    Assert.Contains("HTTP status: 200", start.Text);
+    await Page.RouteAsync(Site.Url("/redirect"), route => route.FulfillAsync(new() {
+      Status = 302, Headers = new Dictionary<string, string> { ["Location"] = Site.Url("/destination") }
+    }));
+    ToolOutput arrival = await ClickAsync(start, "Continue");
+    Assert.Contains(Site.Url("/destination"), arrival.Text);
+    Assert.False(arrival.IsError);
+    Assert.Contains("HTTP status: 404", arrival.Text);
+    await EvaluateAsync("history.pushState(null, '', '/new-path')");
+    Assert.Contains("HTTP status: 404", (await CallAsync("snapshot")).Text);
+
+    Site.Add("/new-path", "<h1>Loaded</h1><iframe src='/missing'></iframe>");
+    await Page.ReloadAsync();
+    ToolOutput reload = await CallAsync("snapshot");
+    Assert.Contains("HTTP status: 200", reload.Text);
+    Assert.DoesNotContain("HTTP status: 404", reload.Text);
+    Assert.DoesNotContain("Resource (", reload.Text);
+  }
+
+  [Fact]
+  public async Task AbortedImageIsNotAMainNavigationFailure() {
+    await NavigateAsync("/click");
+    string image = Site.Url("/image");
+    await Page.RouteAsync(image, route => route.AbortAsync("aborted"));
+    await Page.EvaluateAsync("() => new Promise(resolve => { const i = new Image(); i.onerror = () => resolve(); i.src = '/image'; })");
+    ToolOutput result = await CallAsync("snapshot");
+    Assert.Contains("HTTP status: 200", result.Text);
+    Assert.False(result.IsError);
+    Assert.Contains($"Resource (image) aborted: GET {image} - net::ERR_ABORTED", result.Text);
+    Assert.DoesNotContain("Main navigation request", result.Text);
+  }
+
+  [Fact]
   public async Task ConsoleErrorsAndFailedRequestsAreReportedOncePerDocument() {
     string url = Site.Url("/click");
     await CallAsync("navigate", ("url", url));
@@ -15,14 +51,14 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser)
 
     ToolOutput first = await EvaluateAsync(expression);
     Assert.Contains("Console error: noise", first.Text);
-    Assert.Contains("Failed request: GET http://127.0.0.1:1/noise", first.Text);
+    Assert.Contains("Resource (fetch) failed: GET http://127.0.0.1:1/noise", first.Text);
     ToolOutput repeated = await EvaluateAsync(expression);
     Assert.DoesNotContain("Console error:", repeated.Text);
-    Assert.DoesNotContain("Failed request:", repeated.Text);
+    Assert.DoesNotContain("Resource (", repeated.Text);
     await EvaluateAsync("location.hash = 'section'");
     ToolOutput sameDocument = await EvaluateAsync(expression);
     Assert.DoesNotContain("Console error:", sameDocument.Text);
-    Assert.DoesNotContain("Failed request:", sameDocument.Text);
+    Assert.DoesNotContain("Resource (", sameDocument.Text);
     ToolOutput fresh = await EvaluateAsync("console.error('new noise')");
     Assert.Contains("Console error: new noise", fresh.Text);
     Assert.DoesNotContain("Console error: noise", fresh.Text);
@@ -30,7 +66,7 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser)
     await CallAsync("navigate", ("url", url));
     ToolOutput reloaded = await EvaluateAsync(expression);
     Assert.Contains("Console error: noise", reloaded.Text);
-    Assert.Contains("Failed request: GET http://127.0.0.1:1/noise", reloaded.Text);
+    Assert.Contains("Resource (fetch) failed: GET http://127.0.0.1:1/noise", reloaded.Text);
   }
 
   [Fact]
@@ -59,7 +95,7 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser)
     await page.RouteAsync(failure, route => route.AbortAsync());
     ToolOutput seeded = await EvaluateAsync(emit);
     Assert.Contains("Console error: pending noise", seeded.Text);
-    Assert.Contains("Failed request: GET " + failure, seeded.Text);
+    Assert.Contains("Resource (fetch) failed: GET " + failure, seeded.Text);
 
     // The old document waits on a fetch that is answered only after the next navigation
     // request arrives. A separate listener holds the navigation response until we check dedup.
@@ -103,9 +139,9 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser)
     await navigation.WaitAsync(StepTimeout);
     ToolOutput committed = await EvaluateAsync("window.diagnostics");
     Assert.DoesNotContain(repeated.Errors, error => error.StartsWith("pending noise", StringComparison.Ordinal));
-    Assert.DoesNotContain(repeated.FailedRequests, request => request.StartsWith("GET " + failure, StringComparison.Ordinal));
+    Assert.DoesNotContain(repeated.FailedRequests, request => request.StartsWith("Resource (fetch) failed: GET " + failure, StringComparison.Ordinal));
     Assert.Contains("Console error: pending noise", committed.Text);
-    Assert.Contains("Failed request: GET " + failure, committed.Text);
+    Assert.Contains("Resource (fetch) failed: GET " + failure, committed.Text);
   }
 
   // The ref matches nothing, so the scoped snapshot fails fast; the diagnostics it drained must
@@ -126,7 +162,7 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser)
     ToolOutput later = await EvaluateAsync("'kept'");
     Assert.Contains("Evaluated: \"kept\"", later.Text);
     Assert.Contains("Console error: sticky", later.Text);
-    Assert.Contains("Failed request: GET http://127.0.0.1:1/sticky", later.Text);
+    Assert.Contains("Resource (fetch) failed: GET http://127.0.0.1:1/sticky", later.Text);
   }
 
   // The loopback site serves the download as an attachment, so Chromium starts a real download
@@ -146,6 +182,8 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser)
     ToolOutput result = await ClickAsync(navigated, "Get")
         .WaitAsync(TimeSpan.FromSeconds(5));
     Assert.DoesNotContain("Navigation did not reach", result.Text);
+    Assert.DoesNotContain("Main navigation request failed", result.Text);
+    Assert.Contains("HTTP status: 200", result.Text);
     if (!result.Text.Contains("Saved download", StringComparison.Ordinal))
       await WaitForSnapshotTextAsync("Saved download");
 

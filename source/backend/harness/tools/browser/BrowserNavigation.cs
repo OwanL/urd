@@ -11,6 +11,9 @@ internal sealed class BrowserNavigation {
   private static readonly TimeSpan LoadTimeout = TimeSpan.FromSeconds(10);
 
   private readonly Lock gate = new();
+  private readonly OrderedDictionary<string, int> documentStatuses = [];
+  private string? documentLoader;
+  private string? documentUrl;
   private string? mainFrame;
   private string? loader;
   private string? requestedUrl;
@@ -23,12 +26,21 @@ internal sealed class BrowserNavigation {
 
   internal int Version => Volatile.Read(ref version);
 
+  // A pending navigation (including a download) does not replace the current document.
+  // Playwright and CDP can deliver URL changes at different times.
+  internal int? StatusFor(string url) {
+    lock (gate)
+      return url == documentUrl && documentLoader is not null && documentStatuses.TryGetValue(documentLoader, out int status)
+          ? status : null;
+  }
+
   internal async Task WatchAsync(ICDPSession session) {
     session.Event("Page.frameRequestedNavigation").OnEvent += (_, data) => Requested(data!.Value);
     session.Event("Page.navigatedWithinDocument").OnEvent += (_, data) => SameDocument(data!.Value);
     session.Event("Page.frameStartedNavigating").OnEvent += (_, data) => Started(data!.Value);
     session.Event("Page.frameNavigated").OnEvent += (_, data) => Committed(data!.Value);
     session.Event("Page.lifecycleEvent").OnEvent += (_, data) => Lifecycle(data!.Value);
+    session.Event("Network.responseReceived").OnEvent += (_, data) => ResponseReceived(data!.Value);
     session.Event("Network.loadingFailed").OnEvent += (_, data) => RequestFailed(data!.Value);
     await session.SendAsync("Network.enable").ConfigureAwait(false);
     await session.SendAsync("Page.enable").ConfigureAwait(false);
@@ -80,8 +92,10 @@ internal sealed class BrowserNavigation {
 
   private void SameDocument(JsonElement data) {
     lock (gate) {
-      if (loader is null && data.GetProperty("frameId").GetString() == mainFrame
-          && data.GetProperty("url").GetString() == requestedUrl)
+      if (data.GetProperty("frameId").GetString() != mainFrame)
+        return;
+      documentUrl = data.GetProperty("url").GetString();
+      if (loader is null && documentUrl == requestedUrl)
         Finish();
     }
   }
@@ -96,6 +110,24 @@ internal sealed class BrowserNavigation {
     }
   }
 
+  private void ResponseReceived(JsonElement data) {
+    if (data.GetProperty("type").GetString() != "Document" || !data.TryGetProperty("frameId", out JsonElement frame))
+      return;
+    JsonElement response = data.GetProperty("response");
+    if (response.GetProperty("url").GetString() is not string url
+        || !(url.StartsWith("https://", StringComparison.Ordinal) || url.StartsWith("http://", StringComparison.Ordinal))
+        || !response.GetProperty("status").TryGetInt32(out int status) || status <= 0)
+      return;
+    lock (gate) {
+      if (frame.GetString() != mainFrame || data.GetProperty("loaderId").GetString() is not { Length: > 0 } id)
+        return;
+      // Keep recent loaders for back/forward cache restores, not an unbounded history.
+      documentStatuses[id] = status;
+      if (documentStatuses.Count > 32)
+        documentStatuses.RemoveAt(0);
+    }
+  }
+
   private void Committed(JsonElement data) {
     JsonElement frame = data.GetProperty("frame");
     if (frame.TryGetProperty("parentId", out _))
@@ -103,6 +135,10 @@ internal sealed class BrowserNavigation {
     lock (gate) {
       mainFrame = frame.GetProperty("id").GetString();
       string? id = frame.GetProperty("loaderId").GetString();
+      documentLoader = frame.TryGetProperty("unreachableUrl", out _) ? null : id;
+      documentUrl = frame.TryGetProperty("url", out JsonElement url) ? url.GetString() : null;
+      if (frame.TryGetProperty("urlFragment", out JsonElement fragment))
+        documentUrl += fragment.GetString();
       if (id != loader)
         Start(id, null);
       committed = true;

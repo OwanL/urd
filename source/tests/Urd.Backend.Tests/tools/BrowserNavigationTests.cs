@@ -36,6 +36,27 @@ public sealed class BrowserNavigationTests {
     Assert.Equal(NavigationWait.Ready, await loading);
   }
 
+  [Fact]
+  public async Task OnlyTheDisplayedDocumentCanSupplyTheStatus() {
+    await using var session = new NavigationSession();
+    var navigation = new BrowserNavigation();
+    await navigation.WatchAsync(session);
+    const string url = "https://fixture.example/page";
+    session.Emit("Network.responseReceived", $$$"""
+      {"type":"Document","frameId":"main","loaderId":"one","response":{"url":"{{{url}}}","status":500}}
+      """);
+    Assert.Null(navigation.StatusFor(url));
+    session.Emit("Page.frameNavigated", $$$"""
+      {"frame":{"id":"main","loaderId":"one","url":"{{{url}}}"},"type":"Navigation"}
+      """);
+    Assert.Equal(500, navigation.StatusFor(url));
+    Assert.Null(navigation.StatusFor(url + "/other"));
+    session.Emit("Page.frameNavigated", $$$"""
+      {"frame":{"id":"main","loaderId":"two","url":"{{{url}}}"},"type":"Navigation"}
+      """);
+    Assert.Null(navigation.StatusFor(url));
+  }
+
   private sealed class NavigationSession : ICDPSession {
     private readonly Dictionary<string, NavigationEvent> events = [];
 

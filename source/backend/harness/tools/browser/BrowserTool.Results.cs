@@ -26,12 +26,17 @@ internal sealed partial class BrowserTool {
     } else {
       (string[] errors, string[] failed) = interaction.DrainEvents();
       try {
-        lines.AddRange(errors.Select(text => $"Console error: {text}"));
-        lines.AddRange(failed.Select(text => $"Failed request: {text}"));
         if (withSnapshot) {
-          lines.Add(active.Page.Url);
+          string url = active.Page.Url;
+          if (interaction.Navigation.StatusFor(url) is int status)
+            lines.Add($"Page HTTP status: {status}");
+          lines.Add(url);
           if (full && @ref is null)
             lines.Add($"urd:browser/{active.Id:D}");
+        }
+        lines.AddRange(failed);
+        lines.AddRange(errors.Select(text => $"Console error: {text}"));
+        if (withSnapshot) {
           try {
             string text = await snapshots.DescribeAsync(active.Page, interaction, Body(lines), full, @ref,
                 cancellation).ConfigureAwait(false);

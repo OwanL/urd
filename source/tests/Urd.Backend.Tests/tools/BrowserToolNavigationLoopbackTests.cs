@@ -100,6 +100,7 @@ public sealed class BrowserToolNavigationLoopbackTests(BrowserTestHost browser) 
     }
 
     ToolOutput result = await press;
+    Assert.Contains($"Main navigation request aborted: POST {Site.Url("/arrival")} - net::ERR_ABORTED", result.Text);
     Assert.Contains("Replacement ready", result.Text);
     Assert.DoesNotContain("Navigation did not reach", result.Text);
   }

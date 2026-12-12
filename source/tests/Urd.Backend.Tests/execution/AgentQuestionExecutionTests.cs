@@ -283,8 +283,7 @@ public sealed class AgentQuestionExecutionTests {
     Assert.Equal(started ? 1 : 0, historical);
     Assert.False(((IAgentQuestions)restarted).AnswerAgent(call.Context, "stale answer"));
     call.Release.TrySetResult();
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await recipient.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(recipient, execution, ExecutionOutcome.Completed);
   }
 
   [Theory]
@@ -400,8 +399,7 @@ public sealed class AgentQuestionExecutionTests {
     Assert.False(((IAgentQuestions)restarted).AnswerAgent(call.Context, "stale answer"));
     Assert.Single(fixture.QuestionRows());
     call.Release.TrySetResult();
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await recipient.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(recipient, execution, ExecutionOutcome.Completed);
   }
 
   // A manual compaction claim never presents the queue head, so its ordinary settlement used to
@@ -647,7 +645,7 @@ public sealed class AgentQuestionExecutionTests {
         fixture.Respond(Probe("sender"), Complete);
         Guid senderRun = await StartAsync(fixture.Sender, "sender boot");
         fixture.senderContext = (await fixture.NextCallAsync()).Context;
-        Assert.Equal(ExecutionOutcome.Completed, (await fixture.Sender.WaitForExecutionFinishAsync(senderRun).WaitAsync(TestTimeout)).Outcome);
+        await AssertExecutionOutcomeAsync(fixture.Sender, senderRun, ExecutionOutcome.Completed);
         fixture.SenderTitle = await fixture.TitleAsync(fixture.Sender.Id).WaitAsync(TestTimeout);
         fixture.Recipient = await fixture.Manager.CreatePrimaryAsync();
         fixture.Respond(Complete);

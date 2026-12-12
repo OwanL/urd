@@ -10,6 +10,18 @@ internal static class TestAsync {
 
   internal static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+  internal static async Task AssertExecutionOutcomeAsync(SessionBase session, Guid execution, ExecutionOutcome expected) {
+    SessionExecutionResult result = await session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout);
+    Assert.Equal(expected, result.Outcome);
+  }
+
+  internal static async Task AssertPromptQueueAsync(PrimarySession session, bool held, IEnumerable<UserMessageSubmission> expected) {
+    PromptQueueView view = await session.ReadPromptQueueAsync().WaitAsync(TestTimeout);
+    Assert.Equal(session.Id, view.SessionId);
+    Assert.Equal(held, view.Held);
+    Assert.Equal(expected, view.Entries.Select(entry => entry.Submission));
+  }
+
   internal static async Task<SessionSnapshot> WaitForPauseAsync(SessionBase session, Guid execution,
       Task<SessionExecutionResult>? draining = null) {
     await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -25,7 +37,6 @@ internal static class TestAsync {
       Task<SessionExecutionResult>? draining = null) {
     await WaitForPauseAsync(session, execution, draining);
     Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(execution).WaitAsync(TestTimeout)).Status);
-    Assert.Equal(ExecutionOutcome.Cancelled,
-        (await session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(session, execution, ExecutionOutcome.Cancelled);
   }
 }

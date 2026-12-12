@@ -20,8 +20,7 @@ public sealed class LlmResponseWriterTests {
     await using var fixture = new ExecutionFixture(client);
     Guid executionId = await fixture.StartExecutionAsync("go");
 
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
     var output = StoredLlmResponses.Read(fixture.Database);
     Assert.NotEmpty(output);
     Assert.Equal(text, string.Concat(output.Select(chunk => StrictUtf8.GetString(chunk.Bytes))));
@@ -54,8 +53,7 @@ public sealed class LlmResponseWriterTests {
       release.TrySetResult();
     }
 
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
     Assert.Equal("visible", StoredLlmResponses.ReadText(fixture.Database));
     Assert.Single(StoredLlmResponses.Read(fixture.Database), row => row.Final);
   }

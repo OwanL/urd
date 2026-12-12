@@ -176,8 +176,7 @@ public sealed class AutomaticCompactionTests {
       await SubmitAsync(session, "latest turn", TestLlmSelection.Default);
       var submission = new ManualCompactionRequest(Guid.NewGuid(), 0, selection);
       CompactionReceipt receipt = Assert.IsType<CompactionReceipt>(await session.CompactAsync(submission));
-      Assert.Equal(ExecutionOutcome.Failed,
-          (await session.WaitForExecutionFinishAsync(receipt.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, receipt.ExecutionId, ExecutionOutcome.Failed);
       Assert.Contains("provider", (await session.ReadCompactionReceiptAsync(submission.OperationId))?.Error);
     } else if (reason == CompactionReason.Overflow) {
       UserMessageReceipt receipt = await AcceptAsync(session, "latest turn", TestLlmSelection.Default);
@@ -345,8 +344,7 @@ public sealed class AutomaticCompactionTests {
       await completionSaved.Task.WaitAsync(TestTimeout);
       Assert.NotNull(Assert.Single(StoredTools.Read(database)).ResultJson);
       summaryRelease.TrySetResult();
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, executionId, ExecutionOutcome.Completed);
 
       long secondRevision = (await session.ReadSnapshotAsync()).HistoryRevision;
       SavedHistoryCompaction secondBoundary = Assert.IsType<SavedHistoryCompaction>(

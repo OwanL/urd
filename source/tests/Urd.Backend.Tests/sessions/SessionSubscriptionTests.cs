@@ -232,8 +232,7 @@ public sealed class SessionSubscriptionTests {
       release.TrySetResult();
     }
 
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
     Assert.Null(watched.Last(change => change.ToolProgress is not null).ToolProgress!.Text);
   }
 
@@ -264,8 +263,7 @@ public sealed class SessionSubscriptionTests {
     settlementRace.TrySetResult();
     using IDisposable settlementRegistration = await registrationTask.WaitAsync(TestTimeout);
     await releaseTask.WaitAsync(TestTimeout);
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
 
     string[] settlementStatuses = StatusTransitions(settlementChanges);
     Assert.True(settlementStatuses.SequenceEqual(new[] { "idle" })

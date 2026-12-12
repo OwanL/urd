@@ -451,8 +451,7 @@ public sealed class ToolExecutionTests {
     await using var fixture = new ExecutionFixture(client, tools: [effect]);
     Guid executionId = await fixture.StartExecutionAsync("go");
 
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
     StoredEntry[] entries = ReadEntries(fixture.Database);
     Assert.Equal(new[] { 0, 1, 2, 1, 1 }, entries.Select(entry => entry.Role));
     Assert.Equal(new[] { "before", "effect-call", "after" }, entries.Skip(1).Take(3).Select(entry => entry.Label));
@@ -507,8 +506,7 @@ public sealed class ToolExecutionTests {
     await using var fixture = new ExecutionFixture(client, tools: [effect]);
     Guid executionId = await fixture.StartExecutionAsync("go");
 
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
     Assert.Equal(new[] { 0, 1, 2, 1 }, ReadEntries(fixture.Database).Select(entry => entry.Role));
     Assert.Equal(new[] { "visible", "effect-call" }, ReadEntries(fixture.Database).Skip(1).Take(2).Select(entry => entry.Label));
 
@@ -531,8 +529,7 @@ public sealed class ToolExecutionTests {
     await using var fixture = new ExecutionFixture(client, tools: [effect]);
     Guid executionId = await fixture.StartExecutionAsync("go");
 
-    Assert.Equal(ExecutionOutcome.Failed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Failed);
     Assert.Equal(0, effects);
     Assert.Empty(StoredTools.Read(fixture.Database));
     StoredEntry reserved = Assert.Single(ReadEntries(fixture.Database), entry => entry.Role == 2);
@@ -563,8 +560,7 @@ public sealed class ToolExecutionTests {
     await using var fixture = new ExecutionFixture(client, tools: [large]);
     Guid executionId = await fixture.StartExecutionAsync(userText);
 
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
     Assert.Equal(userText, Assert.Single(client.Requests[0], message => message.Role == ChatRole.User).Text);
     ChatMessage[] continuation = client.Requests[1].ToArray();
     Assert.Equal(assistantText, Assert.Single(continuation.Where(message => message.Role == ChatRole.Assistant)
@@ -666,8 +662,7 @@ public sealed class ToolExecutionTests {
     await using var fixture = new ExecutionFixture(client, tools: [effect]);
     Guid executionId = await fixture.StartExecutionAsync("go");
 
-    Assert.Equal(ExecutionOutcome.Failed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Failed);
     Assert.Equal(0, effects);
     Assert.Equal(1, client.Calls);
     Assert.Empty(StoredTools.Read(fixture.Database));

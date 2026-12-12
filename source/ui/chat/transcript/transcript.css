@@ -78,15 +78,11 @@
   text-underline-offset: 3px;
 }
 
-.tooltip-anchor:has(> .jump-latest) {
+.jump-latest {
   position: absolute;
   z-index: 1;
   bottom: 12px;
   left: 20px;
-}
-
-.jump-latest {
-  position: relative;
   width: 34px;
   height: 34px;
   border: 1px solid var(--border-subtle);
@@ -114,14 +110,6 @@
   font-weight: 700;
   line-height: 1;
   pointer-events: none;
-}
-
-.jump-question-preview {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-  overflow-wrap: anywhere;
 }
 
 @media (forced-colors: active) {

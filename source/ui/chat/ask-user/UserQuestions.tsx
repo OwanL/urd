@@ -42,13 +42,11 @@ export function UserQuestions({
   notice,
   browserOwners,
   panelRef,
-  onPreview,
   hidden,
   trayRef,
   onQuestionAvailability,
   onOpenBrowser,
 }: UserQuestionsProps & {
-  onPreview?(text: string | undefined): void;
   hidden?: boolean;
   trayRef?: RefObject<HTMLDivElement | null>;
 }) {
@@ -160,10 +158,6 @@ export function UserQuestions({
   }
 
   const open = !!(question || readFailed || answerError);
-  useEffect(() => {
-    onPreview?.(question?.question);
-    return () => onPreview?.(undefined);
-  }, [onPreview, question?.question]);
 
   return (
     <div ref={trayRef ?? null} class="user-question-tray" hidden={hidden || !open}>

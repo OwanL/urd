@@ -9,7 +9,7 @@ import {
   useState,
 } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
-import { IconButton } from "../../controls/IconButton.tsx";
+import "../../controls/icon-button.css";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { TranscriptUnderfill } from "../../sessions/transcript/TranscriptSync.ts";
 import type { ToolDraft } from "../../sessions/SessionEvents.ts";
@@ -231,19 +231,27 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const [atBottom, setAtBottom] = useState(true);
   const interactive = active && visible;
   const questionTray = useRef<HTMLDivElement>(null);
-  const [questionPreview, setQuestionPreview] = useState<string>();
+  const [hasQuestion, setHasQuestion] = useState(false);
   const [questionVisible, setQuestionVisible] = useState(false);
+  const onQuestionAvailability = props.questions?.onQuestionAvailability;
+  const updateQuestionAvailability = useCallback(
+    (available: boolean) => {
+      setHasQuestion(available);
+      onQuestionAvailability?.(available);
+    },
+    [onQuestionAvailability],
+  );
 
   useLayoutEffect(() => {
     const tray = questionTray.current;
-    if (!scroll || !tray || !interactive || !questionPreview) return;
+    if (!scroll || !tray || !interactive || !hasQuestion) return;
     const observer = new IntersectionObserver(
       ([entry]) => setQuestionVisible(!!entry?.isIntersecting),
       { root: scroll, rootMargin: "0px 0px -12px" },
     );
     observer.observe(tray);
     return () => observer.disconnect();
-  }, [scroll, interactive, questionPreview]);
+  }, [scroll, interactive, hasQuestion]);
 
   useEffect(() => {
     const update = () => setVisible(!document.hidden);
@@ -1229,7 +1237,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const jump =
     interactive && committed && (!coversTail(committed) || (!followsLatest && !atBottom));
 
-  const pendingQuestion = !questionVisible ? questionPreview : undefined;
+  const showQuestionBadge = hasQuestion && !questionVisible;
 
   function renderSurface(surface: Surface, pending: boolean) {
     const { segment: content, range } = surface;
@@ -1367,7 +1375,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                   key={props.questions.sessionId}
                   {...props.questions}
                   trayRef={questionTray}
-                  onPreview={setQuestionPreview}
+                  onQuestionAvailability={updateQuestionAvailability}
                   hidden={!!committed && !coversTail(committed)}
                 />
               )}
@@ -1407,31 +1415,21 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           </div>
         )}
         {jump && (
-          <IconButton
-            glyph={
-              <>
-                <Icon name="arrow-down" />
-                {pendingQuestion && (
-                  <span class="jump-question-badge" aria-hidden="true">
-                    ?
-                  </span>
-                )}
-              </>
-            }
-            label="Jump to latest"
-            aria-description={pendingQuestion ? "Answer needed" : undefined}
-            hint={
-              pendingQuestion && (
-                <>
-                  Jump to latest
-                  <span class="tooltip-detail jump-question-preview">{pendingQuestion}</span>
-                </>
-              )
-            }
-            class="jump-latest"
-            buttonRef={attachJumpButton}
+          <button
+            type="button"
+            class="icon-button jump-latest"
+            aria-label="Jump to latest"
+            aria-description={showQuestionBadge ? "Answer needed" : undefined}
+            ref={attachJumpButton}
             onClick={seekLatest}
-          />
+          >
+            <Icon name="arrow-down" />
+            {showQuestionBadge && (
+              <span class="jump-question-badge" aria-hidden="true">
+                ?
+              </span>
+            )}
+          </button>
         )}
       </div>
     </>

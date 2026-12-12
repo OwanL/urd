@@ -7,11 +7,13 @@ namespace Urd.Core.Execution;
 
 // Titles count Unicode scalar values, including spaces, rather than UTF-16 code units.
 internal static class TitleGenerator {
-  internal const int MaximumCharacters = TitleGuidance.MaximumCharacters;
+  internal const int MaximumCharacters = 30;
 
-  internal static bool IsValid(string title) => !string.IsNullOrWhiteSpace(title)
-      && title == title.Trim() && !title.Any(char.IsControl)
+  internal static bool IsValid(string title) => HasValidFormat(title)
       && title.EnumerateRunes().Count() <= MaximumCharacters;
+
+  private static bool HasValidFormat(string title) => !string.IsNullOrWhiteSpace(title)
+      && title == title.Trim() && !title.Any(char.IsControl);
 
   // A failed or cancelled generation attempt falls back to the first prompt. Whitespace and control
   // characters collapse into single spaces so the fallback keeps the published shape; an empty
@@ -43,11 +45,35 @@ internal static class TitleGenerator {
 
   internal static async Task<string> GenerateAsync(ConversationRunner runner, AuxiliaryModelResolution model,
       string prompt, CancellationToken cancellation) {
+    bool correcting = false;
     string answer = await runner.RunAsync("title", model, [
       new(ChatRole.System, TitleGuidance.System),
       new(ChatRole.User, prompt)
-    ], title => IsValid(TrimLineEndings(title)) ? null : TitleGuidance.Correction, cancellation);
-    return TrimLineEndings(answer);
+    ], Validate, cancellation);
+    string result = TrimLineEndings(answer);
+    return correcting ? Shorten(result) : result;
+
+    string? Validate(string candidate) {
+      string title = TrimLineEndings(candidate);
+      // Only length can be repaired locally after the runner's one correction.
+      if (correcting ? HasValidFormat(title) : IsValid(title))
+        return null;
+      correcting = true;
+      return TitleGuidance.Correction;
+    }
+  }
+
+  private static string Shorten(string title) {
+    string prefix = LimitScalars(title, MaximumCharacters);
+    if (prefix.Length == title.Length)
+      return title;
+
+    // Include the first excluded character: the last word may fit exactly.
+    for (int end = prefix.Length; end > 0; end--) {
+      if (char.IsWhiteSpace(title[end]))
+        return prefix[..end].TrimEnd();
+    }
+    return prefix;
   }
 
   private static string TrimLineEndings(string answer) => answer.Trim('\r', '\n');

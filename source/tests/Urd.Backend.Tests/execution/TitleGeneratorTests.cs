@@ -7,15 +7,14 @@ using static Urd.Backend.Tests.Support.TestAsync;
 
 namespace Urd.Backend.Tests.Execution;
 
-// Titles count Unicode scalar values, and generation corrects exactly one rejected answer.
 public sealed class TitleGeneratorTests {
   [Fact]
-  public void ValidityCountsUnicodeScalarsUpToTwentyFiveAndRejectsControlOrWhitespace() {
-    Assert.Equal(25, TitleGenerator.MaximumCharacters);
-    Assert.True(TitleGenerator.IsValid(new string('a', 25)));
-    Assert.True(TitleGenerator.IsValid("🧭" + new string('a', 24))); // 25 runes in 26 UTF-16 units
-    Assert.False(TitleGenerator.IsValid(new string('a', 26)));
-    Assert.False(TitleGenerator.IsValid("🧭" + new string('a', 25))); // 26 runes
+  public void ValidityCountsUnicodeScalarsUpToThirtyAndRejectsControlOrWhitespace() {
+    Assert.Equal(30, TitleGenerator.MaximumCharacters);
+    Assert.True(TitleGenerator.IsValid(new string('a', 30)));
+    Assert.True(TitleGenerator.IsValid("🧭" + new string('a', 29))); // 30 runes in 31 UTF-16 units
+    Assert.False(TitleGenerator.IsValid(new string('a', 31)));
+    Assert.False(TitleGenerator.IsValid("🧭" + new string('a', 30)));
     Assert.False(TitleGenerator.IsValid(" orbit "));
     Assert.False(TitleGenerator.IsValid("a\tb"));
     Assert.False(TitleGenerator.IsValid(""));
@@ -23,16 +22,24 @@ public sealed class TitleGeneratorTests {
   }
 
   [Fact]
-  public void FallbackCollapsesWhitespaceAndControlCharactersAndKeepsTwentyFiveScalars() {
+  public void FallbackCollapsesWhitespaceAndControlCharactersAndKeepsThirtyScalars() {
     Assert.Equal("first prompt here", TitleGenerator.CreateFallback("  first \r\n prompt \t here  "));
     Assert.Equal("a b c", TitleGenerator.CreateFallback("a\u0000b\u0007\nc\t\t "));
     Assert.Null(TitleGenerator.CreateFallback(" \u0007\t \u0001"));
-    // Truncation counts 25 Unicode scalars and would never split a surrogate pair.
-    Assert.Equal(new string('a', 24) + "🧭", TitleGenerator.CreateFallback(new string('a', 24) + "🧭🧭🧭"));
+    Assert.Equal(new string('a', 29) + "🧭", TitleGenerator.CreateFallback(new string('a', 29) + "🧭🧭🧭"));
   }
 
-  [Fact]
-  public async Task GenerationCorrectsAnOverlongAnswerAndTrimsSurroundingLineEndings() {
+  [Theory]
+  [InlineData("Browser Slot Timeout Audit", null, "Browser Slot Timeout Audit")]
+  [InlineData("Invalid\ntitle", "Title Repair", "Title Repair")]
+  [InlineData("Session Title Generation Retry", null, "Session Title Generation Retry")]
+  [InlineData("Session Title Generation Change", "\r\nTitle Generation\n", "Title Generation")]
+  [InlineData("Session Title Generation Change", "Session Title Generation Change", "Session Title Generation")]
+  [InlineData("Session Title Generation Change", "Browser Slot Timeout Audit Fix Review", "Browser Slot Timeout Audit Fix")]
+  [InlineData("Session Title Generation Change", "abcdefghijklmnopqrstuvwxyz123🧭x", "abcdefghijklmnopqrstuvwxyz123🧭")]
+  [InlineData("Session Title Generation Change", "A long explanation instead of a title\nMore text", null)]
+  public async Task GenerationTargetsTwentyAndShortensOnlyAnOverlongCorrection(
+      string first, string? retry, string? expected) {
     var mainWaiting = Signal();
     var mainRelease = Signal();
     var main = new ScriptedChatClient(token => Paused(mainWaiting, mainRelease, token));
@@ -40,31 +47,33 @@ public sealed class TitleGeneratorTests {
     Guid execution = await fixture.StartExecutionAsync("first main input");
     await mainWaiting.Task.WaitAsync(TestTimeout);
 
-    int scriptedCalls = 2;
-    // 26 scalar values exceed the limit, even though each needs two UTF-16 units.
-    string tooLong = string.Concat(Enumerable.Repeat("\U0001F9ED", 26));
-    string corrected = "Orbit corrected title";
-    var client = new ScriptedChatClient(token => Script(token));
+    var answers = new Queue<string>(retry is null ? [first] : [first, retry]);
+    var client = new ScriptedChatClient(token => TextUpdates([answers.Dequeue()], token));
     var runner = new ConversationRunner(fixture.Session.Recorder, _ => client, [], fixture.Session.WorkingDirectory);
-
-    string title = await TitleGenerator.GenerateAsync(runner, TestLlmSelection.DefaultResolution,
-        "name this session", CancellationToken.None).WaitAsync(TestTimeout);
-
-    Assert.Equal(corrected, title);
-    Assert.Equal(2, client.Calls);
-    Assert.Equal(0, client.DisposeCalls);
-    ChatMessage correction = client.Requests[1][^1];
-    Assert.Equal(ChatRole.User, correction.Role);
-    Assert.Contains("Invalid title", correction.Text, StringComparison.Ordinal);
-
     try {
-      mainRelease.TrySetResult();
-      await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout);
+      Task<string> generation = TitleGenerator.GenerateAsync(runner, TestLlmSelection.DefaultResolution,
+          "name this session", CancellationToken.None).WaitAsync(TestTimeout);
+      if (expected is null)
+        await Assert.ThrowsAsync<InvalidDataException>(() => generation);
+      else
+        Assert.Equal(expected, await generation);
+
+      Assert.Equal(retry is null ? 1 : 2, client.Calls);
+      Assert.Equal(0, client.DisposeCalls);
+      AssertTarget(client.Requests[0][0]);
+      if (retry is not null) {
+        ChatMessage correction = client.Requests[1][^1];
+        Assert.Equal(ChatRole.User, correction.Role);
+        AssertTarget(correction);
+      }
     } finally {
       mainRelease.TrySetResult();
+      await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout);
     }
+  }
 
-    IAsyncEnumerable<ChatResponseUpdate> Script(CancellationToken token) =>
-        --scriptedCalls == 0 ? TextUpdates([$"\r\n{corrected}\n"], token) : TextUpdates([tooLong], token);
+  private static void AssertTarget(ChatMessage message) {
+    Assert.Contains("20 characters", message.Text, StringComparison.Ordinal);
+    Assert.DoesNotContain("30", message.Text, StringComparison.Ordinal);
   }
 }

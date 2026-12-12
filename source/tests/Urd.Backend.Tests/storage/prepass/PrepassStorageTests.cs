@@ -136,19 +136,18 @@ public sealed class PrepassStorageTests {
   public void DuplicateTitlesTakeTheLowestFreeSuffixShortenedWithinTheLimit() {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);
-    string longBase = new string('b', 25);
+    string longBase = new string('b', 30);
 
     Assert.Equal("Fix login bug", Published(store, "Fix login bug"));
     Assert.Equal("Fix login bug (2)", Published(store, "Fix login bug"));
     Assert.Equal("Fix login bug (3)", Published(store, "Fix login bug"));
     Assert.Equal(longBase, Published(store, longBase));
 
-    // The base shortens so the suffixed title stays at or below 25 scalars.
     string second = Published(store, longBase);
-    Assert.Equal(25, second.EnumerateRunes().Count());
+    Assert.Equal(30, second.EnumerateRunes().Count());
     Assert.EndsWith(" (2)", second, StringComparison.Ordinal);
     string third = Published(store, longBase);
-    Assert.Equal(25, third.EnumerateRunes().Count());
+    Assert.Equal(30, third.EnumerateRunes().Count());
     Assert.EndsWith(" (3)", third, StringComparison.Ordinal);
   }
 

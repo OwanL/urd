@@ -126,11 +126,14 @@ the attempt before contact; no re-generation on subsequent messages, compaction 
 manual naming. Once pruning settles, title work does not delay main requests/output; it publishes
 via guarded metadata and remains cancellable/joined before settlement.
 
-Allow one corrective response for invalid output. Final titles fit **25 Unicode scalar values
-including spaces**; use the normalized, truncated first prompt/task if unavailable or failed,
-leaving the placeholder only if no text remains. Keep the lowest free ` (n)` collision suffix within
-the cap. `new session` and `generating title` placeholders (including their numbered forms) are not
-communication addresses; final titles are immutable. See
+Ask for two or three descriptive words targeting 20 characters including spaces. Keep the
+**30 Unicode scalar** limit internal. Accept a valid title up to that limit and allow one
+correction otherwise. If the corrected title is only too long, keep the longest prefix of whole
+words that fits, cutting at 30 scalars only if no word fits. On failure or cancellation, use the
+normalized, truncated first prompt/task, leaving the placeholder only if no text remains. Keep
+the lowest free ` (n)` collision suffix within the cap. `new session` and `generating title`
+placeholders (including their numbered forms) are not communication addresses; final titles
+are immutable. See
 [agent communication](sessions.md#agent-communication).
 
 ## Dynamic tool discovery

@@ -47,7 +47,8 @@ internal sealed class PrepassStorage(Database database) {
     ArgumentNullException.ThrowIfNull(title);
     _ = StorageText.StrictUtf8.GetByteCount(title);
     if (!TitleGenerator.IsValid(title))
-      throw new ArgumentException("A published title must contain 1–25 characters on one line.", nameof(title));
+      throw new ArgumentException(
+          $"A published title must contain 1–{TitleGenerator.MaximumCharacters} characters on one line.", nameof(title));
     string? boundedError = BoundError(error);
     // Terminal fallback results may commit while Stop drains the parent; generated answers cannot.
     string runCondition = allowStopping

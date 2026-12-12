@@ -28,12 +28,11 @@ third parties, and to treat page and email content as data rather than instructi
 - One persistent Chromium context (`LaunchPersistentContextAsync`) in the existing
   `playwright-profile` directory under the data root, so logins made with the preview survive.
   Every chat shares its logins.
-- Each session, chat or helper (subagent), owns the pages it opens and any popup whose opener it
-  owns (OAuth popups follow their session). A session can only list and drive its own pages. Pages
-  run concurrently; there is no browser-wide lock. A helper's pages close when it finishes.
-- Each session has at most 3 pages. Opening another, including a popup, closes that session's
-  least recently used page (by agent or viewer), so an OAuth popup does not close the page that
-  opened it. The tool description states this, and the result names the closed page.
+- Each chat or helper (subagent) owns the pages it opens, including new tabs opened by those
+  pages for flows such as OAuth. A session can only list and drive its own pages. Pages run
+  concurrently; there is no browser-wide lock. A helper's pages close when it finishes.
+- Each session has at most 3 pages. Opening another closes that session's least recently used
+  page (by agent or viewer). The result names the closed page.
 - Agents hand work over by URL: logins are shared, so the receiving session opens the link in its
   own page. Live pages never move between sessions; state that only exists in a page (a
   half-filled form, a used one-time link) means one agent should own the whole flow.
@@ -84,8 +83,7 @@ Its tab strip lists the chat's and its helpers' pages.
   focus an input; drag with touch to scroll. Physical phone input is best-effort.
 - Tab selection: the globe initially opens the agent's active page; after that the user switches tabs
   independently, and the user's choice never changes the agent's active page. New pages appear in
-  the tab strip without stealing the view, except a popup opened by the user's own input in the
-  window, which is shown like in a normal browser.
+  the tab strip without stealing the view, unless the user's own input opened the new tab.
 - Defaults (revisit after use): the window shows no agent status of its own (the chat already does)
   and does not highlight what the agent clicks. When all of a chat's pages close, its window closes
   and the chip disappears.
@@ -100,7 +98,7 @@ Its tab strip lists the chat's and its helpers' pages.
   wheel and keyboard input in Chromium. Paste still uses `InsertTextAsync`. A copy request returns
   the selection only to the viewer that made the request, not to other viewers or the server's
   clipboard.
-- Because the same page keeps running, a half-finished login, popup or form survives the handoff.
+- Because the same page keeps running, a half-finished login or form survives the handoff.
   There is no headed relaunch and no profile release.
 
 
@@ -115,9 +113,11 @@ Its tab strip lists the chat's and its helpers' pages.
   its parent via `ask_agent`; while the child
   is live, the user can select its page in the browser viewer. If the parent is waiting on a
   foreground delegation, the subagent reports the blocker instead.
-- The viewer is always live and interactive; there is no control mode. If the user acts while the
-  agent is working, the agent's next action may fail or see a changed page, and it re-reads the
-  page. Stop removes the agent.
+- The viewer shows web content and Urd's own saved-login prompts where supported, not native
+  browser or OS dialogs. Only hand off steps the user can complete on the page. While a JavaScript
+  dialog is open, the viewer ignores input on that page. The agent must use the `dialog` action.
+- There is no separate control mode. If the user acts while the agent is working, the agent's
+  next action may fail or see a changed page, and it re-reads the page. Stop removes the agent.
 
 ## Saved logins
 
@@ -156,8 +156,8 @@ ends the wait only if it still belongs to the tracked navigation after 40 ms. Hi
 can report the abort before the replacement starts; the replacement shares the original timeout.
 Cancellation skips later steps and waits for already-dispatched Playwright commands to settle.
 It cannot undo input or stop a navigation already underway. An evaluation that never settles can
-remain **Stopping…**. A dialog is still answerable in the viewer; the page retains its blocked
-command until the dialog is answered or the page closes.
+remain **Stopping…**. The page retains a command blocked by a dialog until the agent answers
+it with `dialog` or the page closes.
 Chromium can report navigation just after input returns, so `click`, `click_at`, `press` and
 `type` give the browser up to 40 ms to report a start if none was seen during input. Other input
 actions have no grace period. There is no network-idle wait: fragment changes, subframes,
@@ -191,10 +191,13 @@ does not auto-refresh or retry.
 | `evaluate` | JavaScript run in the page; returns its JSON result |
 | `fill_saved_login` | exact HTTPS `origin`; fills without submitting or returning credentials |
 
-An open dialog (alert, confirm, prompt, leave-page) is reported in the result and waits for
-`dialog` rather than being dismissed silently. Results also list new console errors and failed
-requests, when there are any, for testing web apps. Deduplication keys on trimmed text and resets
-on main-frame document commits, not fragment/history changes or downloads. Each deduplication
+The tool reports alerts, confirmations, prompts and leave-page dialogs. The action that opened
+one may continue after the agent answers it, so check the page before repeating that action.
+New page interactions attempted while the dialog is open are rejected, not queued. Retry them
+only if still needed.
+
+Results also list new console errors and failed requests. Deduplication keys on trimmed text
+and resets on main-frame document commits, not fragment/history changes or downloads. Each deduplication
 set is also cleared wholesale when it reaches its 500-entry limit, so a long-lived document may
 report a previously seen error or failed request again. Drag is omitted as rare; the agent asks
 the user instead.
@@ -210,7 +213,7 @@ This includes page text, iframes and `[ref=eN]` references; either view's refs r
 `aria-ref=` locator. The bundled Playwright driver emits `<redacted credentials>` instead of a
 nonempty password input's value before Urd builds a view, diff or spill file. This does not hide
 secrets a site reveals as ordinary text or prevent arbitrary JavaScript from reading the live page.
-The agent hands a captcha or access challenge to the user in the viewer.
+The agent hands on-page CAPTCHAs and access challenges to the user in the viewer.
 
 
 ## Sign-in and persistence limits
@@ -218,7 +221,7 @@ The agent hands a captcha or access challenge to the user in the viewer.
 Urd uses the Playwright-pinned Chrome for Testing, not an installed browser. Headless
 browser-owned passkey and Windows Hello dialogs are unavailable; use another sign-in
 method. Sites can refuse automated browsers or expire logins. Do not bypass access
-challenges: hand them to the user. A historical finished-viewer check covered Google
+challenges. If no on-page option is available, report the blocker. A historical viewer check covered Google
 sign-in with 2FA, persistence across restart and third-party sign-in on one fresh profile;
 it does not guarantee current acceptance or other accounts and devices.
 

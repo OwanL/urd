@@ -61,7 +61,8 @@ internal sealed partial class BrowserTool {
   private static string DialogBlock(PendingDialog open) {
     string detail = string.IsNullOrEmpty(open.DefaultValue) ? "" : $" (default \"{open.DefaultValue}\")";
     return $"A dialog blocks this page: {open.Type} \"{open.Message}\"{detail}. "
-        + "Resolve it with the dialog action; other actions on this page wait until then.";
+        + "The viewer cannot show or answer it. Use action=dialog. New page interactions are rejected, "
+        + "not queued. Retry rejected actions only if still needed. The action that opened the dialog may resume.";
   }
 
   private static string Body(IEnumerable<string> lines) => string.Join('\n', lines.Where(line => line.Length > 0));

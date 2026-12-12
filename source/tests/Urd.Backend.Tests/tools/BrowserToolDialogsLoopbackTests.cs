@@ -20,16 +20,19 @@ public sealed class BrowserToolDialogsLoopbackTests(BrowserTestHost browser) : B
   }
 
   [Fact]
-  public async Task ClickTriggeredDialogIsReportedInsteadOfBlockingFurtherActions() {
+  public async Task DialogExplainsHowToRespondAndThatLaterClicksAreNotQueued() {
     ToolOutput navigated = await NavigateAsync("/dialog");
     string @ref = RefFor(navigated.Text, "Warn");
 
     ToolOutput clicked = await CallAsync("click", ("ref", @ref));
     Assert.Contains("A dialog blocks this page: alert \"blocked\"", clicked.Text);
+    Assert.Contains("The viewer cannot show or answer it. Use action=dialog", clicked.Text);
 
     ToolOutput refused = await CallAsync("click", ("ref", @ref));
     Assert.DoesNotContain("Clicked", refused.Text);
     Assert.Contains("A dialog blocks this page", refused.Text);
+    Assert.Contains("not queued", refused.Text);
+    Assert.Contains("Retry rejected actions", refused.Text);
 
     ToolOutput answered = await CallAsync("dialog", ("dismiss", true));
     Assert.Contains("Dialog dismissed.", answered.Text);

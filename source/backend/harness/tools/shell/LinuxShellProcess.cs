@@ -11,6 +11,7 @@ namespace Urd.Core.Tools;
 internal sealed class LinuxShellProcess : IShellProcess {
   private static readonly TimeSpan ShutdownDeadline = TimeSpan.FromSeconds(10);
   private readonly object stateLock = new();
+  private readonly TimeProvider shutdownClock;
   private readonly Stream lifetime;
   private readonly Task ownerExit;
   private readonly Task<int?> completion;
@@ -19,7 +20,9 @@ internal sealed class LinuxShellProcess : IShellProcess {
   private int stopRequested;
   private volatile bool abandonOutput;
 
-  public LinuxShellProcess(Process owner, byte[] request, Action<ReadOnlyMemory<byte>> receiveOutput) {
+  public LinuxShellProcess(Process owner, byte[] request, Action<ReadOnlyMemory<byte>> receiveOutput,
+      TimeProvider shutdownClock) {
+    this.shutdownClock = shutdownClock;
     lifetime = owner.StandardInput.BaseStream;
     ownerExit = ConfirmOwnerExitAsync(owner);
     completion = Task.Run(() => ReadUntilShellExitAsync(owner.StandardOutput, owner.StandardError, request, receiveOutput));
@@ -57,7 +60,7 @@ internal sealed class LinuxShellProcess : IShellProcess {
   private async Task<bool> CancelCoreAsync() {
     try {
       RequestStop();
-      await ownerExit.WaitAsync(ShutdownDeadline).ConfigureAwait(false);
+      await ownerExit.WaitAsync(ShutdownDeadline, shutdownClock).ConfigureAwait(false);
       return true;
     } catch (TimeoutException) {
       // The supervisor still owns any live child and retries cleanup. Stop forwarding output so
@@ -76,7 +79,7 @@ internal sealed class LinuxShellProcess : IShellProcess {
   private async Task RequireConfirmedShutdownAsync(Task<bool> cancellation) {
     bool confirmed = await cancellation.ConfigureAwait(false);
     if (!confirmed)
-      await ownerExit.WaitAsync(ShutdownDeadline).ConfigureAwait(false);
+      await ownerExit.WaitAsync(ShutdownDeadline, shutdownClock).ConfigureAwait(false);
   }
 
   private void RequestStop() {
@@ -120,7 +123,7 @@ internal sealed class LinuxShellProcess : IShellProcess {
       } catch (Exception failure) {
         RequestStop();
         try {
-          await ownerExit.WaitAsync(ShutdownDeadline).ConfigureAwait(false);
+          await ownerExit.WaitAsync(ShutdownDeadline, shutdownClock).ConfigureAwait(false);
         } catch (Exception cleanup) {
           throw new AggregateException("Shell output failed and process cleanup also failed.", failure, cleanup);
         }

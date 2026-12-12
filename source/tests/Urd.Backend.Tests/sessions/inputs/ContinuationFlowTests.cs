@@ -29,8 +29,7 @@ public sealed class ContinuationFlowTests {
     await using var fixture = new ExecutionFixture(client);
 
     Guid firstExecution = await fixture.StartExecutionAsync("first question");
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(firstExecution).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, firstExecution, ExecutionOutcome.Completed);
     SessionSnapshot firstSnapshot = await fixture.Session.ReadSnapshotAsync();
     Assert.True(firstSnapshot.CanContinue);
 
@@ -97,8 +96,7 @@ public sealed class ContinuationFlowTests {
         Guid.NewGuid(), 0, "different model", TestLlmSelection.Default));
     Assert.Equal(MessageRefusalReason.SelectionLocked, locked.RefusalReason);
     continuationRelease.TrySetResult();
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(receipt.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, receipt.ExecutionId, ExecutionOutcome.Completed);
     Assert.Equal(new[] { "first question", "question that fails", laterFailedInput.Text, steering.Text },
         client.Requests[4].Where(message => message.Role == ChatRole.User).Select(message => message.Text));
     Assert.Contains(client.Requests[4], message =>
@@ -262,8 +260,7 @@ public sealed class ContinuationFlowTests {
     Assert.DoesNotContain((await fixture.Session.ReadSnapshotAsync()).PendingInputs,
         input => input.SubmissionId == claimed.SubmissionId && input.CanRemove);
     secondRelease.TrySetResult();
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
     Assert.Empty((await fixture.Session.ReadNotSentInputsAsync()).Inputs);
     Assert.Equal(new[] { "initial", claimed.Text },
         client.Requests[1].Where(message => message.Role == ChatRole.User).Select(message => message.Text));

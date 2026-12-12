@@ -89,8 +89,7 @@ public sealed class RateLimitSessionExecutionTests {
     Assert.Equal(2, handler.Requests.Count);
     UserMessageReceipt resume = await fixture.SubmitAsync("resume");
     Assert.Equal(run, resume.ExecutionId);
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, run, ExecutionOutcome.Completed);
     Assert.Null((await fixture.Session.ReadSnapshotAsync()).Pauses);
     Assert.Equal(1, effects);
     Assert.Contains("function_call_output", handler.Requests[2].Body, StringComparison.Ordinal);
@@ -124,8 +123,7 @@ public sealed class RateLimitSessionExecutionTests {
     Assert.Equal(2, Volatile.Read(ref attempts));
     Assert.Equal(PauseReason.Quota, Assert.Single((await fixture.Session.ReadSnapshotAsync()).Pauses!).Reason);
     Assert.NotNull(await fixture.Session.ContinueAsync(operation with { OperationId = Guid.NewGuid() }));
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, run, ExecutionOutcome.Completed);
 
     var compaction = new ManualCompactionRequest(operation.OperationId, 0, input.Submission.LlmSelection!);
     Assert.Throws<UserMessageConflictException>(() => fixture.Store.Compactions.Start(fixture.Session.Id, compaction, accepting: true));
@@ -156,8 +154,7 @@ public sealed class RateLimitSessionExecutionTests {
     var continuation = new ContinuationSubmission(Guid.NewGuid(), paused.HistoryRevision, run,
         input.Submission.LlmSelection, ResumePaused: true, ExpectedInterruptId: paused.InterruptId);
     Assert.Equal(run, Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(continuation)).ExecutionId);
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, run, ExecutionOutcome.Completed);
     Assert.Equal(2, Volatile.Read(ref attempts));
     Assert.Null((await fixture.Session.ReadSnapshotAsync()).StopAction);
   }
@@ -307,8 +304,7 @@ public sealed class RateLimitSessionExecutionTests {
             Assert.Single((await parent.ReadSnapshotAsync()).Pauses!));
         Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post); // Only the seed reached the wire.
       } else {
-        Assert.Equal(ExecutionOutcome.Completed,
-            (await parent.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+        await AssertExecutionOutcomeAsync(parent, run, ExecutionOutcome.Completed);
         Assert.Equal(sameBucketAlternative ? "alternate.invalid" : "original.invalid",
             handler.Requests.Last(request => request.Method == HttpMethod.Post).Uri.Host);
         string body = Assert.Single(success.Requests).Body;
@@ -423,7 +419,7 @@ public sealed class RateLimitSessionExecutionTests {
       Assert.Equal(1, providers.ReadHealth(connection.Id).WaitingCount);
       releaseSuccessor.TrySetResult();
       await stop.WaitAsync(TestTimeout);
-      Assert.Equal(ExecutionOutcome.Cancelled, (await parent.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(parent, executionId, ExecutionOutcome.Cancelled);
       Assert.Equal(ExecutionOutcome.Completed, (await primary.WaitForExecutionFinishAsync(
           Assert.IsType<Guid>(primaryReceipt.ExecutionId)).WaitAsync(TestTimeout)).Outcome);
       Assert.Equal(ExecutionOutcome.Completed, (await otherPrimary.WaitForExecutionFinishAsync(
@@ -557,8 +553,7 @@ public sealed class RateLimitSessionExecutionTests {
       ContinuationReceipt accepted = Assert.IsType<ContinuationReceipt>(await primary.ContinueAsync(submission));
       Assert.Equal(run, accepted.ExecutionId);
       Assert.Equal(accepted, await primary.ContinueAsync(submission));
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await primary.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(primary, run, ExecutionOutcome.Completed);
       Assert.Null((await primary.ReadSnapshotAsync()).Pauses);
       Assert.Equal(2, Volatile.Read(ref inferenceAttempts));
       Assert.Equal(1, Volatile.Read(ref assignments));

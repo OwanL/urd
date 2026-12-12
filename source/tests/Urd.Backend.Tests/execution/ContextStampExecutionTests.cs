@@ -28,11 +28,9 @@ public sealed class ContextStampExecutionTests {
     });
     await using var fixture = new ExecutionFixture(client, tools: [tool]);
     Guid first = await fixture.StartExecutionAsync("go");
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(first).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, first, ExecutionOutcome.Completed);
     Guid second = await fixture.StartExecutionAsync("again");
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(second).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, second, ExecutionOutcome.Completed);
 
     // The context state claims a freshly prepared history: no compaction, no continuation omissions.
     ContextStamp claim = new(0, null, 0);
@@ -54,8 +52,7 @@ public sealed class ContextStampExecutionTests {
     await using var fixture = new ExecutionFixture(client, tools: [tool]);
 
     Guid first = await fixture.StartExecutionAsync("first question");
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(first).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, first, ExecutionOutcome.Completed);
     var failedInput = new UserMessageSubmission(Guid.NewGuid(), 0, "question that fails", TestLlmSelection.Default);
     UserMessageReceipt failedReceipt = await fixture.Session.SubmitUserMessageAsync(failedInput);
     Assert.Equal(ExecutionOutcome.Failed,
@@ -66,8 +63,7 @@ public sealed class ContextStampExecutionTests {
     ContinuationReceipt receipt = Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(
         new(Guid.NewGuid(), snapshot.HistoryRevision, snapshot.LastSettlement!.ExecutionId,
             TestLlmSelection.Default, ResumePaused: false)));
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(receipt.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, receipt.ExecutionId, ExecutionOutcome.Completed);
 
     // The continuation omitted its failed assistant tail exactly once; its claims agree in stamp.
     Assert.Equal(new ContextStamp(snapshot.HistoryRevision, null, 1), Assert.Single(tool.Stamps));
@@ -87,8 +83,7 @@ public sealed class ContextStampExecutionTests {
     await using var fixture = new ExecutionFixture(client, tools: [tool]);
 
     Guid first = await fixture.StartExecutionAsync("first question");
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(first).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, first, ExecutionOutcome.Completed);
     var failedInput = new UserMessageSubmission(Guid.NewGuid(), 0, "question that fails", TestLlmSelection.Default);
     UserMessageReceipt failedReceipt = await fixture.Session.SubmitUserMessageAsync(failedInput);
     Assert.Equal(ExecutionOutcome.Failed,
@@ -100,15 +95,13 @@ public sealed class ContextStampExecutionTests {
     ContinuationReceipt omitted = Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(
         new(Guid.NewGuid(), snapshot.HistoryRevision, snapshot.LastSettlement!.ExecutionId,
             TestLlmSelection.Default, ResumePaused: false)));
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(omitted.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, omitted.ExecutionId, ExecutionOutcome.Completed);
     Assert.Empty(tool.Stamps);
 
     ContinuationReceipt observed = Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(
         new(Guid.NewGuid(), snapshot.HistoryRevision, omitted.ExecutionId,
             TestLlmSelection.Default, ResumePaused: false)));
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(observed.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, observed.ExecutionId, ExecutionOutcome.Completed);
 
     // The second continuation omitted nothing, so the generation count holds at the missed omission.
     Assert.Equal(new ContextStamp(snapshot.HistoryRevision, null, 1), Assert.Single(tool.Stamps));
@@ -133,8 +126,7 @@ public sealed class ContextStampExecutionTests {
     });
     await using var fixture = new ExecutionFixture(client, tools: [tool]);
     Guid first = await fixture.StartExecutionAsync(new string('o', 100_000));
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(first).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, first, ExecutionOutcome.Completed);
 
     var selection = TestLlmSelection.Default with { ContextWindow = overflow ? null : 8_192 };
     UserMessageReceipt receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "current turn", selection));

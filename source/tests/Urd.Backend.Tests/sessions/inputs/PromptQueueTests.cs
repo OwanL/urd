@@ -34,7 +34,7 @@ public sealed class PromptQueueTests {
       foreach (UserMessageSubmission prompt in prompts)
         Assert.Equal(new PromptQueueReceipt(session.Id, prompt, PromptQueueStatus.Queued),
             await session.QueuePromptAsync(prompt).WaitAsync(TestTimeout));
-      await AssertQueueAsync(session, held: true, prompts);
+      await AssertPromptQueueAsync(session, held: true, prompts);
       Assert.False(draining.IsCompleted);
       Assert.Single(StoredDeliveries.Read(fixture.Database));
       Assert.Equal(1, client.Calls);
@@ -44,13 +44,13 @@ public sealed class PromptQueueTests {
     }
 
     await WaitForPauseAsync(session, run, draining);
-    await AssertQueueAsync(session, held: true, prompts);
+    await AssertPromptQueueAsync(session, held: true, prompts);
     Assert.Equal(1, client.Calls);
     Assert.Single(StoredDeliveries.Read(fixture.Database));
 
     UserMessageSubmission removed = prompts[3];
     await session.ClearPromptQueueAsync(removed.SubmissionId);
-    await AssertQueueAsync(session, held: true, prompts.Where(prompt => prompt != removed));
+    await AssertPromptQueueAsync(session, held: true, prompts.Where(prompt => prompt != removed));
     var removedReceipt = new PromptQueueReceipt(session.Id, removed, PromptQueueStatus.Removed);
     Assert.Equal(removedReceipt, await session.ReadPromptQueueReceiptAsync(removed.SubmissionId));
     Assert.Equal(removedReceipt, await session.QueuePromptAsync(removed));
@@ -58,10 +58,8 @@ public sealed class PromptQueueTests {
         session.QueuePromptAsync(removed with { Text = "Stale retry with changed text" }));
 
     await session.ClearPromptQueueAsync();
-    await AssertQueueAsync(session, held: true, []);
-    foreach (UserMessageSubmission prompt in prompts)
-      Assert.Equal(new PromptQueueReceipt(session.Id, prompt, PromptQueueStatus.Removed),
-          await session.ReadPromptQueueReceiptAsync(prompt.SubmissionId));
+    await AssertPromptQueueAsync(session, held: true, []);
+    await AssertPromptReceiptsAsync(session, prompts, PromptQueueStatus.Removed);
     Assert.Empty((await session.ReadNotSentInputsAsync()).Inputs);
     Assert.Single(StoredDeliveries.Read(fixture.Database));
     Assert.Equal(1, client.Calls);
@@ -95,7 +93,7 @@ public sealed class PromptQueueTests {
       Guid interrupt = Assert.IsType<Guid>(stop.InterruptId);
       await cleanupEntered.Task.WaitAsync(TestTimeout);
       await session.QueuePromptAsync(queued);
-      await AssertQueueAsync(session, held: true, [queued]);
+      await AssertPromptQueueAsync(session, held: true, [queued]);
       SessionSnapshot paused = await session.ReadSnapshotAsync();
       Assert.True(paused.StopRequested);
       Assert.True(paused.CanContinue);
@@ -113,7 +111,7 @@ public sealed class PromptQueueTests {
       Assert.False(pending.CanContinue);
       Assert.Equal(StopAction.Interrupt, pending.StopAction);
       Assert.Equal(resume.OperationId, pending.PendingResumeOperationId);
-      await AssertQueueAsync(session, held: true, [queued]);
+      await AssertPromptQueueAsync(session, held: true, [queued]);
       Assert.False(draining.IsCompleted);
       Assert.Equal(1, client.Calls);
       Assert.Single(StoredDeliveries.Read(fixture.Database));
@@ -136,11 +134,10 @@ public sealed class PromptQueueTests {
       releaseDispatch.TrySetResult();
     }
 
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(session, run, ExecutionOutcome.Completed);
     Assert.Equal(new PromptQueueReceipt(session.Id, queued, PromptQueueStatus.Dispatched),
         await session.ReadPromptQueueReceiptAsync(queued.SubmissionId));
-    await AssertQueueAsync(session, held: false, []);
+    await AssertPromptQueueAsync(session, held: false, []);
     Assert.Equal(3, client.Calls);
   }
 
@@ -165,7 +162,7 @@ public sealed class PromptQueueTests {
       Assert.Null(Assert.Single(StoredDeliveries.Read(fixture.Database), input => input.SubmissionId == queued.SubmissionId).RequestId);
 
       fail.TrySetResult();
-      Assert.Equal(ExecutionOutcome.Failed, (await session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, run, ExecutionOutcome.Failed);
       PromptQueueReceipt receipt = Assert.IsType<PromptQueueReceipt>(await session.ReadPromptQueueReceiptAsync(queued.SubmissionId));
       Assert.NotEqual(PromptQueueStatus.Removed, receipt.Status);
       await dispatched.Task.WaitAsync(TestTimeout);
@@ -177,7 +174,7 @@ public sealed class PromptQueueTests {
       release.TrySetResult();
     }
 
-    Assert.Equal(ExecutionOutcome.Completed, (await session.WaitForExecutionFinishAsync(next).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(session, next, ExecutionOutcome.Completed);
     Assert.Equal(new PromptQueueReceipt(session.Id, queued, PromptQueueStatus.Dispatched),
         await session.ReadPromptQueueReceiptAsync(queued.SubmissionId));
     Assert.Single(StoredDeliveries.Read(fixture.Database), input => input.SubmissionId == queued.SubmissionId);
@@ -214,29 +211,25 @@ public sealed class PromptQueueTests {
       Assert.Equal(prompts.Select(prompt => prompt.SubmissionId), inputs.Select(input => input.SubmissionId));
       Assert.NotNull(inputs[0].RequestId);
       Assert.All(inputs.Skip(1), input => Assert.Null(input.RequestId));
-      await AssertQueueAsync(session, held: false, prompts[1..]);
+      await AssertPromptQueueAsync(session, held: false, prompts[1..]);
       long version = Assert.IsType<long>((await session.ReadSnapshotAsync()).PromptQueueVersion);
       Assert.Equal(PromptQueueStatus.Queued, (await session.QueuePromptAsync(prompts[1])).Status);
       await session.ClearPromptQueueAsync(prompts[0].SubmissionId);
-      await AssertQueueAsync(session, held: false, prompts[1..]);
+      await AssertPromptQueueAsync(session, held: false, prompts[1..]);
       Assert.Equal(version, (await session.ReadSnapshotAsync()).PromptQueueVersion);
       await session.ClearPromptQueueAsync(prompts[1].SubmissionId);
-      await AssertQueueAsync(session, held: false, prompts[2..]);
+      await AssertPromptQueueAsync(session, held: false, prompts[2..]);
       Assert.NotEqual(version, (await session.ReadSnapshotAsync()).PromptQueueVersion);
       await session.ClearPromptQueueAsync();
-      await AssertQueueAsync(session, held: false, []);
+      await AssertPromptQueueAsync(session, held: false, []);
       Assert.False((await session.ReadSnapshotAsync()).StopRequested);
-      Assert.Equal(new PromptQueueReceipt(session.Id, prompts[0], PromptQueueStatus.Dispatched),
-          await session.ReadPromptQueueReceiptAsync(prompts[0].SubmissionId));
-      foreach (UserMessageSubmission prompt in prompts[1..])
-        Assert.Equal(new PromptQueueReceipt(session.Id, prompt, PromptQueueStatus.Removed),
-            await session.ReadPromptQueueReceiptAsync(prompt.SubmissionId));
+      await AssertPromptReceiptsAsync(session, [prompts[0]], PromptQueueStatus.Dispatched);
+      await AssertPromptReceiptsAsync(session, prompts[1..], PromptQueueStatus.Removed);
     } finally {
       releaseProvider.TrySetResult();
     }
 
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(session, run, ExecutionOutcome.Completed);
     Assert.Equal(prompts[0].Text, Assert.Single(Assert.Single(client.Requests), message => message.Role == ChatRole.User).Text);
     Assert.Empty((await session.ReadNotSentInputsAsync()).Inputs);
   }
@@ -265,13 +258,12 @@ public sealed class PromptQueueTests {
 
       Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run, StopAction.Interrupt)).Status);
       SessionSnapshot paused = await WaitForPauseAsync(session, run);
-      await AssertQueueAsync(session, held: true, [queued]);
+      await AssertPromptQueueAsync(session, held: true, [queued]);
       Assert.Equal(1, client.Calls);
       Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run, StopAction.EndPaused,
           expectedInterruptId: paused.InterruptId)).Status);
-      Assert.Equal(ExecutionOutcome.Cancelled,
-          (await session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
-      await AssertQueueAsync(session, held: true, [queued]);
+      await AssertExecutionOutcomeAsync(session, run, ExecutionOutcome.Cancelled);
+      await AssertPromptQueueAsync(session, held: true, [queued]);
       Guid queueInterrupt = Assert.IsType<Guid>((await session.ReadSnapshotAsync()).PromptQueueInterruptId);
       Assert.Equal(PromptQueueResumeStatus.Released, (await session.ResumePromptQueueAsync(queueInterrupt, Guid.NewGuid())).Status);
 
@@ -284,11 +276,10 @@ public sealed class PromptQueueTests {
       releaseNext.TrySetResult();
     }
 
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await session.WaitForExecutionFinishAsync(nextRun).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(session, nextRun, ExecutionOutcome.Completed);
     Assert.Equal(new PromptQueueReceipt(session.Id, queued, PromptQueueStatus.Dispatched),
         await session.ReadPromptQueueReceiptAsync(queued.SubmissionId));
-    await AssertQueueAsync(session, held: false, []);
+    await AssertPromptQueueAsync(session, held: false, []);
     Assert.Equal(2, client.Calls);
   }
 
@@ -313,7 +304,7 @@ public sealed class PromptQueueTests {
       await WaitForPauseAsync(session, interruptedRun);
       foreach (UserMessageSubmission prompt in prompts)
         await session.QueuePromptAsync(prompt);
-      await AssertQueueAsync(session, held: true, prompts);
+      await AssertPromptQueueAsync(session, held: true, prompts);
       Assert.Equal(1, client.Calls);
     }
 
@@ -329,13 +320,12 @@ public sealed class PromptQueueTests {
         _ => new PrepassTolerantChatClient(resumedClient, disposeInner: false));
     await restarted.OpenPromptQueuesAsync(CancellationToken.None).WaitAsync(TestTimeout);
     PrimarySession recovered = await restarted.GetPrimaryAsync(sessionId);
+    Assert.Equal(sessionId, recovered.Id);
     SessionSnapshot paused = await recovered.ReadSnapshotAsync();
     Assert.Equal(interruptedRun, paused.UnsettledExecutionId);
     Assert.Equal(PauseReason.Interrupted, Assert.Single(paused.Pauses!).Reason);
-    await AssertQueueAsync(recovered, held: true, prompts);
-    foreach (UserMessageSubmission prompt in prompts)
-      Assert.Equal(new PromptQueueReceipt(sessionId, prompt, PromptQueueStatus.Queued),
-          await recovered.ReadPromptQueueReceiptAsync(prompt.SubmissionId));
+    await AssertPromptQueueAsync(recovered, held: true, prompts);
+    await AssertPromptReceiptsAsync(recovered, prompts, PromptQueueStatus.Queued);
     Assert.Equal(0, resumedClient.Calls);
     Assert.Single(StoredDeliveries.Read(database));
 
@@ -347,9 +337,8 @@ public sealed class PromptQueueTests {
     } else {
       Assert.Equal(StopStatus.Requested, (await recovered.RequestStopAsync(interruptedRun, StopAction.EndPaused,
           expectedInterruptId: paused.InterruptId)).Status);
-      Assert.Equal(ExecutionOutcome.Cancelled,
-          (await recovered.WaitForExecutionFinishAsync(interruptedRun).WaitAsync(TestTimeout)).Outcome);
-      await AssertQueueAsync(recovered, held: true, prompts);
+      await AssertExecutionOutcomeAsync(recovered, interruptedRun, ExecutionOutcome.Cancelled);
+      await AssertPromptQueueAsync(recovered, held: true, prompts);
       Guid queueInterrupt = Assert.IsType<Guid>((await recovered.ReadSnapshotAsync()).PromptQueueInterruptId);
       Assert.Equal(PromptQueueResumeStatus.Released, (await recovered.ResumePromptQueueAsync(queueInterrupt, Guid.NewGuid())).Status);
     }
@@ -359,9 +348,8 @@ public sealed class PromptQueueTests {
         await recovered.ReadUserMessageReceiptAsync(prompts[^1].SubmissionId));
     Guid dispatchRun = Assert.IsType<Guid>(last.ExecutionId);
     Assert.Equal(resume, dispatchRun == interruptedRun);
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await recovered.WaitForExecutionFinishAsync(dispatchRun).WaitAsync(TestTimeout)).Outcome);
-    await AssertQueueAsync(recovered, held: false, []);
+    await AssertExecutionOutcomeAsync(recovered, dispatchRun, ExecutionOutcome.Completed);
+    await AssertPromptQueueAsync(recovered, held: false, []);
 
     string[] queuedText = prompts.Select(prompt => prompt.Text).ToArray();
     Assert.Equal(queuedText, resumedClient.LastRequest.Where(message => message.Role == ChatRole.User
@@ -374,7 +362,7 @@ public sealed class PromptQueueTests {
     }
     await Assert.ThrowsAsync<UserMessageConflictException>(() =>
         recovered.QueuePromptAsync(prompts[0] with { Text = "Do not replace a dispatched prompt" }));
-    await AssertQueueAsync(recovered, held: false, []);
+    await AssertPromptQueueAsync(recovered, held: false, []);
     await restarted.ShutdownSessionsAsync().WaitAsync(TestTimeout);
     Assert.Equal(callsAfterDispatch, resumedClient.Calls);
 
@@ -432,6 +420,7 @@ public sealed class PromptQueueTests {
     await using var restarted = new SessionManager(reopened, _ => new PrepassTolerantChatClient(restartedClient, disposeInner: false));
     await restarted.OpenPromptQueuesAsync(CancellationToken.None).WaitAsync(TestTimeout);
     PrimarySession recovered = await restarted.GetPrimaryAsync(sessionId);
+    Assert.Equal(sessionId, recovered.Id);
     SessionSnapshot paused = await recovered.ReadSnapshotAsync();
     Assert.True(paused.CanContinue);
     Assert.Null(paused.PendingResumeOperationId);
@@ -440,14 +429,13 @@ public sealed class PromptQueueTests {
     Assert.Equal(receipt, await recovered.ReadContinuationReceiptAsync(resume.OperationId));
     Assert.Equal(receipt, await recovered.ContinueAsync(resume));
     Assert.Null(await recovered.ContinueAsync(resume with { OperationId = Guid.NewGuid() }));
-    await AssertQueueAsync(recovered, held: true, [queued]);
+    await AssertPromptQueueAsync(recovered, held: true, [queued]);
     Assert.Equal(0, restartedClient.Calls);
 
     Assert.Equal(run, (await recovered.ContinueAsync(resume with { OperationId = Guid.NewGuid(),
         ExpectedInterruptId = paused.InterruptId }))?.ExecutionId);
-    Assert.Equal(ExecutionOutcome.Completed, (await recovered.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
-    Assert.Equal(new PromptQueueReceipt(sessionId, queued, PromptQueueStatus.Dispatched),
-        await recovered.ReadPromptQueueReceiptAsync(queued.SubmissionId));
+    await AssertExecutionOutcomeAsync(recovered, run, ExecutionOutcome.Completed);
+    await AssertPromptReceiptsAsync(recovered, [queued], PromptQueueStatus.Dispatched);
   }
 
   [Fact]
@@ -481,7 +469,8 @@ public sealed class PromptQueueTests {
     await using var manager = new SessionManager(reopened,
         _ => new PrepassTolerantChatClient(client, disposeInner: false));
     PrimarySession recovered = await manager.GetPrimaryAsync(sessionId);
-    await AssertQueueAsync(recovered, held: false, prompts);
+    Assert.Equal(sessionId, recovered.Id);
+    await AssertPromptQueueAsync(recovered, held: false, prompts);
     Guid run;
     try {
       await manager.OpenPromptQueuesAsync(CancellationToken.None).WaitAsync(TestTimeout);
@@ -491,16 +480,20 @@ public sealed class PromptQueueTests {
       releaseProvider.TrySetResult();
     }
 
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await recovered.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
-    await AssertQueueAsync(recovered, held: false, []);
-    foreach (UserMessageSubmission prompt in prompts)
-      Assert.Equal(new PromptQueueReceipt(sessionId, prompt, PromptQueueStatus.Dispatched),
-          await recovered.ReadPromptQueueReceiptAsync(prompt.SubmissionId));
+    await AssertExecutionOutcomeAsync(recovered, run, ExecutionOutcome.Completed);
+    await AssertPromptQueueAsync(recovered, held: false, []);
+    await AssertPromptReceiptsAsync(recovered, prompts, PromptQueueStatus.Dispatched);
     Assert.Equal(prompts.Select(prompt => prompt.Text),
         client.LastRequest.Where(message => message.Role == ChatRole.User).Select(message => message.Text));
     Assert.Equal(prompts.Select(prompt => prompt.SubmissionId), StoredDeliveries.Read(database)
         .Where(input => input.RequestId is not null).Select(input => input.SubmissionId));
+  }
+
+  private static async Task AssertPromptReceiptsAsync(PrimarySession session,
+      IEnumerable<UserMessageSubmission> prompts, PromptQueueStatus status) {
+    foreach (UserMessageSubmission prompt in prompts)
+      Assert.Equal(new PromptQueueReceipt(session.Id, prompt, status),
+          await session.ReadPromptQueueReceiptAsync(prompt.SubmissionId).WaitAsync(TestTimeout));
   }
 
   private static async Task<Guid> WaitForAdmissionAsync(PrimarySession session, Guid submissionId) {
@@ -515,11 +508,4 @@ public sealed class PromptQueueTests {
   private static UserMessageSubmission[] MakePrompts(int count = 10) => Enumerable.Range(1, count)
       .Select(index => new UserMessageSubmission(Guid.NewGuid(), 0, $"Queued prompt {index}", TestLlmSelection.Default))
       .ToArray();
-
-  private static async Task AssertQueueAsync(PrimarySession session, bool held, IEnumerable<UserMessageSubmission> expected) {
-    PromptQueueView view = await session.ReadPromptQueueAsync().WaitAsync(TestTimeout);
-    Assert.Equal(session.Id, view.SessionId);
-    Assert.Equal(held, view.Held);
-    Assert.Equal(expected, view.Entries.Select(entry => entry.Submission));
-  }
 }

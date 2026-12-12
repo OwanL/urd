@@ -30,8 +30,7 @@ public sealed class SessionCloseTests {
       var input = new UserMessageSubmission(Guid.NewGuid(), 0, "delete this conversation", TestLlmSelection.Default);
       UserMessageReceipt receipt = await session.SubmitUserMessageAsync(input);
       Guid executionId = Assert.IsType<Guid>(receipt.ExecutionId);
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, executionId, ExecutionOutcome.Completed);
       var history = await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0));
       MessageRef message = Assert.Single(history.Entries, entry => entry.Entry.Kind == TranscriptEntryKind.User).Text!.From.Message;
 
@@ -105,8 +104,7 @@ public sealed class SessionCloseTests {
       cleanupRelease.TrySetResult();
       MessageEditReceipt replacement = await editing.WaitAsync(TestTimeout);
       Assert.Equal(ExecutionOutcome.Cancelled, (await session.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value)).Outcome);
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(replacement.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, replacement.ExecutionId, ExecutionOutcome.Completed);
       Assert.Equal(SessionCloseStatus.Closed, await manager.ClosePrimaryAsync(session.Id));
     } finally {
       runRelease.TrySetResult();

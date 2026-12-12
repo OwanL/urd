@@ -22,8 +22,7 @@ public sealed class SessionExecutionTests {
     await using var fixture = new ExecutionFixture(client);
     Guid executionId = await fixture.StartExecutionAsync("go");
 
-    Assert.Equal(ExecutionOutcome.Failed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Failed);
     Assert.Equal(ExecutionOutcome.Failed, Assert.Single(StoredExecutions.ReadRequests(fixture.Database)).Outcome);
     Assert.All(StoredLlmResponses.Read(fixture.Database), row => Assert.False(row.Final));
     Assert.Equal(0L, fixture.Database.Scalar("SELECT count(*) FROM execution_requests WHERE usage_json IS NOT NULL;")); // raw-sql: missing provider usage must remain unknown on request rows
@@ -51,8 +50,7 @@ public sealed class SessionExecutionTests {
     await using var fixture = new ExecutionFixture(client);
     Guid executionId = await fixture.StartExecutionAsync("go");
 
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
     Assert.Equal("answer", StoredLlmResponses.ReadText(fixture.Database));
     Assert.Single(StoredLlmResponses.Read(fixture.Database), chunk => chunk.Final);
     using (SqliteConnection connection = fixture.Database.OpenReadOnlyConnection())

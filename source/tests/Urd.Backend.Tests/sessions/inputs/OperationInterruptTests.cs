@@ -191,7 +191,7 @@ public sealed class OperationInterruptTests {
       Assert.Null(held.ExecutionId);
       checkpoint = Assert.IsType<Guid>(held.InterruptId);
       Assert.Equal(PromptQueueStatus.Queued, (await session.QueuePromptAsync(prompt)).Status);
-      Assert.True((await session.ReadPromptQueueAsync()).Held);
+      await AssertPromptQueueAsync(session, held: true, [prompt]);
     }
     using UrdStore reopened = UrdStore.Open(database.Path);
     reopened.RecoverInterruptedExecutions();
@@ -202,7 +202,7 @@ public sealed class OperationInterruptTests {
       SessionSnapshot paused = await restored.ReadSnapshotAsync();
       Assert.Equal(checkpoint, paused.PromptQueueInterruptId);
       Assert.Null(paused.UnsettledExecutionId);
-      Assert.Equal(prompt, Assert.Single((await restored.ReadPromptQueueAsync()).Entries).Submission);
+      await AssertPromptQueueAsync(restored, held: true, [prompt]);
       Assert.Equal(0, client.Calls);
       var abandoned = new SessionOperation(SessionOperationKind.QueueResume, Guid.NewGuid());
       Assert.Equal(OperationInterruptStatus.Prevented, (await restored.InterruptOperationAsync(abandoned)).Status);
@@ -220,7 +220,7 @@ public sealed class OperationInterruptTests {
       Assert.Equal(OperationInterruptStatus.Requested, stopped.Status);
       Guid run = Assert.IsType<Guid>(stopped.ExecutionId);
       Assert.Equal(stopped.InterruptId, (await WaitForPauseAsync(restored, run)).InterruptId);
-      Assert.True((await restored.ReadPromptQueueAsync()).Held);
+      Assert.True((await restored.ReadPromptQueueAsync().WaitAsync(TestTimeout)).Held);
       Assert.Equal(1, client.Calls);
     } finally {
       release.TrySetResult();
@@ -254,8 +254,7 @@ public sealed class OperationInterruptTests {
       await resumed.Task.WaitAsync(TestTimeout);
       if (!enqueueBeforeResume) {
         await session.QueuePromptAsync(prompt);
-        Assert.True((await session.ReadPromptQueueAsync()).Held);
-        Assert.Equal(prompt, Assert.Single((await session.ReadPromptQueueAsync()).Entries).Submission);
+        await AssertPromptQueueAsync(session, held: true, [prompt]);
         Assert.False((await session.ReadSnapshotAsync()).StopRequested);
       } else {
         await session.QueuePromptAsync(prompt); // Retrying an existing enqueue must not rehold it.
@@ -288,7 +287,7 @@ public sealed class OperationInterruptTests {
     Assert.Null(store.UserMessages.Operations.ReadQueueHold(session.Id));
     database.Execute("DROP TRIGGER fail_delayed_hold;"); // raw-sql: permit retry
     Assert.Equal(PromptQueueStatus.Queued, (await session.QueuePromptAsync(prompt)).Status);
-    Assert.True((await session.ReadPromptQueueAsync()).Held);
+    await AssertPromptQueueAsync(session, held: true, [prompt]);
   }
 
   [Fact]
@@ -318,7 +317,7 @@ public sealed class OperationInterruptTests {
       var session = new PrimarySession(store.Sessions.Read(sessionId)!, store, _ => client);
       await session.OpenPromptQueueAsync();
       Assert.Equal(newHold, (await session.ReadSnapshotAsync()).PromptQueueInterruptId);
-      Assert.Equal(prompt, Assert.Single((await session.ReadPromptQueueAsync()).Entries).Submission);
+      await AssertPromptQueueAsync(session, held: true, [prompt]);
       Assert.Equal(0, client.Calls);
     }
   }
@@ -340,9 +339,7 @@ public sealed class OperationInterruptTests {
       Guid unrelated = await fixture.StartExecutionAsync("unrelated work");
       await entered.Task.WaitAsync(TestTimeout);
       await session.QueuePromptAsync(prompt);
-      var queue = await session.ReadPromptQueueAsync();
-      Assert.True(queue.Held);
-      Assert.Equal(prompt, Assert.Single(queue.Entries).Submission);
+      await AssertPromptQueueAsync(session, held: true, [prompt]);
       var snapshot = await session.ReadSnapshotAsync();
       Assert.Equal(unrelated, snapshot.UnsettledExecutionId);
       Assert.False(snapshot.StopRequested);
@@ -388,8 +385,7 @@ public sealed class OperationInterruptTests {
       } else {
         Assert.Equal(otherCheckpoint, snapshot.PromptQueueInterruptId);
       }
-      Assert.True((await session.ReadPromptQueueAsync()).Held);
-      Assert.Equal(prompt, Assert.Single((await session.ReadPromptQueueAsync()).Entries).Submission);
+      await AssertPromptQueueAsync(session, held: true, [prompt]);
     } finally {
       release.TrySetResult();
     }
@@ -448,7 +444,7 @@ public sealed class OperationInterruptTests {
     SessionSnapshot snapshot = await session.ReadSnapshotAsync();
     Assert.Equal(replacement, snapshot.PromptQueueInterruptId);
     Assert.Null(snapshot.PromptQueueResumeOperationId);
-    Assert.Equal(prompt, Assert.Single((await session.ReadPromptQueueAsync()).Entries).Submission);
+    await AssertPromptQueueAsync(session, held: true, [prompt]);
     await session.ClearPromptQueueAsync();
     Assert.Equal(PromptQueueResumeStatus.Released, (await session.ResumePromptQueueAsync(replacement, Guid.NewGuid())).Status);
     Assert.False((await session.ReadPromptQueueAsync()).Held);
@@ -484,8 +480,7 @@ public sealed class OperationInterruptTests {
       Guid queueHold = Assert.IsType<Guid>((await session.ReadSnapshotAsync()).PromptQueueInterruptId);
       var late = Message("arrived after the run ended");
       await session.QueuePromptAsync(late);
-      Assert.Equal(late, Assert.Single((await session.ReadPromptQueueAsync()).Entries).Submission);
-      Assert.True((await session.ReadPromptQueueAsync()).Held);
+      await AssertPromptQueueAsync(session, held: true, [late]);
       Assert.Equal(2, client.Calls);
 
       Guid releaseId = Guid.NewGuid();
@@ -622,7 +617,7 @@ public sealed class OperationInterruptTests {
     Assert.Equal(released, await restored.ResumePromptQueueAsync(checkpoint, resume.Id));
     Assert.Equal(OperationInterruptStatus.Stale, (await restored.InterruptOperationAsync(resume)).Status);
     Assert.Equal(reheld, (await restored.ReadSnapshotAsync()).PromptQueueInterruptId);
-    Assert.Equal(prompt, Assert.Single((await restored.ReadPromptQueueAsync()).Entries).Submission);
+    await AssertPromptQueueAsync(restored, held: true, [prompt]);
     Assert.Equal(0, client.Calls);
   }
 
@@ -642,10 +637,9 @@ public sealed class OperationInterruptTests {
       Assert.Null(held.ExecutionId);
       await session.QueuePromptAsync(prompt);
       release.TrySetResult();
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(unrelated).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, unrelated, ExecutionOutcome.Completed);
       Assert.Equal(1, client.Calls);
-      Assert.Equal(prompt, Assert.Single((await session.ReadPromptQueueAsync()).Entries).Submission);
+      await AssertPromptQueueAsync(session, held: true, [prompt]);
     } finally {
       release.TrySetResult();
     }

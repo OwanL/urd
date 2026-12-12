@@ -34,8 +34,7 @@ public sealed class ManualCompactionTests {
       CompactionReceipt accepted = Assert.IsType<CompactionReceipt>(await session.CompactAsync(submission));
       CompactionReceipt retry = Assert.IsType<CompactionReceipt>(await session.CompactAsync(submission));
       Assert.Equal(accepted.ExecutionId, retry.ExecutionId);
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(accepted.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, accepted.ExecutionId, ExecutionOutcome.Completed);
       CompactionReceipt settled = Assert.IsType<CompactionReceipt>(await session.ReadCompactionReceiptAsync(submission.OperationId));
       Assert.Equal(accepted.ExecutionId, settled.ExecutionId);
       Assert.Equal(ExecutionOutcome.Completed, settled.Outcome);
@@ -112,8 +111,7 @@ public sealed class ManualCompactionTests {
 
       CompactionReceipt receipt = Assert.IsType<CompactionReceipt>(await session.CompactAsync(
           new(Guid.NewGuid(), revision, Selection)));
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(receipt.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, receipt.ExecutionId, ExecutionOutcome.Completed);
 
       ModelHistory after = store.Compactions.ReadContext(session.Id, revision);
       SavedHistoryCompaction saved = Assert.IsType<SavedHistoryCompaction>(after.PreviousCompaction);
@@ -219,8 +217,7 @@ public sealed class ManualCompactionTests {
       CompactionReceipt settled = Assert.IsType<CompactionReceipt>(await session.ReadCompactionReceiptAsync(request.OperationId));
       Assert.False(settled.Queued);
       Assert.Equal(compactionOutcome, settled.Outcome);
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(nextExecution).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, nextExecution, ExecutionOutcome.Completed);
       var continuation = client.Requests[^1].Select(message => message.Text).ToArray();
       Assert.Equal(!summaryFails, continuation.Any(text => text?.Contains(Summary, StringComparison.Ordinal) == true));
       Assert.Equal(summaryFails, continuation.Any(text => text?.StartsWith("ancient-turn: ", StringComparison.Ordinal) == true));
@@ -266,10 +263,8 @@ public sealed class ManualCompactionTests {
       Assert.True((await session.ReadSnapshotAsync()).CanContinue);
 
       Assert.Equal(run, (await session.ContinueAsync(continuation with { OperationId = Guid.NewGuid() }))?.ExecutionId);
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(compaction.OperationId).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, run, ExecutionOutcome.Completed);
+      await AssertExecutionOutcomeAsync(session, compaction.OperationId, ExecutionOutcome.Completed);
       Assert.Equal(new CompactionReceipt(compaction.OperationId, ExecutionOutcome.Completed),
           await session.ReadCompactionReceiptAsync(compaction.OperationId));
     } finally {
@@ -383,8 +378,7 @@ public sealed class ManualCompactionTests {
       Assert.Null(await session.CancelQueuedCompactionAsync(request.OperationId));
       Assert.Equal(request.OperationId, (await session.ReadSnapshotAsync()).ManualCompactionId);
       release.TrySetResult();
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(accepted.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, accepted.ExecutionId, ExecutionOutcome.Completed);
       Assert.Equal(ExecutionOutcome.Completed,
           Assert.IsType<CompactionReceipt>(await session.ReadCompactionReceiptAsync(request.OperationId)).Outcome);
       Assert.NotNull(fixture.Store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
@@ -572,15 +566,13 @@ public sealed class ManualCompactionTests {
     long revision = (await session.ReadSnapshotAsync()).HistoryRevision;
     CompactionReceipt first = Assert.IsType<CompactionReceipt>(await session.CompactAsync(
         new(Guid.NewGuid(), revision, Selection)));
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await session.WaitForExecutionFinishAsync(first.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(session, first.ExecutionId, ExecutionOutcome.Completed);
     await SubmitTurnAsync(session, "new-large-turn: " + new string('y', 100_000));
     await SubmitTurnAsync(session, "second-latest-turn");
     ModelHistory before = fixture.Store.Compactions.ReadContext(session.Id, revision);
     CompactionReceipt failed = Assert.IsType<CompactionReceipt>(await session.CompactAsync(
         new(Guid.NewGuid(), revision, Selection)));
-    Assert.Equal(ExecutionOutcome.Failed,
-        (await session.WaitForExecutionFinishAsync(failed.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(session, failed.ExecutionId, ExecutionOutcome.Failed);
 
     CompactionReceipt final = Assert.IsType<CompactionReceipt>(await session.ReadCompactionReceiptAsync(failed.ExecutionId));
     Assert.Contains("summary service timed out", final.Error, StringComparison.Ordinal);

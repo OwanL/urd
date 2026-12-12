@@ -109,7 +109,7 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
     beforeFormatting?.Invoke(key.Identity.EntryId, background, cancellation);
     Validate(fence, extent);
     string source = TranscriptMessageSource.ReadWhole(content, extent, cancellation);
-    TranscriptCacheToken? generation = !background || cache is null ? null : TranscriptCache.TryCache(() => cache.BeginMessage(cache.Open(Source(key))));
+    TranscriptCacheToken? generation = !background || cache is null ? null : TranscriptCache.TryCache(() => cache.BeginMessage(Source(key)));
     var staged = !background && cache is not null ? ReserveMessage(key, extent, epoch) : null;
     try {
       var publication = generation is null ? null : new TranscriptCachePublication(cache!, generation);
@@ -362,7 +362,7 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
         if (cacheDisabled || message.Epoch != writeEpoch) return;
       }
       Validate(message.Key, message.Extent);
-      generation = TranscriptCache.TryCache(() => cache!.BeginMessage(cache.Open(Source(message.Key))));
+      generation = TranscriptCache.TryCache(() => cache!.BeginMessage(Source(message.Key)));
       if (generation is null) return;
       var publication = new TranscriptCachePublication(cache!, generation);
       foreach (var (block, body) in message.Blocks) publication.Add(block, body);

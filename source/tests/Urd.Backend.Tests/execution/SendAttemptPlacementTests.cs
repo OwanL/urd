@@ -68,8 +68,7 @@ public sealed class SendAttemptPlacementTests {
 
       factoryRelease.TrySetResult();
       Assert.Equal((2L, 1L), await providerObserved.Task.WaitAsync(TestTimeout));
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(executionId.Value).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, executionId.Value, ExecutionOutcome.Completed);
       Assert.Contains((await ReadHistoryAsync(session)).Entries,
           entry => entry.Entry.Kind == TranscriptEntryKind.User);
       Assert.Equal(1, client.Calls);
@@ -91,8 +90,7 @@ public sealed class SendAttemptPlacementTests {
     UserMessageReceipt receipt = await AcceptAsync(session, submission);
     Guid executionId = Assert.IsType<Guid>(receipt.ExecutionId);
 
-    Assert.Equal(ExecutionOutcome.Failed,
-        (await session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(session, executionId, ExecutionOutcome.Failed);
     Assert.Equal(receipt, await session.ReadUserMessageReceiptAsync(submission.SubmissionId));
     Assert.Empty((await ReadHistoryAsync(session)).Entries);
     Assert.Empty(StoredLlmResponses.Read(database));
@@ -117,8 +115,7 @@ public sealed class SendAttemptPlacementTests {
     UserMessageReceipt receipt = await AcceptAsync(session, submission);
     Guid executionId = Assert.IsType<Guid>(receipt.ExecutionId);
 
-    Assert.Equal(ExecutionOutcome.Failed,
-        (await session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(session, executionId, ExecutionOutcome.Failed);
     TranscriptHistoryPage history = await ReadHistoryAsync(session);
     Assert.Contains(history.Entries, entry => entry.Entry.Kind == TranscriptEntryKind.User);
     Assert.Contains(history.Entries, entry => entry.Entry.Kind == TranscriptEntryKind.Text);

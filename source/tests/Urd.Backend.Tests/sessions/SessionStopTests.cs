@@ -170,8 +170,7 @@ public sealed class SessionStopTests {
 
     Assert.Equal(executionId, Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(
         continuation with { ExpectedInterruptId = paused.InterruptId })).ExecutionId);
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
     Assert.Equal(2, Volatile.Read(ref effects));
     Assert.Equal(2, client.Calls);
     Assert.Contains(client.LastRequest, message => message.Text == submission.Text);
@@ -230,8 +229,7 @@ public sealed class SessionStopTests {
       Assert.Equal(accepted, await session.ReadContinuationReceiptAsync(resume.OperationId));
       ContinuationSubmission next = resume with { OperationId = Guid.NewGuid(), ExpectedInterruptId = second.InterruptId };
       Assert.Equal(run, (await session.ContinueAsync(next))?.ExecutionId);
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(session, run, ExecutionOutcome.Completed);
       Assert.Equal(2, client.Calls);
     } finally {
       releaseProvider.TrySetResult();
@@ -334,8 +332,7 @@ public sealed class SessionStopTests {
 
     var fresh = delayed with { OperationId = Guid.NewGuid(), ResumePaused = false, ExpectedInterruptId = null };
     Assert.Equal(fresh.OperationId, Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(fresh)).ExecutionId);
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await session.WaitForExecutionFinishAsync(fresh.OperationId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(session, fresh.OperationId, ExecutionOutcome.Completed);
   }
 
   [Fact]

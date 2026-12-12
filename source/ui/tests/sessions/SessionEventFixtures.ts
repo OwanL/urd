@@ -1,3 +1,7 @@
+import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
+import { SessionEvents, type SessionEventCallbacks } from "../../sessions/SessionEvents.ts";
+
 export const encoder = new TextEncoder();
 
 export async function waitFor(predicate: () => boolean, timeout = 2_000): Promise<void> {
@@ -14,3 +18,43 @@ export async function flush(): Promise<void> {
 }
 
 export { deferred } from "../support/Deferred.ts";
+
+// One live SSE stream. Registration tests can hold individual acknowledgements.
+export function sessionEventStream(
+  t: TestContext,
+  callbacks: Partial<SessionEventCallbacks>,
+  register?: (registration: { open: string[]; watched: string[] }) => Promise<void>,
+) {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      controller = stream;
+    },
+  });
+  function emit(event: string, data: object) {
+    controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+  }
+  emit("connected", { stream: "a", boot: "b" });
+  let connections = 0;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, options?: RequestInit) => {
+    assert.ok(input instanceof URL);
+    if (input.pathname === "/api/events") {
+      connections++;
+      return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+    }
+    assert.equal(input.pathname, "/api/events/a");
+    await register?.(JSON.parse(String(options?.body)));
+    return new Response(null, { status: 204 });
+  });
+  const events = new SessionEvents(new URL("https://server.example"), {
+    connected() {},
+    status() {},
+    disconnected() {},
+    ...callbacks,
+  });
+  t.after(() => {
+    events.stop();
+    assert.equal(connections, 1);
+  });
+  return { events, emit };
+}

@@ -4,15 +4,17 @@
 
 Use `Microsoft.Extensions.AI.Abstractions` and request-only `IChatClient` for shared model I/O, with
 thin adapters and native request/response data where needed. The common interface is not a durable
-format; default serialization can drop native items. Core owns one narrow model → validate → tool →
-record → continue loop for primary and bounded sessions. No mandatory client facade, global serial
-executor, provider-specific session engines or full MEAI function-loop dependency. The disposable
-comparison saved only 20 owned probe lines with the optional loop; that is not a production cost
-estimate. Revisit only if real integration recreates substantial machinery.
+format; default serialization can drop native items. Core owns one narrow loop: validate and
+record a model response before dispatching its tools, then record results and continue.
+No mandatory client facade, global serial executor, provider-specific session engines or full
+MEAI function-loop dependency. The disposable comparison saved only 20 owned probe lines with
+the optional loop; that is not a production cost estimate. Revisit only if real integration
+recreates substantial machinery.
 
-`LlmResponseRunner` supplies stream validation, timed output flush and cleanup; `ToolInvoker`
-supplies definition-checked invocation against an explicit capability set. The
-[session](sessions.md) owns admission. Its `SessionExecutionController` starts and tracks the
+See the [session core](sessions.md#session-core) for the planned split between shared conversation
+behaviour and agent lifetimes. Today, `LlmResponseRunner` supplies stream validation, timed output
+flush and cleanup; `ToolInvoker` checks tool definitions against the supplied capabilities.
+The [session](sessions.md) owns admission. Its `SessionExecutionController` starts and tracks the
 current driver and decides how to stop the run, including when a paused run has no live driver.
 `SessionExecutionDriver` owns request order, background waits and settlement. Compaction uses
 request-only model I/O. Tool-capable title/pruning reuse turn mechanics through
@@ -92,9 +94,15 @@ changes coalesce into watched-state hints, not durable writes or elapsed-time ti
 **Decided design, not yet implemented.** Each [session type](sessions.md#session-core) explicitly
 declares its allowed tool set through `SessionBase`, rather than relying on a central switch.
 Share sets where appropriate: title and pruning sessions allow `read` and `bash` when available;
-compaction allows none. The catalogue supplies implementations. A session's declaration is an
-upper bound, not a grant: pruning may narrow the selection, and the common dispatch path still
-checks the offer and current authority. New session types must make an explicit choice.
+summary generation allows none, even if it stays a standalone operation. The catalogue supplies
+implementations. A session's declaration is an upper bound, not a grant: pruning may narrow the
+selection, and the common dispatch path still checks the offer and current authority. New session
+types must make an explicit choice.
+
+Tools should inherit the shared checks and reporting without requiring a list of concrete types
+in `ToolInvoker`. For example, a file tool declares what it can confirm about a save. Preserve
+the distinction between cancellation before invocation, a confirmed save racing Stop and an
+unknown external effect. A new file tool should not require a new branch in the invoker.
 
 - **Authority:** tools run as the backend user; the working directory resolves relative paths, not
   access boundaries. Core file/shell tools do not have a general approval layer. Integrations keep

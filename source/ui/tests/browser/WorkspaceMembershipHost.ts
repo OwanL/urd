@@ -1,8 +1,5 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { json } from "node:stream/consumers";
+import { get, type ServerResponse } from "node:http";
 import type { TestContext } from "node:test";
-import { chromium, type Browser } from "playwright";
-import { createServer } from "vite";
 import { isBusySessionStatus } from "../../sessions/SessionStatus.ts";
 import {
   changeTabLayout,
@@ -14,12 +11,14 @@ import type {
   TranscriptClear,
   TranscriptWatch,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { startHttpServer, type HttpRequest } from "../support/HttpTestServer.ts";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 import { firstExecutionId, selection, snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
 
 export const registrationLimit = 128;
 const pageSize = 60;
 const boot = "membership-fixture";
-const fixturePath = "/workspace-membership-test";
+const fixture = viteBrowserFixture("WorkspaceMembershipFixture");
 export const chatId = (number: number) =>
   `10000000-0000-0000-0000-${String(number).padStart(12, "0")}`;
 type Invalidation = "sessions-changed" | "workspace-tabs-changed";
@@ -91,47 +90,31 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       pinnedCount: layout.tabs.slice(0, layout.pinnedCount).filter((id) => sessions.has(id)).length,
     };
   }
-  const server = await createServer({
-    configFile: false,
-    optimizeDeps: { noDiscovery: true },
-    server: { host: "127.0.0.1", port: 0 },
-    appType: "custom",
-  });
-  server.middlewares.use((request, response, next) => {
-    const url = new URL(request.url!, "http://127.0.0.1");
-    if (url.pathname === fixturePath) {
-      response.setHeader("Content-Type", "text/html");
-      response.end(
-        '<!doctype html><script type="module" src="/tests/browser/WorkspaceMembershipFixture.tsx"></script>',
-      );
+  const entry = new URL(await fixture.url());
+  // Keep API requests and event streams on a test-local origin, but reuse the fixture build.
+  const server = await startHttpServer((request, response) => {
+    const url = new URL(request.url, entry);
+    if (!url.pathname.startsWith("/api/")) {
+      get({ hostname: entry.hostname, port: entry.port, path: request.url }, (asset) => {
+        response.writeHead(asset.statusCode!, asset.headers);
+        asset.pipe(response);
+      }).on("error", (error) => response.destroy(error));
       return;
     }
-    if (!url.pathname.startsWith("/api/")) return next();
     const view = views.get(String(request.headers["x-membership-view"]));
     if (!view) {
       response.writeHead(400).end();
       return;
     }
-    void handleApi(request, response, url, view).catch(next);
+    void handleApi(request, response, url, view).catch((error) => response.destroy(error));
   });
-  let browser: Browser | undefined;
-  // End owned streams and unblock held responses before Vite waits for active requests.
   t.after(async () => {
     for (const release of releaseOnCleanup) release();
     for (const view of views.values()) view.stream?.end();
-    await browser?.close();
     await server.close();
   });
-  await server.listen();
-  const fixtureBrowser = await chromium.launch();
-  browser = fixtureBrowser;
 
-  async function handleApi(
-    request: IncomingMessage,
-    response: ServerResponse,
-    url: URL,
-    view: View,
-  ) {
+  async function handleApi(request: HttpRequest, response: ServerResponse, url: URL, view: View) {
     const path = url.pathname;
     if (path === "/api/events" && request.method === "GET") {
       view.stream = response;
@@ -148,7 +131,7 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       path === `/api/events/${boot}-${view.connections}/transcript` &&
       request.method === "POST"
     ) {
-      const watch = (await json(request)) as TranscriptWatch | TranscriptClear;
+      const watch = JSON.parse(request.body) as TranscriptWatch | TranscriptClear;
       if ("session" in watch && sessions.has(watch.session)) {
         const snapshot = sessionSnapshot(watch.session);
         const { historyRevision } = snapshot;
@@ -200,7 +183,7 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       return;
     }
     if (path === `/api/events/${boot}-${view.connections}` && request.method === "POST") {
-      const { open, metrics = [] } = (await json(request)) as {
+      const { open, metrics = [] } = JSON.parse(request.body) as {
         open: string[];
         metrics?: string[];
       };
@@ -421,9 +404,9 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       const view = new View();
       view.rejectFirstList = rejectFirstList;
       views.set(key, view);
-      const page = await fixtureBrowser.newPage({ extraHTTPHeaders: { "X-Membership-View": key } });
+      const page = await fixture.newPage(t, { extraHTTPHeaders: { "X-Membership-View": key } });
       page.setDefaultTimeout(5_000);
-      const url = new URL(`${fixturePath}#${selected}`, server.resolvedUrls!.local[0]);
+      const url = new URL(`${entry.pathname}#${selected}`, server.origin);
       return { view, page, url: url.href };
     },
   };

@@ -7,7 +7,6 @@ import { InlineMarkdownPreview } from "./InlineMarkdownPreview.tsx";
 import { subagentReportPreview, subagentReportText } from "./SubagentReportText.ts";
 
 const previewLimit = 240;
-const completionRetryDelays = [250, 750, 1_500, 3_000];
 const previewRequests = new SubagentReportRequests(3);
 const maxCachedPreviews = 200;
 const previewCache = new WeakMap<SessionClient, Map<string, ReportText>>();
@@ -78,63 +77,48 @@ function Report({
   useEffect(() => {
     if (!visible || !ready || loaded) return;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let attempts = 0;
     setError(false);
 
-    function read() {
-      const request = () =>
-        client.readToolCallTranscript(
-          sessionId,
-          requestId,
-          callId,
-          { expectedHistoryRevision: historyRevision, returned, full: false },
-          controller.signal,
-        );
-      void previewRequests
-        .run(controller.signal, request)
-        .then((result) => {
-          if (controller.signal.aborted) return;
-          if (result && (result.output != null || result.outputMarkdown?.length)) {
-            const report = {
-              text: subagentReportText(result.output ?? "", returned, callId),
-              truncated: result.outputTruncated ?? result.truncated,
-              markdown: result.outputMarkdown,
-            };
-            const cache = cacheFor(client);
-            cache.delete(key);
-            cache.set(key, report);
-            if (cache.size > maxCachedPreviews) cache.delete(cache.keys().next().value!);
-            const hadFocus = restoreFocus.current || document.activeElement === retryButton.current;
-            restoreFocus.current = false;
-            setResolvedPreview({ key, report });
-            setError(false);
-            setRetrying(false);
-            setLoaded(true);
-            if (hadFocus) requestAnimationFrame(() => previewTarget.current?.focus());
-            return;
-          }
-          const delay = completionRetryDelays[attempts++];
-          if (returned && outcome !== null && delay !== undefined) timer = setTimeout(read, delay);
-          else {
-            if (preview === null) setError(true);
-            setRetrying(false);
-            setLoaded(true);
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            if (preview === null) setError(true);
-            setRetrying(false);
-            setLoaded(true);
-          }
-        });
-    }
-    read();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
+    const request = () =>
+      client.readToolCallTranscript(
+        sessionId,
+        requestId,
+        callId,
+        { expectedHistoryRevision: historyRevision, returned, full: false },
+        controller.signal,
+      );
+    void previewRequests
+      .run(controller.signal, request)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setRetrying(false);
+        setLoaded(true);
+        if (!result || (result.output == null && !result.outputMarkdown?.length)) {
+          if (!result && !preview) setError(true);
+          return;
+        }
+        const report = {
+          text: subagentReportText(result.output ?? "", returned, callId),
+          truncated: result.outputTruncated ?? result.truncated,
+          markdown: result.outputMarkdown,
+        };
+        const cache = cacheFor(client);
+        cache.delete(key);
+        cache.set(key, report);
+        if (cache.size > maxCachedPreviews) cache.delete(cache.keys().next().value!);
+        const hadFocus = restoreFocus.current || document.activeElement === retryButton.current;
+        restoreFocus.current = false;
+        setResolvedPreview({ key, report });
+        if (hadFocus) requestAnimationFrame(() => previewTarget.current?.focus());
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          if (preview === null) setError(true);
+          setRetrying(false);
+          setLoaded(true);
+        }
+      });
+    return () => controller.abort();
   }, [
     client,
     sessionId,
@@ -145,7 +129,6 @@ function Report({
     returned,
     visible,
     ready,
-    outcome,
     hasCompletion,
     loaded,
     preview,
@@ -169,7 +152,13 @@ function Report({
   );
   const body =
     preview === null ? (
-      fallback || (error ? "Could not load report." : "Loading report…")
+      error ? (
+        <span class="subagent-report-error" role="alert">
+          Could not load report.
+        </span>
+      ) : (
+        fallback || (loaded ? "No report" : "Loading report…")
+      )
     ) : preview.markdown?.length ? (
       <InlineMarkdownPreview
         blocks={preview.markdown}
@@ -200,7 +189,7 @@ function Report({
             setRetry((value) => value + 1);
           }}
         >
-          Retry
+          {retrying ? "Retrying…" : "Retry"}
         </button>
       )}
     </div>

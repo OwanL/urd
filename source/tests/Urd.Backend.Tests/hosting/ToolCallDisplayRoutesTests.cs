@@ -82,6 +82,51 @@ public sealed class ToolCallDisplayRoutesTests {
   }
 
   [Theory]
+  [InlineData("subagent", true)]
+  [InlineData("subagent_silent", true)]
+  [InlineData("read", false)]
+  public async Task FinishedUnpublishedBackgroundSubagentReportIsInspectionOnly(string toolName, bool visible) {
+    using var database = new TemporaryDatabase();
+    const string report = "**Saved child report**";
+    SeedToolCall(database, out Guid sessionId, out _, out Guid requestId, out string callId,
+        out _, out _, out Guid completionEntryId, out _);
+    database.Execute($"""
+        UPDATE execution_tools SET name = {Sql(toolName)}, result_json = json_set(result_json, '$.text', {Sql(report)})
+        WHERE request_id = '{requestId:D}';
+        UPDATE execution_tool_completions SET published = 0
+        WHERE request_id = '{requestId:D}' AND call_id = {Sql(callId)};
+        DELETE FROM execution_messages WHERE message_id = '{completionEntryId:D}';
+        """);
+    string placeholder = ToolResultCodec.BackgroundStarted(requestId, callId);
+    string completionHeader = $"Results from background {toolName} call, ID: {callId}\n";
+
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+    string endpoint = $"/api/sessions/{sessionId:D}/tool-calls/{requestId:D}/{callId}";
+    using (HttpResponseMessage started = await RequestAsync(server.Client, HttpMethod.Get,
+        endpoint + "?expectedHistoryRevision=0&returned=false&full=true")) {
+      Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+      using JsonDocument body = JsonDocument.Parse(await started.Content.ReadAsStringAsync());
+      Assert.Equal(placeholder, body.RootElement.GetProperty("output").GetString());
+      Assert.False(body.RootElement.TryGetProperty("outputMarkdown", out _));
+    }
+
+    using (HttpResponseMessage inspection = await RequestAsync(server.Client, HttpMethod.Get,
+        endpoint + "?expectedHistoryRevision=0&returned=true&full=false")) {
+      Assert.Equal(HttpStatusCode.OK, inspection.StatusCode);
+      using JsonDocument body = JsonDocument.Parse(await inspection.Content.ReadAsStringAsync());
+      Assert.Equal(visible ? completionHeader + report : null, body.RootElement.GetProperty("output").GetString());
+      Assert.Equal(visible, body.RootElement.TryGetProperty("outputMarkdown", out _));
+    }
+
+    Assert.Equal(1L, database.Scalar($"""
+        SELECT COUNT(*) FROM execution_tool_completions
+        WHERE completion_id = '{completionEntryId:D}' AND published = 0 AND claimed_request_id IS NULL;
+        """));
+    Assert.Equal(0L, database.Scalar($"SELECT COUNT(*) FROM execution_messages WHERE message_id = '{completionEntryId:D}';"));
+  }
+
+  [Theory]
   [InlineData("subagent", false)]
   [InlineData("subagent", true)]
   [InlineData("ask_agent", false)]

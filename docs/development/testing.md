@@ -71,6 +71,11 @@ Provider integrations sample reasoning levels and retry paths. Interrupted tool 
 are retried on Chat Completions and stopped on Responses. Manual compaction and model
 switching are checked separately, not as a combined ChatGPT flow.
 
+The backend suite samples model buckets and compaction provider scopes. Edit-and-reopen
+tests keep the first and middle turns, and history navigation covers an abort while
+already waiting. Route validation, cache access bookkeeping and title fallback checks
+are selective rather than exhaustive.
+
 Routine transcript tests use smaller histories and indexed query-plan checks, not a
 100,000-entry latency workload. Formatting fixtures cross background-format and cache-pack
 boundaries; they do not qualify multi-megabyte message latency or memory use. Catalog

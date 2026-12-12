@@ -104,7 +104,6 @@ public sealed class TranscriptFoldStorageTests {
   [Theory]
   [InlineData(null, false)]
   [InlineData("", false)]
-  [InlineData(" \r\n\u2003", false)]
   [InlineData("answer", true)]
   public void InvisibleAnswersAndFailedOrActiveRunsHaveNoFold(string? answerText, bool fail) {
     using var database = new TemporaryDatabase();

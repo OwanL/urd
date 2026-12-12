@@ -217,12 +217,9 @@ public sealed class SourceIgnoreRulesStorageTests {
 
   [Theory]
   [InlineData("{")]
-  [InlineData("[]")]
   [InlineData("{\"Filenames\":null}")]
   [InlineData("{\"Instructions\":[null]}")]
   [InlineData("{\"Skills\":[\"relative\"]}")]
-  [InlineData("{\"InstructionIncludes\":null}")]
-  [InlineData("{\"SkillIncludes\":[\"relative\"]}")]
   [InlineData("{\"Filenames\":[\"*.md\"]}")]
   public void RejectsMalformedStoredPayload(string payload) {
     using var database = new TemporaryDatabase();

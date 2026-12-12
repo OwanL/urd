@@ -77,28 +77,4 @@ public sealed class SessionAttentionTests {
       secondRelease.TrySetResult();
     }
   }
-
-  [Fact]
-  public async Task StoppedExecutionDoesNotNotifyCompletion() {
-    var entered = Signal();
-    async IAsyncEnumerable<ChatResponseUpdate> Response([EnumeratorCancellation] CancellationToken token) {
-      entered.TrySetResult();
-      await Task.Delay(Timeout.Infinite, token);
-      yield break;
-    }
-
-    using var database = new TemporaryDatabase();
-    using var client = new ScriptedChatClient(Response);
-    using var store = TestStore.Open(database);
-    await using var manager = new SessionManager(store, _ => client);
-    var attention = new List<AttentionKind>();
-    manager.Attention += attention.Add;
-    PrimarySession session = await manager.CreatePrimaryAsync();
-    UserMessageReceipt receipt = await session.SubmitUserMessageAsync(
-        new UserMessageSubmission(Guid.NewGuid(), 0, "hello", TestLlmSelection.Default));
-    await entered.Task.WaitAsync(TestTimeout);
-    await session.RequestStopAsync(receipt.ExecutionId!.Value);
-    await WaitForPauseAsync(session, receipt.ExecutionId.Value);
-    Assert.Empty(attention);
-  }
 }

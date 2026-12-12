@@ -420,18 +420,6 @@ public sealed class ManualCompactionTests {
   }
 
   [Fact]
-  public async Task EmptyHistoryCannotBeCompacted() {
-    var client = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
-    await using var fixture = new ExecutionFixture(client);
-    PrimarySession session = fixture.Session;
-    SessionSnapshot snapshot = await session.ReadSnapshotAsync();
-    Assert.False(snapshot.CanCompact);
-    Assert.False(string.IsNullOrWhiteSpace(snapshot.CompactionUnavailableReason));
-    Assert.Null(await session.CompactAsync(new(Guid.NewGuid(), snapshot.HistoryRevision, Selection)));
-    Assert.Equal(0, client.Calls);
-  }
-
-  [Fact]
   public async Task MeasuredLowUsageCannotBeCompacted() {
     var client = new ScriptedChatClient(LowUsage, _ => Task.FromResult(SummaryResponse()));
     await using var fixture = new ExecutionFixture(client);

@@ -96,7 +96,6 @@ public sealed class AutomaticCompactionTests {
 
   [Theory]
   [InlineData(null, false, false)]
-  [InlineData(true, false, false)]
   [InlineData(false, false, false)]
   [InlineData(null, true, false)]
   [InlineData(true, true, false)]

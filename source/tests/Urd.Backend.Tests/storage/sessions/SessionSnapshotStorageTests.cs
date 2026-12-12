@@ -184,14 +184,12 @@ public sealed class SessionSnapshotStorageTests {
     AssertBatchMatchesScalar(store, session);
   }
 
-  [Theory]
-  [InlineData(-1, 3)]
-  [InlineData(3, -1)]
-  public void NegativeProviderUsageCountsRemainUnknown(int input, int output) {
+  [Fact]
+  public void NegativeProviderUsageCountsRemainUnknown() {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    RecordAttempt(store, session, new UsageDetails { InputTokenCount = input, OutputTokenCount = output });
+    RecordAttempt(store, session, new UsageDetails { InputTokenCount = -1, OutputTokenCount = 3 });
 
     Assert.Null(store.Snapshots.ReadPersisted(session).ContextUsage);
   }

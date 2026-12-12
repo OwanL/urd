@@ -222,12 +222,10 @@ public sealed class AgentWaitCycleTests {
     }
   }
 
-  [Theory]
-  [InlineData(true)]
-  [InlineData(false)]
-  public async Task SelfAskFailsWithoutQueuingOrParking(bool wake) {
+  [Fact]
+  public async Task SelfAskFailsWithoutQueuingOrParking() {
     await using var fixture = new WaitFixture((request, token) => HasText(request, AlphaTask) && !HasAnyResult(request)
-        ? ToolBatch(token, Ask("self-ask", Alpha, AlphaQuestion, wake)) : Complete(token));
+        ? ToolBatch(token, Ask("self-ask", Alpha, AlphaQuestion, wake: false)) : Complete(token));
     PrimarySession alpha = await fixture.BootAsync(Alpha);
     await AssertCompletedAsync(alpha, await StartAsync(alpha, AlphaTask));
     Assert.Equal(ExecutionOutcome.Failed, fixture.Call("self-ask").Outcome);

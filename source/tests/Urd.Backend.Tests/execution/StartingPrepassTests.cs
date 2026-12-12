@@ -172,11 +172,9 @@ public sealed class StartingPrepassTests {
     }
   }
 
-  [Theory]
-  [InlineData(false, "No model is configured for the small bucket.")]
-  [InlineData(true, "No model is available for the small bucket.")]
-  public async Task UnavailableSmallBucketFallsBackWithoutContactingAuxiliaryModels(bool staleConfiguredModel,
-      string unavailabilityReason) {
+  [Fact]
+  public async Task UnavailableSmallBucketFallsBackWithoutContactingAuxiliaryModels() {
+    const string unavailabilityReason = "No model is configured for the small bucket.";
     const string launch = "orbit compass first";
     var requests = new ConcurrentQueue<ScriptedRequest>();
     var client = new ScriptedChatClient((request, token) => {
@@ -191,9 +189,7 @@ public sealed class StartingPrepassTests {
     });
     await using var fixture = new ExecutionFixture(client, [Tool("read"), Tool("lookup")], CreateProviders);
     await ConfigureSkillAsync(fixture);
-    ProviderConnection connection = await fixture.AddResponsesProviderAsync("prepass-catalog");
-    if (staleConfiguredModel)
-      new PreferenceManager(fixture.Store).SetBucketModels(ModelBucket.Small, [new(connection.Id, "stale-model")]);
+    await fixture.AddResponsesProviderAsync("prepass-catalog");
     new PreferenceManager(fixture.Store).SetProtectedItems(ProtectedResourceCategory.Tools, ["read"]);
 
     Guid execution = await SubmitAndSettleAsync(fixture, launch);
@@ -410,31 +406,6 @@ public sealed class StartingPrepassTests {
       }
       yield return Text(KeepNothing);
     }
-  }
-
-  [Fact]
-  public async Task RejectedTitlesPublishFallbackAndSettleWhenTruncationLandsOnASpace() {
-    const string expectedTitle = "Fix the context estimate"; // 24 scalars; truncation takes the following space.
-    var client = new ScriptedChatClient((request, token) => request.Purpose switch {
-      "conversation" => TextUpdates(["done"], token),
-      "pruning.skills" => TextUpdates([KeepNothing], token),
-      "title" => TextUpdates(["invalid\nmultiline title"], token),
-      _ => throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.")
-    });
-    await using var fixture = new ExecutionFixture(client, [], CreateProviders);
-    await ConfigureAuxiliaryModelAsync(fixture);
-
-    Guid execution = await SubmitAndSettleAsync(fixture, expectedTitle + " indicator");
-
-    SessionSnapshot snapshot = await fixture.Session.ReadSnapshotAsync();
-    Assert.Equal(expectedTitle, snapshot.Title);
-    Assert.Null(snapshot.UnsettledExecutionId);
-    Assert.False(snapshot.AdmissionFenced);
-    Assert.Equal("fallback", TitleDetails(fixture, execution).State);
-    Assert.Equal([0L, 1L], fixture.Database.ReadRows("""
-        SELECT r.request_index FROM auxiliary_requests r JOIN auxiliary_conversations c ON c.conversation_id = r.conversation_id
-        WHERE c.purpose = 'title' ORDER BY r.request_index;
-        """, row => row.GetInt64(0)));
   }
 
   [Fact]

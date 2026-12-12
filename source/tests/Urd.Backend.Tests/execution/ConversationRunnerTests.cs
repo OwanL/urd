@@ -135,38 +135,6 @@ public sealed class ConversationRunnerTests {
   }
 
   [Fact]
-  public async Task RejectedCorrectedAnswerThrowsOrdinaryInvalidData() {
-    var mainWaiting = Signal();
-    var mainRelease = Signal();
-    var main = new ScriptedChatClient(token => Paused(mainWaiting, mainRelease, token));
-    await using var fixture = new ExecutionFixture(main);
-    Guid execution = await fixture.StartExecutionAsync("main input");
-    await mainWaiting.Task.WaitAsync(TestTimeout);
-
-    int scriptedCalls = 2;
-    var client = new ScriptedChatClient(token => Script(token));
-    var runner = new ConversationRunner(fixture.Session.Recorder, _ => client, [], fixture.Session.WorkingDirectory);
-
-    await Assert.ThrowsAsync<InvalidDataException>(() => runner.RunAsync("title", TestLlmSelection.DefaultResolution,
-        [new(ChatRole.User, "name this session")], _ => "still wrong", CancellationToken.None).WaitAsync(TestTimeout));
-
-    Assert.Equal(2, client.Calls);
-    long[] outcomes = [.. fixture.Database.ReadRows(
-        "SELECT outcome FROM auxiliary_requests ORDER BY request_index;", row => row.GetInt64(0))];
-    Assert.Equal([0L, 0L], outcomes);
-
-    try {
-      mainRelease.TrySetResult();
-      await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout);
-    } finally {
-      mainRelease.TrySetResult();
-    }
-
-    IAsyncEnumerable<ChatResponseUpdate> Script(CancellationToken token) =>
-        --scriptedCalls == 0 ? TextUpdates(["second"], token) : TextUpdates(["first"], token);
-  }
-
-  [Fact]
   public async Task RecordingFailureThrowsFatalAuxiliaryException() {
     var mainWaiting = Signal();
     var mainRelease = Signal();

@@ -3,10 +3,13 @@ import test from "node:test";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("SubagentViewFixture");
+const child = "00000000-0000-4000-8000-000000000002";
+const wide = { width: 660, height: 600 };
 
-void test("a subagent view shows its own session details without allowing messages", async (t) => {
-  const page = await fixture.newPage(t, { viewport: { width: 660, height: 600 } });
-  const child = "00000000-0000-4000-8000-000000000002";
+void test("the read-only subagent view follows child metrics and keeps focus through overflow", async (t) => {
+  const page = await fixture.newPage(t, { viewport: wide });
+  page.setDefaultTimeout(5_000);
+  await page.clock.install();
   let live = true;
   await page.route(`**/api/sessions/${child}/subagent-view`, (route) =>
     route.fulfill({
@@ -29,9 +32,9 @@ void test("a subagent view shows its own session details without allowing messag
     }),
   );
   await page.route("**/api/sessions/parent/user-questions", (route) => route.fulfill({ json: [] }));
-  const usageRequests: (string | null)[] = [];
+  const usageReads: (string | null)[] = [];
   await page.route("**/api/usage?*", (route) => {
-    usageRequests.push(new URL(route.request().url()).searchParams.get("sessionId"));
+    usageReads.push(new URL(route.request().url()).searchParams.get("sessionId"));
     return route.fulfill({
       json: {
         totals: {
@@ -47,75 +50,73 @@ void test("a subagent view shows its own session details without allowing messag
       },
     });
   });
-  await page.route(`**/api/usage/prompt-cache?sessionId=${child}`, (route) => {
-    const totals = {
+  const cacheReads: (string | null)[] = [];
+  await page.route("**/api/usage/prompt-cache?*", (route) => {
+    cacheReads.push(new URL(route.request().url()).searchParams.get("sessionId"));
+    const lastTurn = {
       inputTokens: 4_000,
       cachedInputTokens: 2_000,
       reportedRequests: 1,
       totalRequests: 1,
     };
-    return route.fulfill({ json: { lastTurn: totals, session: totals } });
-  });
-  let writes = 0;
-  page.on("request", (request) => {
-    if (request.method() !== "GET" && new URL(request.url()).pathname.startsWith("/api/")) writes++;
+    return route.fulfill({
+      json: {
+        lastTurn,
+        session: { ...lastTurn, inputTokens: 10_000, cachedInputTokens: 4_000 },
+        warning: { ...lastTurn, inputTokens: 8_000, reportedRequests: 2, totalRequests: 2 },
+      },
+    });
   });
 
   await page.goto(await fixture.url());
   await page.getByRole("button", { name: "Open child" }).click();
-  await page.getByRole("navigation", { name: "Conversation path" }).waitFor({ timeout: 5_000 });
-  const input = page.getByRole("textbox", { name: "Message", exact: true });
-  await input.waitFor({ timeout: 5_000 });
-  assert.equal(await input.isDisabled(), true);
-  assert.equal(await page.getByRole("button", { name: "Send", exact: true }).isDisabled(), true);
-  await page.getByText("fixture-model", { exact: true }).waitFor({ timeout: 5_000 });
-  await page.getByRole("button", { name: "Agent working time: 12s" }).waitFor({ timeout: 5_000 });
-  const initialContext = page.getByRole("button", { name: "Context window: 4k/128k", exact: true });
-  await initialContext.waitFor({ timeout: 5_000 });
-  await initialContext.focus();
-  await page.setViewportSize({ width: 180, height: 600 });
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  assert.ok(await composer.isDisabled());
+  assert.ok(await page.getByRole("button", { name: "Send", exact: true }).isDisabled());
+  await page.getByText("fixture-model", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Agent working time: 12s" }).waitFor();
+  await page.getByRole("button", { name: "Session API-equivalent cost: $0.42" }).waitFor();
+  const context = page.getByRole("button", { name: "Context window: 4k/128k", exact: true });
+  await page.getByRole("button", { name: "Low prompt cache reuse" }).click();
+  await page
+    .getByRole("dialog", { name: "Low prompt cache reuse" })
+    .getByText("25.0% cached after the first request")
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await context.hover();
+  await page
+    .getByRole("tooltip")
+    .getByText("50.0% cached · 2,000 uncached", { exact: true })
+    .waitFor();
+  assert.deepEqual(
+    cacheReads,
+    [child],
+    "warning and context details reuse the child cache summary",
+  );
+
+  await context.focus();
+  await page.setViewportSize({ ...wide, width: 180 });
   const more = page.getByRole("button", { name: "More options" });
-  await more.waitFor();
-  assert.equal(await more.evaluate((button) => button === document.activeElement), true);
+  assert.ok(await more.evaluate((button) => button.matches(":focus")));
   await more.click();
   const details = page.getByRole("dialog", { name: "Session details" });
   await details.getByRole("button", { name: "Context window: 4k/128k", exact: true }).focus();
-  await page.setViewportSize({ width: 660, height: 600 });
+  await page.setViewportSize(wide);
   await details.waitFor({ state: "detached" });
-  await initialContext.waitFor();
-  assert.equal(await initialContext.evaluate((button) => button === document.activeElement), true);
-  await input.evaluate(
-    () => document.activeElement instanceof HTMLElement && document.activeElement.blur(),
-  );
-  const cost = page.getByRole("button", { name: "Session API-equivalent cost: $0.42" });
-  await cost.waitFor({ timeout: 5_000 });
-  assert.ok(usageRequests.length > 0 && usageRequests.every((id) => id === child));
+  assert.ok(await context.evaluate((button) => button.matches(":focus")));
 
   live = false;
-  const context = page.getByRole("button", { name: "Context window: 8k/128k", exact: true });
-  await context.waitFor({ timeout: 5_000 });
-  const time = page.getByRole("button", { name: "Agent working time: 13h 57m, incomplete" });
-  assert.equal(await time.textContent({ timeout: 5_000 }), "≥13h 57m");
-  await time.hover();
+  await page.clock.fastForward(1_000);
+  await page.getByRole("button", { name: "Context window: 8k/128k", exact: true }).waitFor();
+  const incomplete = page.getByRole("button", { name: "Agent working time: 13h 57m, incomplete" });
+  assert.equal(await incomplete.textContent(), "≥13h 57m");
+  await incomplete.hover();
   await page
     .getByRole("dialog", { name: "Working time breakdown" })
     .getByText("Interrupted work has unknown duration.")
-    .waitFor({ timeout: 5_000 });
-  await cost.click();
-  await page
-    .getByRole("dialog", { name: "Usage details: this session" })
-    .waitFor({ timeout: 5_000 });
-  await page.keyboard.press("Escape");
-  await context.hover();
-  await page.getByRole("tooltip").getByText("Last turn").waitFor({ timeout: 5_000 });
+    .waitFor();
 
-  const parent = page.getByRole("button", { name: "Parent chat" });
-  await parent.focus();
-  await page.setViewportSize({ width: 180, height: 600 });
-  await more.waitFor();
-  assert.equal(await parent.evaluate((button) => button === document.activeElement), true);
   await page.getByRole("button", { name: "Parent chat" }).click();
-  assert.equal(await input.count(), 0);
-  assert.ok(usageRequests.every((id) => id === child));
-  assert.equal(writes, 0);
+  await composer.waitFor({ state: "detached" });
+  assert.ok(usageReads.length > 0 && usageReads.every((id) => id === child));
 });

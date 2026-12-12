@@ -10,7 +10,6 @@ import { requestJson } from "../../http/Requests.ts";
 import { PreferencesClient } from "../../preferences/PreferencesClient.ts";
 import type { LlmSelection } from "../../providers/LlmSelection.ts";
 import { SessionClient } from "../../sessions/SessionClient.ts";
-import type { PromptQueueReceipt } from "../../sessions/inputs/PromptQueue.ts";
 import { startLocalModelServer, type FixtureReply } from "../support/LocalModelServer.ts";
 import { ServerProcess } from "../support/ServerProcess.ts";
 
@@ -30,13 +29,10 @@ export async function startTranscriptHost(t: { after(cleanup: () => void | Promi
   t.after(() => model.close());
   const auxiliary = await startLocalModelServer();
   t.after(() => auxiliary.close());
-  const child = await startLocalModelServer();
-  t.after(() => child.close());
   const server = await (servers ?? ServerProcess).start();
   t.after(() => server.stop());
   const connection = await model.install(server.origin);
   const auxConnection = await auxiliary.install(server.origin);
-  const childConnection = await child.install(server.origin);
   const client = new SessionClient(server.origin);
   const preferences = new PreferencesClient(server.origin);
   const llmSelection: LlmSelection = {
@@ -51,7 +47,7 @@ export async function startTranscriptHost(t: { after(cleanup: () => void | Promi
   for (const bucket of ["small", "medium", "large"] as const)
     await preferences.setBucketModels(bucket, [
       {
-        connectionId: bucket === "small" ? childConnection.id : connection.id,
+        connectionId: connection.id,
         modelId: "fixture-a",
       },
     ]);
@@ -68,12 +64,9 @@ export async function startTranscriptHost(t: { after(cleanup: () => void | Promi
   );
   assert.equal(setup.required, false);
   return {
-    directory,
     origin: server.origin,
     client,
     model,
-    auxiliary,
-    child,
     llmSelection,
     async create() {
       const id = await client.create();
@@ -122,45 +115,6 @@ export function transcriptHostFixture() {
     await resources.disposeAsync();
   });
   return () => (host ??= startTranscriptHost({ after: (cleanup) => resources.defer(cleanup) }));
-}
-
-export function promptQueuePath(sessionId: string) {
-  return `/api/sessions/${sessionId}/prompt-queue`;
-}
-
-// Queue acceptance precedes admission. Resolve the execution from the durable message receipt.
-export async function submitComposerPrompt(
-  page: Page,
-  client: SessionClient,
-  sessionId: string,
-  activate: () => Promise<void>,
-) {
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === promptQueuePath(sessionId),
-    ),
-    activate(),
-  ]);
-  assert.ok(response.ok(), `Send returned HTTP ${response.status()}`);
-  const queued = (await response.json()) as PromptQueueReceipt;
-  assert.notEqual(queued.status, "removed");
-
-  const signal = AbortSignal.timeout(10_000);
-  while (true) {
-    const receipt = await client.getMessageReceipt(
-      sessionId,
-      queued.submission.submissionId,
-      signal,
-    );
-    if (receipt) {
-      assert.equal(receipt.acceptance, "accepted");
-      assert.ok(receipt.executionId);
-      return receipt.executionId;
-    }
-    await delay(25, undefined, { signal });
-  }
 }
 
 export async function waitForRun(client: SessionClient, id: string, executionId: string) {

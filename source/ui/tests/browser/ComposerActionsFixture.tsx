@@ -1,10 +1,7 @@
 import type { RefObject } from "preact";
 import { render } from "preact";
 import { Composer } from "../../chat/composer/Composer.tsx";
-import {
-  applyMotionPreference,
-  startMotionPreference,
-} from "../../preferences/MotionPreference.ts";
+import { startMotionPreference } from "../../preferences/MotionPreference.ts";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
 import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
 import { SessionClient } from "../../sessions/SessionClient.ts";
@@ -82,27 +79,10 @@ startMotionPreference();
 
 const root = document.createElement("main");
 document.body.append(root);
-const settings = document.createElement("div");
-document.body.append(settings);
-function setAlwaysAnimate(enabled: boolean) {
-  applyMotionPreference(enabled);
-  render(
-    <label>
-      <input
-        type="checkbox"
-        checked={enabled}
-        onChange={(event) => setAlwaysAnimate(event.currentTarget.checked)}
-      />
-      Always animate
-    </label>,
-    settings,
-  );
-}
-setAlwaysAnimate(false);
 const input: RefObject<HTMLTextAreaElement | null> = { current: null };
 const activityClient = new SessionClient(new URL(location.href));
 let state = { ...initial };
-let calls: string[] = [];
+const calls: string[] = [];
 
 function update(changes: Partial<State>) {
   state = { ...state, ...changes };
@@ -159,22 +139,13 @@ declare global {
   interface Window {
     composerFixture: {
       update: (changes: Partial<State>) => void;
-      reset: () => void;
       calls: () => string[];
-      rememberedButton?: Element | null;
     };
   }
 }
 
 window.composerFixture = {
   update,
-  reset: () => {
-    render(null, root);
-    setAlwaysAnimate(false);
-    state = { ...initial };
-    calls = [];
-    update({});
-  },
   calls: () => calls,
 };
 update({});

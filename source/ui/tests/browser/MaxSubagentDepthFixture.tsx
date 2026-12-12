@@ -13,7 +13,7 @@ function Fixture() {
     async (value: number) => {
       setCommits((current) => [...current, value]);
       setPending(true);
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await new Promise((resolve) => setTimeout(resolve, 10));
       setPending(false);
       if (fail) {
         setError("Save failed.");

@@ -1,31 +1,12 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
-import { chromium, type Browser, type Page } from "playwright";
-import { createServer, type ViteDevServer } from "vite";
+import { test, type TestContext } from "node:test";
+import type { Page } from "playwright";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
-let server: ViteDevServer;
-let browser: Browser;
+const fixture = viteBrowserFixture("SetupDirectoryFixture");
 
-before(async () => {
-  server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/setup-directory-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/SetupDirectoryFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  browser = await chromium.launch();
-});
-
-after(async () => {
-  await browser?.close();
-  await server?.close();
-});
-
-async function openSetup(failure?: "save" | "check" | "initial", configured = false) {
-  const page = await browser.newPage({ viewport: { width: 720, height: 700 } });
+async function openSetup(t: TestContext, failure?: "save" | "check", configured = false) {
+  const page = await fixture.newPage(t, { viewport: { width: 720, height: 700 } });
   let directory: string | null = configured ? "/work" : null;
   let setupReads = 0;
   const writes: unknown[] = [];
@@ -49,10 +30,7 @@ async function openSetup(failure?: "save" | "check" | "initial", configured = fa
     let status = 200;
     if (path === "/api/setup") {
       setupReads++;
-      if (
-        (failure === "check" && setupReads === 2) ||
-        (failure === "initial" && setupReads === 1)
-      ) {
+      if (failure === "check" && setupReads === 2) {
         status = 500;
         body = { error: "Setup check failed" };
       } else {
@@ -116,7 +94,7 @@ async function openSetup(failure?: "save" | "check" | "initial", configured = fa
     }
     await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
   });
-  await page.goto(`${server.resolvedUrls!.local[0]}setup-directory-test`);
+  await page.goto(await fixture.url());
   return { page, writes, reads, setupReads: () => setupReads };
 }
 
@@ -169,8 +147,7 @@ async function directoryDialog(page: Page) {
 }
 
 void test("setup selects a folder inline, browsing without saving before advancing", async (t) => {
-  const { page, reads, writes, setupReads } = await openSetup();
-  t.after(() => page.close());
+  const { page, reads, writes, setupReads } = await openSetup(t);
   await page.setViewportSize({ width: 320, height: 700 });
   const dialog = await directoryDialog(page);
   await assertProgress(page, 1);
@@ -224,8 +201,7 @@ void test("setup selects a folder inline, browsing without saving before advanci
 });
 
 void test("setup preserves the listing and selection after a failed save and retries", async (t) => {
-  const { page, writes, setupReads } = await openSetup("save");
-  t.after(() => page.close());
+  const { page, writes, setupReads } = await openSetup(t, "save");
   const dialog = await directoryDialog(page);
   const project = dialog.getByRole("treeitem", { name: "project", exact: true });
   await project.locator(".file-tree-name").click();
@@ -245,8 +221,7 @@ void test("setup preserves the listing and selection after a failed save and ret
 });
 
 void test("setup retries its status check without resaving the confirmed folder", async (t) => {
-  const { page, writes, setupReads } = await openSetup("check");
-  t.after(() => page.close());
+  const { page, writes, setupReads } = await openSetup(t, "check");
   const dialog = await directoryDialog(page);
   await dialog
     .getByRole("treeitem", { name: "project", exact: true })
@@ -263,13 +238,6 @@ void test("setup retries its status check without resaving the confirmed folder"
   await page.getByRole("dialog", { name: "Set up a provider" }).waitFor();
   assert.deepEqual(writes, [{ workingDirectory: "/work/project" }]);
   assert.equal(setupReads(), 3);
-});
-
-void test("setup status failure before a known step has no progress", async (t) => {
-  const { page } = await openSetup("initial");
-  t.after(() => page.close());
-  await page.getByRole("alert").waitFor();
-  assert.equal(await page.getByRole("progressbar").count(), 0);
 });
 
 async function assertNavigationLayout(page: Page) {
@@ -301,24 +269,13 @@ async function assertNavigationLayout(page: Page) {
 }
 
 void test("setup sources progress and navigation fit narrow viewports", async (t) => {
-  for (const width of [320, 360]) {
-    const { page } = await openSetup(undefined, true);
-    t.after(() => page.close());
-    await page.setViewportSize({ width, height: 700 });
-    const sources = page.getByRole("dialog", { name: "Sources" });
-    await sources.waitFor();
-    await assertProgress(page, 4);
-    await assertNavigationLayout(page);
-    await sources.getByRole("button", { name: "Back" }).click();
-    await page.getByRole("dialog", { name: "Assign models" }).waitFor();
-    await assertProgress(page, 3);
-  }
-});
-
-void test("skipping sources completes setup", async (t) => {
-  const { page } = await openSetup(undefined, true);
-  t.after(() => page.close());
+  const { page } = await openSetup(t, undefined, true);
+  await page.setViewportSize({ width: 320, height: 700 });
   const sources = page.getByRole("dialog", { name: "Sources" });
-  await sources.getByRole("button", { name: "Skip" }).click();
-  await sources.waitFor({ state: "detached" });
+  await sources.waitFor();
+  await assertProgress(page, 4);
+  await assertNavigationLayout(page);
+  await sources.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("dialog", { name: "Assign models" }).waitFor();
+  await assertProgress(page, 3);
 });

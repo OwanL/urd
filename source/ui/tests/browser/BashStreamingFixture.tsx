@@ -1,6 +1,6 @@
 import { render } from "preact";
 import { startMotionPreference } from "../../preferences/MotionPreference.ts";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useMemo, useState } from "preact/hooks";
 import { TranscriptViewport } from "../../chat/transcript/TranscriptViewport.tsx";
 import { SessionClient } from "../../sessions/SessionClient.ts";
 import type { ToolDraft } from "../../sessions/SessionEvents.ts";
@@ -31,8 +31,6 @@ type Stage =
   | "drafted"
   | "unlabeled"
   | "labeled"
-  | "discarded"
-  | "closed"
   | "closed-labeled"
   | "wrong-request"
   | "wrong-execution";
@@ -121,7 +119,7 @@ const seedBlock = {
 function snapshot(mode: Stage): TranscriptWindow {
   const baseEntry = row("entry", 1);
   const entry =
-    mode === "closed" || mode === "closed-labeled"
+    mode === "closed-labeled"
       ? {
           ...baseEntry,
           entry: {
@@ -179,24 +177,6 @@ function snapshot(mode: Stage): TranscriptWindow {
 }
 function Fixture() {
   const [mode, setMode] = useState<Stage>("chunk1");
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  function stopReplay() {
-    for (const timer of timers.current) clearTimeout(timer);
-    timers.current = [];
-  }
-  useEffect(() => stopReplay, []);
-  function go(stage: Stage) {
-    stopReplay();
-    setMode(stage);
-  }
-  function replay() {
-    stopReplay();
-    setMode("chunk1");
-    const stages: Stage[] = ["chunk2", "drafted", "unlabeled", "labeled"];
-    timers.current = stages.map((stage, index) =>
-      globalThis.setTimeout(() => setMode(stage), (index + 1) * 1300),
-    );
-  }
   const drafts = useMemo<ToolDraft[]>(() => {
     if (mode === "closed-labeled") return [];
     const head = mode === "chunk1" ? firstChunk : fullArguments;
@@ -211,15 +191,12 @@ function Fixture() {
         state:
           mode === "drafted"
             ? "drafted"
-            : mode === "discarded"
-              ? "discarded"
-              : mode === "unlabeled" ||
-                  mode === "labeled" ||
-                  mode === "closed" ||
-                  mode === "wrong-request" ||
-                  mode === "wrong-execution"
-                ? "promoted"
-                : "drafting",
+            : mode === "unlabeled" ||
+                mode === "labeled" ||
+                mode === "wrong-request" ||
+                mode === "wrong-execution"
+              ? "promoted"
+              : "drafting",
       },
     ];
   }, [mode]);
@@ -230,17 +207,14 @@ function Fixture() {
   } | null>(null);
   return (
     <>
-      <button onClick={() => go("chunk1")}>Chunk 1</button>
-      <button onClick={() => go("chunk2")}>Chunk 2</button>
-      <button onClick={() => go("drafted")}>Finish arguments</button>
-      <button onClick={() => go("unlabeled")}>Promote without label</button>
-      <button onClick={() => go("labeled")}>Supply final label</button>
-      <button onClick={replay}>Replay</button>
-      <button onClick={() => go("discarded")}>Discard draft</button>
-      <button onClick={() => go("closed")}>Close tool</button>
-      <button onClick={() => go("closed-labeled")}>Close with label</button>
-      <button onClick={() => go("wrong-request")}>Mismatched request</button>
-      <button onClick={() => go("wrong-execution")}>Mismatched execution</button>
+      <button onClick={() => setMode("chunk1")}>Chunk 1</button>
+      <button onClick={() => setMode("chunk2")}>Chunk 2</button>
+      <button onClick={() => setMode("drafted")}>Finish arguments</button>
+      <button onClick={() => setMode("unlabeled")}>Promote without label</button>
+      <button onClick={() => setMode("labeled")}>Supply final label</button>
+      <button onClick={() => setMode("closed-labeled")}>Close with label</button>
+      <button onClick={() => setMode("wrong-request")}>Mismatched request</button>
+      <button onClick={() => setMode("wrong-execution")}>Mismatched execution</button>
       <div
         data-fixture-stage={mode}
         data-fixture-applied-draft={applied?.drafts[0]?.state ?? "none"}

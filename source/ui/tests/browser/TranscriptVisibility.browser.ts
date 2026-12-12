@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium, type Page } from "playwright";
-import { createServer } from "vite";
+import type { Page } from "playwright";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const browser = viteBrowserFixture("TranscriptVisibilityFixture");
 
 async function positionPrompt(page: Page, edge: "bottom" | "top", distance: number) {
   return page.evaluate(
@@ -37,32 +39,16 @@ void test(
   "user images warm ahead, survive short reversals and panel suspension",
   { timeout: 15000 },
   async (t) => {
-    const server = await createServer({
-      configFile: false,
-      optimizeDeps: { noDiscovery: true },
-      server: { port: 0 },
-      appType: "custom",
-    });
-    t.after(() => server.close());
     let imageRequests = 0;
-    server.middlewares.use((request, response, next) => {
-      if (request.url === "/api/sessions/session/user-images/image") {
-        imageRequests++;
-        response.setHeader("Content-Type", "image/svg+xml");
-        response.end('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>');
-        return;
-      }
-      if (request.url !== "/transcript-visibility-test") return next();
-      response.setHeader("Content-Type", "text/html");
-      response.end(
-        '<!doctype html><script type="module" src="/tests/browser/TranscriptVisibilityFixture.tsx"></script>',
-      );
+    const page = await browser.newPage(t, { viewport: { width: 800, height: 600 } });
+    await page.route("**/api/sessions/session/user-images/image", (route) => {
+      imageRequests++;
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>',
+      });
     });
-    await server.listen();
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
-    await page.goto(`${server.resolvedUrls!.local[0]}transcript-visibility-test`);
+    await page.goto(await browser.url());
     await page.locator("[data-prompt]").waitFor();
 
     const bottomDistance = await positionPrompt(page, "bottom", 220);

@@ -1,4 +1,5 @@
 import { render } from "preact";
+import "../../base.css";
 import { startMotionPreference } from "../../preferences/MotionPreference.ts";
 import { FixtureComposer } from "./FixtureComposer.tsx";
 

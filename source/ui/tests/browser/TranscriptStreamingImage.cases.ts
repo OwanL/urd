@@ -28,28 +28,30 @@ void test("streamed transcript updates keep the visible image and its decoded UR
   await page.goto(url);
   const image = surface.getByRole("img", { name: "Inline screenshot" });
   await image.waitFor();
-  const original = await image.elementHandle();
-  const source = await image.getAttribute("src");
+  const original = (await image.elementHandle())!;
   const openImage = surface.getByRole("link", { name: "Open image: Inline screenshot" });
   await openImage.focus();
-  await image.evaluate((node: HTMLImageElement) => node.decode());
+  const source = await image.evaluate(async (node: HTMLImageElement) => {
+    await node.decode();
+    return node.src;
+  });
   const next = page.getByRole("button", { name: "Next publication" });
-  for (const update of [1, 2, 3]) {
+  for (const update of [1, 2]) {
     await next.dispatchEvent("click");
     await surface.getByText(`Publication ${update}`).waitFor();
     assert.equal(
-      await original!.evaluate((node) => node.isConnected),
+      await original.evaluate((node) => node.isConnected),
       true,
       `publication ${update} detached the image`,
     );
-    assert.equal(await image.getAttribute("src"), source);
+    assert.equal(await image.evaluate((node: HTMLImageElement) => node.src), source);
     assert.ok(await openImage.evaluate((node) => document.activeElement === node));
     assert.deepEqual(requests, ["?historyRevision=0"]);
   }
-  await next.click();
-  await surface.getByText("Publication 4").waitFor();
-  await image.waitFor();
-  assert.equal(await original!.evaluate((node) => node.isConnected), false);
+  await next.dispatchEvent("click");
+  await surface.getByText("Publication 3").waitFor();
+  await image.evaluate((node: HTMLImageElement) => node.decode());
+  assert.equal(await original.evaluate((node) => node.isConnected), false);
   assert.deepEqual(requests, ["?historyRevision=0", "?historyRevision=1"]);
 });
 

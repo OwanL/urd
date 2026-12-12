@@ -24,7 +24,6 @@ let questions: UserQuestion[] = [
     background: false,
   },
 ];
-let notice = 0;
 const answers: string[] = [];
 const client = {
   getUserQuestions: async () => questions,
@@ -41,37 +40,25 @@ const client = {
   }),
 } as unknown as SessionClient;
 
-function showQuestions(next: UserQuestion[]) {
-  questions = next;
-  notice++;
-  render(
-    <>
-      <UserQuestions client={client} sessionId="fixture" connected notice={String(notice)} />
-      <output id="answers" aria-label="Answers">
-        {answers.join("|")}
-      </output>
-    </>,
-    document.querySelector("#questions")!,
-  );
-}
-
 render(
-  <CompactionMarker
-    client={client}
-    sessionId="fixture"
-    entry={{
-      executionId: "execution",
-      entryId: "compact-entry",
-      kind: "compaction",
-      historyRevision: 7,
-    }}
-    compaction={{
-      reason: "manual",
-      estimatedContextTokensBefore: 20_000,
-      estimatedContextTokensAfter: 5_000,
-    }}
-  />,
-  document.querySelector("#compaction")!,
+  <>
+    <UserQuestions client={client} sessionId="fixture" connected notice="1" />
+    <output id="answers" aria-label="Answers" />
+    <CompactionMarker
+      client={client}
+      sessionId="fixture"
+      entry={{
+        executionId: "execution",
+        entryId: "compact-entry",
+        kind: "compaction",
+        historyRevision: 7,
+      }}
+      compaction={{
+        reason: "manual",
+        estimatedContextTokensBefore: 20_000,
+        estimatedContextTokensAfter: 5_000,
+      }}
+    />
+  </>,
+  document.body,
 );
-showQuestions(questions);
-Object.assign(window, { showQuestions });

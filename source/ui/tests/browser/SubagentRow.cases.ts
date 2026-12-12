@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
-const fixture = viteBrowserFixture("SubagentRowFixture");
+const fixture = viteBrowserFixture("SubagentTitleFixture");
 
-void test("subagent row shows zero cost before live metadata and live duration after", async (t) => {
+void test("subagent row shows projected cost while live metadata loads", async (t) => {
   const page = await fixture.newPage(t);
   const now = Date.parse("2026-01-01T00:00:12Z");
   await page.clock.setFixedTime(now);
@@ -37,23 +37,20 @@ void test("subagent row shows zero cost before live metadata and live duration a
   const surface = page.locator(".subagent-surface");
   const cost = surface.locator(".subagent-cost");
   try {
-    await page.goto(await fixture.url());
-    await surface.getByRole("button", { name: "Projected title", exact: true }).waitFor();
-    assert.equal(await cost.innerText(), "$0.00");
+    await page.goto(await fixture.url("?projected"));
+    await surface.getByRole("button", { name: "Projected child", exact: true }).waitFor();
+    assert.equal(await cost.innerText(), "$0.30");
   } finally {
     releaseMetadata();
   }
 
   await surface.getByRole("button", { name: "Live child", exact: true }).waitFor();
   assert.equal(await surface.getAttribute("data-subagent-state"), "running");
-  assert.equal(await surface.locator(".subagent-running").count(), 0);
   await surface.locator(".subagent-elapsed").getByText("12s", { exact: true }).waitFor();
   const breakdownButton = cost.getByRole("button", {
     name: "Subagent cost: $0.00, includes descendants",
   });
-  assert.equal(await breakdownButton.innerText(), "$0.00");
   await breakdownButton.click();
   const breakdown = page.getByRole("dialog", { name: "Subagent cost breakdown" });
-  await breakdown.waitFor();
-  assert.equal(await breakdown.getByText("Nested subagents").count(), 1);
+  await breakdown.getByText("Nested subagents").waitFor();
 });

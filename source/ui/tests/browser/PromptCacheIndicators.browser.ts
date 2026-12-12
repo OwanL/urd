@@ -10,6 +10,14 @@ async function fixture(t: TestContext, hasTouch = false) {
   return { page, url: await browser.url() };
 }
 
+const noCache = { lastTurn: null, session: null, warning: null };
+async function withoutWarning(t: TestContext, hasTouch = false) {
+  const { page, url } = await fixture(t, hasTouch);
+  await page.route("**/api/usage/prompt-cache*", (route) => route.fulfill({ json: noCache }));
+  await page.goto(url);
+  return page;
+}
+
 void test("warning is separate from Compact and a failed refresh removes it", async (t) => {
   const { page, url } = await fixture(t);
   let reads = 0;
@@ -58,11 +66,7 @@ void test("warning is separate from Compact and a failed refresh removes it", as
 });
 
 void test("compaction states keep check and cancel on the indicator", async (t) => {
-  const { page, url } = await fixture(t);
-  await page.route("**/api/usage/prompt-cache*", (route) =>
-    route.fulfill({ json: { lastTurn: null, session: null, warning: null } }),
-  );
-  await page.goto(url);
+  const page = await withoutWarning(t);
   const context = page.getByRole("button", { name: /^Context window: 1k\/128k/ });
   const state = page.getByLabel("Compaction state");
   const output = page.locator("output");
@@ -96,11 +100,7 @@ void test("compaction states keep check and cancel on the indicator", async (t) 
 });
 
 void test("touch shows the Compact action without hiding the context count", async (t) => {
-  const { page, url } = await fixture(t, true);
-  await page.route("**/api/usage/prompt-cache*", (route) =>
-    route.fulfill({ json: { lastTurn: null, session: null, warning: null } }),
-  );
-  await page.goto(url);
+  const page = await withoutWarning(t, true);
   const context = page.getByRole("button", {
     name: "Context window: 1k/128k, Compact",
     exact: true,

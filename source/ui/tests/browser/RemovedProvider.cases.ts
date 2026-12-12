@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 import { editDraft, newChat } from "../../chat/ChatState.ts";
 import type { ContinuationSubmission } from "../../sessions/inputs/Continuation.ts";
 import {
@@ -15,21 +14,11 @@ import {
   sessionId,
 } from "../workspace/WorkspaceCommandsFixture.ts";
 
+const fixture = viteBrowserFixture("IdleWorkspaceFixture");
+
 void test("a removed connection cannot send until its same-label replacement is selected", async (t) => {
-  const server = await createServer({ server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/removed-provider-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/IdleWorkspaceFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage();
-  page.setDefaultTimeout(5_000);
+  const page = await fixture.newPage(t);
+  page.setDefaultTimeout(15_000);
 
   const replacement = { ...selection.connection, id: "50000000-0000-0000-0000-000000000006" };
   const workspace = emptyWorkspace();
@@ -90,7 +79,7 @@ void test("a removed connection cannot send until its same-label replacement is 
         return route.fulfill({ status: 404 });
     }
   });
-  await page.goto(`${server.resolvedUrls!.local[0]}removed-provider-test`);
+  await page.goto(await fixture.url());
   const composer = page.getByRole("form", { name: "Message composer" });
   const draft = composer.getByRole("textbox", { name: "Message" });
   const send = composer.getByRole("button", { name: "Send" });

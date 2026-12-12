@@ -3,7 +3,8 @@ import { chromium, type Browser, type BrowserContextOptions, type LaunchOptions 
 
 export function chromiumFixture(options?: LaunchOptions) {
   let browser: Promise<Browser> | undefined;
-  const launch = () => (browser ??= chromium.launch(options));
+  const shared = options === undefined ? process.env.URD_UI_TEST_CHROMIUM : undefined;
+  const launch = () => (browser ??= shared ? chromium.connect(shared) : chromium.launch(options));
   after(async () => {
     // A failed launch is already reported by the test awaiting it.
     const instance = await browser?.catch(() => undefined);

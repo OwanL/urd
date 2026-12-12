@@ -133,7 +133,7 @@ function Fixture() {
               <div class="transcript-area">
                 <div class="transcript" />
               </div>
-              {location.search === "?question" && (
+              {new URLSearchParams(location.search).has("question") && (
                 <UserQuestions client={client} sessionId="session" connected notice="question" />
               )}
               <FixtureComposer browserLauncher={launcher} />
@@ -145,4 +145,10 @@ function Fixture() {
   );
 }
 
-render(<Fixture />, document.body);
+function resetFixture() {
+  render(null, document.body);
+  render(<Fixture />, document.body);
+}
+
+(window as unknown as { resetGeometryFixture: () => void }).resetGeometryFixture = resetFixture;
+resetFixture();

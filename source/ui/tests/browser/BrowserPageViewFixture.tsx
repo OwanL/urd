@@ -9,6 +9,10 @@ import type {
 } from "../../chat/browser/BrowserPage.ts";
 import type { BrowserPageStreamHandlers } from "../../chat/browser/BrowserPageStream.ts";
 
+const style = document.createElement("style");
+style.textContent = ".browser-page-view { width: 400px; height: 300px; }";
+document.head.append(style);
+
 const commands: BrowserPageCommand[] = [];
 const connected = new WeakSet<BrowserPageStream>();
 Object.assign(window, { viewerCommands: commands });

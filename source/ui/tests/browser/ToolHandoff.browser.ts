@@ -1,39 +1,27 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
-import { chromium, type Page } from "playwright";
-import { createServer } from "vite";
+import type { Page } from "playwright";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const browser = viteBrowserFixture("ToolHandoffFixture");
 
 void test("tool promotion cross-fades in place, with accessible and bounded overlay", async (t) => {
-  const cacheDir = await mkdtemp(join(tmpdir(), "urd-tool-handoff-"));
-  t.after(() => rm(cacheDir, { recursive: true, force: true }));
-  const server = await createServer({
-    cacheDir,
-    configFile: false,
-    optimizeDeps: { noDiscovery: true },
-    server: { port: 0 },
-  });
-  t.after(() => server.close());
-  await server.listen();
-  const browser = await chromium.launch({ channel: "chromium" });
-  t.after(() => browser.close());
-  const page = await browser.newPage();
-  const url = `${server.resolvedUrls!.local[0]}tests/browser/tool-handoff.html`;
+  const page = await browser.newPage(t);
   const outgoing = page.locator("[data-tool-handoff-outgoing]");
   const incoming = page.locator("[data-tool-handoff-incoming]");
   const draft = page.locator('[data-tool-row-kind="draft"]');
   const final = page.locator('[data-tool-row-kind="call"][data-tool-call-id="call"]');
-  await page.goto(url);
+  await page.goto(await browser.url());
   await draft.waitFor();
-  // Slow just the handoff WAAPI animations so their overlap is observable.
+  // Hold the handoff at its midpoint, then finish it without waiting for wall-clock animation.
   await page.evaluate(() => {
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (keyframes, options) {
       const animation = animate.call(this, keyframes, options);
-      if (this.matches("[data-tool-handoff-outgoing], [data-tool-handoff-incoming]"))
-        animation.playbackRate = 0.1;
+      if (this.matches("[data-tool-handoff-outgoing], [data-tool-handoff-incoming]")) {
+        animation.pause();
+        animation.currentTime = Number(animation.effect?.getTiming().duration ?? 0) / 2;
+      }
       return animation;
     };
   });
@@ -65,6 +53,12 @@ void test("tool promotion cross-fades in place, with accessible and bounded over
     const a = Number(getComputedStyle(old).opacity);
     const b = Number(getComputedStyle(current).opacity);
     return a > 0 && a < 1 && b > 0 && b < 1;
+  });
+  await page.evaluate(() => {
+    for (const node of document.querySelectorAll(
+      "[data-tool-handoff-outgoing], [data-tool-handoff-incoming]",
+    ))
+      for (const animation of node.getAnimations()) animation.finish();
   });
   await outgoing.waitFor({ state: "detached" });
   assert.equal(await incoming.count(), 0);

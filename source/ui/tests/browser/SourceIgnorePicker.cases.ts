@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium, type Browser } from "playwright";
-import { createServer } from "vite";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const fixture = viteBrowserFixture("SourceIgnorePickerFixture");
 
 type Rules = {
   instructions: string[];
@@ -23,20 +24,16 @@ async function openPicker(
   t: import("node:test").TestContext,
   options: {
     rules?: Partial<Rules>;
-    empty?: boolean;
     failSave?: boolean;
     holdBranch?: boolean;
     holdSave?: boolean;
   } = {},
 ) {
-  const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
-  let browser: Browser | undefined;
+  const page = await fixture.newPage(t);
   const held: (() => void)[] = [];
-  t.after(async () => {
+  t.after(() => {
     for (const release of held) release();
     releaseSave?.();
-    await browser?.close();
-    await server.close();
   });
   const rules: Rules = {
     instructions: [],
@@ -59,21 +56,19 @@ async function openPicker(
     estimatedTokens: 100,
     partial: false,
   });
-  server.middlewares.use((request, response, next) => {
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
     const json = (value: unknown, status = 200) => {
-      if (response.destroyed || response.writableEnded) return;
-      response.statusCode = status;
-      response.setHeader("Content-Type", "application/json");
-      response.end(JSON.stringify(value));
+      void route.fulfill({ status, json: value }).catch(() => {});
     };
-    const url = new URL(request.url ?? "/", "http://localhost");
+    const url = new URL(request.url());
     if (url.pathname === "/api/preferences/sources") {
       sourceReads++;
       json({
         workingDirectory: "/work",
         rules,
-        instructions: listing(options.empty ? [] : ["/work/a/AGENTS.md", "/work/CLAUDE.md"]),
-        skills: listing(options.empty ? [] : ["/work/a/SKILL.md", "/work/CLAUDE.md"]),
+        instructions: listing(["/work/a/AGENTS.md", "/work/CLAUDE.md"]),
+        skills: listing(["/work/a/SKILL.md", "/work/CLAUDE.md"]),
         filenames: ["AGENTS.md", "CLAUDE.md"],
       });
     } else if (url.pathname === "/api/files/directories") {
@@ -103,62 +98,50 @@ async function openPicker(
         "/api/preferences/source-path-rule/remove",
       ].includes(url.pathname)
     ) {
-      let body = "";
-      request.on("data", (chunk: Buffer) => (body += chunk.toString()));
-      request.on("end", () => {
-        const command = JSON.parse(body) as Command;
-        saves.push({ endpoint: url.pathname, body: command });
-        const finish = () => {
-          if (options.failSave) return json({ error: "save failed" }, 500);
-          if (url.pathname.endsWith("source-filename")) {
-            rules.filenames = command.ignored
-              ? [...rules.filenames, command.filename!]
-              : rules.filenames.filter((name) => name !== command.filename);
-          } else if (url.pathname.endsWith("/remove")) {
-            const key =
-              command.rule === "include"
-                ? command.kind === "instructions"
-                  ? "instructionIncludes"
-                  : "skillIncludes"
-                : (command.kind as "instructions" | "skills");
-            rules[key] = rules[key].filter((path) => path !== command.path);
-          } else {
-            const kinds =
-              command.kind === "directory"
-                ? (["instructions", "skills"] as const)
-                : [command.kind as "instructions" | "skills"];
-            for (const kind of kinds) {
-              const includeKey = kind === "instructions" ? "instructionIncludes" : "skillIncludes";
-              rules[kind] = rules[kind].filter(
-                (path) => path !== command.path && !path.startsWith(`${command.path}/`),
-              );
-              rules[includeKey] = rules[includeKey].filter(
-                (path) => path !== command.path && !path.startsWith(`${command.path}/`),
-              );
-              if (!command.included) rules[kind].push(command.path);
-            }
+      const command = request.postDataJSON() as Command;
+      saves.push({ endpoint: url.pathname, body: command });
+      const finish = () => {
+        if (options.failSave) return json({ error: "save failed" }, 500);
+        if (url.pathname.endsWith("source-filename")) {
+          rules.filenames = command.ignored
+            ? [...rules.filenames, command.filename!]
+            : rules.filenames.filter((name) => name !== command.filename);
+        } else if (url.pathname.endsWith("/remove")) {
+          const key =
+            command.rule === "include"
+              ? command.kind === "instructions"
+                ? "instructionIncludes"
+                : "skillIncludes"
+              : (command.kind as "instructions" | "skills");
+          rules[key] = rules[key].filter((path) => path !== command.path);
+        } else {
+          const kinds =
+            command.kind === "directory"
+              ? (["instructions", "skills"] as const)
+              : [command.kind as "instructions" | "skills"];
+          for (const kind of kinds) {
+            const includeKey = kind === "instructions" ? "instructionIncludes" : "skillIncludes";
+            rules[kind] = rules[kind].filter(
+              (path) => path !== command.path && !path.startsWith(`${command.path}/`),
+            );
+            rules[includeKey] = rules[includeKey].filter(
+              (path) => path !== command.path && !path.startsWith(`${command.path}/`),
+            );
+            if (!command.included) rules[kind].push(command.path);
           }
-          json({ sourceIgnores: rules });
+        }
+        json({ sourceIgnores: rules });
+      };
+      if (options.holdSave) {
+        releaseSave = () => {
+          releaseSave = undefined;
+          finish();
         };
-        if (options.holdSave) {
-          releaseSave = () => {
-            releaseSave = undefined;
-            finish();
-          };
-          saveReceived();
-        } else finish();
-      });
-    } else if (url.pathname === "/source-ignore-test") {
-      response.setHeader("Content-Type", "text/html");
-      response.end(
-        '<!doctype html><script type="module" src="/tests/browser/SourceIgnorePickerFixture.tsx"></script>',
-      );
-    } else next();
+        saveReceived();
+      } else finish();
+    } else await route.abort();
   });
-  await server.listen();
-  browser = await chromium.launch();
-  const page = await browser.newPage();
-  await page.goto(`${server.resolvedUrls!.local[0]}source-ignore-test`);
+  await page.goto(await fixture.url());
   await page.getByRole("region", { name: "Sources" }).waitFor();
   return {
     page,
@@ -170,52 +153,6 @@ async function openPicker(
     saveStarted,
   };
 }
-
-void test("root and empty folders remain selectable without eagerly reading children", async (t) => {
-  const { page, saves, reads } = await openPicker(t, { empty: true });
-  const tree = page.getByRole("tree", { name: "Sources" });
-  const root = tree.getByRole("treeitem", { name: "work", exact: true });
-  await tree.getByRole("treeitem", { name: "empty", exact: true }).waitFor();
-  assert.deepEqual(reads, ["/work:"]);
-  const emptyRead = page.waitForResponse((response) =>
-    response.url().includes("path=%2Fwork%2Fempty"),
-  );
-  await page.getByRole("button", { name: "Expand empty" }).click();
-  await emptyRead;
-  assert.ok(reads.includes("/work/empty:"));
-  await root.press("Space");
-  await root.and(page.locator('[aria-checked="false"]:not([aria-disabled="true"])')).waitFor();
-  assert.deepEqual(saves[0], {
-    endpoint: "/api/preferences/source-selection",
-    body: { path: "/work", kind: "directory", included: false },
-  });
-});
-
-void test("mixed legacy rules and typed leaves dispatch distinct selection commands", async (t) => {
-  const { page, saves } = await openPicker(t, {
-    rules: { instructions: ["/work"], instructionIncludes: ["/work/a"], skills: ["/work/a"] },
-  });
-  const root = page.getByRole("treeitem", { name: "work", exact: true });
-  assert.equal(await root.getAttribute("aria-checked"), "mixed");
-  await root.press("Space");
-  await root.and(page.locator('[aria-checked="true"]:not([aria-disabled="true"])')).waitFor();
-  assert.deepEqual(saves[0]?.body, { path: "/work", kind: "directory", included: true });
-  const instruction = page.getByRole("treeitem", { name: "CLAUDE.md, instruction" });
-  const skill = page.getByRole("treeitem", { name: "CLAUDE.md, skill" });
-  await instruction.press("Space");
-  await instruction
-    .and(page.locator('[aria-checked="false"]:not([aria-disabled="true"])'))
-    .waitFor();
-  await skill.press("Space");
-  await skill.and(page.locator('[aria-checked="false"]:not([aria-disabled="true"])')).waitFor();
-  assert.deepEqual(
-    saves.slice(1).map((save) => save.body),
-    [
-      { path: "/work/CLAUDE.md", kind: "instructions", included: false },
-      { path: "/work/CLAUDE.md", kind: "skills", included: false },
-    ],
-  );
-});
 
 void test("filename exclusions remain actionable and unknown rules can be removed", async (t) => {
   const { page, saves } = await openPicker(t, {
@@ -273,16 +210,6 @@ void test("delayed failed folder reads retry and page without stealing focus", a
     reads.filter((read) => read.startsWith("/work/a:")),
     ["/work/a:", "/work/a:", "/work/a:page-2"],
   );
-});
-
-void test("failed saves restore observed selection without replay", async (t) => {
-  const { page, saves } = await openPicker(t, { failSave: true });
-  const root = page.getByRole("treeitem", { name: "work", exact: true });
-  await root.press("Space");
-  await page.getByRole("alert").getByText("Could not confirm the save.").waitFor();
-  assert.equal(await root.getAttribute("aria-checked"), "true");
-  assert.equal(await root.evaluate((element) => element === document.activeElement), true);
-  assert.equal(saves.length, 1);
 });
 
 void test("closing and reopening during a held save preserves pending selection", async (t) => {

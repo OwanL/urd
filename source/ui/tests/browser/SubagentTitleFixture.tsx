@@ -12,7 +12,6 @@ const client = new SessionClient(new URL(location.href));
 const viewport = new ViewportActivity();
 const params = new URLSearchParams(location.search);
 const failed = params.has("failed");
-const completed = params.has("completed");
 const row: TranscriptRow = {
   entryOrder: 1,
   entry: {
@@ -28,8 +27,8 @@ const row: TranscriptRow = {
       background: params.has("background"),
       batchedWithPrevious: false,
       batchedWithNext: false,
-      outcome: failed ? "failed" : completed ? "completed" : null,
-      isClosed: failed || completed,
+      outcome: failed ? "failed" : null,
+      isClosed: failed,
       startedAt: null,
       endedAt: null,
     },
@@ -51,7 +50,7 @@ const row: TranscriptRow = {
 function Fixture() {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const [opened, setOpened] = useState("");
-  const [settled, setSettled] = useState(failed || completed);
+  const [settled, setSettled] = useState(failed);
   const currentRow = settled
     ? {
         ...row,

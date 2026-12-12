@@ -14,7 +14,6 @@ const encoder = new TextEncoder();
 let stream: ReadableStreamDefaultController<Uint8Array>;
 const pendingCloses = new Map<string, (response: Response) => void>();
 let revision = 0;
-let tabReads = 0;
 const tabsKey = "fixture.workspace.tabs";
 type Tabs = { revision: number; tabs: string[]; pinnedCount: number };
 
@@ -68,10 +67,7 @@ window.fetch = async (input, init) => {
   }
   if (path === "/api/workspace/tabs") {
     const tabs = readTabs();
-    if (!init?.method || init.method === "GET") {
-      tabReads++;
-      return Response.json(tabs);
-    }
+    if (!init?.method || init.method === "GET") return Response.json(tabs);
     const command = JSON.parse(String(init.body)) as {
       revision: number;
       sessionId: string;
@@ -138,16 +134,6 @@ window.fetch = async (input, init) => {
 };
 
 const fixture = {
-  get savedTabIds() {
-    return readTabs().tabs;
-  },
-  get tabReads() {
-    return tabReads;
-  },
-  setHidden(hidden: boolean) {
-    Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
-    document.dispatchEvent(new Event("visibilitychange"));
-  },
   get closePending() {
     return pendingCloses.size;
   },

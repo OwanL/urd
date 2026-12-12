@@ -10,7 +10,8 @@ const imageKey = "a".repeat(64);
 const clipped = window.location.search === "?clipped";
 
 function reply(update: number): TranscriptWindow {
-  const historyRevision = update >= 4 ? 1 : 0;
+  const historyRevision = update >= 3 ? 1 : 0;
+  const closed = update >= 2;
   const entry = { kind: "text", executionId: "run", entryId: "reply", historyRevision } as const;
   const cursor = {
     message: { executionId: "run", messageId: "reply", role: "assistant", historyRevision },
@@ -43,8 +44,8 @@ function reply(update: number): TranscriptWindow {
           text: {
             from: cursor,
             availableThrough: { ...cursor, utf8Offset: source.end },
-            isClosed: update >= 3,
-            finalOutputCommitted: update >= 3,
+            isClosed: closed,
+            finalOutputCommitted: closed,
           },
         },
         child: null,
@@ -74,16 +75,7 @@ function reply(update: number): TranscriptWindow {
             ...(update ? [{ kind: "link", parent: 1, sourceStart: 0 } as const] : []),
           ],
           text: [
-            ...(update
-              ? [
-                  {
-                    context: 3,
-                    kind: "text",
-                    text: "Read more",
-                    source: { start: 0, end: 9 },
-                  } as const,
-                ]
-              : []),
+            ...(update ? [{ context: 3, kind: "text", text: "Read more", source } as const] : []),
             {
               context: 2,
               kind: "text",

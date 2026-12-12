@@ -22,7 +22,10 @@ function Fixture() {
     saveWorkingDirectory: async (path: string | null) => {
       setPending(true);
       setAttempts((value) => value + 1);
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (attempts === 0)
+        await new Promise<void>((resolve) =>
+          window.addEventListener("finish-save", () => resolve(), { once: true }),
+        );
       setPending(false);
       if (attempts === 0) {
         setError("Save failed.");

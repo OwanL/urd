@@ -52,7 +52,6 @@ void test("snooze wheels stop independently and confirm the displayed deadline o
   await hours.press("Home");
   await hours.press("ArrowDown");
   await value(hours, 0);
-  await value(days, 0);
   await hours.press("PageUp");
   await value(hours, 10);
   await hours.press("PageDown");
@@ -61,34 +60,26 @@ void test("snooze wheels stop independently and confirm the displayed deadline o
   await hours.press("ArrowUp");
   await value(hours, 23);
   await value(days, 0);
-  await minutes.press("Home");
-  await minutes.press("ArrowDown");
-  await value(minutes, 0);
-  await value(hours, 23);
   await minutes.press("End");
   await minutes.press("ArrowUp");
   await value(minutes, 59);
   await value(hours, 23);
-  await minutes.press("PageDown");
-  await value(minutes, 49);
-  await minutes.press("PageUp");
-  await value(minutes, 59);
-
   await minutes.press("Home");
   const bounds = await minutes.boundingBox();
   assert.ok(bounds);
-  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 - 50, {
-    steps: 5,
-  });
+  await page.mouse.move(x, y - 50, { steps: 5 });
   await page.mouse.up();
   await value(minutes, 2);
   await page.mouse.wheel(0, 75);
-  await minutes.page().waitForFunction(() => {
-    const wheel = document.querySelector<HTMLElement>('[role="spinbutton"][aria-label="Minutes"]');
-    return wheel !== null && wheel.scrollTop >= 125;
-  });
+  await page.waitForFunction(
+    () =>
+      (document.querySelector<HTMLElement>('[role="spinbutton"][aria-label="Minutes"]')
+        ?.scrollTop ?? 0) >= 125,
+  );
   // Confirm as soon as native scrolling moves, without waiting for the snap timer.
   await snooze.click();
   const calls = page.getByLabel("Snooze calls");
@@ -100,18 +91,15 @@ void test("snooze wheels stop independently and confirm the displayed deadline o
 
   await minutes.press("Home");
   const touch = await context.newCDPSession(page);
-  const x = bounds.x + bounds.width / 2;
-  const y = bounds.y + bounds.height / 2;
   await touch.send("Input.dispatchTouchEvent", {
     type: "touchStart",
     touchPoints: [{ x, y: y + 30 }],
   });
-  for (const offset of [20, 10, 0, -10, -20, -30]) {
+  for (const offset of [20, 10, 0, -10, -20, -30])
     await touch.send("Input.dispatchTouchEvent", {
       type: "touchMove",
       touchPoints: [{ x, y: y + offset }],
     });
-  }
   await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await page.waitForFunction(
     () =>

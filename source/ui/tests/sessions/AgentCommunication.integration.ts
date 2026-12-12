@@ -220,7 +220,7 @@ function assertToolResult(request: ModelRequest, name: string, callId: string, o
   assert.equal(text(results[0]!), output);
 }
 
-void test.describe("agent communication integration", { concurrency: 2 }, () => {
+void test.describe("agent communication integration", { concurrency: 5 }, () => {
   void test(
     "a waking question delivers the sender's prompt and answer",
     { timeout: 90_000 },
@@ -318,67 +318,88 @@ void test.describe("agent communication integration", { concurrency: 2 }, () => 
     },
   );
 
-  void test("ask_user returns the verbatim custom answer", { timeout: 90_000 }, async (t) => {
-    const f = await setup(t);
-    const answer = '{\r\n  "answer": "Custom 東京 🧭"\r\n}';
-    const args = {
-      question: "Which option?",
-      context: "Context café",
-      choices: ["Choose café", "Other"],
-    };
-    f.first.enqueue({
-      text: "",
-      toolCall: { id: "call-user", name: "ask_user", arguments: args },
-    });
-    f.first.enqueue({ text: "Answered." });
-    const id = await f.create();
-    const execution = await f.submit(id, f.firstConnection, "Ask me.");
-    const question = await f.pending(id);
-    assertQuestion(question, {
-      id: question.id,
-      askingSessionId: id,
-      question: args.question,
-      context: args.context,
-      answers: args.choices,
-      sourceTitle: null,
-      background: false,
-    });
-    assert.ok(question.id);
-    let hasPendingUserQuestion: boolean | undefined;
-    const events = new SessionEvents(f.origin, {
-      connected() {},
-      change() {},
-      status(session, _status, _title, pending) {
-        if (session === id) hasPendingUserQuestion = pending;
-      },
-      created() {},
-      disconnected() {},
-    });
-    t.after(() => events.stop());
-    events.update([id], []);
-    events.start();
-    await f.poll(
-      () => Promise.resolve(hasPendingUserQuestion),
-      (pending) => pending === true,
-    );
-    await rejectsStatus(f.answer(id, question.id, "  \n "), 400);
-    await rejectsStatus(f.answer(id, question.id, 42), 400);
-    assert.equal((await f.questions(id)).length, 1);
-    assert.deepEqual(await f.answer(id, question.id, answer), { answer });
-    await f.poll(
-      () => Promise.resolve(hasPendingUserQuestion),
-      (pending) => pending === false,
-    );
-    events.stop();
-    await rejectsStatus(f.answer(id, question.id, answer), 409);
-    await f.settle(id, execution);
-    assert.deepEqual(await f.questions(id), []);
-    assertToolResult(f.first.calls[1]!.request, "ask_user", "call-user", answer);
-    await f.transcript(id, "call-user", "ask_user", args, answer);
-  });
+  void test(
+    "ask_user validates answers and expires them on Stop",
+    { timeout: 90_000 },
+    async (t) => {
+      const f = await setup(t);
+      const answer = '{\r\n  "answer": "Custom 東京 🧭"\r\n}';
+      const args = {
+        question: "Which option?",
+        context: "Context café",
+        choices: ["Choose café", "Other"],
+      };
+      f.first.enqueue({
+        text: "",
+        toolCall: { id: "call-user", name: "ask_user", arguments: args },
+      });
+      f.first.enqueue({ text: "Answered." });
+      const id = await f.create();
+      const execution = await f.submit(id, f.firstConnection, "Ask me.");
+      const question = await f.pending(id);
+      assertQuestion(question, {
+        id: question.id,
+        askingSessionId: id,
+        question: args.question,
+        context: args.context,
+        answers: args.choices,
+        sourceTitle: null,
+        background: false,
+      });
+      assert.ok(question.id);
+      let hasPendingUserQuestion: boolean | undefined;
+      const events = new SessionEvents(f.origin, {
+        connected() {},
+        change() {},
+        status(session, _status, _title, pending) {
+          if (session === id) hasPendingUserQuestion = pending;
+        },
+        created() {},
+        disconnected() {},
+      });
+      t.after(() => events.stop());
+      events.update([id], []);
+      events.start();
+      await f.poll(
+        () => Promise.resolve(hasPendingUserQuestion),
+        (pending) => pending === true,
+      );
+      await rejectsStatus(f.answer(id, question.id, "  \n "), 400);
+      await rejectsStatus(f.answer(id, question.id, 42), 400);
+      assert.equal((await f.questions(id)).length, 1);
+      assert.deepEqual(await f.answer(id, question.id, answer), { answer });
+      await f.poll(
+        () => Promise.resolve(hasPendingUserQuestion),
+        (pending) => pending === false,
+      );
+      events.stop();
+      await rejectsStatus(f.answer(id, question.id, answer), 409);
+      await f.settle(id, execution);
+      assert.deepEqual(await f.questions(id), []);
+      assertToolResult(f.first.calls[1]!.request, "ask_user", "call-user", answer);
+      await f.transcript(id, "call-user", "ask_user", args, answer);
+      f.first.enqueue({
+        text: "",
+        toolCall: {
+          id: "call-stop-user",
+          name: "ask_user",
+          arguments: { question: "Stop?", choices: [] },
+        },
+      });
+      const stoppedId = await f.create();
+      const stoppedExecution = await f.submit(stoppedId, f.firstConnection, "Ask and wait.");
+      const stoppedQuestion = await f.pending(stoppedId);
+      await f.client.stopExecution(stoppedId, stoppedExecution, "interrupt");
+      await f.poll(
+        () => f.questions(stoppedId),
+        (items) => items.length === 0,
+      );
+      await rejectsStatus(f.answer(stoppedId, stoppedQuestion.id, "Too late"), 409);
+    },
+  );
 
   void test(
-    "background ask_user permits steering before its answer",
+    "background ask_user permits steering and activity cancellation",
     { timeout: 90_000 },
     async (t) => {
       const f = await setup(t);
@@ -429,14 +450,6 @@ void test.describe("agent communication integration", { concurrency: 2 }, () => 
             messages(request).some((message) => text(message).includes(answer)),
           ),
       );
-    },
-  );
-
-  void test(
-    "activity cancellation stops one background call and reports it to the model",
-    { timeout: 90_000 },
-    async (t) => {
-      const f = await setup(t);
       f.first.enqueue({
         text: "",
         toolCall: {
@@ -446,11 +459,11 @@ void test.describe("agent communication integration", { concurrency: 2 }, () => 
         },
       });
       f.first.enqueue({ text: "Waiting for the answer." });
-      const id = await f.create();
-      const executionId = await f.submit(id, f.firstConnection, "Ask in the background.");
-      await f.pending(id);
+      const cancelledId = await f.create();
+      const executionId = await f.submit(cancelledId, f.firstConnection, "Ask in the background.");
+      await f.pending(cancelledId);
       const running = await f.poll(
-        () => f.client.getActivity(id, executionId, f.signal),
+        () => f.client.getActivity(cancelledId, executionId, f.signal),
         (activity) =>
           activity?.calls.some((call) => call.callId === "call-cancel-question") === true,
       );
@@ -465,20 +478,20 @@ void test.describe("agent communication integration", { concurrency: 2 }, () => 
 
       const target = {
         rootExecutionId: executionId,
-        sessionId: id,
+        sessionId: cancelledId,
         executionId,
         requestId: call.requestId,
         callId: call.callId,
       };
       await rejectsStatus(
-        f.client.cancelActivityCall(id, { ...target, executionId: randomUUID() }),
+        f.client.cancelActivityCall(cancelledId, { ...target, executionId: randomUUID() }),
         409,
       );
-      assert.equal((await f.questions(id)).length, 1);
-      assert.deepEqual(await f.client.cancelActivityCall(id, target), { requested: true });
-      await f.settle(id, executionId);
-      assert.equal(await f.client.getActivity(id, executionId, f.signal), null);
-      assert.deepEqual(await f.questions(id), []);
+      assert.equal((await f.questions(cancelledId)).length, 1);
+      assert.deepEqual(await f.client.cancelActivityCall(cancelledId, target), { requested: true });
+      await f.settle(cancelledId, executionId);
+      assert.equal(await f.client.getActivity(cancelledId, executionId, f.signal), null);
+      assert.deepEqual(await f.questions(cancelledId), []);
       const continuation = messages(f.first.calls.at(-1)!.request).map(text).join("\n");
       assert.match(
         continuation,
@@ -645,29 +658,4 @@ void test.describe("agent communication integration", { concurrency: 2 }, () => 
     assert.deepEqual(await f.client.getLiveSubagents(id, f.signal), []);
     assert.deepEqual(await f.questions(id), []);
   });
-
-  void test(
-    "Stop removes a pending user question and expires its answer",
-    { timeout: 90_000 },
-    async (t) => {
-      const f = await setup(t);
-      f.first.enqueue({
-        text: "",
-        toolCall: {
-          id: "call-stop-user",
-          name: "ask_user",
-          arguments: { question: "Stop?", choices: [] },
-        },
-      });
-      const id = await f.create();
-      const execution = await f.submit(id, f.firstConnection, "Ask and wait.");
-      const question = await f.pending(id);
-      await f.client.stopExecution(id, execution, "interrupt");
-      await f.poll(
-        () => f.questions(id),
-        (items) => items.length === 0,
-      );
-      await rejectsStatus(f.answer(id, question.id, "Too late"), 409);
-    },
-  );
 });

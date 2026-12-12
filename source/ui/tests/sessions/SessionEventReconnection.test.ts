@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SessionEvents } from "../../sessions/SessionEvents.ts";
-import { encoder, waitFor, flush } from "./SessionEventFixtures.ts";
+import { encoder, flush } from "./SessionEventFixtures.ts";
 
 void test("reconnects after EOF and resyncs both unchanged and restarted boot versions", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let getCount = 0;
   let disconnected = 0;
   let currentStreamId: string | null = null;
@@ -47,9 +48,14 @@ void test("reconnects after EOF and resyncs both unchanged and restarted boot ve
       currentStreamId = null;
     },
   });
+  t.after(() => events.stop());
   events.update(["s"], ["s"]);
   events.start();
-  await waitFor(() => notices.length === 3);
+  await flush();
+  for (const delay of [250, 500]) {
+    t.mock.timers.tick(delay);
+    await flush();
+  }
 
   assert.deepEqual(boots, ["boot-c", "boot-c", "restarted-boot"]);
   assert.deepEqual(streamIds, ["stream-c-1", "stream-c-2", "stream-c-3"]);

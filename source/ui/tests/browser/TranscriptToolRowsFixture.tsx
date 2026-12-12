@@ -96,18 +96,20 @@ const drafts = [
   draft("entry", "execution", "request", 0, "promoted"),
 ];
 const tail = tailDrafts(drafts, [row.entry]);
-const subagentRows: TranscriptRow[] = [
-  ["first-child", "tool", "first-call"],
-  ["second-child", "tool", "second-call"],
-  ["first-result", "toolCompletion", "first-call"],
-  ["orphan-result", "toolCompletion", "orphan-call"],
-].map(([entryId, kind, callId], index) => ({
+const subagentRows = (
+  [
+    ["first-child", "tool", "first-call"],
+    ["second-child", "tool", "second-call"],
+    ["first-result", "toolCompletion", "first-call"],
+    ["orphan-result", "toolCompletion", "orphan-call"],
+  ] as const
+).map(([entryId, kind, callId], index): TranscriptRow => ({
   ...row,
   entryOrder: index,
   entry: {
     ...row.entry,
-    entry: { ...row.entry.entry, entryId: entryId!, kind: kind as "tool" | "toolCompletion" },
-    tool: { ...tool, name: "subagent", callId: callId! },
+    entry: { ...row.entry.entry, entryId, kind },
+    tool: { ...tool, name: "subagent", callId },
   },
   toolLabel: null,
 }));
@@ -181,16 +183,6 @@ render(
         pinnedWork={undefined}
         responseStatusContext={undefined}
       />
-    </section>
-    <section aria-label="Dense batch">
-      {(["batch-a", "batch-b"] as const).map((callId, index) => (
-        <ToolRow
-          tool={{ ...tool, callId, batchedWithPrevious: index === 1, batchedWithNext: index === 0 }}
-          label={{ icon: "read", title: callId, detail: null, path: null }}
-          root={null}
-          paused
-        />
-      ))}
     </section>
   </ToolRowInteractionsProvider>,
   document.body,

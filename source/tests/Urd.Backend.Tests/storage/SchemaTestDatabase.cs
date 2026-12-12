@@ -12,7 +12,7 @@ internal static class SchemaTestDatabase {
   internal const string RetainedPrompt = "retained prompt";
 
   internal static void Seed(this TemporaryDatabase database, Action<UrdStore>? seed = null) {
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     seed?.Invoke(store);
   }
 
@@ -23,7 +23,7 @@ internal static class SchemaTestDatabase {
   }
 
   internal static ExecutionIdentity SeedPrompt(this TemporaryDatabase database, Guid? input = null, bool startRequest = false) {
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     ExecutionIdentity execution = store.SubmitPrompt(input: input);
     if (startRequest)
       store.StartFirstRequest(execution);

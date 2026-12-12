@@ -30,8 +30,10 @@ internal abstract class AgentTool {
 internal sealed record ToolContext(
   string WorkingDirectory, Guid RequestId, string CallId,
   bool ModelAcceptsImages, Action<ToolOutput> ReportProgress) {
-  internal bool CanReadLocalFiles { get; init; }
+  internal LocalReader LocalReader { get; init; }
 }
+
+internal enum LocalReader { None, Lines, Shell }
 
 // A tool's text and optional images, with structured detail retained for consumers.
 internal record ToolOutput(

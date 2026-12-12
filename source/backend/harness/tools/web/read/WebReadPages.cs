@@ -9,6 +9,7 @@ internal sealed class WebReadPages {
   private readonly Lock gate = new();
 
   public ToolOutput Start(WebReadDocument document) {
+    ArgumentOutOfRangeException.ThrowIfGreaterThan(document.Payload.LongLength, WebReadLimits.MaxInputBytes);
     lock (gate) {
       while (documents.Count != 0 && (documents.Count >= 4 ||
           documents.Sum(item => item.Payload.Length) + document.Payload.Length > WebReadLimits.MaxInputBytes))

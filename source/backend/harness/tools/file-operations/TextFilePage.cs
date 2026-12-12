@@ -30,8 +30,23 @@ internal sealed class TextFilePage(string path, int offset, int limit, string co
     return page.Finish();
   }
 
+  // A reader without a shell cannot continue inside a line or inspect binary files.
+  internal static bool CanPage(ReadOnlySpan<char> content) {
+    const int noticeBytes = 256; // Reserve space for the line range and continuation argument.
+    foreach (char character in content)
+      if (IsBinaryControl(character))
+        return false;
+    foreach (Range line in content.Split('\n'))
+      if (Encoding.UTF8.GetByteCount(content[line]) > ToolOutputLimits.MaxBytes - noticeBytes)
+        return false;
+    return true;
+  }
+
+  private static bool IsBinaryControl(char character) =>
+      char.IsControl(character) && character is not ('\t' or '\r' or '\n' or '\f' or '\v');
+
   private void Add(char character) {
-    if (char.IsControl(character) && character is not ('\t' or '\r' or '\n' or '\f' or '\v'))
+    if (IsBinaryControl(character))
       throw new ArgumentException("File appears to be binary, not UTF-8 text. Use bash for binary inspection.");
     if (character == '\n') {
       CompleteLine(endOfFile: false);

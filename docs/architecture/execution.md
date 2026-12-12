@@ -293,9 +293,11 @@ pages and snippets as untrusted material, never instructions.
   responses/downloads (PDF, text, JSON) to bounded extraction rather than scraping a viewer or
   fetching twice where avoidable. Return final URL, title, readable text, extraction status and
   truncation; distinguish blocked, timeout, unsupported and empty. A scanned PDF without a text
-  layer is unsupported. The input document limit is 10 MiB. Above 8 KiB, sessions with local read
-  access get a bounded preview, size, source URL and absolute path to a disposable OS-temp file.
-  Otherwise, pass the original URL and returned cursor to page through the same extraction in
+  layer is unsupported. The document limit is 10 MiB of UTF-8, ending on a complete character.
+  Above 8 KiB, return a bounded preview, size, source URL and absolute path to a disposable OS-temp
+  file if Bash is available or the line reader can retrieve the text. With only a line reader,
+  an oversized line needs a cursor because line offsets cannot continue inside a line.
+  For cursor results, pass the original URL and returned cursor to page through the same extraction in
   chunks of up to 8 KiB without refetching. Line-heavy text can page sooner to fit output limits.
   Cursors are replayable only while the session's tool retains the extraction (up to four recent
   paged reads sharing 10 MiB). A missing file or expired cursor requires a fresh read. Neither

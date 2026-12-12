@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Tools;
@@ -33,7 +34,7 @@ public sealed class WebReadOutputTests {
   public async Task LargeReadWithFileAccessStillSpillsTheWholeExtraction() {
     string text = new string('x', WebReadLimits.InlineTextBytes) + "😀";
     ToolOutput result = await Present(new WebPageVisit("https://example.com/final", 200, "text/plain", "", null,
-      System.Text.Encoding.UTF8.GetBytes(text), null, true));
+      Encoding.UTF8.GetBytes(text), null, true));
     string path = Assert.IsType<ToolOutputSpill>(result.Spill).Path;
     try {
       Assert.Contains(path, result.Text, StringComparison.Ordinal);
@@ -41,6 +42,23 @@ public sealed class WebReadOutputTests {
     } finally {
       File.Delete(path);
     }
+  }
+
+  [Fact]
+  public async Task RenderedEmojiStayWithinThePagedDocumentByteBudget() {
+    string html = new StringBuilder("<pre>").Insert(5, "😀", 3 * 1024 * 1024).Append("</pre>").ToString();
+    var visit = new WebPageVisit("https://example.com/", 200, "text/html", "", html, null, null, true);
+    var pages = new WebReadPages();
+    ToolOutput first = await new WebReadOutput(pages).Present(visit, visit.FinalUrl, CancellationToken.None);
+    JsonElement details = first.Details!.Value;
+    Assert.True(details.GetProperty("extractionTruncated").GetBoolean());
+    Assert.InRange(details.GetProperty("textBytes").GetInt64(), WebReadLimits.MaxInputBytes - 3, WebReadLimits.MaxInputBytes);
+    Assert.Equal("a😀", WebReadOutput.Slice("a😀😀", 8));
+    Assert.DoesNotContain('\uFFFD', first.Text);
+    string cursor = details.GetProperty("nextCursor").GetString()!;
+    var oversized = new WebReadDocument(visit.FinalUrl, visit, "html", "", new byte[WebReadLimits.MaxInputBytes + 1], false);
+    Assert.Throws<ArgumentOutOfRangeException>(() => pages.Start(oversized));
+    Assert.False(pages.Read(visit.FinalUrl, cursor).IsError);
   }
 
   [Fact]
@@ -60,5 +78,5 @@ public sealed class WebReadOutputTests {
   }
 
   private static Task<ToolOutput> Present(WebPageVisit visit) =>
-    new WebReadOutput().Present(visit, "https://example.com/source", CancellationToken.None);
+    new WebReadOutput(new WebReadPages(), LocalReader.Lines).Present(visit, "https://example.com/source", CancellationToken.None);
 }

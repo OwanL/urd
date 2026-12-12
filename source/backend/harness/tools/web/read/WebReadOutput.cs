@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Urd.Core.Tools;
 
 // Turns one captured page into the bounded model result.
-internal sealed class WebReadOutput(WebReadPages? pages = null) {
+internal sealed class WebReadOutput(WebReadPages pages, LocalReader reader = LocalReader.None) {
   private static readonly JsonSerializerOptions indented = new() { WriteIndented = true };
   private static readonly string[] challengeMarkers =
     ["cf-chl-", "challenge-platform", "browser-verification"];
@@ -72,17 +72,18 @@ internal sealed class WebReadOutput(WebReadPages? pages = null) {
   private async Task<ToolOutput> Deliverable(WebPageVisit visit, string requestedUrl, WebReadKind kind,
       string text, bool extractionTruncated, CancellationToken cancellation) {
     byte[] payload = Encoding.UTF8.GetBytes(text);
-    if (pages is not null)
+    bool usePages = reader == LocalReader.None || reader == LocalReader.Lines && !TextFilePage.CanPage(text);
+    if (usePages)
       visit = visit with { Title = HeaderField(visit.Title) };
-    string header = $"web_read completed: {(pages is null ? visit.FinalUrl : HeaderField(visit.FinalUrl))}" +
+    string header = $"web_read completed: {(usePages ? HeaderField(visit.FinalUrl) : visit.FinalUrl)}" +
       (visit.Title.Length == 0 ? "" : $"\nTitle: {visit.Title}");
     if (payload.Length <= WebReadLimits.InlineTextBytes) {
       string inline = $"{header}\n\n{text}\n{Notices(visit, extractionTruncated)}".TrimEnd();
-      if (pages is null || ToolOutputLimit.Fits(inline))
+      if (!usePages || ToolOutputLimit.Fits(inline))
         return new ToolOutput(inline, [], Details(visit, requestedUrl, WebKindName(kind), WebReadStatus.Completed,
           payload.Length, extractionTruncated, false, null, 0));
     }
-    if (pages is not null) {
+    if (usePages) {
       var document = new WebReadDocument(requestedUrl, visit with { Html = null, Body = null }, WebKindName(kind),
         header, payload, extractionTruncated);
       return pages.Start(document);
@@ -167,17 +168,14 @@ internal sealed class WebReadOutput(WebReadPages? pages = null) {
   }
 
   internal static string Slice(string text, int byteLimit) {
-    if (text.Length == 0)
-      return "";
-    int count = Math.Min(text.Length, byteLimit);
-    long bytes = Encoding.UTF8.GetByteCount(text, 0, count);
-    while (bytes > byteLimit) {
-      bytes -= Encoding.UTF8.GetByteCount(text, count - 1, 1);
-      count--;
+    int length = 0;
+    foreach (Rune rune in text.EnumerateRunes()) {
+      if (rune.Utf8SequenceLength > byteLimit)
+        break;
+      byteLimit -= rune.Utf8SequenceLength;
+      length += rune.Utf16SequenceLength;
     }
-    if (count > 0 && count < text.Length && char.IsLowSurrogate(text[count]) && char.IsHighSurrogate(text[count - 1]))
-      count--;
-    return count <= 0 ? "" : text[..count];
+    return text[..length];
   }
 
   private static string SpillExtension(WebReadKind kind) => kind switch {

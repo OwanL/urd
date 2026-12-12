@@ -31,11 +31,11 @@ public sealed class ToolInvokerWorkingDirectoryTests {
     var catalog = new ToolCatalog([new ReadTool(new FileMutationQueue())]);
     AgentTool reader = Assert.Single(catalog.ForFamily(family));
     AIFunctionDeclaration offered = AgentToolDeclaration.Create(reader);
-    Assert.True(ToolInvoker.CanReadLocalFiles([reader], [offered]));
-    Assert.False(ToolInvoker.CanReadLocalFiles([reader], []));
-    Assert.False(ToolInvoker.CanReadLocalFiles([], [offered]));
+    Assert.Equal(LocalReader.Lines, ToolInvoker.ResolveReader([reader], [offered]));
+    Assert.Equal(LocalReader.None, ToolInvoker.ResolveReader([reader], []));
+    Assert.Equal(LocalReader.None, ToolInvoker.ResolveReader([], [offered]));
     var stale = AIFunctionFactory.CreateDeclaration(reader.Name, "Old reader", offered.JsonSchema);
-    Assert.False(ToolInvoker.CanReadLocalFiles([reader], [stale]));
+    Assert.Equal(LocalReader.None, ToolInvoker.ResolveReader([reader], [stale]));
   }
 
   [Fact]

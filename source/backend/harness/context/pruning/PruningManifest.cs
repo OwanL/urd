@@ -13,14 +13,16 @@ internal static class PruningManifest {
   private const int TextBudgetBytes = 16 * 1024;
   private const int MaxTextBytes = 2 * 1024;
 
-  internal static object[] ForInstructions(IReadOnlyList<PruningCandidate<DiscoveredInstructionDocument>> candidates) {
+  internal static object[] ForInstructions(IReadOnlyList<PruningCandidate<DiscoveredInstructionDocument>> candidates,
+      bool includeOptionalText = true) {
     // Identical files are worth flagging even when their content is omitted.
-    Dictionary<string, InlineText> texts = AllocateText(
-        candidates.Select(candidate => (candidate.ModelId, candidate.Item.Text)),
-        "Content", "ContentRef", referToOmittedText: true);
+    Dictionary<string, InlineText>? texts = includeOptionalText
+        ? AllocateText(candidates.Select(candidate => (candidate.ModelId, candidate.Item.Text)),
+            "Content", "ContentRef", referToOmittedText: true)
+        : null;
     return GroupByDirectory(candidates, document => document.Path, candidate => {
       DiscoveredInstructionDocument document = candidate.Item;
-      InlineText text = texts[candidate.ModelId];
+      InlineText text = texts?[candidate.ModelId] ?? default;
       return new InstructionEntry(candidate.ModelId, Path.GetFileName(document.Path),
           Encoding.UTF8.GetByteCount(document.Text), document.Scope, text.Value, text.Reference);
     });

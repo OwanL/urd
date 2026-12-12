@@ -201,19 +201,25 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
   }
 
   [Fact]
-  public async Task InstructionOverflowDropsLargestUtf8BodiesWithStableTiesAndDoubles() {
+  public async Task InstructionOverflowRemovesOptionalTextThenSplitsCandidatesAndCombinesInOriginalOrder() {
     DiscoveredInstructionDocument[] documents = [
-      Instruction("short", "12345"),
-      Instruction("tie-first", "ééé"),
-      Instruction("tie-second", "abcdef"),
-      Instruction("medium", "22"),
-      Instruction("last", "1")
+      Instruction("first", "shared optional text"),
+      Instruction("second", "shared optional text"),
+      Instruction("third", "different optional text"),
+      Instruction("fourth", "fourth optional text"),
+      Instruction("fifth", "fifth optional text")
     ];
     int attempt = 0;
     var client = new ScriptedChatClient(token => {
-      if (Interlocked.Increment(ref attempt) <= 2)
-        throw new ProviderOperationException(ProviderFailure.ContextWindowExceeded);
-      return TextUpdates([JsonSerializer.Serialize(new { keptIds = new[] { "i5", "i4" } })], token);
+      switch (Interlocked.Increment(ref attempt)) {
+        case 1:
+        case 2:
+          throw new ProviderOperationException(ProviderFailure.ContextWindowExceeded);
+        case 3:
+          return TextUpdates(["{\"keptIds\":[\"i5\",\"i2\",\"unknown\"]}"], token);
+        default:
+          return TextUpdates(["{\"keptIds\":[\"i4\",\"i3\",\"i2\"]}"], token);
+      }
     });
     await using RunningParent parent = await StartParentAsync();
     var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
@@ -224,28 +230,33 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
         await pruner.PruneAsync(documents, protectedCount: 2, CancellationToken.None).WaitAsync(TestTimeout);
 
     Assert.False(result.IsFallback);
-    Assert.Equal(new[] { documents[3], documents[4] }, result.Retained);
-    Assert.Equal(3, client.Calls);
+    Assert.Equal(documents.Skip(1).Take(3), result.Retained);
+    Assert.Equal(4, client.Calls);
     Assert.Contains("runs in Urd", client.Requests[0][0].Text, StringComparison.Ordinal);
-    using JsonDocument instructionCandidates = ParseCandidates(client.Requests[0]);
-    JsonElement group = Assert.Single(instructionCandidates.RootElement.EnumerateArray());
-    Assert.Equal(Path.GetDirectoryName(documents[0].Path), group.GetProperty("Directory").GetString());
-    JsonElement[] files = group.GetProperty("Files").EnumerateArray().ToArray();
-    Assert.Equal(Path.GetFileName(documents[0].Path), files[0].GetProperty("File").GetString());
-    Assert.Equal(documents[0].Text, files[0].GetProperty("Content").GetString());
-    Assert.Equal(documents[0].Scope, files[0].GetProperty("Scope").GetString());
     Assert.Equal(new[] { "i1", "i2", "i3", "i4", "i5" }, CandidateIds(client.Requests[0]));
-    Assert.Equal(new[] { "i1", "i3", "i4", "i5" }, CandidateIds(client.Requests[1]));
-    Assert.Equal(new[] { "i4", "i5" }, CandidateIds(client.Requests[2]));
-    Assert.Contains("Skipped 1 instruction file", statuses.ElementAt(1).Error, StringComparison.Ordinal);
-    Assert.Contains("Skipped 3 instruction files", statuses.Last().Error, StringComparison.Ordinal);
-    Assert.Equal(new[] { ("running", 7, 7), ("running", 7, 6), ("running", 7, 4), ("completed", 7, 4) },
+    using JsonDocument originalManifest = ParseCandidates(client.Requests[0]);
+    JsonElement[] originalEntries = originalManifest.RootElement.EnumerateArray()
+        .SelectMany(group => group.GetProperty("Files").EnumerateArray()).ToArray();
+    Assert.Contains(originalEntries, file => file.TryGetProperty("Content", out _));
+    Assert.Contains(originalEntries, file => file.TryGetProperty("ContentRef", out _));
+    Assert.Equal(new[] { "i1", "i2", "i3", "i4", "i5" }, CandidateIds(client.Requests[1]));
+    Assert.Equal(new[] { "i1", "i2" }, CandidateIds(client.Requests[2]));
+    Assert.Equal(new[] { "i3", "i4", "i5" }, CandidateIds(client.Requests[3]));
+    foreach (IReadOnlyList<ChatMessage> request in client.Requests.Skip(1)) {
+      using JsonDocument manifest = ParseCandidates(request);
+      Assert.All(manifest.RootElement.EnumerateArray().SelectMany(group => group.GetProperty("Files").EnumerateArray()), file => {
+        Assert.False(file.TryGetProperty("Content", out _));
+        Assert.False(file.TryGetProperty("ContentRef", out _));
+      });
+    }
+    Assert.Equal(new[] { ("running", 7, 7), ("completed", 7, 5) },
         statuses.Select(status => (status.State, status.Total, status.Retained)));
+    Assert.All(statuses, status => Assert.Null(status.Error));
   }
 
   [Fact]
-  public async Task InstructionOverflowAlwaysTriesLastCandidateThenFallsBackToProtectedOnly() {
-    DiscoveredInstructionDocument[] documents = [Instruction("one", "1"), Instruction("two", "22"), Instruction("three", "333")];
+  public async Task InstructionOverflowWithOneEntryFallsBackToProtectedOnlyAfterRemovingOptionalText() {
+    DiscoveredInstructionDocument document = Instruction("one", "inline optional content");
     var client = new ScriptedChatClient(_ => throw new ProviderOperationException(ProviderFailure.ContextWindowExceeded));
     await using RunningParent parent = await StartParentAsync();
     var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
@@ -253,24 +264,55 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
     var pruner = CreatePruner(runner, status => { statuses.Enqueue(status); return Task.CompletedTask; });
 
     StartingResourcePruningResult<DiscoveredInstructionDocument> result =
-        await pruner.PruneAsync(documents, protectedCount: 1, CancellationToken.None).WaitAsync(TestTimeout);
+        await pruner.PruneAsync([document], protectedCount: 1, CancellationToken.None).WaitAsync(TestTimeout);
 
     Assert.True(result.IsFallback);
-    Assert.NotNull(result.Error);
     Assert.Empty(result.Retained);
-    Assert.Equal(3, client.Calls);
-    Assert.Equal(new[] { "i1" }, CandidateIds(client.Requests[2]));
-    Assert.Contains("Skipped 3 instruction files", result.Error, StringComparison.Ordinal);
-    Assert.Equal(new[] { ("running", 4, 4), ("running", 4, 3), ("running", 4, 2), ("fallback", 4, 1) },
+    Assert.Equal(2, client.Calls);
+    Assert.Equal(new[] { "i1" }, CandidateIds(client.Requests[0]));
+    Assert.Equal(new[] { "i1" }, CandidateIds(client.Requests[1]));
+    using JsonDocument original = ParseCandidates(client.Requests[0]);
+    Assert.True(Assert.Single(Assert.Single(original.RootElement.EnumerateArray()).GetProperty("Files").EnumerateArray())
+        .TryGetProperty("Content", out _));
+    using JsonDocument reduced = ParseCandidates(client.Requests[1]);
+    Assert.False(Assert.Single(Assert.Single(reduced.RootElement.EnumerateArray()).GetProperty("Files").EnumerateArray())
+        .TryGetProperty("Content", out _));
+    Assert.Contains("one unprotected instruction file", result.Error, StringComparison.Ordinal);
+    Assert.Contains("Retained only protected resources", result.Error, StringComparison.Ordinal);
+    Assert.Equal(new[] { ("running", 2, 2), ("fallback", 2, 1) },
         statuses.Select(status => (status.State, status.Total, status.Retained)));
   }
 
   [Fact]
-  public async Task UnrelatedFailureAfterInstructionOverflowKeepsOnlyProtected() {
+  public async Task InstructionOverflowSkipsRedundantRetryWhenNoOptionalTextWasIncluded() {
+    DiscoveredInstructionDocument document = Instruction("too-large-to-inline", new string('x', 4096));
+    var client = new ScriptedChatClient(_ => throw new ProviderOperationException(ProviderFailure.ContextWindowExceeded));
+    await using RunningParent parent = await StartParentAsync();
+    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var pruner = CreatePruner(runner, _ => Task.CompletedTask);
+
+    StartingResourcePruningResult<DiscoveredInstructionDocument> result =
+        await pruner.PruneAsync([document], protectedCount: 0, CancellationToken.None).WaitAsync(TestTimeout);
+
+    Assert.True(result.IsFallback);
+    Assert.Empty(result.Retained);
+    Assert.Equal(1, client.Calls);
+    using JsonDocument manifest = ParseCandidates(client.Requests[0]);
+    JsonElement file = Assert.Single(Assert.Single(manifest.RootElement.EnumerateArray()).GetProperty("Files").EnumerateArray());
+    Assert.False(file.TryGetProperty("Content", out _));
+    Assert.False(file.TryGetProperty("ContentRef", out _));
+    Assert.Contains("one unprotected instruction file", result.Error, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task FailureInSecondInstructionBatchDoesNotPublishTheFirstBatchAlone() {
     DiscoveredInstructionDocument[] documents = [Instruction("small", "1"), Instruction("large", "12345")];
     int attempt = 0;
-    var client = new ScriptedChatClient(_ => throw new ProviderOperationException(
-        Interlocked.Increment(ref attempt) == 1 ? ProviderFailure.ContextWindowExceeded : ProviderFailure.ProviderUnavailable));
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref attempt) switch {
+      1 or 2 => throw new ProviderOperationException(ProviderFailure.ContextWindowExceeded),
+      3 => TextUpdates(["{\"keptIds\":[\"i1\"]}"], token),
+      _ => throw new ProviderOperationException(ProviderFailure.ProviderUnavailable)
+    });
     await using RunningParent parent = await StartParentAsync();
     var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var pruner = CreatePruner(runner, _ => Task.CompletedTask);
@@ -279,11 +321,12 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
         await pruner.PruneAsync(documents, protectedCount: 1, CancellationToken.None).WaitAsync(TestTimeout);
 
     Assert.True(result.IsFallback);
-    Assert.Contains("Skipped 1 instruction file", result.Error, StringComparison.Ordinal);
+    Assert.DoesNotContain("Skipped", result.Error, StringComparison.Ordinal);
     Assert.Contains("ProviderUnavailable", result.Error, StringComparison.Ordinal);
     Assert.Empty(result.Retained);
-    Assert.Equal(2, client.Calls);
-    Assert.Equal(new[] { "i1" }, CandidateIds(client.Requests[1]));
+    Assert.Equal(4, client.Calls);
+    Assert.Equal(new[] { "i1" }, CandidateIds(client.Requests[2]));
+    Assert.Equal(new[] { "i2" }, CandidateIds(client.Requests[3]));
   }
 
   [Fact]
@@ -319,7 +362,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
   }
 
   [Fact]
-  public async Task IncompleteIndexWarningComposesWithSkippedFilesOnInstructions() {
+  public async Task IncompleteIndexWarningSurvivesInstructionOverflowRetry() {
     const string indexWarning = "Index of C:\\ incomplete: 1,240 files found so far.";
     DiscoveredInstructionDocument[] documents = [Instruction("large", "12345"), Instruction("small", "1")];
     int attempt = 0;
@@ -338,13 +381,18 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
 
     Assert.False(result.IsFallback);
     Assert.Equal(new[] { documents[1] }, result.Retained);
-    const string combined =
-        "Index of C:\\ incomplete: 1,240 files found so far. Skipped 1 instruction file because the context limit was exceeded.";
-    Assert.Equal(new[] {
-      (State: "running", Error: (string?)indexWarning),
-      (State: "running", Error: (string?)combined),
-      (State: "completed", Error: (string?)combined),
-    }, statuses.Select(status => (status.State, status.Error)).ToArray());
+    using JsonDocument original = ParseCandidates(client.Requests[0]);
+    Assert.Contains(original.RootElement.EnumerateArray()
+        .SelectMany(group => group.GetProperty("Files").EnumerateArray()), file => file.TryGetProperty("Content", out _));
+    using JsonDocument reduced = ParseCandidates(client.Requests[1]);
+    Assert.Equal(new[] { "i1", "i2" }, CandidateIds(client.Requests[1]));
+    Assert.All(reduced.RootElement.EnumerateArray().SelectMany(group => group.GetProperty("Files").EnumerateArray()), file => {
+      Assert.False(file.TryGetProperty("Content", out _));
+      Assert.False(file.TryGetProperty("ContentRef", out _));
+    });
+    Assert.Equal(indexWarning, statuses.First().Error);
+    Assert.All(statuses, status => Assert.Equal(indexWarning, status.Error));
+    Assert.Equal(new[] { "running", "completed" }, statuses.Select(status => status.State));
   }
 
   [Theory]

@@ -1,4 +1,3 @@
-using System.Text;
 using Microsoft.Extensions.AI;
 using Urd.Core.Execution;
 using Urd.Core.Preferences;
@@ -17,9 +16,9 @@ internal sealed class StartingResourcePruner(
       "instructions", AuxiliaryModelPurpose.Instructions, InstructionPruningGuidance.Text,
       Identity: document => document.Identity,
       Resource: document => new(document.Identity, Path.GetFileName(document.Path), document.Path),
-      Manifest: PruningManifest.ForInstructions) {
+      Manifest: candidates => PruningManifest.ForInstructions(candidates)) {
     ModelIdPrefix = 'i',
-    Size = document => Encoding.UTF8.GetByteCount(document.Text)
+    MetadataManifest = candidates => PruningManifest.ForInstructions(candidates, includeOptionalText: false)
   };
 
   private static readonly PruningCategory<DiscoveredSkill> Skills = new(
@@ -80,7 +79,7 @@ internal sealed class StartingResourcePruner(
 
     HashSet<string> keptIds;
     try {
-      keptIds = await SelectAsync(category, offered, progress, cancellation);
+      keptIds = await SelectAsync(category, offered, cancellation);
       cancellation.ThrowIfCancellationRequested();
     } catch (Exception failure) when (cancellation.IsCancellationRequested) {
       await progress.SaveCancelledAsync();
@@ -97,35 +96,41 @@ internal sealed class StartingResourcePruner(
     return new(Array.AsReadOnly(kept.Select(candidate => candidate.Item).ToArray()));
   }
 
-  // Returns the model ids the selector kept. Categories with a size retry a context overflow without
-  // their largest candidates, doubling how many are dropped each time; the last one is always tried alone.
   private async Task<HashSet<string>> SelectAsync<T>(PruningCategory<T> category,
-      PruningCandidate<T>[] candidates, PruningProgress progress, CancellationToken cancellation) {
+      PruningCandidate<T>[] candidates, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     if (candidates.Length == 0)
       return [];
 
     AuxiliaryModelResolution model = await resolveModel(category.Purpose, cancellation);
-    PruningCandidate<T>[] submitted = candidates;
-    int dropCount = 1;
-    while (true) {
+    string manifest = PruningManifest.Serialize(category.Manifest(candidates));
+    return await SelectBatchAsync(candidates, manifest, metadataOnly: false);
+
+    // Retry only the overflowing batch. Never return partial selections if a later batch fails.
+    async Task<HashSet<string>> SelectBatchAsync(PruningCandidate<T>[] batch, string input, bool metadataOnly) {
       cancellation.ThrowIfCancellationRequested();
       try {
         string answer = await runner.RunAsync($"pruning.{category.Name}", model,
-            SelectorInput(category, submitted), null, cancellation);
+            SelectorInput(category, input), null, cancellation);
         cancellation.ThrowIfCancellationRequested();
-        return PruningAnswer.ReadKeptIds(answer, submitted.Select(candidate => candidate.ModelId));
-      } catch (ProviderOperationException failure) when (category.Size is { } size
+        return PruningAnswer.ReadKeptIds(answer, batch.Select(candidate => candidate.ModelId));
+      } catch (ProviderOperationException failure) when (category.MetadataManifest is { } metadata
           && failure.Failure == ProviderFailure.ContextWindowExceeded) {
         cancellation.ThrowIfCancellationRequested();
-        int dropping = submitted.Length == 1 ? 1 : Math.Min(dropCount, submitted.Length - 1);
-        submitted = submitted.Except(submitted.OrderByDescending(candidate => size(candidate.Item)).Take(dropping))
-            .ToArray();
-        progress.RecordSkipped(dropping);
-        if (submitted.Length == 0)
-          throw new InvalidDataException("Instruction pruning exceeded the context window with one candidate remaining; all unprotected candidates were excluded.", failure);
-        dropCount = dropping * 2;
-        await progress.SaveRetryAsync();
+        if (!metadataOnly) {
+          string reduced = PruningManifest.Serialize(metadata(batch));
+          if (reduced != input)
+            return await SelectBatchAsync(batch, reduced, metadataOnly: true);
+        }
+        if (batch.Length == 1)
+          throw new InvalidDataException("Instruction selection exceeded the context window with only the metadata for one unprotected instruction file.", failure);
+
+        int midpoint = batch.Length / 2;
+        var left = batch[..midpoint];
+        var right = batch[midpoint..];
+        HashSet<string> kept = await SelectBatchAsync(left, PruningManifest.Serialize(metadata(left)), metadataOnly: true);
+        kept.UnionWith(await SelectBatchAsync(right, PruningManifest.Serialize(metadata(right)), metadataOnly: true));
+        return kept;
       }
     }
   }
@@ -141,14 +146,14 @@ internal sealed class StartingResourcePruner(
     return new(Array.AsReadOnly(retained.Select(candidate => candidate.Item).ToArray()), IsFallback: true, Error: error);
   }
 
-  private ChatMessage[] SelectorInput<T>(PruningCategory<T> category, PruningCandidate<T>[] candidates) => [
+  private ChatMessage[] SelectorInput<T>(PruningCategory<T> category, string manifest) => [
     new(ChatRole.System, $"{category.Guidance}\n{SharedPruningGuidance.Text}"),
     new(ChatRole.User, $"""
         Task:
         {taskInput}
 
         Candidates:
-        {PruningManifest.Serialize(category.Manifest(candidates))}
+        {manifest}
         """)
   ];
 

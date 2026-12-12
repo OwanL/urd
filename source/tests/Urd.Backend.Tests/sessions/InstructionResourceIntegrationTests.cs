@@ -78,18 +78,17 @@ public sealed class InstructionResourceIntegrationTests(ITestOutputHelper output
       int retryBytes = Encoding.UTF8.GetByteCount(selectors[1].LastUserText);
       int threshold = Assert.IsType<int>(selectorThreshold);
       var retryEntries = ReadCandidateEntries(selectors[1]);
-      var expectedRetry = expected.Where(pair => pair.Key != outlierPath).ToDictionary(pair => pair.Key, pair => pair.Value,
-          StringComparer.Ordinal);
-      Assert.Equal(expectedRetry.Keys.Order(StringComparer.Ordinal), retryEntries.Keys.Order(StringComparer.Ordinal));
+      Assert.Equal(expected.Keys.Order(StringComparer.Ordinal), retryEntries.Keys.Order(StringComparer.Ordinal));
       foreach (var pair in retryEntries) {
-        Assert.Equal(expectedRetry[pair.Key], pair.Value.Content);
+        Assert.Null(pair.Value.Content);
         Assert.Null(pair.Value.ContentRef);
         Assert.Equal(firstEntries[pair.Key].Id, pair.Value.Id);
       }
+      Assert.Contains(outlierPath, retryEntries.Keys);
       Assert.True(firstBytes > threshold);
       Assert.True(retryBytes <= threshold);
       Assert.True(firstBytes > retryBytes);
-      output.WriteLine($"Selector context overflow retry: {retryBytes} UTF-8 bytes (threshold {threshold}) for {retryEntries.Count} documents; dropped largest document ({outlierBytes} UTF-8 bytes).");
+      output.WriteLine($"Selector context overflow retry: {retryBytes} UTF-8 bytes (threshold {threshold}) for all {retryEntries.Count} documents, including the uninlineable outlier ({outlierBytes} UTF-8 bytes).");
     } else {
       Assert.Single(selectors);
     }
@@ -99,36 +98,29 @@ public sealed class InstructionResourceIntegrationTests(ITestOutputHelper output
     string[] system = main.Messages.Where(message => message.Role == ChatRole.System).Select(message => message.Text).ToArray();
     string[] retained = system.SelectMany(text => text.Split('\n')).Select(line => line.TrimEnd('\r'))
         .Where(line => line.StartsWith("Instruction marker ", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
-    string[] expectedRetained = overflowSelector
-        ? expected.Where(pair => pair.Key != outlierPath).Select(pair => pair.Value.Split('\n')[0]).Order(StringComparer.Ordinal).ToArray()
-        : [expected[outlierPath].Split('\n')[0]];
+    string[] expectedRetained = [expected[outlierPath].Split('\n')[0]];
     Assert.Equal(expectedRetained, retained);
-    if (!overflowSelector)
-      Assert.Contains(expected[outlierPath], string.Join('\n', system), StringComparison.Ordinal);
+    Assert.Contains(expected[outlierPath], string.Join('\n', system), StringComparison.Ordinal);
     output.WriteLine($"Main system messages: {system.Sum(Encoding.UTF8.GetByteCount)} UTF-8 bytes.");
     var status = Assert.Single(fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id).Pruning!,
         item => item.Category == "instructions");
     Assert.Equal("completed", status.State);
     Assert.Equal(count, status.Total);
     Assert.Equal(retained.Length, status.Retained);
-    if (overflowSelector)
-      Assert.Contains("Skipped 1 instruction file", status.Error, StringComparison.Ordinal);
-    else
-      Assert.Null(status.Error);
+    Assert.Null(status.Error);
 
     IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
       switch (request.Purpose) {
         case "pruning.instructions": {
           selectors.Add(request);
-          string[] candidateIds = ReadCandidateIds(request);
           if (overflowSelector) {
             int requestBytes = Encoding.UTF8.GetByteCount(request.LastUserText);
             selectorThreshold ??= requestBytes - 1;
             if (requestBytes > selectorThreshold.Value)
               throw new ProviderOperationException(ProviderFailure.ContextWindowExceeded);
-            return TextUpdates([JsonSerializer.Serialize(new { keptIds = candidateIds })], token);
           }
-          return TextUpdates([JsonSerializer.Serialize(new { keptIds = new[] { ReadCandidateEntries(request)[outlierPath].Id } })], token);
+          string outlierId = ReadCandidateEntries(request)[outlierPath].Id;
+          return TextUpdates([JsonSerializer.Serialize(new { keptIds = new[] { outlierId } })], token);
         }
         case "pruning.skills":
         case "pruning.tools":
@@ -158,9 +150,6 @@ public sealed class InstructionResourceIntegrationTests(ITestOutputHelper output
       await Task.Delay(25, settle.Token);
     }
   }
-
-  private static string[] ReadCandidateIds(ScriptedRequest request) =>
-      ReadCandidateEntries(request).Values.Select(value => value.Id).ToArray();
 
   private static Dictionary<string, (string Id, string? Content, string? ContentRef)> ReadCandidateEntries(ScriptedRequest request) {
     const string marker = "Candidates:\n";

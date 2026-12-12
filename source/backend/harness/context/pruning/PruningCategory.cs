@@ -14,8 +14,8 @@ internal sealed record PruningCategory<T>(
   // Short ids such as "s1" keep the manifest compact. Without a prefix, the identity is the model-facing id.
   internal char? ModelIdPrefix { get; init; }
 
-  // When set, a context overflow is retried without the largest candidates by this size.
-  internal Func<T, int>? Size { get; init; }
+  // Instructions retry context overflow without optional manifest content and references.
+  internal Func<IReadOnlyList<PruningCandidate<T>>, object[]>? MetadataManifest { get; init; }
 
   // When selection fails, keep every candidate instead of only the protected resources.
   internal bool RetainsAllOnFailure { get; init; }

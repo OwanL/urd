@@ -8,6 +8,7 @@ import {
   Warmth,
   type WarmthPriority,
 } from "../TranscriptWarmth.ts";
+import { decodeImage } from "./decodeImage.ts";
 import { userImageUrl } from "./UserImageClient.ts";
 import { readStoredUserImage } from "./readStoredUserImage.ts";
 import "./stored-user-image.css";
@@ -45,7 +46,6 @@ export function StoredUserImage({
     let distance = Infinity;
     let stopped = false;
     let sourceUrl: string | null = null;
-    let decoder: HTMLImageElement | null = null;
     let controller: AbortController | null = null;
     let loading: Promise<void> | null = null;
     let decoded = false;
@@ -58,7 +58,6 @@ export function StoredUserImage({
       },
       stop: async () => {
         controller?.abort();
-        decoder?.removeAttribute("src");
         if (sourceUrl) URL.revokeObjectURL(sourceUrl);
         sourceUrl = null;
         decoded = false;
@@ -80,9 +79,7 @@ export function StoredUserImage({
         );
         signal.throwIfAborted();
         sourceUrl = URL.createObjectURL(blob);
-        decoder = new Image();
-        decoder.src = sourceUrl;
-        await decoder.decode();
+        await decodeImage(sourceUrl);
         signal.throwIfAborted();
         decoded = true;
         setSource(sourceUrl);
@@ -90,8 +87,6 @@ export function StoredUserImage({
         if (sourceUrl) URL.revokeObjectURL(sourceUrl);
         sourceUrl = null;
         if (!signal.aborted) setFailed(true);
-      } finally {
-        decoder = null;
       }
     }
     function refresh() {

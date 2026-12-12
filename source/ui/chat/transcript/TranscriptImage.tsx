@@ -8,6 +8,7 @@ import {
   type ImageActionState,
   type ImageFailure,
 } from "./TranscriptImageLoading.ts";
+import { decodeImage } from "../user-images/decodeImage.ts";
 import { userImageUrl } from "../user-images/UserImageClient.ts";
 import "../user-images/stored-user-image.css";
 import { isMarkdownImageKey } from "../../markdown-rendering/MarkdownRenderModel.ts";
@@ -97,7 +98,6 @@ function ImageResource({
     let distance = Infinity;
     let stopped = false;
     let objectUrl: string | null = null;
-    let decoder: HTMLImageElement | null = null;
     let controller: AbortController | null = null;
     let loading: Promise<boolean> | null = null;
     let decoded = false;
@@ -122,7 +122,6 @@ function ImageResource({
       },
       stop: async () => {
         controller?.abort();
-        decoder?.removeAttribute("src");
         image.current?.removeAttribute("src");
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         objectUrl = null;
@@ -158,11 +157,8 @@ function ImageResource({
           return false;
         }
         objectUrl = URL.createObjectURL(result);
-        decoder = new Image();
-        decoder.src = objectUrl;
-        await decoder.decode();
+        const { naturalWidth, naturalHeight } = await decodeImage(objectUrl);
         signal.throwIfAborted();
-        const { naturalWidth, naturalHeight } = decoder;
         if (
           (naturalWidth !== width || naturalHeight !== height) &&
           !(naturalWidth === height && naturalHeight === width && (await jpegSwapsAxes(result)))
@@ -178,8 +174,6 @@ function ImageResource({
       } catch {
         if (!signal.aborted) setFailure("unavailable");
         return false;
-      } finally {
-        decoder = null;
       }
     }
     function refresh() {

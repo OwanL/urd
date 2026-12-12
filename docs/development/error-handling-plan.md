@@ -43,7 +43,7 @@ Classify once at validation. If the provider already rejected the call, do not r
 
 ## Acceptance cases for the design
 
-1. From logs alone, explain which completed output item exceeded 4 MiB, what happened to the provisional response, whether a replacement succeeded and what became of pending calls. Preserve the existing limit, at most one tool-free replacement for this case, and no tool replay. Missing evidence must not look like success.
+1. From logs alone, explain which output item pushed the response over 16 MiB, what happened to the provisional response, whether a replacement succeeded and what became of pending calls. Preserve the existing limit, at most one tool-free replacement for this case, and no tool replay. Missing evidence must not look like success.
 2. A hundred empty searches produce no diagnostic noise. A malformed call and a fault saving a result are distinguishable without disclosing input or output. A new tool benefits from the same handling by default.
 3. An agent can answer “what is failing?” then “what happened to this request?” across rotations without dumping a file or querying the profile database. Test with a noisy route, an incomplete chain and a partial final line. Bound rows and bytes and indicate omissions.
 4. Verify on synthetic profiles with sentinel secrets and forced logging failures. Measure overhead on the normal path and under bursts. Keep unrelated work, live data and the existing harness audit untouched.

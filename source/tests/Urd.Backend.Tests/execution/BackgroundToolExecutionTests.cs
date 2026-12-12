@@ -301,7 +301,8 @@ public sealed class BackgroundToolExecutionTests {
       yield return Text("discard me");
       await Task.Yield();
       throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse) {
-        OutputLimit = new("output-item-done", "reasoning", 1, 4200000, 4200100, LlmProviderContext.MaximumBytes)
+        OutputLimit = new("output-item-done", "reasoning", 1, 4096,
+            LlmProviderContext.MaximumOutputBytes + 100, LlmProviderContext.MaximumOutputBytes)
       };
     }
   }

@@ -7,8 +7,8 @@ readable history stays available until [edit or final close](sessions.md#ownersh
 
 ## SessionContextManager
 
-**Decided design, not yet implemented.** Each of the [five session types](sessions.md#session-core)
-uses `SessionContextManager` to assemble its own model input. Sharing the manager does not mean
+**Decided design, not yet implemented.** Each [session type](sessions.md#session-core) uses
+`SessionContextManager` to assemble its own model input. Sharing the manager does not mean
 sharing the parent's conversation or enabling the same capabilities.
 
 - Primary and subagent sessions combine starting context with model-visible history. The manager
@@ -17,7 +17,7 @@ sharing the parent's conversation or enabling the same capabilities.
   captured for each request; do not maintain a second mutable copy of that history.
 - Title and pruning sessions start with focused prompts and limited tools. Each includes its
   own conversation and tool results on subsequent requests, without launching nested prepasses.
-- A compaction session uses the supplied summary prompt only. It has no tools, workspace
+- Summary generation uses the supplied summary prompt only. It has no tools, workspace
   discovery, nested prepasses or ability to trigger another compaction.
 
 Keep the existing division of labour. `StartingContextBuilder` constructs a snapshot;
@@ -174,10 +174,11 @@ and [prompt-cache accounting](../features/usage.md).
 
 **Decided design, not yet implemented.** `SessionContextManager` coordinates compaction.
 `HistoryCompactor` chooses a safe cut and checks that the proposed replacement reduces context
-size. `CompactionSession` has one job: ask the model for a summary of the selected history.
-It uses shared provider handling and diagnostics, with no tools, starting-context pruning or
-recursive compaction. The parent keeps its existing history until the replacement passes the
-checks and is committed. The following behaviour must be preserved.
+size. The proposed `CompactionSession` has one job: ask the model for a summary of the selected
+history. Whether a [session or standalone operation](sessions.md#session-core), it uses shared
+provider handling and diagnostics, with no tools, starting-context pruning or recursive compaction.
+The parent keeps its existing history until the replacement passes the checks and is committed.
+The following behaviour must be preserved.
 
 Summarize older model context without removing the user's transcript. Manual, threshold and
 classified overflow compaction use the allowed Small bucket, filtered by the primary's provider

@@ -59,7 +59,11 @@ flowchart TD
 
 ### Session core — decided
 
-The [session core decision](../architecture/sessions.md#session-core) supersedes the intermediate `PrepassSession` proposal. Composition is next: identify the common conversation behaviour without giving every session an input queue, independent resume or background work.
+The [session core decision](../architecture/sessions.md#session-core) supersedes both the flat hierarchy and the earlier `PrepassSession` proposal. `AgentSession` groups primary and child behaviour because they own stored conversations and active runs. Prepass timing does not justify its own base class. Keep the one-shot summary standalone if sharing the loop adds artificial state.
+
+**First design check: primary and title.** A held title must not block main output or steering. Finishing a title can wake the parent without creating model input. Stop must join cleanup. Distinguish generation failure (fallback allowed) from failure saving that fallback. Today [title completion](../../source/backend/harness/execution/SessionExecution.cs#L418) goes through [ReportToolOutcome](../../source/backend/harness/execution/SessionExecutionDriver.cs#L54). Share the wake mechanism without misclassifying title faults as tool failures.
+
+Before moving public `SessionBase` members, check consumers including transcript sync. Validate the split against a child's final report, a late background completion, pause and restart. Preserve existing [prepass timing](../architecture/context.md#pruning), transaction boundaries and usage attribution. Compare normal Send and prepass costs before repeating the refactor.
 
 Evidence: `ConversationRunner` already shares stream and tool handling with primary and subagent execution. [StartingResourcePruner](../../source/backend/harness/context/pruning/StartingResourcePruner.cs) runs one generic algorithm with `PruningCategory<T>` describing the variations. [StartingContextBuilder](../../source/backend/harness/context/runtime/StartingContextBuilder.cs) filters candidates before starting independent pruning operations in parallel. Preserve parallelism, instruction-only overflow retries and distinct fallback rules.
 
@@ -79,7 +83,7 @@ On synthetic histories using Urd’s .NET SQLite runtime (3.53.3), median CPU ti
 A seemingly tidy substitution of the accounting ID for the conversation key could change caching or disclose an ID on the wrong path. Review a provider-neutral way to express conversation participation explicitly, not by inferring it from local ownership. A small change would move the option behind a named conversation operation and leave the rest alone. A larger change would also move wait/resume callbacks out of usage accounting into the provider request contract. Compare the two against normal chat, auxiliary calls, compaction and standalone model tests. Preserve existing wire behaviour; never forward diagnostic metadata.
 #### Class comparison for owner review
 
-**Agreed name:** `UsageAttribution` describes which session, execution and purpose incurred model usage. Reserve “context” for model context where possible. The other names and class boundaries below remain provisional.
+**Agreed:** `UsageAttribution` describes which session, execution and purpose incurred model usage. Attribution alone must not enable conversation caching or send a local identifier to a provider. Reserve “context” for model context where possible. The other names and class boundaries below remain provisional.
 
 The initial sketch used `ProviderRequest.ForTitle`. [ProviderRequest](../../source/backend/harness/providers/ProviderRequest.cs) already owns cancellation and cleanup. Leave it alone. Titles are one of several purposes of the auxiliary runner; the provider should not need a new factory for each one.
 

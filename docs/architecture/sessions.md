@@ -2,16 +2,32 @@
 
 ## Session core
 
-**Decided design, not yet implemented.** Five session types derive directly from `SessionBase`:
+**Decided design, not yet implemented.** Share the model conversation through `SessionBase`.
+Only agents need the machinery for a stored chat and its active execution.
 
 ```text
 SessionBase
-├── PrimarySession
-├── SubagentSession
+├── AgentSession
+│   ├── PrimarySession
+│   └── SubagentSession
 ├── TitleSession
 ├── PruningSession<T>
 └── CompactionSession
 ```
+
+`AgentSession` owns admission, stored history, starting context, agent questions, background
+calls and the current execution through focused collaborators. The registry and transcript
+publisher deal with agents, not every `SessionBase`. Make the manager's role explicit rather
+than discovering it by casting a subagent runner.
+
+`PrimarySession` owns user commands, the prompt queue, history editing, snoozing and control of
+the agent tree. `SubagentSession` owns its assignment, inherited resource selection and final
+report. It has its own history, but the parent tool call still owns the delegation and cleanup.
+
+Title, pruning and summary work run under the parent execution. Keep their existing records
+and usage attribution without granting them a chat identity, external input queue, independent
+Stop or resume. `TitleSession` describes its prompt, tools, validation, one correction and
+fallback. It inherits common safeguards without having to manage the parent's tasks or logging.
 
 Prepass describes when a session runs, not a separate inheritance layer. `StartingContextBuilder`
 discovers resources, excludes protected items and creates the relevant pruning sessions with
@@ -22,9 +38,9 @@ selections concurrently and waiting for them to finish. The parent retains cance
 authority. All three share one generic algorithm with [category-specific pruning rules](context.md#pruning).
 
 `CompactionSession` generates a summary; [history compaction](context.md#history-compaction)
-describes who decides what to replace. This hierarchy concerns shared behaviour, not independent
-lifetimes. It does not grant title, pruning or compaction work separate registration, persistence
-or resume semantics.
+describes who decides what to replace. Keep this one-shot call a standalone operation if
+inheriting the loop would require a fabricated request identity, a second history or overriding
+the whole loop. Sharing diagnostics alone does not justify a subclass.
 
 ### Conversation loop
 
@@ -81,10 +97,10 @@ not a reason to log the same exception again. See the [diagnostics plan](../deve
 ## Ownership and retention
 
 `PrimarySession` is an ongoing user chat; `SubagentSession` is one bounded invocation with its own
-model context. They share admission, history and [execution](execution.md) mechanics through
-`SessionBase`, not separate engines. In the current implementation, title generation, pruning
-and compaction are owned operations, not separate session classes. Independent agent-created chats, durable assignments, and creator-cleanup rules are
-not selected.
+model context. Today they share admission, history and [execution](execution.md) mechanics through
+`SessionBase`. The [planned hierarchy](#session-core) moves agent-specific responsibilities to
+`AgentSession`. Title generation, pruning and compaction remain owned operations. Independent
+agent-created chats, durable assignments and creator-cleanup rules are not selected.
 
 - **Durable facts:** stable IDs, settings, ordered history and revisions, input decisions and
   placement, request/tool results, [context snapshots](context.md), attachment references and

@@ -1,6 +1,6 @@
 # Urd implementation plan
 
-**Planning only.** This roadmap follows the [architecture audit](architecture-audit.md) and a source review at `0478da76`. The architecture guides own the target design. Proposals and experiments still need a decision before implementation.
+**Implementation underway.** This roadmap follows the [architecture audit](architecture-audit.md) and a source review at `0478da76`. The architecture guides own the target design. The clean, pushed starting point is `00e9eea2`. The owner approved the roadmap as a programme of work, not a blanket approval of proposals or changes in behaviour.
 
 **Preserve observable behaviour by default.** Before implementation, describe and justify each intentional difference and obtain explicit owner approval. Approval of a refactor does not approve a change in behaviour. Treat any other difference as a potential regression and resolve it before merging.
 
@@ -17,7 +17,16 @@ Start with **A1** (draft recovery). Investigate **F1** (CLI targeting) in parall
 
 **Working rule:** reduce the code a maintainer must understand, not the space it occupies. For each change, show a caller before and after, the old code removed, production and test line deltas separately, and what the next similar change would touch. Reject a forwarding layer with no decision of its own. Justify net growth with a concrete guarantee or measured improvement. Never compress formatting or delete safeguards to hit a line target.
 
+## How we implement
+
+- **Primary session:** represent the owner, resolve scope and dependencies, and own integration, commits and pushes. Keep a handoff at each milestone: base and delivered revisions, decisions, evidence, remaining risks and next unblocked work. Ask the owner about new behaviour, not every implementation detail. Shipping or switching the running build is separate.
+- **One large orchestrator per milestone (A–F):** delegate bounded changes to implementation agents and have independent reviewers trace the callers, failure paths and recovery. Check the design against the architecture guides, the [project style](../../AGENTS.md) and [chess-swing](https://github.com/OwanL/chess-swing) as a readability reference. Prefer fewer decisions, fewer moving parts and less work at runtime. Measure rather than assuming smaller code is faster or safer.
+- **Parallelise independent work only.** Reserve files, fixtures and build outputs before editing. In the shared checkout, serialise overlapping changes, isolate timings from competing workloads and verify the exact changes being integrated. Unblocked comparisons can run before their implementation gates. Keep each commit independently usable.
+- **Close each milestone with a fresh large audit orchestrator.** Have it challenge the combined design, regressions and evidence against the starting point, not just reread individual diffs. The primary accepts only findings with a concrete benefit worth the complexity and risk. Review and retest accepted fixes; record significant deferrals. Follow the [review and release checks](#review-and-release) throughout.
+
 ## A. Protect saved work
+
+**Approved differences (A1–A5 only):** localise draft recovery and identify the affected chat; treat ambiguous Send and queue outcomes as uncertain rather than refused; make spill files private from creation; follow a pending vault attempt for a bounded time without retrying it; report an uncertain MCP start and refresh once without resending. The limits and checks below apply.
 
 1. **Isolate a damaged draft.** In [WorkspacePersistence](../../source/ui/workspace/WorkspacePersistence.ts#L52-L61), discard only the malformed per-chat record when the root is valid. Show which chat reverted to its saved snapshot without blocking the workspace as a failed read. Replace the whole-reset test with two chats. Verify the notice on reload and preserve the other draft, newer images, selection and pending journal. Test invalid root and access failures separately. Retrying failed cleanup must not delete a newer draft.
 2. **Protect Send receipts.** Narrow [RouteExceptionFilter](../../source/hosting/server/RouteExceptionFilter.cs) for `SubmitAsync` and `QueuePromptAsync` only. Keep 400 for malformed input and known validation failures, not arbitrary `ArgumentException` or `JsonException` from Core. Preserve receipt lookup before transactional image checks. Inject both exceptions after commit through the real POST routes. Check [journal recovery](architecture-audit.md#send-acknowledgement--decided) on reload for first Send, existing chats and queued prompts: look up the exact receipt; if missing, only explicit Retry resends the same ID.

@@ -1,9 +1,8 @@
-using System.Text;
 using System.Text.Json;
 
 namespace Urd.Core.Tools;
 
-// Reads bounded text pages or processed images after preceding Urd mutations finish.
+// One shared definition and queue per catalogue binding; no invocation state.
 internal sealed class ReadTool : AgentTool {
   private readonly FileMutationQueue files;
   private readonly ReadDefinition definition;
@@ -26,27 +25,12 @@ internal sealed class ReadTool : AgentTool {
 
   public override Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {
     try {
-      return ReadAsync(definition.Parse(arguments), context, cancellation);
+      return CreateCall(arguments, context, cancellation).RunAsync();
     } catch (Exception error) when (ToolFailures.IsExpected(error)) {
       return Task.FromResult(new ToolOutput($"{definition.Name} failed: {error.Message}", [], IsError: true));
     }
   }
 
-  private async Task<ToolOutput> ReadAsync(ReadInput input, ToolContext context, CancellationToken cancellation) {
-    try {
-      string absolutePath = ToolPaths.Resolve(input.Path, context.WorkingDirectory);
-      // Admission precedes any I/O await, so reads observe earlier mutations in the reply.
-      return await files.ReadAfterMutationsAsync(absolutePath,
-        token => FileReader.ReadAsync(absolutePath, input.Offset, input.Limit, context.ModelAcceptsImages, token,
-            input.ContinuationArgument), cancellation).ConfigureAwait(false);
-    } catch (OperationCanceledException failure) {
-      return new ToolOutput("read cancelled.", [], IsError: true) {
-        CancellationObserved = cancellation.IsCancellationRequested && failure.CancellationToken == cancellation
-      };
-    } catch (DecoderFallbackException) {
-      return new ToolOutput("read failed: file is not valid UTF-8 text or a supported image. Use bash for binary inspection.", [], IsError: true);
-    } catch (Exception error) when (ToolFailures.IsExpected(error)) {
-      return new ToolOutput($"read failed: {error.Message}", [], IsError: true);
-    }
-  }
+  internal ReadCall CreateCall(JsonElement arguments, ToolContext context, CancellationToken cancellation) =>
+      new(definition.Parse(arguments), new(context, cancellation), files);
 }

@@ -33,6 +33,7 @@ internal abstract class AgentTool {
 internal sealed record ToolContext(
   string WorkingDirectory, Guid RequestId, string CallId,
   bool ModelAcceptsImages, Action<ToolOutput> ReportProgress) {
+  internal bool Background { get; init; }
   internal LocalReader LocalReader { get; init; }
 }
 

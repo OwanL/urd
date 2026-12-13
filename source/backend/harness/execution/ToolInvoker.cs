@@ -29,15 +29,7 @@ internal static class ToolInvoker {
       }
       if (tool is null)
         throw new InvalidOperationException($"Unknown tool '{call.Name}'.");
-      AIFunctionDeclaration? offered = offeredDefinitions.FirstOrDefault(declaration =>
-          string.Equals(declaration.Name, call.Name, StringComparison.Ordinal));
-      if (offered is null)
-        throw new InvalidOperationException($"Tool '{call.Name}' was not offered for this request.");
-      if (!AgentToolDeclaration.Matches(tool, offered))
-        throw new InvalidOperationException($"This session has an outdated definition of tool '{call.Name}'. Retrying won't help. " +
-            "If you still need this tool, ask the user to compact the session to refresh its tool list.");
-      JsonElement arguments = tool.SupportsBackgroundOption
-          ? StripBackgroundOption(call.Arguments, requestId, reportRejection) : call.Arguments;
+      JsonElement arguments = ValidateOffer(tool, call, offeredDefinitions, requestId, reportRejection);
       if (tool is HarnessTool harnessTool) {
         HarnessToolContext context = createHarnessContext?.Invoke(call.CallId, background)
             ?? throw new InvalidOperationException("Harness tools require a session execution.");
@@ -47,6 +39,7 @@ internal static class ToolInvoker {
         string directory = workingDirectory ?? (tool.RequiresWorkingDirectory
             ? throw new InvalidOperationException("The chat has no saved working folder.") : string.Empty);
         var context = new ToolContext(directory, requestId, call.CallId, supportsImages, reportProgress ?? (static _ => { })) {
+          Background = background,
           LocalReader = tool is WebReadTool && workingDirectory is not null
               ? ResolveReader(allowedTools, offeredDefinitions) : LocalReader.None
         };
@@ -90,6 +83,20 @@ internal static class ToolInvoker {
     if (ReferenceEquals(limited, output) && !ownerStopping)
       limited = ToolResultPruner.Prune(call.Name, call.Arguments, limited);
     return new(call.CallId, outcome, limited);
+  }
+
+  private static JsonElement ValidateOffer(AgentTool tool, LlmToolCall call,
+      IReadOnlyList<AIFunctionDeclaration> offeredDefinitions, Guid requestId,
+      Action<Guid, ToolArgumentRejection>? reportRejection) {
+    AIFunctionDeclaration? offered = offeredDefinitions.FirstOrDefault(declaration =>
+        string.Equals(declaration.Name, call.Name, StringComparison.Ordinal));
+    if (offered is null)
+      throw new InvalidOperationException($"Tool '{call.Name}' was not offered for this request.");
+    if (!AgentToolDeclaration.Matches(tool, offered))
+      throw new InvalidOperationException($"This session has an outdated definition of tool '{call.Name}'. Retrying won't help. " +
+          "If you still need this tool, ask the user to compact the session to refresh its tool list.");
+    return tool.SupportsBackgroundOption
+        ? StripBackgroundOption(call.Arguments, requestId, reportRejection) : call.Arguments;
   }
 
   // A session may have a working directory but no usable reader in this request's selected tools.

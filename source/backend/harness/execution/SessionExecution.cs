@@ -19,9 +19,7 @@ internal sealed class SessionExecution : IDisposable {
   private readonly SessionExecutionRecorder recorder;
   private readonly Func<ProviderConnection, LlmApi?, IChatClient> createChatClient; // Returns borrowed clients.
   private readonly LlmSelection selection;
-  private readonly StartingContextBuilder startingContextBuilder;
-  private readonly ToolCatalog toolCatalog;
-  private StartingContext? startingContext;
+  private readonly SessionContextManager contexts;
   private readonly IRemoteMcpTools? remoteMcpTools;
   private readonly int maxRemoteToolCount;
   private IReadOnlyList<AIFunctionDeclaration>? remoteMcpDeclarations;
@@ -34,7 +32,6 @@ internal sealed class SessionExecution : IDisposable {
   private readonly ConversationRunner auxiliary;
   private Task? titleWork;
   private int titleFinished;
-  private Guid? automaticBoundary;
   private RequestContextEstimate? contextEstimate;
   private readonly CancellationTokenSource stop = new();
   private Task? stopCallbacks;
@@ -55,8 +52,6 @@ internal sealed class SessionExecution : IDisposable {
     this.createChatClient = createChatClient;
     this.selection = selection;
     socketRun = selection.Connection.Route == ProviderRoute.ChatGpt ? new ChatGptSocketRun(fallback: socketFallback) : null;
-    this.startingContextBuilder = startingContextBuilder;
-    this.toolCatalog = toolCatalog;
     IReadOnlyList<AgentTool> tools = toolCatalog.ForFamily(selection.Family);
     this.remoteMcpTools = remoteMcpTools;
     maxRemoteToolCount = Math.Max(0, 128 - tools.Count);
@@ -72,6 +67,7 @@ internal sealed class SessionExecution : IDisposable {
     this.compactionSkipReason = compactionSkipReason;
     IsCompacting = compaction is not null;
     Activity = new(IsCompacting ? "Preparing compaction" : "Preparing execution");
+    contexts = new(session, recorder, selection, startingContextBuilder, toolCatalog, pending, Activity, stop.Token);
   }
 
   internal SessionWorkingTimer? WorkingTime { get; }
@@ -194,7 +190,7 @@ internal sealed class SessionExecution : IDisposable {
   // Summary work runs outside the session lock. The commit rechecks Stop, revision and prior boundary.
   private async Task<LlmRequest?> CompactHistoryAsync(Guid? requestId, CompactionReason reason, string? focus = null,
       ModelHistory? currentHistory = null, ContextStamp? stamp = null) {
-    HistoryCompactionPlan? plan = await CreateCompactionPlanAsync(requestId, reason, focus, currentHistory);
+    HistoryCompactionPlan? plan = await contexts.CreateCompactionPlanAsync(requestId, reason, focus, currentHistory);
     if (plan is null)
       return null;
     Activity.SetPhase("Compacting history");
@@ -216,31 +212,12 @@ internal sealed class SessionExecution : IDisposable {
       if (!saved)
         throw new OperationCanceledException("The compaction boundary was rejected.");
       RetireSocket();
-      ModelHistory compactedHistory = await recorder.ReadModelHistoryAsync(requestId, stop.Token);
-      if (reason != CompactionReason.Manual)
-        automaticBoundary = compactedHistory.PreviousCompaction?.Id;
-      // The claim survives compaction; only the effective boundary moves.
-      return new(requestId ?? Guid.Empty, compactedHistory.ReadMessages(), compactedHistory,
-          stamp is null ? null : stamp with { CompactionId = compactedHistory.PreviousCompaction?.Id });
+      return await contexts.ReadCompactedRequestAsync(requestId, reason, stamp);
     } finally {
       await recorder.SetCompactingAsync(IsManualCompaction);
       if (!IsManualCompaction)
         Activity.SetPhase("Preparing request");
     }
-  }
-
-  private async Task<HistoryCompactionPlan?> CreateCompactionPlanAsync(Guid? requestId, CompactionReason reason,
-      string? focus, ModelHistory? currentHistory) {
-    stop.Token.ThrowIfCancellationRequested();
-    UserPreferences preferences = session.ReadPreferences();
-    ModelHistory history = currentHistory ?? await recorder.ReadModelHistoryAsync(requestId, stop.Token);
-    StartingContext currentContext = startingContext ?? RestoreContext(session.ReadStartingContext())
-        ?? startingContextBuilder.Create(ContextInput(), stop.Token);
-    HistoryCompactionPlan? plan = HistoryCompactor.CreatePlan(history, selection, currentContext, reason, focus,
-        preferences.CompactionTriggerTokenCount);
-    return plan is null ? null : plan with {
-      BackgroundToolCalls = await recorder.ReadCompactionBackgroundCallsAsync(plan.FirstRetainedMessage.Location)
-    };
   }
 
   private async Task<GeneratedCompactionSummary?> GenerateHistorySummaryAsync(HistoryCompactionPlan plan) {
@@ -284,66 +261,17 @@ internal sealed class SessionExecution : IDisposable {
     }
   }
 
-  private StartingContextInput ContextInput() => new(session.Kind, selection.Family, session.WorkingDirectory);
-
-  private StartingContext? RestoreContext(StartingContext? saved) => saved is null ? null
-      : saved with { Tools = toolCatalog.Restore(saved.Tools, selection.Family) };
-
-  private async Task PrepareStartingContextAsync(LlmRequest request, bool recovering) {
-    Guid boundary = request.Context?.PreviousCompaction?.Id ?? Guid.Empty;
-    if (startingContext?.BoundaryId == boundary)
-      return;
-    startingContext = RestoreContext(session.ReadStartingContext(boundary));
-    if (startingContext is not null)
-      return;
-
-    UserPreferences captured = session.ReadPreferences();
-    string[] newMessages = request.Context is { } history
-        ? history.Messages.Where(message => message.Location.RequestId == request.RequestId && message.StartsUserTurn)
-            .Select(message => PrepassPrompt(message.Message)).ToArray()
-        : request.Messages.Where(message => message.Role == ChatRole.User).Select(PrepassPrompt).ToArray();
-    string task = boundary == Guid.Empty ? string.Join("\n\n", newMessages)
-        : request.Context!.PreviousCompaction!.Summary;
-    if (boundary != Guid.Empty && automaticBoundary != boundary && newMessages.Length > 0)
-      task += "\n\n" + string.Join("\n\n", newMessages);
-
-    if (!recovering && boundary == Guid.Empty && newMessages.Length > 0 && titleWork is null) {
+  private async Task<StartingContext> BuildStartingContextAsync(LlmRequest request, bool recovering) {
+    var plan = contexts.PlanStartingContext(request);
+    if (!recovering && plan.Boundary == Guid.Empty && plan.NewMessages.Length > 0 && titleWork is null) {
       bool claimed;
       try { claimed = await recorder.TryClaimTitleAsync(); }
       catch (Exception failure) { throw new AuxiliaryExecutionException("Saving the title attempt failed.", failure); }
       if (claimed)
-        titleWork = GenerateTitleAsync(session.SelectTitlePrompt(newMessages), captured);
+        titleWork = GenerateTitleAsync(session.SelectTitlePrompt(plan.NewMessages), plan.Preferences);
     }
 
-    // A cold resume reuses saved context, or falls back without replaying auxiliary tool effects.
-    StartingResourcePruner? pruner = recovering ? null : new(auxiliary,
-        (purpose, cancellation) => ResolvePrepassModelAsync(purpose, captured, cancellation),
-        (status, candidates, resultIds) => SavePruningProgressAsync(boundary, status, candidates, resultIds), task);
-    HashSet<string> protectedTools = boundary == Guid.Empty ? []
-        : pending.List().Select(call => call.Name).ToHashSet(StringComparer.Ordinal);
-    Activity.SetPhase("Preparing context");
-    startingContext = await startingContextBuilder.PrepareAsync(ContextInput(), boundary, task,
-        captured, protectedTools, pruner, stop.Token, session.ReadInheritedSelection());
-    Activity.SetPhase("Preparing request");
-    stop.Token.ThrowIfCancellationRequested();
-  }
-
-  private static string PrepassPrompt(ChatMessage message) => string.IsNullOrWhiteSpace(message.Text)
-      && message.Contents.Any(content => content is DataContent) ? "Image attachment" : message.Text;
-
-  private async Task SavePruningProgressAsync(Guid boundary, StartingResourcePruningStatus status,
-      IReadOnlyList<PrepassResource> candidates, IReadOnlyList<string>? resultIds) {
-    try {
-      if (await recorder.RecordPruningProgressAsync(boundary, status, candidates, resultIds))
-        return;
-      stop.Token.ThrowIfCancellationRequested();
-      throw new AuxiliaryExecutionException("The pruning detail no longer accepts this execution.");
-    } catch (OperationCanceledException) when (IsStopping) {
-      throw;
-    } catch (Exception failure) {
-      await recorder.ReportAuxiliaryFailureAsync(failure);
-      throw new AuxiliaryExecutionException("Saving pruning details failed.", failure);
-    }
+    return await contexts.PrepareAsync(plan, auxiliary, recovering);
   }
 
   private async Task SaveTitleOutcomeAsync(string state, string? error) {
@@ -368,17 +296,12 @@ internal sealed class SessionExecution : IDisposable {
     await SaveTitleOutcomeAsync("failed", error);
   }
 
-  // Missing or unavailable choices use the caller's non-model fallback, never the chat model.
-  private async Task<AuxiliaryModelResolution> ResolvePrepassModelAsync(AuxiliaryModelPurpose purpose,
-      UserPreferences captured, CancellationToken cancellation) =>
-      new(await session.ResolveAuxiliaryModelAsync(purpose, captured, cancellation), false);
-
   // Only generation can fall back. Failure to save either title must stop the other work.
   private async Task GenerateTitleAsync(string prompt, UserPreferences captured) {
     Exception? fatal = null;
     try {
       try {
-        AuxiliaryModelResolution model = await ResolvePrepassModelAsync(AuxiliaryModelPurpose.Title, captured, stop.Token);
+        AuxiliaryModelResolution model = await contexts.ResolvePrepassModelAsync(AuxiliaryModelPurpose.Title, captured, stop.Token);
         string title = await TitleGenerator.GenerateAsync(auxiliary, model, prompt, stop.Token);
         await SaveGeneratedTitleAsync(title);
       } catch (Exception failure) when (failure is not AuxiliaryExecutionException) {
@@ -446,10 +369,9 @@ internal sealed class SessionExecution : IDisposable {
       if (allowAutomaticCompaction)
         request = await CompactHistoryAsync(request.RequestId, CompactionReason.Threshold,
             currentHistory: request.Context, stamp: request.Stamp) ?? request;
-      await PrepareStartingContextAsync(request, recovering);
+      StartingContext context = contexts.ReuseOrRestore(request) ?? await BuildStartingContextAsync(request, recovering);
       await PrepareRemoteMcpToolsAsync();
       client = chatClient ??= createChatClient(selection.Connection, selection.ModelApi);
-      StartingContext context = startingContext!;
       // Delegation policy can change between requests without rebuilding the saved starting context.
       // Remote tools are a live execution snapshot, not part of the persisted starting context.
       offeredTools = remoteMcpDeclarations is { Count: > 0 } remote ? [.. context.Tools, .. remote] : context.Tools;

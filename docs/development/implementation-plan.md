@@ -4,7 +4,7 @@
 
 **Preserve observable behaviour by default.** Before implementation, describe and justify each intentional difference and obtain explicit owner approval. Approval of a refactor does not approve a change in behaviour. Treat any other difference as a potential regression and resolve it before merging.
 
-Start with **A1** (draft recovery). Investigate **F1** (CLI targeting) in parallel. The table gives the default order. The important dependencies are A1 before batching title saves, A2 before moving input storage, and proving who controls a running profile before adding lifecycle commands.
+See [implementation evidence](implementation-evidence.md) for delivered changes, comparisons and outstanding checks. The table gives the default order. The important dependencies are A1 before batching title saves, A2 before moving input storage, and proving who controls a running profile before adding lifecycle commands.
 
 | Order | Work | What should disappear |
 | --- | --- | --- |

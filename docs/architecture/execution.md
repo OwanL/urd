@@ -60,10 +60,11 @@ without holding the database or session lock. New input cannot change the captur
 Stop can interrupt preparation without sending a partial request. Compaction uses the same
 capture when reading history; it rechecks the execution before using the result or saving a summary.
 
-Accepted input stays pending through model/client/context preparation. Just before
-`IChatClient.GetStreamingResponseAsync`, the guarded main-request transaction saves the local
-attempted marker, places assigned inputs and activates any new [context snapshot](context.md). If
-that commit fails, do not contact the provider; fence continuation. After a committed attempt, keep
+Accepted input stays pending through model, client and context preparation, including the
+live delegation eligibility check. Before `IChatClient.GetStreamingResponseAsync`, the
+guarded main-request transaction records the attempt, places assigned inputs and activates
+any new [context snapshot](context.md). If that commit fails, do not contact the provider;
+fence continuation. After a committed attempt, keep
 placed inputs; do not requeue them or admit another Send. Auxiliary contact is recorded separately.
 Exact receipt retries are different from retrying inference. A transient failure can retry the
 whole provider request on the same model, under the same request and execution identities. First

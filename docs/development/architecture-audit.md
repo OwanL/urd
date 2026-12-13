@@ -178,7 +178,7 @@ Test the [dispatch design](../architecture/execution.md#tool-dispatch) independe
 
 **Reproduced at `ae7d9efc`.** With delegation enabled, hold the client factory or the delegation eligibility check in [request preparation](../../source/backend/harness/execution/SessionExecution.cs), Stop, reopen the store and end the paused run. Neither case called the scripted main chat client. In the first case the input was pending on reopen and then reported as not sent. In the second, the attempt was already committed: input remained in history and was not offered as unsent. This demonstrates a difference in placement, not lost history or proof of delivery.
 
-**Approved separately from C3:** finish the eligibility check before the [guarded commit](../architecture/execution.md#send-attempt-and-result-recording) so both interruptions leave input pending. Verify question presentation, context activation and a failed commit with no provider call. Once the attempt commits, keep the input in history even if contact is uncertain. Do not replay it.
+**Fixed separately before C3 (`cd8d3456`).** The eligibility check finishes before the [guarded commit](../architecture/execution.md#send-attempt-and-result-recording). Repeating both interruptions left the submission pending on reopen and reported it as not sent on ending the pause. A failed commit still prevents contact. Once the attempt commits, keep the input in history even if contact is uncertain. Do not replay it.
 
 ### Conversation history query
 

@@ -133,6 +133,12 @@ cover the changes below.
 The tool does the work. Urd handles scheduling, cancellation, diagnostics, result limits,
 pruning, recording and delivery.
 
+**Read pilot:** `ReadDefinition` uses the same field names and limits to build the three
+schemas and parse each call. `ReadTool` binds a definition to the existing file queue. It
+passes the validated input straight to the reader, without a JSON translation step. The
+catalogue still shares each bound tool; only the input is per call. This is not the target
+per-call `AgentTool` lifecycle or a general schema framework.
+
 ### Before a call
 
 - `ToolCatalog` holds immutable definitions and the means to create each tool. Urd can offer

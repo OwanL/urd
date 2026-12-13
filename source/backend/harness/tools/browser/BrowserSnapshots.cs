@@ -112,12 +112,9 @@ internal sealed class BrowserSnapshots {
     if (ToolOutputLimit.Fits(view))
       return view;
     string path = Path.Combine(Path.GetTempPath(), $"urd-browser-snapshot-{Guid.NewGuid():N}.txt");
-    try {
-      await File.WriteAllTextAsync(path, view, cancellation).ConfigureAwait(false);
-    } catch {
-      File.Delete(path);
-      throw;
-    }
+    using var spill = new SpillFile(path);
+    await using (var writer = new StreamWriter(spill.Stream, new UTF8Encoding(false)))
+      await writer.WriteAsync(view.AsMemory(), cancellation).ConfigureAwait(false);
     string notice = $"[Output truncated. Full output: {path}]\n";
     string cut = "[Snapshot cut. Use snapshot ref= with a kept node's ref to inspect omitted content.]\n";
     int noticeLines = notice.Count('\n') + cut.Count('\n');
@@ -129,8 +126,11 @@ internal sealed class BrowserSnapshots {
     string? depthView = SnapshotTree.DepthView(snapshot,
         ToolOutputLimits.MaxBytes - noticeBytes - preludeBytes,
         ToolOutputLimits.MaxLines - noticeLines - preludeLines);
-    if (depthView is null)
-      return ToolOutputLimit.ReuseSpill(path, new ToolOutput(view, [])).Text;
-    return $"{notice}{cut}{header}{(header.Length == 0 ? "" : "\n")}{depthView}";
+    string separator = header.Length == 0 ? "" : "\n";
+    string result = depthView is null
+      ? ToolOutputLimit.ReuseSpill(path, new ToolOutput(view, [])).Text
+      : $"{notice}{cut}{header}{separator}{depthView}";
+    spill.Publish();
+    return result;
   }
 }

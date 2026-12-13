@@ -18,10 +18,8 @@ internal sealed class BashOutput : IDisposable {
   private long lastCompletedLineBytes;
   private bool openLine;
   private bool decodedAnyText;
-  private FileStream? spill;
-  private string? spillPath;
+  private SpillFile? spill;
   private bool finished;
-  private bool published;
 
   private long TotalLines => completedLines + (openLine ? 1 : 0);
   private bool Truncated => TotalLines > ToolOutputLimits.MaxLines || decodedBytes > ToolOutputLimits.MaxBytes;
@@ -33,7 +31,7 @@ internal sealed class BashOutput : IDisposable {
     Decode(bytes.Span, flush: false);
     if (spill is not null || rawBytes > ToolOutputLimits.MaxBytes || Truncated) {
       EnsureSpill();
-      spill!.Write(bytes.Span);
+      spill!.Stream.Write(bytes.Span);
     } else {
       prefix.Write(bytes.Span);
     }
@@ -45,8 +43,7 @@ internal sealed class BashOutput : IDisposable {
     Decode([], flush: true);
     if (Truncated)
       EnsureSpill();
-    spill?.Dispose();
-    spill = null;
+    spill?.Stream.Dispose();
     finished = true;
   }
 
@@ -54,6 +51,7 @@ internal sealed class BashOutput : IDisposable {
 
   public ToolOutput Result(long durationMs, int? exitCode, bool timedOut, double timeoutSeconds, string executable,
       bool processMayStillBeRunning = false) {
+    string? spillPath = spill?.Path;
     SnapshotData snapshot = Snapshot();
     string text = snapshot.Text;
     if (text.Length == 0)
@@ -74,12 +72,11 @@ internal sealed class BashOutput : IDisposable {
       text += $"\n\nCommand exited with code {exitCode}.";
     if (processMayStillBeRunning)
       text += "\n\nStop was requested, but cleanup could not be confirmed. The command may still be running.";
-    published = true;
     int? spillPreviewEnd = Truncated ? previewEnd : null;
     string spillSuffix = Truncated ? text[suffixStart..] : "";
     ToolOutputSpill? savedOutput = spillPath is null ? null
       : new ToolOutputSpill(spillPath, Tail: true, PreviewEnd: spillPreviewEnd, Suffix: spillSuffix);
-    return new ToolOutput(text, [], JsonSerializer.SerializeToElement(new {
+    var result = new ToolOutput(text, [], JsonSerializer.SerializeToElement(new {
       durationMs, exitCode, timedOut, processMayStillBeRunning, fullOutputPath = spillPath, executable,
       truncation = new {
         truncated = Truncated, truncatedBy = snapshot.Limit, totalLines = TotalLines, totalBytes = decodedBytes,
@@ -87,26 +84,26 @@ internal sealed class BashOutput : IDisposable {
         maxLines = ToolOutputLimits.MaxLines, maxBytes = ToolOutputLimits.MaxBytes
       }
     }), IsError: timedOut || exitCode is not (0 or null), Spill: savedOutput);
+    spill?.Publish();
+    return result;
   }
 
   public ToolOutput Failure(Exception failure, long durationMs, string executable) {
+    string? spillPath = spill?.Path;
     string text = Preview();
     text += $"\n\nbash failed: {failure.Message}";
     if (spillPath is not null)
       text += $"\n[Output spill may be incomplete: {spillPath}]";
-    published = true;
-    return new ToolOutput(text.TrimStart('\n'), [], JsonSerializer.SerializeToElement(new {
+    var result = new ToolOutput(text.TrimStart('\n'), [], JsonSerializer.SerializeToElement(new {
       durationMs, executable, partialOutputPath = spillPath, outputComplete = false
     }), IsError: true);
+    spill?.Publish();
+    return result;
   }
 
   public void Dispose() {
-    spill?.Dispose();
-    spill = null;
     prefix.Dispose();
-    // Cancelled/fenced calls have no model-visible result; do not retain an undiscoverable raw log.
-    if (!published && spillPath is not null)
-      File.Delete(spillPath);
+    spill?.Dispose();
   }
 
   private void Decode(ReadOnlySpan<byte> bytes, bool flush) {
@@ -196,10 +193,10 @@ internal sealed class BashOutput : IDisposable {
   private void EnsureSpill() {
     if (spill is not null)
       return;
-    spillPath = Path.Combine(Path.GetTempPath(), $"urd-bash-{Guid.NewGuid():N}.log");
-    spill = new FileStream(spillPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+    string path = Path.Combine(Path.GetTempPath(), $"urd-bash-{Guid.NewGuid():N}.log");
+    spill = new SpillFile(path, FileOptions.None);
     prefix.Position = 0;
-    prefix.CopyTo(spill);
+    prefix.CopyTo(spill.Stream);
     prefix.SetLength(0);
   }
 

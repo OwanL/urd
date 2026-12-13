@@ -92,21 +92,20 @@ internal sealed class WebReadOutput(WebReadPages pages, LocalReader reader = Loc
       return pages.Start(document);
     }
     string path = Path.Combine(Path.GetTempPath(), $"urd-web-read-{Guid.NewGuid():N}{SpillExtension(kind)}");
-    try {
-      await File.WriteAllTextAsync(path, text, cancellation).ConfigureAwait(false);
-    } catch {
-      File.Delete(path);
-      throw;
-    }
+    using var spill = new SpillFile(path);
+    await using (FileStream file = spill.Stream)
+      await file.WriteAsync(payload, cancellation).ConfigureAwait(false);
     string preview = Slice(text, WebReadLimits.PreviewTextBytes);
     string body = $"{header}\n\n" +
       $"[Full text: {path} ({Bytes(payload.Length)} bytes). Source: {requestedUrl}] Preview below; search or read the file for more.\n" +
       preview;
     string spilled = $"{body}\n{Notices(visit, extractionTruncated)}".TrimEnd();
     int previewEnd = Math.Min(body.Length, spilled.Length);
-    return new ToolOutput(spilled, [], Details(visit, requestedUrl, WebKindName(kind), WebReadStatus.Completed,
+    var result = new ToolOutput(spilled, [], Details(visit, requestedUrl, WebKindName(kind), WebReadStatus.Completed,
       payload.Length, extractionTruncated, true, path, payload.Length),
       Spill: new ToolOutputSpill(path, PreviewEnd: previewEnd, Suffix: spilled[previewEnd..]));
+    spill.Publish();
+    return result;
   }
 
   private static string HeaderField(string value) {

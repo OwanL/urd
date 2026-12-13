@@ -8,34 +8,26 @@ internal static class ToolOutputLimit {
     if (Fits(output.Text))
       return output;
 
-    string? path = output.Spill?.Path;
-    bool existing = path is not null;
-    if (path is null) {
-      path = Path.Combine(Path.GetTempPath(), $"urd-tool-output-{Guid.NewGuid():N}.txt");
-      bool created = false;
-      try {
-        await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read,
-          8192, FileOptions.Asynchronous);
-        created = true;
-        await using var writer = new StreamWriter(file, new UTF8Encoding(false));
-        await writer.WriteAsync(output.Text).ConfigureAwait(false);
-      } catch {
-        if (created)
-          File.Delete(path);
-        throw;
-      }
-    }
-    return Truncate(output, path, existing);
+    if (output.Spill is { } existing)
+      return Truncate(output, existing.Path);
+
+    string path = Path.Combine(Path.GetTempPath(), $"urd-tool-output-{Guid.NewGuid():N}.txt");
+    using var spill = new SpillFile(path);
+    await using (var writer = new StreamWriter(spill.Stream, new UTF8Encoding(false)))
+      await writer.WriteAsync(output.Text).ConfigureAwait(false);
+    ToolOutput result = Truncate(output, path);
+    spill.Publish();
+    return result;
   }
 
   // Applies the shared cap to a result whose complete text is already saved at path, so tools
   // that spill locally share one saved file and the same truncate shape as the shared path.
   internal static ToolOutput ReuseSpill(string path, ToolOutput output) =>
-    Fits(output.Text) ? output : Truncate(output, path, existing: true);
+    Fits(output.Text) ? output : Truncate(output, path);
 
-  private static ToolOutput Truncate(ToolOutput output, string path, bool existing) {
+  private static ToolOutput Truncate(ToolOutput output, string path) {
     string notice = $"[Output truncated. Full output: {path}]\n";
-    ToolOutputSpill? spill = existing ? output.Spill : null;
+    ToolOutputSpill? spill = output.Spill;
     string preview = spill?.PreviewEnd is int end ? output.Text[..end] : output.Text;
     string suffix = spill?.Suffix ?? "";
     int remainingBytes = ToolOutputLimits.MaxBytes - Encoding.UTF8.GetByteCount(notice);

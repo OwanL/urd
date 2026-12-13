@@ -120,6 +120,14 @@ Use the existing local suites as starting points: `StartingPrepassTests`, `Subag
 - **Temporary tool output:** keep disposable files in OS temporary storage. Leave cleanup to the host without assuming a retention period or guaranteed deletion. Create files with owner-only access. Check Bash, web reads, browser snapshots and the shared output limit under permissive defaults.
 - **Defer image preservation to build and deployment.** Closing a chat during a build trial can delete images that rollback still needs. Rollback restores the database references, not the files. Verify this risk with an owned profile: close a chat during a trial, roll back, restart and check user, tool and Markdown images. If the trial build is kept, check that cleanup still preserves shared images.
 
+### Send acknowledgement — decided
+
+Keep pending requests local to the browser tab. Reload checks the saved submission ID; only explicit Retry resends the original request. Other clients can read the conversation without inheriting the pending request.
+
+For direct Send and queued prompts, reserve HTTP 400 for known invalid requests rejected before commit. Narrow the [route exception filter](../../source/hosting/server/RouteExceptionFilter.cs) mapping: an `ArgumentException` or `JsonException` from inside Core is not by itself proof of bad input. Keep unexpected failures as server errors so the client can check the receipt.
+
+Test both paths: a malformed first attempt leaves the draft editable and stores no submission. Inject a failure after commit, reload and verify the matching receipt resolves the uncertainty without another submission. A missing receipt is not a refusal.
+
 ### Tool migration
 
 Test the [dispatch design](../architecture/execution.md#tool-dispatch) independently of the loop extraction. Use local, owned profiles. Start with `read` and its family variants before migrating other built-ins.

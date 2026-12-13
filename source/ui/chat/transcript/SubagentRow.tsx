@@ -87,14 +87,7 @@ export function SubagentRow({
   const [visible, setVisible] = useState(false);
   const [now, setNow] = useState(Date.now);
   const root = useViewport(viewport);
-  const details = useSubagentCall(
-    client,
-    sessionId,
-    row.entry.entry.historyRevision,
-    tool,
-    visible,
-  );
-  const polledDetails = details && (!child || details.id === child.sessionId) ? details : null;
+  const polledDetails = useSubagentCall(client, sessionId, row, visible);
   const boardTitle = child?.title?.trim() ?? "";
   const boardCostUsd = child?.costUsd ?? null;
   const boardCostPartial = child?.costPartial ?? false;
@@ -224,7 +217,7 @@ export function SubagentRow({
   const model = modelDisplayName(child?.modelId ?? currentDetails?.modelId, modelNames ?? null);
   const cost = child ? { usd: child.costUsd, partial: child.costPartial } : null;
   const costLabel = cost && (cost.usd !== null || cost.partial) ? subagentCostLabel(cost) : "—";
-  const childId = currentDetails?.id ?? child?.sessionId;
+  const childId = child?.sessionId;
   const titleText = (
     <span class="subagent-title-text" data-streaming-field="title">
       {title}

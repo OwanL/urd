@@ -123,10 +123,44 @@ void describe("subagent title", { concurrency: 2 }, () => {
     await page.locator("output").getByText("child", { exact: true }).waitFor();
   });
 
-  void test("failed settled call loads a one-line preview", async (t) => {
+  void test("a visible call waits for its child before loading details", async (t) => {
+    const { page, url } = await setup(t);
+    let reads = 0;
+    await page.route(callUrl, (route) => {
+      reads++;
+      return route.fulfill({ json: subagentCall("Late child", false) });
+    });
+    await page.goto(`${url}?starting`);
+    await page.getByText("Starting subagent…", { exact: true }).waitFor();
+    await page.clock.runFor(6_000);
+    assert.equal(reads, 0);
+    await page.getByRole("button", { name: "Create child" }).click();
+    await page.getByRole("button", { name: "Late child" }).waitFor();
+    assert.equal(reads, 1);
+  });
+
+  void test("a missing linked child does not trigger timed retries", async (t) => {
+    const { page, url } = await setup(t);
+    let reads = 0;
+    await page.route(callUrl, (route) => {
+      reads++;
+      return route.fulfill({ status: 404 });
+    });
+    const response = page.waitForResponse(callUrl);
+    await page.goto(`${url}?projected`);
+    await response;
+    await page.clock.runFor(6_000);
+    assert.equal(reads, 1);
+  });
+
+  void test("failed call shows its report without looking up a child, even after scrolling", async (t) => {
     const { page, url } = await setup(t, 360);
     let reports = 0;
-    await page.route(callUrl, (route) => route.fulfill({ status: 404 }));
+    let reads = 0;
+    await page.route(callUrl, (route) => {
+      reads++;
+      return route.fulfill({ status: 404 });
+    });
     await page.route(reportUrl, (route) => {
       reports++;
       return route.fulfill({ json: { output: "No eligible model", truncated: false } });
@@ -139,6 +173,11 @@ void describe("subagent title", { concurrency: 2 }, () => {
     assert.ok(reports > 0);
     assert.equal(await page.locator(".subagent-report").count(), 0);
     assert.match(await preview.innerText(), /^Failed:/);
+    await page.getByText("End of transcript").scrollIntoViewIfNeeded();
+    await page.clock.runFor(500);
+    await surface.scrollIntoViewIfNeeded();
+    await page.clock.runFor(6_000);
+    assert.equal(reads, 0);
   });
 
   void test("pending and waiting background calls expose truthful state and the standard icon", async (t) => {

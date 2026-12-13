@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { RequestError } from "../../../http/RequestError.ts";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import type { SubagentCall } from "../../../sessions/SubagentCall.ts";
-import type { TranscriptToolFacts } from "../../../sessions/transcript/Messages.ts";
+import type { TranscriptRow } from "../../../sessions/transcript/TranscriptProtocol.ts";
 
 const childRetryDelays = [250, 750, 1_500, 3_000];
 const maxCachedChildren = 200;
@@ -17,10 +17,6 @@ function cacheFor(client: SessionClient) {
   return cache;
 }
 
-function cacheKey(sessionId: string, revision: number, requestId: string, callId: string) {
-  return JSON.stringify([sessionId, revision, requestId, callId]);
-}
-
 function remember(client: SessionClient, key: string, child: SubagentCall) {
   const cache = cacheFor(client);
   cache.delete(key);
@@ -31,21 +27,22 @@ function remember(client: SessionClient, key: string, child: SubagentCall) {
 export function useSubagentCall(
   client: SessionClient,
   sessionId: string,
-  historyRevision: number,
-  tool: TranscriptToolFacts | null,
+  row: TranscriptRow,
   visible: boolean,
 ): SubagentCall | null {
-  const { requestId, callId, started, isClosed, outcome } = tool ?? {
+  const childId = row.child?.sessionId;
+  const { historyRevision } = row.entry.entry;
+  const { requestId, callId, started, isClosed, outcome } = row.entry.tool ?? {
     requestId: "",
     callId: "",
     started: false,
     isClosed: false,
     outcome: null,
   };
-  const key = cacheKey(sessionId, historyRevision, requestId, callId);
+  const key = JSON.stringify([sessionId, historyRevision, requestId, callId, childId]);
   const lookup = useMemo(
-    () => ({ client, sessionId, historyRevision, requestId, callId, key }),
-    [client, sessionId, historyRevision, requestId, callId, key],
+    () => ({ client, sessionId, requestId, callId, key }),
+    [client, sessionId, requestId, callId, key],
   );
   const [resolved, setResolved] = useState<{ key: string; child: SubagentCall } | null>(() => {
     const child = cacheFor(client).get(key);
@@ -54,7 +51,8 @@ export function useSubagentCall(
   const child = resolved?.key === key ? resolved.child : (cacheFor(client).get(key) ?? null);
 
   useEffect(() => {
-    if (!visible || (!started && !isClosed)) return;
+    // The transcript publishes the link on creation. A call can fail before it has a child.
+    if (!visible || !childId || (!started && !isClosed)) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
@@ -67,12 +65,8 @@ export function useSubagentCall(
       void lookup.client
         .getSubagentForCall(lookup.sessionId, lookup.requestId, lookup.callId, controller.signal)
         .then((link) => {
-          if (controller.signal.aborted) return;
-          if (link === null) {
-            if (!isClosed || attempt < childRetryDelays.length) retrySoon();
-            return;
-          }
-          if (link.parentId !== lookup.sessionId || (lastLink && link.id !== lastLink.id)) return;
+          if (controller.signal.aborted || !link) return;
+          if (link.parentId !== lookup.sessionId || link.id !== childId) return;
           const current = lastLink;
           const updated: SubagentCall = current
             ? {
@@ -110,6 +104,6 @@ export function useSubagentCall(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [lookup, visible, started, isClosed, outcome]);
+  }, [lookup, childId, visible, started, isClosed, outcome]);
   return child;
 }

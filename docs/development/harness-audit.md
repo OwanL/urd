@@ -277,7 +277,7 @@ Five concrete mismatches verified in HEAD `8dfaf796`:
 4. **`WebReadTool.cs:14-16` / `WebReadOutput.cs:81-96` vs `SessionToolCatalog.cs:39-51`:** `web_read` spills results >8 KB to a temp file and instructs the agent to read/search that file, even when `SessionToolCatalog.Create` is constructed without file or shell tools (`environment is null || !processTools`), leaving the spill path unusable.
 5. **`ListPendingCallsTool.cs:15-18` & `CancelPendingCallsTool.cs:10-12` vs `SessionToolExecution.cs:83-91,145-155`:** Descriptions refer to *"pending tool calls"* and *"all pending tool calls"*, though the registry tracks only **background** calls and excludes concurrent foreground sibling calls.
 
-### 20. `errors.jsonl` subagent-lookup 404 storm (needs instrumentation before changing retry logic)
+### 20. `errors.jsonl` subagent-lookup 404 storm (UI retries fixed)
 
 - **Evidence:**
   - At `2026-12-11 02:25:40 UTC`, `errors.jsonl` had **732 valid records**:
@@ -287,11 +287,8 @@ Five concrete mismatches verified in HEAD `8dfaf796`:
     - 9 other HTTP errors
     - 35 provider failures (31 unavailable, 3 invalid response, 1 rate-limit)
     - 3 provider recovery records (WebSocket -> HTTPS fallback succeeded in 105.68s, 34.80s, and 5.13s; not additional failures)
-- **Root cause hypothesis (not yet proved):**
-  - `source/hosting/server/SubagentRoutes.cs:22-29` returns HTTP 404 for an absent child; `source/ui/sessions/SessionClient.ts:196-207` maps 404 to `null`; `source/ui/chat/transcript/tool-calls/useSubagentCall.ts:56-73` can retry while the transcript remains open (commit `35bd4b07` added metadata caching/revalidation but did not remove missing-link retries).
-  - Because `errors.jsonl` omits sanitized parent/request/call IDs, UI retry amplification is **plausible, not proved**.
-- **Suggested fix:**
-  - Log sanitized parent/request/call linkage on subagent-lookup 404s (or reproduce in an owned UI test with a missing/deleted child) before changing `useSubagentCall` retry behavior.
+- **Reproduction:** In an isolated browser test, one failed call with no child triggered five lookups. Scrolling away and back restarted them. An open call kept retrying every three seconds. The historical log lacks call IDs, so we cannot attribute all 430 errors to these retries.
+- **Fix:** `useSubagentCall` waits for the transcript to link a child before fetching details. A 404 stops polling rather than scheduling a retry. `SubagentTitle.browser.ts` covers delayed creation, failure before creation, scrolling and a missing linked child.
 
 ---
 

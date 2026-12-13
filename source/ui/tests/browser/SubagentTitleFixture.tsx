@@ -12,6 +12,14 @@ const client = new SessionClient(new URL(location.href));
 const viewport = new ViewportActivity();
 const params = new URLSearchParams(location.search);
 const failed = params.has("failed");
+const projected = params.has("projected");
+const child = {
+  sessionId: "child",
+  title: projected ? "Projected child" : null,
+  modelId: "fixture-model",
+  costUsd: projected ? 0.3 : null,
+  costPartial: false,
+};
 const row: TranscriptRow = {
   entryOrder: 1,
   entry: {
@@ -33,15 +41,7 @@ const row: TranscriptRow = {
       endedAt: null,
     },
   },
-  child: params.has("projected")
-    ? {
-        sessionId: "child",
-        title: "Projected child",
-        modelId: "fixture-model",
-        costUsd: 0.3,
-        costPartial: false,
-      }
-    : null,
+  child: failed || params.has("pending") || params.has("starting") ? null : child,
   toolLabel: null,
   fold: null,
   managedImages: [],
@@ -51,6 +51,7 @@ function Fixture() {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const [opened, setOpened] = useState("");
   const [settled, setSettled] = useState(failed);
+  const [linkedChild, setLinkedChild] = useState(row.child);
   const currentRow = settled
     ? {
         ...row,
@@ -80,7 +81,7 @@ function Fixture() {
       >
         <SubagentNavigationContext.Provider value={(child) => setOpened(child.id)}>
           <SubagentRow
-            row={currentRow}
+            row={{ ...currentRow, child: linkedChild }}
             client={client}
             sessionId="parent"
             viewport={viewport}
@@ -90,7 +91,11 @@ function Fixture() {
         </SubagentNavigationContext.Provider>
       </ToolRowInteractionsProvider>
       {opened && <output>{opened}</output>}
+      {params.has("starting") && (
+        <button onClick={() => setLinkedChild(child)}>Create child</button>
+      )}
       <button onClick={() => setSettled(true)}>Complete fixture</button>
+      {failed && <div style={{ marginTop: 500 }}>End of transcript</div>}
     </div>
   );
 }

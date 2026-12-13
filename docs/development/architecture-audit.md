@@ -136,6 +136,10 @@ Apply the [browser responsibilities](../architecture/transcript.md#browser-respo
 2. Consolidate history sizing in `TranscriptCoverage`. Check both directions at the selection limit, a change of direction during a pending read and a window that does not fill the viewport. Verify that dragging a selection into older history preserves the text and reading anchor.
 3. Assess the `useTranscriptStaging` interface before extracting it. Check that a superseded candidate cannot replace the live view. Reuse the viewport and streaming image browser cases for resize, focus, image reuse and fallback when the live rows do not fill the viewport.
 
+### Preference updates across clients — keep as is
+
+Keep the existing refresh behaviour and collection writes. Two clients editing the same list can overwrite each other's changes, but there's no reported problem to justify new server events or per-item commands. Revisit if concurrent edits cause lost changes in practice.
+
 ### Tool migration
 
 Test the [dispatch design](../architecture/execution.md#tool-dispatch) independently of the loop extraction. Use local, owned profiles. Start with `read` and its family variants before migrating other built-ins.

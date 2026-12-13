@@ -118,7 +118,7 @@ Use the existing local suites as starting points: `StartingPrepassTests`, `Subag
 
 - **Keep** SQLite, its concurrency model and migrations. Preserve stored enum values and JSON formats when refactoring.
 - **Temporary tool output:** keep disposable files in OS temporary storage. Leave cleanup to the host without assuming a retention period or guaranteed deletion. Create files with owner-only access. Check Bash, web reads, browser snapshots and the shared output limit under permissive defaults.
-- **Defer image preservation to build and deployment.** Closing a chat during a build trial can delete images that rollback still needs. Rollback restores the database references, not the files. Verify this risk with an owned profile: close a chat during a trial, roll back, restart and check user, tool and Markdown images. If the trial build is kept, check that cleanup still preserves shared images.
+- **Keep build switching as is for now.** On a disposable profile, closing a chat between checkpoint and rollback deleted its unique user, tool and Markdown images. After [restore](../../source/hosting/server/build-management/BuildHostRestore.cs) and restart the database references returned, but not the files. Keep preserved shared images until the last referencing chat closed. Avoid closing chats during an unconfirmed trial. Revisit this limitation when planning distribution and automatic updates: deferring deletion would require compatible candidates, while a supervisor snapshot would touch every image on each switch.
 
 ### Send acknowledgement — decided
 

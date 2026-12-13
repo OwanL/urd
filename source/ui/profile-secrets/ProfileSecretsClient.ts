@@ -2,6 +2,7 @@ import { requestJson } from "../http/Requests.ts";
 
 export interface ProfileSecretsStatus {
   readonly state: "initializing" | "available" | "unavailable" | "keyUnavailable" | "invalidData";
+  readonly pending?: boolean;
   readonly message: string | null;
   readonly setupCommand?: string | null;
 }

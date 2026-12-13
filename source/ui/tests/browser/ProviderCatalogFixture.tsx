@@ -40,6 +40,9 @@ function Fixture() {
       <button type="button" onClick={models.providersChanged}>
         Notify metadata change
       </button>
+      <button type="button" onClick={() => render(null, document.body)}>
+        Unmount settings
+      </button>
     </main>
   );
 }

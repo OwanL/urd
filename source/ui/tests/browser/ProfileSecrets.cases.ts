@@ -166,3 +166,120 @@ void test("profile secrets deny foreign-origin access in Chromium", async (t) =>
   assert.equal(rejected.status(), 403);
   assert.equal(rejected.headers()["access-control-allow-origin"], undefined);
 });
+
+async function pendingVault(t: TestContext) {
+  const page = await fixturePage(t);
+  page.setDefaultTimeout(4_000);
+  await page.clock.install();
+  const methods: string[] = [];
+  let refreshes = 0;
+  let outcome: "pending" | "success" | "failure" = "pending";
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/providers/available") refreshes++;
+  });
+  await page.route("**/api/profile-secrets**", (route) => {
+    methods.push(route.request().method());
+    const pending = outcome === "pending";
+    const message = pending ? `Waiting ${methods.length}` : "Locked";
+    return route.fulfill({
+      json: outcome === "success" ? available : { state: "unavailable", pending, message },
+    });
+  });
+  await open(page);
+  await page.getByText("Waiting 1").waitFor();
+  const initial = refreshes;
+  return {
+    page,
+    methods,
+    refreshes: () => refreshes - initial,
+    finish(result: "success" | "failure") {
+      outcome = result;
+    },
+  };
+}
+
+void test("late vault success refreshes provider choices once without focus or Retry", async (t) => {
+  const vault = await pendingVault(t);
+  vault.finish("success");
+  const refreshed = vault.page.waitForRequest("**/api/providers/available");
+  await vault.page.clock.fastForward(2_000);
+  await refreshed;
+  await button(vault.page, "Retry").waitFor({ state: "detached" });
+  await vault.page.clock.fastForward(5_000);
+  assert.equal(vault.refreshes(), 1);
+  assert.deepEqual(vault.methods, ["GET", "GET"]);
+});
+
+void test("a transient vault status error does not end pending observation", async (t) => {
+  const vault = await pendingVault(t);
+  const { page } = vault;
+  await page.route("**/api/profile-secrets", (route) => route.fulfill({ status: 503 }), {
+    times: 1,
+  });
+  const failed = page.waitForResponse((response) => response.status() === 503);
+  await page.clock.fastForward(2_000);
+  await failed;
+  vault.finish("success");
+  const refreshed = page.waitForRequest("**/api/providers/available");
+  await page.clock.runFor(4_000);
+  await refreshed;
+  assert.deepEqual(vault.methods, ["GET", "GET"]);
+});
+
+void test("a completed vault failure ends observation", async (t) => {
+  const vault = await pendingVault(t);
+  vault.finish("failure");
+  await vault.page.clock.fastForward(2_000);
+  await vault.page.getByText("Locked").waitFor();
+  await vault.page.clock.fastForward(5_000);
+  assert.equal(vault.refreshes(), 0);
+  assert.deepEqual(vault.methods, ["GET", "GET"]);
+});
+
+void test("pending vault reads do not extend the deadline, but focus still checks", async (t) => {
+  const { page, methods } = await pendingVault(t);
+  await page.clock.fastForward(40_000);
+  await page.getByText("Waiting 2").waitFor();
+  await page.clock.fastForward(30_000);
+  assert.deepEqual(methods, ["GET", "GET"]);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByText("Waiting 3").waitFor();
+  await page.clock.fastForward(5_000);
+  assert.deepEqual(methods, ["GET", "GET", "GET"]);
+});
+
+void test("manual Retry can start a new vault attempt after observation expired", async (t) => {
+  const vault = await pendingVault(t);
+  const { page } = vault;
+  await page.clock.fastForward(70_000);
+  await page.route("**/api/profile-secrets/retry", (route) =>
+    route.fulfill({ json: { state: "initializing", pending: true } }),
+  );
+  await button(page, "Retry").click();
+  await page.getByText("Checking credential storage…").waitFor();
+  vault.finish("success");
+  const refreshed = page.waitForRequest("**/api/providers/available");
+  await page.clock.fastForward(2_000);
+  await refreshed;
+  assert.deepEqual(vault.methods, ["GET", "GET"]);
+});
+
+void test("pending vault observation pauses when hidden and stops on disposal", async (t) => {
+  const { page, methods } = await pendingVault(t);
+  const visibility = (state: DocumentVisibilityState) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+  await visibility("hidden");
+  await page.clock.fastForward(5_000);
+  assert.deepEqual(methods, ["GET"]);
+  await visibility("visible");
+  await page.getByText("Waiting 2").waitFor();
+  await button(page, "Unmount settings").click();
+  await page.getByText("Waiting 2").waitFor({ state: "detached" });
+  // Run passive cleanup after paint before advancing past the next poll.
+  await page.clock.runFor(5_000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.deepEqual(methods, ["GET", "GET"]);
+});

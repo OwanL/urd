@@ -79,6 +79,7 @@ public sealed class ProfileSecretsLifecycleTests {
 
     secrets.Start(store.ProfileSecrets);
     await WaitForStatusAsync(secrets, ProfileSecretsState.Unavailable);
+    Assert.False(secrets.Status.Pending);
     string orphan = Assert.Single(vault.Writes);
     Assert.Null(store.ProfileSecrets.ReadKeyBinding());
     Assert.False(secrets.IsAvailable);
@@ -204,6 +205,7 @@ public sealed class ProfileSecretsLifecycleTests {
       secrets.Start(store.ProfileSecrets);
       await entered.Task.WaitAsync(TestTimeout);
       await WaitForStatusAsync(secrets, ProfileSecretsState.Unavailable);
+      Assert.True(secrets.Status.Pending);
       ProfileSecretsStatus[] retries = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Task.Run(secrets.Retry)));
       Assert.All(retries, status => Assert.Equal(ProfileSecretsState.Unavailable, status.State));
       Assert.Single(vault.Reads);
@@ -213,6 +215,8 @@ public sealed class ProfileSecretsLifecycleTests {
       release.TrySetResult();
     }
     await secrets.WhenAvailable.WaitAsync(TestTimeout);
+    Assert.False(secrets.Status.Pending);
+    Assert.Single(vault.Reads);
     Assert.Single(vault.Writes);
   }
 
@@ -245,6 +249,7 @@ public sealed class ProfileSecretsLifecycleTests {
       Assert.True(status.Headers.CacheControl!.NoStore);
       JsonElement wireStatus = await status.Content.ReadFromJsonAsync<JsonElement>();
       Assert.Contains(wireStatus.GetProperty("state").GetString(), new[] { "initializing", "unavailable" });
+      Assert.True(wireStatus.GetProperty("pending").GetBoolean());
       string providerPath = $"/api/providers/{provider.Id:D}";
       JsonElement credentials = await server.Client.GetFromJsonAsync<JsonElement>($"{providerPath}/credentials");
       Assert.True(credentials.GetProperty("credentialsUnavailable").GetBoolean());

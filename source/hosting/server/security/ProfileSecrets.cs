@@ -9,7 +9,7 @@ namespace Urd.Server;
 // Native calls may outlive shutdown; none runs under either of the locks below.
 internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
   private const int KeySize = 32;
-  private static readonly ProfileSecretsStatus Initializing = new(ProfileSecretsState.Initializing);
+  private static readonly ProfileSecretsStatus Initializing = new(ProfileSecretsState.Initializing, Pending: true);
   private static readonly ProfileSecretsStatus Available = new(ProfileSecretsState.Available);
   private static readonly ProfileSecretsStatus SystemdAvailable = new(ProfileSecretsState.Available,
       "Credential storage: systemd service credential.");
@@ -26,7 +26,7 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
   private static readonly ProfileSecretsStatus SystemdKeyUnavailable = new(ProfileSecretsState.KeyUnavailable,
       "The original profile key is unavailable. Restore the original systemd credential, then retry.");
   private static readonly ProfileSecretsStatus StillWaiting = new(ProfileSecretsState.Unavailable,
-      "The system credential store has not responded yet. Unlock it if prompted, then check again.");
+      "The system credential store has not responded yet. Unlock it if prompted, then check again.", Pending: true);
   private readonly object stateGate = new();
   private readonly object storeGate = new();
   private readonly TaskCompletionSource available = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -37,7 +37,7 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
   private IProfileSecretProtector? protector;
   private ProfileSecretStorage? storage;
   private ProfileSecretsStatus status = Initializing;
-  private bool started, attemptPending, stopping;
+  private bool started, stopping;
 
   internal ProfileSecrets(IProfileKeyVault vault, string dataRoot, TimeSpan? observationLimit = null,
       SystemdProfileCredential? systemd = null) {
@@ -78,7 +78,7 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
 
   internal ProfileSecretsStatus Retry() {
     lock (stateGate) {
-      if (started && !stopping && !attemptPending && status.State != ProfileSecretsState.Available)
+      if (started && !stopping && !status.Pending && status.State != ProfileSecretsState.Available)
         StartAttempt();
       return status;
     }
@@ -122,7 +122,6 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
 
   private void StartAttempt() {
     status = Initializing;
-    attemptPending = true;
     _ = ObserveAsync(Task.Run(Initialize));
   }
 
@@ -139,7 +138,6 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
       outcome = await pending;
     }
     lock (stateGate) {
-      attemptPending = false;
       if (stopping) {
         outcome.Protector?.Dispose();
         return;

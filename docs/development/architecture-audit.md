@@ -114,6 +114,12 @@ Use the existing local suites as starting points: `StartingPrepassTests`, `Subag
 2. Apply the same boundary to `QueuePrompt`, `DispatchPrompts` and `Continue`. Check that a queued prompt survives restart, a repeated Continue cannot resume a later pause, and shutdown cannot race a new start. Inject a publication failure after commit: the receipt must survive without a provider call.
 3. Use `store.SessionExecutions.CreateRequest` inside the session's `CreateNextRequest` path. Keep input assignment and history capture together; prepare messages after releasing both locks. Check a late tool result against the next request and restart.
 
+### Storage review — decisions and follow-up
+
+- **Keep** SQLite, its concurrency model and migrations. Preserve stored enum values and JSON formats when refactoring.
+- **Temporary tool output:** keep disposable files in OS temporary storage. Leave cleanup to the host without assuming a retention period or guaranteed deletion. Create files with owner-only access. Check Bash, web reads, browser snapshots and the shared output limit under permissive defaults.
+- **Defer image preservation to build and deployment.** Closing a chat during a build trial can delete images that rollback still needs. Rollback restores the database references, not the files. Verify this risk with an owned profile: close a chat during a trial, roll back, restart and check user, tool and Markdown images. If the trial build is kept, check that cleanup still preserves shared images.
+
 ### Tool migration
 
 Test the [dispatch design](../architecture/execution.md#tool-dispatch) independently of the loop extraction. Use local, owned profiles. Start with `read` and its family variants before migrating other built-ins.

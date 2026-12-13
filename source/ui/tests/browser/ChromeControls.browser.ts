@@ -455,9 +455,13 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     await second.press("Shift+F10");
     await menu.getByRole("menuitem", { name: "Unpin tab", exact: true }).click();
     await menu.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "tab");
     await first.press("Delete");
     await page.waitForFunction(() => window.optimisticClose.closePending === 1);
     await first.waitFor({ state: "detached" });
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await focused(second), true, "focus the surviving tab while its pane is loading");
+    await page.evaluate(() => window.optimisticClose.releaseSecondTranscript());
     await page.waitForFunction(
       () => document.activeElement?.getAttribute("aria-selected") === "true",
     );

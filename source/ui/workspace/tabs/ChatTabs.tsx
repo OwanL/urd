@@ -190,13 +190,20 @@ export function ChatTabs({
 
   const focused = document.activeElement;
   const focusedTabId =
-    focused?.matches('[role="tab"]') && tabList.current?.contains(focused) ? focused.id : null;
+    focused?.matches('[role="tab"]') && tabList.current?.contains(focused)
+      ? focused.closest<HTMLElement>(".chat-tab")?.dataset.tabId
+      : null;
   useLayoutEffect(() => {
-    // Remote moves may move or replace a focused tab node. Never steal focus from the chat.
-    if (focusedTabId && document.activeElement === document.body)
-      (document.getElementById(focusedTabId) ?? workingToggle.current ?? selectedTab())?.focus({
-        preventScroll: true,
-      });
+    if (!focusedTabId || document.activeElement !== document.body) return;
+    if (closingIds?.has(focusedTabId)) {
+      // The next tab can take focus before its transcript is ready to display.
+      const next = opening && document.getElementById(tabButtonId(opening.tabId));
+      (selectedTab() ?? next ?? emptyFocusTarget.current)?.focus({ preventScroll: true });
+      return;
+    }
+    // A remote move may replace the focused tab or move it into Working sessions.
+    const tab = document.getElementById(tabButtonId(focusedTabId));
+    (tab ?? workingToggle.current ?? selectedTab())?.focus({ preventScroll: true });
   });
   useLayoutEffect(() => {
     if (!activeId || workingFocusRequest.current !== activeId) return;
@@ -294,11 +301,7 @@ export function ChatTabs({
     const closingTab = document.getElementById(tabButtonId(id));
     const gesture = animateChanges ? closeTally.capture(closingTab) : null;
     closingTab?.focus({ preventScroll: true });
-    const closing = onClose(id);
-    requestAnimationFrame(() => {
-      if (!closingTab?.isConnected) restoreTabFocus();
-    });
-    const receipt = await closing;
+    const receipt = await onClose(id);
     if (receipt && gesture && closeTally.confirm(receipt, gesture))
       setAnnouncement(`${receipt.count} closed today`);
   }

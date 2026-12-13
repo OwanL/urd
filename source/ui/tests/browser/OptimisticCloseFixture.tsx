@@ -1,6 +1,7 @@
 import { render } from "preact";
 import { ProviderClient } from "../../providers/ProviderClient.ts";
 import { Workspace } from "../../workspace/Workspace.tsx";
+import { deferred } from "../support/Deferred.ts";
 import { sessionId, snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
 import { FixtureTranscript } from "./FixtureTranscript.ts";
 import "../../base.css";
@@ -38,9 +39,11 @@ function send(event: string, data: object) {
 }
 
 const fetchFromServer = window.fetch.bind(window);
-const transcript = new FixtureTranscript(send, (id) =>
-  Promise.resolve(sessions.has(id) ? snapshot({ sessionId: id, title: sessions.get(id)! }) : null),
-);
+const secondTranscript = deferred<void>();
+const transcript = new FixtureTranscript(send, async (id) => {
+  if (id === otherId) await secondTranscript.promise;
+  return sessions.has(id) ? snapshot({ sessionId: id, title: sessions.get(id)! }) : null;
+});
 window.fetch = async (input, init) => {
   const path = new URL(String(input), location.href).pathname;
   if (path === "/api/events") {
@@ -134,6 +137,7 @@ window.fetch = async (input, init) => {
 };
 
 const fixture = {
+  releaseSecondTranscript: secondTranscript.resolve,
   get closePending() {
     return pendingCloses.size;
   },

@@ -42,8 +42,8 @@ internal sealed record TranscriptWorkFixture(ExecutionIdentity Run, TranscriptEn
       run = new(session, Guid.NewGuid(), 0);
       firstRequest = Guid.NewGuid();
       var initial = new QuestionPresentation(Guid.NewGuid(), sender, "initial question", First: true, Wakes: true);
-      store.Executions.StartQuestionRun(run, firstRequest, initial, TestLlmSelection.Default);
-      Assert.True(store.Executions.StartRequest(run, firstRequest));
+      store.SessionExecutions.StartQuestionRun(run, firstRequest, initial, TestLlmSelection.Default);
+      Assert.True(store.SessionExecutions.StartRequest(run, firstRequest));
     } else {
       run = Begin(store, session);
       firstRequest = StartRequest(store, run);
@@ -52,8 +52,8 @@ internal sealed record TranscriptWorkFixture(ExecutionIdentity Run, TranscriptEn
     Guid first = ToolReply(firstRequest, "before", "working");
     var question = new QuestionPresentation(Guid.NewGuid(), sender, "question?", First: true, Wakes: true);
     Guid nextRequest = Guid.NewGuid();
-    Assert.NotNull(store.Executions.CreateRequest(run, nextRequest, question));
-    Assert.True(store.Executions.StartRequest(run, nextRequest));
+    Assert.NotNull(store.SessionExecutions.CreateRequest(run, nextRequest, question));
+    Assert.True(store.SessionExecutions.StartRequest(run, nextRequest));
     ToolReply(nextRequest, "after", "more work");
 
     Guid finalRequest = StartRequest(store, run), answer = Guid.NewGuid();
@@ -77,7 +77,7 @@ internal sealed record TranscriptWorkFixture(ExecutionIdentity Run, TranscriptEn
   internal void Settle(UrdStore store, long? workingMs = null) {
     WorkingTimeCheckpoint? checkpoint = workingMs is { } duration
         ? new(duration, [new(SessionWorkingTimeCategory.Model, "generation", null, duration)]) : null;
-    Assert.Equal(ExecutionOutcome.Completed, store.Executions.TryFinish(Run.SessionId, Run.ExecutionId,
+    Assert.Equal(ExecutionOutcome.Completed, store.SessionExecutions.TryFinish(Run.SessionId, Run.ExecutionId,
         ExecutionOutcome.Completed, canStartQueuedInput: false, checkpoint: checkpoint).Result!.Outcome);
   }
 
@@ -89,8 +89,8 @@ internal sealed record TranscriptWorkFixture(ExecutionIdentity Run, TranscriptEn
   }
 
   internal static Guid StartRequest(UrdStore store, ExecutionIdentity run) {
-    Guid request = store.Executions.CreateNextRequest(run)!.RequestId;
-    Assert.True(store.Executions.StartRequest(run, request));
+    Guid request = store.SessionExecutions.CreateNextRequest(run)!.RequestId;
+    Assert.True(store.SessionExecutions.StartRequest(run, request));
     return request;
   }
 }

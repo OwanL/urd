@@ -26,7 +26,7 @@ public sealed class SessionWorkingTimeStorageTests {
       SessionExecutionResult firstSettlement = StopAndSettle(store, session, firstRun);
       completed = store.Snapshots.ReadPersisted(session).WorkingTime!.CompletedMilliseconds;
       Assert.True(completed > 0);
-      Assert.Equal(firstSettlement, store.Executions.TryFinish(session, firstRun, ExecutionOutcome.Cancelled)!);
+      Assert.Equal(firstSettlement, store.SessionExecutions.TryFinish(session, firstRun, ExecutionOutcome.Cancelled)!);
       long firstCompleted = completed;
       Assert.Equal(firstCompleted, store.Snapshots.ReadPersisted(session).WorkingTime!.CompletedMilliseconds);
       Assert.Equal(firstCompleted, StoredExecutions.ReadWorkingMilliseconds(database, firstRun));
@@ -64,7 +64,7 @@ public sealed class SessionWorkingTimeStorageTests {
     Assert.Equal(startedAt, store.Snapshots.ReadPersisted(session).WorkingTime!.StartedAt!.Value);
 
     Assert.Equal(ExecutionOutcome.Failed,
-        store.Executions.TryFinish(session, submission.OperationId, ExecutionOutcome.Failed)!.Outcome);
+        store.SessionExecutions.TryFinish(session, submission.OperationId, ExecutionOutcome.Failed)!.Outcome);
     SessionWorkingTime settled = store.Snapshots.ReadPersisted(session).WorkingTime!;
     Assert.Null(settled.StartedAt);
     Assert.False(settled.HasUnknownDuration);
@@ -79,8 +79,8 @@ public sealed class SessionWorkingTimeStorageTests {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       Guid firstRun = store.UserMessages.Submit(session, 0,
           new(Guid.NewGuid(), 0, "completed", TestLlmSelection.Default), true, Guid.NewGuid()).Receipt.ExecutionId!.Value;
-      store.Executions.RequestStop(session, firstRun, ownsExecution: true);
-      Assert.NotNull(store.Executions.TryFinish(session, firstRun, ExecutionOutcome.Cancelled,
+      store.SessionExecutions.RequestStop(session, firstRun, ownsExecution: true);
+      Assert.NotNull(store.SessionExecutions.TryFinish(session, firstRun, ExecutionOutcome.Cancelled,
           canStartQueuedInput: false, committed).Result);
 
       store.UserMessages.Submit(session, 0,
@@ -107,7 +107,7 @@ public sealed class SessionWorkingTimeStorageTests {
       database.Execute($"UPDATE execution_runs SET working_started_at = '{startedAt:O}' WHERE run_id = '{execution:D}';");
 
   private static SessionExecutionResult StopAndSettle(UrdStore store, Guid session, Guid execution) {
-    store.Executions.RequestStop(session, execution, ownsExecution: true);
-    return store.Executions.TryFinish(session, execution, ExecutionOutcome.Cancelled)!;
+    store.SessionExecutions.RequestStop(session, execution, ownsExecution: true);
+    return store.SessionExecutions.TryFinish(session, execution, ExecutionOutcome.Cancelled)!;
   }
 }

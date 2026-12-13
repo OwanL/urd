@@ -27,9 +27,9 @@ public sealed class BackgroundToolStorageTests {
       INSERT INTO execution_requests (request_id, run_id, request_index)
       VALUES ('{later:D}', '{execution:D}', 1);
       """);
-    Assert.True(store.Executions.StartRequest(identity, later));
+    Assert.True(store.SessionExecutions.StartRequest(identity, later));
     Assert.True(store.LlmResponses.Append(identity, new(later, Guid.NewGuid(), 0, "streaming", false)));
-    store.Executions.RequestStop(session, execution, ownsExecution: true);
+    store.SessionExecutions.RequestStop(session, execution, ownsExecution: true);
 
     Assert.True(store.Tools.Complete(identity, request, Result("background")));
     Assert.False(store.Tools.Complete(identity, request, Result("foreground")));
@@ -135,8 +135,8 @@ public sealed class BackgroundToolStorageTests {
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "request", TestLlmSelection.Default), true, execution);
     var identity = new ExecutionIdentity(session, execution, 0);
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     Assert.True(store.LlmResponses.Append(identity, new(request, Guid.NewGuid(), 0, "", true)));
     Assert.True(store.LlmResponses.CompleteRequest(identity,
         new(request, ExecutionOutcome.Completed, ToolCalls: calls.Select(callId =>

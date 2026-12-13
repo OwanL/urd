@@ -107,7 +107,7 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
   }
 
   private StopReceipt StopSavedExecution(Guid executionId, StopAction? expectedAction, Guid? expectedInterruptId) {
-    StopReceipt receipt = session.WriteToStore(() => store.Executions.RequestStop(session.Id, executionId,
+    StopReceipt receipt = session.WriteToStore(() => store.SessionExecutions.RequestStop(session.Id, executionId,
         ownsExecution: false, allowUnownedCancellation: expectedAction != StopAction.Interrupt,
         verifyCheckpoint: expectedAction == StopAction.EndPaused, expectedInterruptId: expectedInterruptId));
     if (receipt.Status != StopStatus.Requested)
@@ -126,7 +126,7 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
     var interruptId = Guid.NewGuid();
     HashSet<Guid> preserved;
     try {
-      preserved = session.WriteToStore(() => store.Executions.RequestInterrupt(current.Identity, interruptId, operation));
+      preserved = session.WriteToStore(() => store.SessionExecutions.RequestInterrupt(current.Identity, interruptId, operation));
     } catch {
       // A failed intent write must not prevent local cancellation.
       SignalTreeStop(tree);
@@ -156,7 +156,7 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
   }
 
   private StopReceipt SaveRunningStop(Guid executionId) {
-    StopReceipt receipt = session.WriteToStore(() => store.Executions.RequestStop(session.Id, executionId, ownsExecution: true));
+    StopReceipt receipt = session.WriteToStore(() => store.SessionExecutions.RequestStop(session.Id, executionId, ownsExecution: true));
     if (receipt.Status == StopStatus.Requested) {
       session.InvalidatePromptQueueEntries();
       session.PublishChange();
@@ -213,7 +213,7 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
     Task<SessionExecutionResult> pendingSettlement;
     using (await sessionLock.AcquireAsync(cancellation)) {
       if (!IsCurrent(executionId)) {
-        if (store.Executions.ReadSettlement(session.Id, executionId) is { } saved)
+        if (store.SessionExecutions.ReadSettlement(session.Id, executionId) is { } saved)
           return saved;
         if (interruptedExecutionId == executionId)
           throw new OperationCanceledException("The execution was interrupted without settling.");

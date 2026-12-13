@@ -184,9 +184,9 @@ public sealed class SubagentRoutesTests {
         Assert.Equal(run, store.UserMessages.Submit(session, 0, input, accepting: true, run,
             provenance: parent is null ? InputProvenance.Human : InputProvenance.AgentAssignment,
             senderSessionId: parent).Receipt.ExecutionId);
-        store.Executions.RequestStop(session, run, ownsExecution: true);
+        store.SessionExecutions.RequestStop(session, run, ownsExecution: true);
         var time = new WorkingTimeCheckpoint(milliseconds, [new(SessionWorkingTimeCategory.Model, "reasoning", null, milliseconds)]);
-        Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled, canStartQueuedInput: false, time).Result);
+        Assert.NotNull(store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Cancelled, canStartQueuedInput: false, time).Result);
       }
     }
 

@@ -75,14 +75,14 @@ public sealed class PromptCacheStorageTests {
         new(continuation, 0, first, TestLlmSelection.Default, ResumePaused: false), accepting: true));
     FinishTurn(store, session, continuation);
     Guid failed = StartTurn(store, session);
-    Assert.Equal(ExecutionOutcome.Failed, store.Executions.TryFinish(session, failed, ExecutionOutcome.Failed)?.Outcome);
+    Assert.Equal(ExecutionOutcome.Failed, store.SessionExecutions.TryFinish(session, failed, ExecutionOutcome.Failed)?.Outcome);
     Guid cancelled = StartTurn(store, session);
     Assert.Equal(ExecutionOutcome.Cancelled,
-        store.Executions.TryFinish(session, cancelled, ExecutionOutcome.Cancelled)?.Outcome);
+        store.SessionExecutions.TryFinish(session, cancelled, ExecutionOutcome.Cancelled)?.Outcome);
     Guid compaction = Guid.NewGuid();
     Assert.NotNull(store.Compactions.Start(session, new(compaction, 0, TestLlmSelection.Default), accepting: true));
     Assert.Equal(ExecutionOutcome.Completed,
-        store.Executions.TryFinish(session, compaction, ExecutionOutcome.Completed)?.Outcome);
+        store.SessionExecutions.TryFinish(session, compaction, ExecutionOutcome.Completed)?.Outcome);
     Guid active = StartTurn(store, session);
 
     store.Usage.Begin(Request(session, continuation, 0, new(200, 2, 80)));
@@ -139,12 +139,12 @@ public sealed class PromptCacheStorageTests {
 
   private static void FinishTurn(UrdStore store, Guid session, Guid execution) {
     var identity = new ExecutionIdentity(session, execution, 0);
-    Guid request = Assert.IsType<LlmRequest>(store.Executions.CreateNextRequest(identity)).RequestId;
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Guid request = Assert.IsType<LlmRequest>(store.SessionExecutions.CreateNextRequest(identity)).RequestId;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     Assert.True(store.LlmResponses.Append(identity, new(request, Guid.NewGuid(), 0, "reply", true)));
     Assert.True(store.LlmResponses.CompleteRequest(identity, new(request, ExecutionOutcome.Completed)));
     Assert.Equal(ExecutionOutcome.Completed,
-        store.Executions.TryFinish(session, execution, ExecutionOutcome.Completed)?.Outcome);
+        store.SessionExecutions.TryFinish(session, execution, ExecutionOutcome.Completed)?.Outcome);
   }
 
   private static UsageRequest Request(Guid? session, Guid? execution, int second, UsageTokens? tokens) {

@@ -199,7 +199,7 @@ public sealed class TranscriptWatchPublisherTests {
     var chunk = new LlmResponseChunk(provider, message, 0, $"![preview]({destination})", true);
     Assert.True(host.Store.LlmResponses.Append(run, chunk));
     Assert.True(host.Store.LlmResponses.CompleteRequest(run, new(provider, ExecutionOutcome.Completed)));
-    Assert.Equal(ExecutionOutcome.Completed, host.Store.Executions.TryFinish(session.Id, run.ExecutionId,
+    Assert.Equal(ExecutionOutcome.Completed, host.Store.SessionExecutions.TryFinish(session.Id, run.ExecutionId,
         ExecutionOutcome.Completed, canStartQueuedInput: false).Result!.Outcome);
 
     var request = await WatchTailAsync(host, session.Id);

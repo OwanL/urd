@@ -18,7 +18,7 @@ public sealed class StopStorageTests {
     var identity = new ExecutionIdentity(session, execution, 0);
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "claimed", TestLlmSelection.Default), true, execution);
-    store.Executions.CreateNextRequest(identity);
+    store.SessionExecutions.CreateNextRequest(identity);
     var pending = new UserMessageSubmission(Guid.NewGuid(), 0, "pending", TestLlmSelection.Default);
     UserMessageReceipt receipt = store.UserMessages.Submit(
         session, 0, pending, true, Guid.NewGuid(), execution).Receipt;
@@ -34,14 +34,14 @@ public sealed class StopStorageTests {
       BEGIN SELECT RAISE(ABORT, 'Retirement unavailable'); END;
       """);
 
-    Assert.Throws<SqliteException>(() => store.Executions.RequestStop(session, execution, ownsExecution: true));
+    Assert.Throws<SqliteException>(() => store.SessionExecutions.RequestStop(session, execution, ownsExecution: true));
     Assert.Equal(savedExecution, Assert.Single(StoredExecutions.Read(database)));
     Assert.Equal(deliveries, StoredDeliveries.Read(database).ToArray());
     Assert.Equal(receipt, store.UserMessages.ReadReceipt(session, pending.SubmissionId));
 
     database.Execute("DROP TRIGGER fail_retirement;");
     Assert.Equal(new StopReceipt(execution, StopStatus.Requested),
-        store.Executions.RequestStop(session, execution, ownsExecution: true));
+        store.SessionExecutions.RequestStop(session, execution, ownsExecution: true));
     Assert.True(Assert.Single(StoredExecutions.Read(database)).Stopping);
     Assert.Equal(ExecutionOutcome.Cancelled,
         Assert.Single(StoredDeliveries.Read(database), delivery => delivery.SubmissionId == pending.SubmissionId).Outcome);

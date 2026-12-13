@@ -51,7 +51,7 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
 
   // Caller holds the lock. The waking ask can bring an earlier non-waking head along, never skip it.
   private TaskCompletionSource? StartQuestionRun(AgentQuestions broker) {
-    LlmSelection selection = store.Executions.ReadLatestSelection(session.Id)
+    LlmSelection selection = store.SessionExecutions.ReadLatestSelection(session.Id)
         ?? throw new InvalidOperationException("The recipient agent has no saved model selection.");
     Guid requestId = Guid.NewGuid();
     if (broker.Present(session.Id, requestId) is not { } question)
@@ -65,7 +65,7 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
     var run = new ExecutionIdentity(session.Id, Guid.NewGuid(), session.HistoryRevision);
     ClaimedLlmRequest firstRequest;
     try {
-      firstRequest = session.WriteToStore(() => store.Executions.StartQuestionRun(run, requestId, question, selection));
+      firstRequest = session.WriteToStore(() => store.SessionExecutions.StartQuestionRun(run, requestId, question, selection));
     } catch {
       broker.Withdraw(session.Id, question, requestId);
       throw;

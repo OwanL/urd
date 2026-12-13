@@ -196,7 +196,7 @@ internal sealed class SubagentRuns(
     } catch (OperationCanceledException failure) {
       await StopChildAsync(child);
       // A cancelled wait does not supersede a report the child already committed.
-      if (store.Executions.ReadSettlement(child.Id, executionId) is { Outcome: not ExecutionOutcome.Cancelled } saved)
+      if (store.SessionExecutions.ReadSettlement(child.Id, executionId) is { Outcome: not ExecutionOutcome.Cancelled } saved)
         return ReadReport(child.Id, saved);
       return Cancelled(child.Id) with {
         OwnerCancelled = failure.CancellationToken == cancellation && cancellation.IsCancellationRequested
@@ -218,7 +218,7 @@ internal sealed class SubagentRuns(
   private SubagentRunResult ReadReport(Guid childSessionId, SessionExecutionResult settled) {
     switch (settled.Outcome) {
       case ExecutionOutcome.Completed:
-        string report = store.Executions.ReadFinalReport(childSessionId, settled.ExecutionId);
+        string report = store.SessionExecutions.ReadFinalReport(childSessionId, settled.ExecutionId);
         return string.IsNullOrWhiteSpace(report)
             ? Error(childSessionId, "The subagent task produced no report.")
             : new(childSessionId, report, Error: null);

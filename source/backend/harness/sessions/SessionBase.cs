@@ -442,7 +442,7 @@ public abstract partial class SessionBase {
   // Caller holds the session lock. Save before releasing resources or publishing settlement.
   internal (SessionExecutionResult Saved, QueuedInputStart? Next) SaveSettlement(Guid executionId,
       ExecutionOutcome outcome, WorkingTimeCheckpoint? checkpoint) {
-    var (saved, next) = store.Executions.TryFinish(Id, executionId, outcome, canStartQueuedInput: CanStartWork, checkpoint);
+    var (saved, next) = store.SessionExecutions.TryFinish(Id, executionId, outcome, canStartQueuedInput: CanStartWork, checkpoint);
     if (saved is { Outcome: not ExecutionOutcome.Completed })
       InvalidatePromptQueueEntries();
     return (saved ?? throw new InvalidOperationException("The current execution could not be settled."), next);

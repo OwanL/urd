@@ -635,15 +635,15 @@ public sealed class ToolExecutionTests {
     var identity = new ExecutionIdentity(session, execution, 0);
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "request", TestLlmSelection.Default), true, execution);
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     var call = new LlmToolCall("never-started", "fake", JsonSerializer.SerializeToElement(new { }));
     Assert.True(store.LlmResponses.Append(identity, new(request, Guid.NewGuid(), 0, "", true)));
     Assert.True(store.LlmResponses.CompleteRequest(identity,
         new(request, ExecutionOutcome.Completed, ToolCalls: [call])));
 
     Assert.Equal(ExecutionOutcome.Cancelled,
-        store.Executions.TryFinish(session, execution, ExecutionOutcome.Cancelled)!.Outcome);
+        store.SessionExecutions.TryFinish(session, execution, ExecutionOutcome.Cancelled)!.Outcome);
     Assert.False(Assert.Single(StoredTools.Read(database)).Started);
     using SqliteConnection connection = database.OpenReadOnlyConnection();
     using SqliteCommand command = connection.CreateCommand();

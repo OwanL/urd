@@ -17,12 +17,12 @@ public sealed class DatabaseSchemaExecutionTests {
     string text = new('x', 17000);
     Assert.True(store.UserMessages.Submit(session, 0,
         new(input, 0, text, TestLlmSelection.Default), true, run, run).NewlyAccepted);
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
     Assert.Equal(1L, database.Scalar($"SELECT attempt FROM execution_requests WHERE request_id = '{request:D}';")); // raw-sql: current schema creation, rejection or constraint is the subject under test
     database.AssertConstraintsReject(
         $"UPDATE execution_requests SET attempt = 0 WHERE request_id = '{request:D}';",
         $"UPDATE execution_requests SET attempt = 3 WHERE request_id = '{request:D}';");
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     Assert.Equal(2L, database.Scalar($"SELECT attempt FROM execution_requests WHERE request_id = '{request:D}';")); // raw-sql: current schema creation, rejection or constraint is the subject under test
     Assert.Equal(17000L, database.Scalar($"SELECT length(original_text_utf8) FROM input_decisions WHERE input_id = '{input:D}';")); // raw-sql: current schema creation, rejection or constraint is the subject under test
     database.AssertColumn("input_decisions", "llm_selection_json", "TEXT", required: true);
@@ -137,7 +137,7 @@ public sealed class DatabaseSchemaExecutionTests {
     using (UrdStore store = TestStore.Open(database)) {
       execution = store.SubmitPrompt(input: input);
       if (schema == 49)
-        request = store.Executions.CreateNextRequest(execution)!.RequestId;
+        request = store.SessionExecutions.CreateNextRequest(execution)!.RequestId;
     }
     var (firstIndex, secondIndex, expectedId, savedReference) = schema == 49
         ? ("execution_tool_completions_claimed_request", "session_compactions_first_kept_request", request,

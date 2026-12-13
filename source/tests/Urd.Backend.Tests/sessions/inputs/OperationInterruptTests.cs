@@ -23,7 +23,7 @@ public sealed class OperationInterruptTests {
     using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(sessionId);
       store.UserMessages.Submit(sessionId, 0, legacy, accepting: true, oldRun);
-      Assert.Equal(ExecutionOutcome.Failed, store.Executions.TryFinish(sessionId, oldRun, ExecutionOutcome.Failed)?.Outcome);
+      Assert.Equal(ExecutionOutcome.Failed, store.SessionExecutions.TryFinish(sessionId, oldRun, ExecutionOutcome.Failed)?.Outcome);
       store.PromptQueue.Enqueue(sessionId, prompt);
     }
     database.RecreateSchema(71, "CREATE VIEW prompt_queue_control AS SELECT 1;");
@@ -531,7 +531,7 @@ public sealed class OperationInterruptTests {
     await session.StopAcceptingUserMessagesAsync();
     await session.ClearPromptQueueAsync(selected.SubmissionId);
     Assert.Null((await session.ReadSnapshotAsync()).PromptQueueResumeOperationId);
-    Assert.Equal(ExecutionOutcome.Failed, store.Executions.TryFinish(record.Id, run, ExecutionOutcome.Failed)?.Outcome);
+    Assert.Equal(ExecutionOutcome.Failed, store.SessionExecutions.TryFinish(record.Id, run, ExecutionOutcome.Failed)?.Outcome);
 
     Assert.Equal(OperationInterruptStatus.Stale, (await session.InterruptOperationAsync(release)).Status);
     PromptQueueView queue = await session.ReadPromptQueueAsync();
@@ -550,7 +550,7 @@ public sealed class OperationInterruptTests {
     var prompt = Message("unclaimed steering requeued by failure");
     store.PromptQueue.Enqueue(record.Id, prompt);
     Assert.Equal(earlier, store.PromptQueue.Admit(record.Id, 0, earlier).First?.ExecutionId);
-    Assert.Equal(ExecutionOutcome.Failed, store.Executions.TryFinish(record.Id, earlier, ExecutionOutcome.Failed)?.Outcome);
+    Assert.Equal(ExecutionOutcome.Failed, store.SessionExecutions.TryFinish(record.Id, earlier, ExecutionOutcome.Failed)?.Outcome);
 
     var started = Signal();
     var release = Signal();
@@ -597,7 +597,7 @@ public sealed class OperationInterruptTests {
         // Seed a committed partial dispatch without launching a driver in this disposable process.
         released = store.UserMessages.Operations.ReleaseQueue(sessionId, checkpoint, resume.Id, canRelease: true).Receipt;
         Guid first = Assert.IsType<Guid>(store.PromptQueue.Admit(sessionId, 0, null).First?.ExecutionId);
-        Assert.Equal(ExecutionOutcome.Failed, store.Executions.TryFinish(sessionId, first, ExecutionOutcome.Failed)?.Outcome);
+        Assert.Equal(ExecutionOutcome.Failed, store.SessionExecutions.TryFinish(sessionId, first, ExecutionOutcome.Failed)?.Outcome);
         Assert.Null((await session.ReadSnapshotAsync()).PromptQueueResumeOperationId);
       } else {
         released = await session.ResumePromptQueueAsync(checkpoint, resume.Id);

@@ -139,7 +139,7 @@ public sealed class SessionRoutesTests {
     using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "initial", TestLlmSelection.Default), true, run);
-      store.Executions.RequestInterrupt(new(session, run, 0));
+      store.SessionExecutions.RequestInterrupt(new(session, run, 0));
     }
     await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));
     await server.WaitForReadyAsync();
@@ -192,7 +192,7 @@ public sealed class SessionRoutesTests {
         new(SessionWorkingTimeCategory.Model, "generation", null, 10),
         new(SessionWorkingTimeCategory.BackgroundWait, null, true, 20)
       ]);
-      Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
+      Assert.NotNull(store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Cancelled,
           canStartQueuedInput: false, checkpoint).Result);
     }
     await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));
@@ -399,9 +399,9 @@ public sealed class SessionRoutesTests {
       sessionId = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       var identity = new ExecutionIdentity(sessionId, run, 0);
       receipt = store.UserMessages.Submit(sessionId, 0, submission, true, run).Receipt;
-      Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
+      Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
       Assert.True(store.LlmResponses.CompleteRequest(identity, new(request, ExecutionOutcome.Failed)));
-      Assert.NotNull(store.Executions.TryFinish(sessionId, run, ExecutionOutcome.Failed));
+      Assert.NotNull(store.SessionExecutions.TryFinish(sessionId, run, ExecutionOutcome.Failed));
     }
 
     await using var server = new RunningServer(RunningServer.OptionsFor(database));

@@ -46,7 +46,7 @@ public sealed partial class UrdStore : IDisposable {
     AuxiliaryConversations = new(database, toolResults);
     Pauses = new(database);
     SessionInputs = new(UserMessages, PromptQueue, Continuations, Pauses);
-    Executions = new(database, toolResults, AuxiliaryConversations, UserMessages, LlmResponses, UserImages, PublishHistoryRetraction);
+    SessionExecutions = new(database, toolResults, AuxiliaryConversations, UserMessages, LlmResponses, UserImages, PublishHistoryRetraction);
     Tools = new(database, toolResults);
     Content = new(database);
     Subagents = new(database);
@@ -82,7 +82,7 @@ public sealed partial class UrdStore : IDisposable {
   internal ContinuationStorage Continuations { get; }
   internal MessageEditStorage MessageEdits { get; }
   internal ExecutionPauseStorage Pauses { get; }
-  internal SessionExecutionStorage Executions { get; }
+  internal SessionExecutionStorage SessionExecutions { get; }
   internal LlmResponseStorage LlmResponses { get; }
   internal MarkdownImageStorage MarkdownImageFiles { get; }
   internal MarkdownImageImports MarkdownImageImports { get; }
@@ -157,7 +157,7 @@ public sealed partial class UrdStore : IDisposable {
   // Recovery records uncertainty; it never sends a request or invokes a tool.
   public void RecoverInterruptedExecutions() {
     Usage.RecoverInterrupted();
-    Executions.RecoverInterruptedExecutions();
+    SessionExecutions.RecoverInterruptedExecutions();
     sessionImages.RemoveUnreferencedFiles();
   }
 

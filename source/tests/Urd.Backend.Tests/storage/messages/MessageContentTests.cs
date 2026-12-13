@@ -68,8 +68,8 @@ public sealed class MessageContentTests {
     var identity = new ExecutionIdentity(session, Guid.NewGuid(), 0);
     var submission = new UserMessageSubmission(Guid.NewGuid(), 0, text, TestLlmSelection.Default);
     Assert.True(store.UserMessages.Submit(session, 0, submission, true, identity.ExecutionId).NewlyAccepted);
-    LlmRequest request = store.Executions.CreateNextRequest(identity)!;
-    Assert.True(store.Executions.StartRequest(identity, request.RequestId));
+    LlmRequest request = store.SessionExecutions.CreateNextRequest(identity)!;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request.RequestId));
     return new(identity, request.RequestId,
         new(identity.ExecutionId, submission.SubmissionId, MessageRole.User, 0),
         new(identity.ExecutionId, Guid.NewGuid(), MessageRole.Assistant, 0));

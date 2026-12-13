@@ -23,14 +23,14 @@ public sealed class ExecutionStorageTests {
         CREATE TRIGGER reject_working_time BEFORE UPDATE OF completed_working_ms ON sessions
         BEGIN SELECT RAISE(ABORT, 'test rollback'); END;
         """);
-      Assert.Throws<SqliteException>(() => store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
+      Assert.Throws<SqliteException>(() => store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Cancelled,
           canStartQueuedInput: false, checkpoint));
       Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM session_working_time_buckets;")); // raw-sql: bucket insert rolls back with settlement
       Assert.Equal(0, StoredExecutions.ReadWorkingMilliseconds(database, run));
       database.Execute("DROP TRIGGER reject_working_time;");
-      Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
+      Assert.NotNull(store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Cancelled,
           canStartQueuedInput: false, checkpoint).Result);
-      Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
+      Assert.NotNull(store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Cancelled,
           canStartQueuedInput: false, checkpoint).Result);
     }
     using UrdStore reopened = UrdStore.Open(database.Path);
@@ -50,13 +50,13 @@ public sealed class ExecutionStorageTests {
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
     store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, run);
-    Assert.Contains(run, store.Executions.RequestInterrupt(identity));
+    Assert.Contains(run, store.SessionExecutions.RequestInterrupt(identity));
     var checkpoint = new WorkingTimeCheckpoint(90, [new(SessionWorkingTimeCategory.Tools, "read", false, 90)]);
     if (interruptedBeforeCheckpoint) {
       store.RecoverInterruptedExecutions();
     } else {
-      store.Executions.FinishInterrupt(identity, checkpoint);
-      store.Executions.FinishInterrupt(identity, checkpoint);
+      store.SessionExecutions.FinishInterrupt(identity, checkpoint);
+      store.SessionExecutions.FinishInterrupt(identity, checkpoint);
     }
     Assert.Equal(interruptedBeforeCheckpoint ? (long?)null : 90, StoredExecutions.ReadWorkingMilliseconds(database, run));
 
@@ -66,7 +66,7 @@ public sealed class ExecutionStorageTests {
       return (admission?.Receipt, admission?.New == true);
     });
     Assert.True(resumed.Resumed);
-    Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
+    Assert.NotNull(store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Cancelled,
         canStartQueuedInput: false, checkpoint).Result);
 
     SessionWorkingTime time = store.Snapshots.ReadPersisted(session).WorkingTime!;
@@ -116,15 +116,15 @@ public sealed class ExecutionStorageTests {
     var identity = new ExecutionIdentity(session, execution, 0);
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, execution);
-    LlmRequest first = store.Executions.CreateNextRequest(identity)!;
+    LlmRequest first = store.SessionExecutions.CreateNextRequest(identity)!;
     Assert.Equal(new ContextStamp(0, null, 0), first.Stamp);
 
     Guid request = first.RequestId;
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     Assert.True(store.LlmResponses.Append(identity, new(request, Guid.NewGuid(), 0, "done", true)));
     Assert.True(store.LlmResponses.CompleteRequest(identity, new(request, ExecutionOutcome.Completed)));
     Assert.Equal(ExecutionOutcome.Completed,
-        store.Executions.TryFinish(session, execution, ExecutionOutcome.Completed)!.Outcome);
+        store.SessionExecutions.TryFinish(session, execution, ExecutionOutcome.Completed)!.Outcome);
 
     Guid compaction = Guid.NewGuid();
     database.Execute($"""
@@ -138,7 +138,7 @@ public sealed class ExecutionStorageTests {
     var nextIdentity = new ExecutionIdentity(session, next, 0);
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "later input", TestLlmSelection.Default), true, next);
-    LlmRequest claimed = store.Executions.CreateNextRequest(nextIdentity)!;
+    LlmRequest claimed = store.SessionExecutions.CreateNextRequest(nextIdentity)!;
     Assert.Equal(new ContextStamp(0, compaction, 0), claimed.Stamp);
   }
 
@@ -152,13 +152,13 @@ public sealed class ExecutionStorageTests {
     var identity = new ExecutionIdentity(session, execution, 0);
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, execution);
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
     Assert.True(store.LlmResponses.RecordToolCall(identity, request, "call", null));
     Assert.True(store.LlmResponses.RecordToolCall(identity, request, "call", null));
     Assert.False(store.LlmResponses.RecordToolCall(identity with { SessionId = otherSession }, request, "call", "foreign"));
     Assert.False(store.LlmResponses.RecordToolCall(identity with { ExecutionId = Guid.NewGuid() }, request, "call", "foreign"));
     Assert.False(store.LlmResponses.RecordToolCall(identity with { HistoryRevision = 1 }, request, "call", "stale"));
-    store.Executions.RequestStop(session, execution, ownsExecution: true);
+    store.SessionExecutions.RequestStop(session, execution, ownsExecution: true);
     Assert.False(store.LlmResponses.RecordToolCall(identity, request, "call", "late"));
     TranscriptEntryDescriptor reserved = Assert.Single(store.History.Read(session,
         new(TranscriptHistoryMode.Latest, 0)).Entries, entry => entry.Entry.Kind == TranscriptEntryKind.Tool);
@@ -177,8 +177,8 @@ public sealed class ExecutionStorageTests {
     var identity = new ExecutionIdentity(session, execution, 0);
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, execution);
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     Assert.Equal((true, false), store.LlmResponses.DiscardProvisionalResponse(identity, request));
     Assert.True(store.LlmResponses.Append(identity, new(request, Guid.NewGuid(), 0, "discard me", false)));
     Assert.True(store.LlmResponses.RecordToolCall(identity, request, "old-call", "old-tool"));
@@ -204,9 +204,9 @@ public sealed class ExecutionStorageTests {
       store.Sessions.CreatePrimary(session);
       store.UserMessages.Submit(session, 0,
           new(Guid.NewGuid(), 0, "first input", TestLlmSelection.Default), true, execution);
-      LlmRequest request = store.Executions.CreateNextRequest(identity)!;
+      LlmRequest request = store.SessionExecutions.CreateNextRequest(identity)!;
       requestId = request.RequestId;
-      Assert.True(store.Executions.StartRequest(identity, requestId));
+      Assert.True(store.SessionExecutions.StartRequest(identity, requestId));
       Assert.True(store.LlmResponses.Append(identity,
           new(requestId, output, 0, "part", false)));
       Assert.True(store.LlmResponses.Append(identity,
@@ -214,7 +214,7 @@ public sealed class ExecutionStorageTests {
       Assert.True(store.LlmResponses.CompleteRequest(identity,
           new(requestId, ExecutionOutcome.Completed)));
       Assert.Equal(ExecutionOutcome.Completed,
-          store.Executions.TryFinish(session, execution, ExecutionOutcome.Completed)!.Outcome);
+          store.SessionExecutions.TryFinish(session, execution, ExecutionOutcome.Completed)!.Outcome);
     }
 
     var chunks = StoredLlmResponses.Read(database);
@@ -231,7 +231,7 @@ public sealed class ExecutionStorageTests {
     var nextIdentity = new ExecutionIdentity(session, nextExecution, 0);
     reopened.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "second input", TestLlmSelection.Default), true, nextExecution);
-    LlmRequest next = reopened.Executions.CreateNextRequest(nextIdentity)!;
+    LlmRequest next = reopened.SessionExecutions.CreateNextRequest(nextIdentity)!;
     Assert.Equal(new[] { ChatRole.User, ChatRole.Assistant, ChatRole.User },
         next.Messages.Select(message => message.Role));
     Assert.Equal(new[] { "first input", "part🙂 final", "second input" },

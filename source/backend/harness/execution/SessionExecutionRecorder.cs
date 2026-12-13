@@ -33,7 +33,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
     using var _ = await sessionLock.AcquireAsync(CancellationToken.None);
     if (!CanRecord())
       return false;
-    session.WriteToStore(() => store.Executions.CancelSavedDelegation(Identity, call));
+    session.WriteToStore(() => store.SessionExecutions.CancelSavedDelegation(Identity, call));
     return true;
   }
 
@@ -103,11 +103,11 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   internal async Task<bool> CanRetryOverflowAsync(Guid requestId) {
     using var _ = await sessionLock.AcquireAsync();
     return OwnsExecution && session.CanRecordExecution(Identity.ExecutionId)
-        && store.Executions.CanRetryOverflow(session.Id, Identity.ExecutionId, requestId);
+        && store.SessionExecutions.CanRetryOverflow(session.Id, Identity.ExecutionId, requestId);
   }
 
   internal Task<bool> StartRequestAsync(Guid requestId, StartingContext startingContext) =>
-    RecordChangeAsync(() => session.WriteToStore(() => store.Executions.StartRequest(Identity, requestId, startingContext)));
+    RecordChangeAsync(() => session.WriteToStore(() => store.SessionExecutions.StartRequest(Identity, requestId, startingContext)));
 
   internal async Task<bool> RecordOutputAsync(LlmResponseChunk chunk) {
     using var _ = await sessionLock.AcquireAsync();

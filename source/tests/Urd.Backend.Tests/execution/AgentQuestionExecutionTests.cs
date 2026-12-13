@@ -268,9 +268,9 @@ public sealed class AgentQuestionExecutionTests {
     var run = new ExecutionIdentity(fixture.Recipient.Id, Guid.NewGuid(), 0);
     var question = new QuestionPresentation(Guid.NewGuid(), fixture.Sender.Id, "interrupted question", First: true, Wakes: true);
     Guid request = Guid.NewGuid();
-    fixture.Store.Executions.StartQuestionRun(run, request, question, TestLlmSelection.Default);
+    fixture.Store.SessionExecutions.StartQuestionRun(run, request, question, TestLlmSelection.Default);
     if (started)
-      Assert.True(fixture.Store.Executions.StartRequest(run, request));
+      Assert.True(fixture.Store.SessionExecutions.StartRequest(run, request));
     fixture.Store.RecoverInterruptedExecutions();
 
     await using SessionManager restarted = fixture.CreateManager();

@@ -21,8 +21,8 @@ public sealed class BackgroundExecutionStorageTests {
     const string callId = "background\"\n]";
     CompleteReply(store, identity, origin, callId);
     Assert.True(store.Tools.TryStart(identity, origin, callId, background: true));
-    LlmRequest streaming = store.Executions.CreateNextRequest(identity)!;
-    Assert.True(store.Executions.StartRequest(identity, streaming.RequestId));
+    LlmRequest streaming = store.SessionExecutions.CreateNextRequest(identity)!;
+    Assert.True(store.SessionExecutions.StartRequest(identity, streaming.RequestId));
     Guid output = Guid.NewGuid();
     Assert.True(store.LlmResponses.Append(identity, new(streaming.RequestId, output, 0, "part", false)));
     Assert.True(store.Tools.Complete(identity, origin, Result(callId, "actual output")));
@@ -31,14 +31,14 @@ public sealed class BackgroundExecutionStorageTests {
     Assert.True(store.LlmResponses.Append(identity, new(streaming.RequestId, output, 1, " done", true)));
     Assert.True(store.LlmResponses.CompleteRequest(identity, new(streaming.RequestId, ExecutionOutcome.Completed)));
     TranscriptPositionState before = store.Positions.Summary(session, 0);
-    Assert.Null(store.Executions.CreateNextRequest(identity with { SessionId = Guid.NewGuid() }));
-    Assert.Null(store.Executions.CreateNextRequest(identity with { HistoryRevision = 1 }));
+    Assert.Null(store.SessionExecutions.CreateNextRequest(identity with { SessionId = Guid.NewGuid() }));
+    Assert.Null(store.SessionExecutions.CreateNextRequest(identity with { HistoryRevision = 1 }));
     Assert.Equal(before, store.Positions.Summary(session, 0));
     Assert.Empty(Completions(store, session));
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "steering", TestLlmSelection.Default), true, execution, execution);
 
-    LlmRequest next = store.Executions.CreateNextRequest(identity)!;
+    LlmRequest next = store.SessionExecutions.CreateNextRequest(identity)!;
     TranscriptEntryDescriptor completion = Assert.Single(Completions(store, session));
     Assert.Equal(execution, completion.Entry.ExecutionId);
     Assert.Equal(origin, completion.Tool!.RequestId);
@@ -57,8 +57,8 @@ public sealed class BackgroundExecutionStorageTests {
         next.Messages[^2].Contents.OfType<TextContent>().First().Text);
     Assert.Equal("steering", next.Messages[^1].Text);
     Assert.DoesNotContain(Read(database, session, execution, streaming.RequestId), IsCompletion);
-    Assert.True(store.Executions.StartRequest(identity, next.RequestId));
-    Assert.True(store.Executions.StartRequest(identity, next.RequestId));
+    Assert.True(store.SessionExecutions.StartRequest(identity, next.RequestId));
+    Assert.True(store.SessionExecutions.StartRequest(identity, next.RequestId));
     TranscriptHistoryPage history = store.History.Read(session, new(TranscriptHistoryMode.Latest, 0));
     Assert.Equal(completion.Entry, history.Entries[^2].Entry);
     Assert.Equal(TranscriptEntryKind.User, history.Entries[^1].Entry.Kind);
@@ -75,22 +75,22 @@ public sealed class BackgroundExecutionStorageTests {
     foreach (string call in new[] { "older-one", "older-two", "later" })
       Assert.True(store.Tools.TryStart(identity, origin, call, background: true));
 
-    LlmRequest foregroundRequest = store.Executions.CreateNextRequest(identity)!;
-    Assert.True(store.Executions.StartRequest(identity, foregroundRequest.RequestId));
+    LlmRequest foregroundRequest = store.SessionExecutions.CreateNextRequest(identity)!;
+    Assert.True(store.SessionExecutions.StartRequest(identity, foregroundRequest.RequestId));
     CompleteReply(store, identity, foregroundRequest.RequestId, "foreground");
     Assert.True(store.Tools.TryStart(identity, foregroundRequest.RequestId, "foreground"));
     Assert.True(store.Tools.Complete(identity, foregroundRequest.RequestId, Result("foreground", "foreground result")));
     Assert.True(store.Tools.Complete(identity, origin, Result("older-one", "first result")));
     Assert.True(store.Tools.Complete(identity, origin, Result("older-two", "second result")));
 
-    LlmRequest recipient = store.Executions.CreateNextRequest(identity)!;
+    LlmRequest recipient = store.SessionExecutions.CreateNextRequest(identity)!;
     Assert.Equal(2, recipient.Messages.Count(IsCompletion));
-    Assert.True(store.Executions.StartRequest(identity, recipient.RequestId));
+    Assert.True(store.SessionExecutions.StartRequest(identity, recipient.RequestId));
     CompleteReply(store, identity, recipient.RequestId, "recipient-call");
     Assert.True(store.Tools.TryStart(identity, recipient.RequestId, "recipient-call"));
     Assert.True(store.Tools.Complete(identity, recipient.RequestId, Result("recipient-call", "recipient result")));
     Assert.True(store.Tools.Complete(identity, origin, Result("later", "later result")));
-    LlmRequest next = store.Executions.CreateNextRequest(identity)!;
+    LlmRequest next = store.SessionExecutions.CreateNextRequest(identity)!;
     Assert.Single(next.Messages.Where(IsCompletion), message => message.Text.EndsWith("later result", StringComparison.Ordinal));
 
     var batches = store.History.Read(session, new(TranscriptHistoryMode.Latest, 0)).Entries
@@ -113,15 +113,15 @@ public sealed class BackgroundExecutionStorageTests {
     CompleteReply(store, identity, origin, "background");
     Assert.True(store.Tools.TryStart(identity, origin, "background", background: true));
     Assert.True(store.Tools.Complete(identity, origin, Result("background", "saved")));
-    LlmRequest recipient = store.Executions.CreateNextRequest(identity)!;
+    LlmRequest recipient = store.SessionExecutions.CreateNextRequest(identity)!;
     TranscriptEntryRef completionIdentity = Assert.Single(Completions(store, session)).Entry;
     if (attempted)
-      Assert.True(store.Executions.StartRequest(identity, recipient.RequestId));
+      Assert.True(store.SessionExecutions.StartRequest(identity, recipient.RequestId));
     if (recovery) {
       store.RecoverInterruptedExecutions();
     } else {
-      store.Executions.RequestStop(session, execution, ownsExecution: true);
-      Assert.Equal(ExecutionOutcome.Cancelled, store.Executions.TryFinish(session, execution, ExecutionOutcome.Cancelled)!.Outcome);
+      store.SessionExecutions.RequestStop(session, execution, ownsExecution: true);
+      Assert.Equal(ExecutionOutcome.Cancelled, store.SessionExecutions.TryFinish(session, execution, ExecutionOutcome.Cancelled)!.Outcome);
     }
     object? owner = database.Scalar("SELECT claimed_request_id FROM execution_tool_completions;"); // raw-sql: No reader exposes recipient ownership; settlement must atomically release only never-attempted claims.
     Assert.Equal(attempted ? recipient.RequestId.ToString("D") : null, owner as string);
@@ -130,7 +130,7 @@ public sealed class BackgroundExecutionStorageTests {
     var nextIdentity = new ExecutionIdentity(session, nextExecution, 0);
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "deliberate continuation", TestLlmSelection.Default), true, nextExecution);
-    LlmRequest next = store.Executions.CreateNextRequest(nextIdentity)!;
+    LlmRequest next = store.SessionExecutions.CreateNextRequest(nextIdentity)!;
     Assert.Equal((attempted ? recipient.RequestId : next.RequestId).ToString("D"), database.Scalar("SELECT claimed_request_id FROM execution_tool_completions;")); // raw-sql: A new execution must reclaim the original event only when its earlier recipient was never attempted.
     TranscriptEntryDescriptor reclaimed = Assert.Single(Completions(store, session));
     Assert.Equal(completionIdentity, reclaimed.Entry);
@@ -153,8 +153,8 @@ public sealed class BackgroundExecutionStorageTests {
     }
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "receiving", TestLlmSelection.Default), true, execution, execution);
-    LlmRequest delivered = store.Executions.CreateNextRequest(identity)!;
-    Assert.True(store.Executions.StartRequest(identity, delivered.RequestId));
+    LlmRequest delivered = store.SessionExecutions.CreateNextRequest(identity)!;
+    Assert.True(store.SessionExecutions.StartRequest(identity, delivered.RequestId));
     CompleteReply(store, identity, delivered.RequestId);
     Assert.True(store.Tools.Complete(identity, origin, Result("awaiting", "waiting for delivery")));
 
@@ -171,17 +171,17 @@ public sealed class BackgroundExecutionStorageTests {
         store.Compactions.ReadBackgroundToolCalls(session, 0, deliveredCut).Select(call => call.CallId));
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "next", TestLlmSelection.Default), true, execution, execution);
-    LlmRequest unsent = store.Executions.CreateNextRequest(identity)!;
+    LlmRequest unsent = store.SessionExecutions.CreateNextRequest(identity)!;
     HistoryMessageLocation unsentCut = unsent.Context!.Messages[^1].Location;
     IReadOnlyList<BackgroundToolCallInput> inputs = store.Compactions.ReadBackgroundToolCalls(session, 0, unsentCut);
     Assert.Equal(new[] { "running", "awaiting" }, inputs.Select(call => call.CallId));
     Assert.All(inputs, call => Assert.Equal(origin, call.RequestId));
-    Assert.True(store.Executions.StartRequest(identity, unsent.RequestId));
+    Assert.True(store.SessionExecutions.StartRequest(identity, unsent.RequestId));
     CompleteReply(store, identity, unsent.RequestId);
     Assert.Equal("running", Assert.Single(store.Compactions.ReadBackgroundToolCalls(session, 0, unsentCut)).CallId);
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "later", TestLlmSelection.Default), true, execution, execution);
-    LlmRequest later = store.Executions.CreateNextRequest(identity)!;
+    LlmRequest later = store.SessionExecutions.CreateNextRequest(identity)!;
     Assert.Equal("running", Assert.Single(store.Compactions.ReadBackgroundToolCalls(
         session, 0, later.Context!.Messages[^1].Location)).CallId);
   }
@@ -194,10 +194,10 @@ public sealed class BackgroundExecutionStorageTests {
     var identity = new ExecutionIdentity(session, execution, 0);
     CompleteReply(store, identity, origin, "unstarted", "started");
     Assert.True(store.Tools.TryStart(identity, origin, "started"));
-    store.Executions.RequestStop(session, execution, ownsExecution: true);
+    store.SessionExecutions.RequestStop(session, execution, ownsExecution: true);
 
     Assert.Equal(ExecutionOutcome.Cancelled,
-        store.Executions.TryFinish(session, execution, ExecutionOutcome.Cancelled)!.Outcome);
+        store.SessionExecutions.TryFinish(session, execution, ExecutionOutcome.Cancelled)!.Outcome);
     TranscriptEntryDescriptor[] tools = store.History.Read(session,
         new(TranscriptHistoryMode.Latest, 0)).Entries
         .Where(entry => entry.Entry.Kind == TranscriptEntryKind.Tool).ToArray();
@@ -253,7 +253,7 @@ public sealed class BackgroundExecutionStorageTests {
     }
 
     using UrdStore reopened = UrdStore.Open(database.Path);
-    Assert.Null(reopened.Executions.ReadSettlement(session, execution));
+    Assert.Null(reopened.SessionExecutions.ReadSettlement(session, execution));
     Assert.Empty(Completions(reopened, session));
     reopened.RecoverInterruptedExecutions();
     TranscriptEntryDescriptor[] recoveredTools = reopened.History.Read(session,
@@ -305,7 +305,7 @@ public sealed class BackgroundExecutionStorageTests {
     var nextIdentity = new ExecutionIdentity(session, nextExecution, 0);
     reopened.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "continue deliberately", TestLlmSelection.Default), true, nextExecution);
-    LlmRequest next = reopened.Executions.CreateNextRequest(nextIdentity)!;
+    LlmRequest next = reopened.SessionExecutions.CreateNextRequest(nextIdentity)!;
     Assert.Equal(2, next.Messages.Count(IsCompletion));
     ChatMessage saved = Assert.Single(next.Messages.Where(IsCompletion),
         message => message.Text.EndsWith("actual saved result", StringComparison.Ordinal));
@@ -337,8 +337,8 @@ public sealed class BackgroundExecutionStorageTests {
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "request", TestLlmSelection.Default), true, execution);
     var identity = new ExecutionIdentity(session, execution, 0);
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     return (session, execution, request);
   }
 

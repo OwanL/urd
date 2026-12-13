@@ -155,10 +155,10 @@ public sealed class StartingContextStorageTests {
     var identity = new ExecutionIdentity(session, execution, 0);
     store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "request", TestLlmSelection.Default),
         true, execution, null);
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
     StartingContext context = Context("wrong boundary", "developer") with { BoundaryId = Guid.NewGuid() };
 
-    Assert.False(store.Executions.StartRequest(identity, request, context));
+    Assert.False(store.SessionExecutions.StartRequest(identity, request, context));
     Assert.Equal(1L, database.Scalar($"SELECT attempt FROM execution_requests WHERE request_id = '{request:D}';")); // raw-sql: rejected activation must not advance send provenance.
     Assert.Equal(0L, database.Scalar($"SELECT COUNT(*) FROM execution_messages WHERE request_id = '{request:D}' AND role = 0;")); // raw-sql: rejected activation places no main input.
     Assert.Null(store.StartingContexts.Read(session));
@@ -194,7 +194,7 @@ public sealed class StartingContextStorageTests {
     var identity = new ExecutionIdentity(session, execution, 0);
     store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "request", TestLlmSelection.Default),
         true, execution, null);
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
     StartingContext context = Context("system", "developer");
     if (failPlacement) {
       database.Execute("""
@@ -202,10 +202,10 @@ public sealed class StartingContextStorageTests {
           SELECT RAISE(ABORT, 'placement failed');
         END;
         """);
-      Assert.Throws<SqliteException>(() => store.Executions.StartRequest(identity, request, context));
+      Assert.Throws<SqliteException>(() => store.SessionExecutions.StartRequest(identity, request, context));
     } else {
-      store.Executions.RequestStop(session, execution, ownsExecution: true);
-      Assert.False(store.Executions.StartRequest(identity, request, context));
+      store.SessionExecutions.RequestStop(session, execution, ownsExecution: true);
+      Assert.False(store.SessionExecutions.StartRequest(identity, request, context));
     }
     Assert.Null(store.StartingContexts.Read(session));
   }

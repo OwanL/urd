@@ -182,7 +182,7 @@ internal sealed partial class SessionExecution {
 
   // Caller holds the session lock. Shutdown can retry a failed fence write before joining.
   internal ExecutionIdentity? FenceFaultedInterrupt() {
-    ExecutionIdentity? primary = session.WriteToStore(() => store.Executions.FenceFaultedInterrupt(Identity));
+    ExecutionIdentity? primary = session.WriteToStore(() => store.SessionExecutions.FenceFaultedInterrupt(Identity));
     session.PublishRowFactsDirty();
     session.RefreshPauses();
     return primary;
@@ -265,7 +265,7 @@ internal sealed partial class SessionExecution {
   }
 
   private ClaimedLlmRequest? ClaimInitialRequest(bool recovering) =>
-      (recovering ? store.Executions.CaptureInterruptedRequest(Identity) : null) ?? ClaimContinuation();
+      (recovering ? store.SessionExecutions.CaptureInterruptedRequest(Identity) : null) ?? ClaimContinuation();
 
   // The execution still owns the claim while preparing outside both locks. Stop may win before
   // preparation ends; never offer a partial context or advance the send-attempt marker then.

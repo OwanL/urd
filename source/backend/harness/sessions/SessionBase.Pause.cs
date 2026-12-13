@@ -108,7 +108,7 @@ public abstract partial class SessionBase {
   // Keep the session guard through checkpoint, release and handoff to avoid a new owner racing Stop.
   internal (TaskCompletionSource? Start, Exception? StartFailure) FinishInterruptDrain(SessionExecution execution) {
     WorkingTimeCheckpoint? checkpoint = execution.WorkingTime?.Finish();
-    var (removed, hasPendingResume) = WriteToStore(() => store.Executions.FinishInterrupt(execution.Identity, checkpoint));
+    var (removed, hasPendingResume) = WriteToStore(() => store.SessionExecutions.FinishInterrupt(execution.Identity, checkpoint));
     Questions.FinishExecution(failedConversation: false);
     executionController.ReleaseExecution(execution, interrupted: true);
     notifications.ClearToolDrafts();

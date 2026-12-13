@@ -46,7 +46,7 @@ public sealed class LlmSelectionTests {
       Assert.Equal(choice, decision.Receipt.Submission.LlmSelection);
     }
     Assert.Equal(accepted, await session.SubmitUserMessageAsync(original));
-    store.Executions.RequestStop(session.Id, execution, true);
+    store.SessionExecutions.RequestStop(session.Id, execution, true);
     Assert.Equal(accepted, await session.SubmitUserMessageAsync(original));
     Assert.Equal(selection, (await session.ReadSnapshotAsync()).LatestLlmSelection);
     Assert.Equal(0, client.Calls);

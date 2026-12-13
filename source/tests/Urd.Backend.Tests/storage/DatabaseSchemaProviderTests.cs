@@ -144,6 +144,6 @@ public sealed class DatabaseSchemaProviderTests {
 
     using UrdStore reopened = database.OpenCurrent();
     Assert.Equal(model, Assert.Single(new PreferenceManager(reopened).Read().ModelChoices.Small));
-    Assert.Equal(selection, reopened.Executions.ReadLatestSelection(session));
+    Assert.Equal(selection, reopened.SessionExecutions.ReadLatestSelection(session));
   }
 }

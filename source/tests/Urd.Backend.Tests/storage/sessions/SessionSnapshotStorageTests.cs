@@ -57,7 +57,7 @@ public sealed class SessionSnapshotStorageTests {
       Guid request = TranscriptWorkFixture.StartRequest(store, run);
       Assert.True(store.LlmResponses.Append(run, new(request, Guid.NewGuid(), 0, "reply", true)));
       Assert.True(store.LlmResponses.CompleteRequest(run, new(request, ExecutionOutcome.Completed)));
-      Assert.Equal(ExecutionOutcome.Completed, store.Executions.TryFinish(sessionId, run.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
+      Assert.Equal(ExecutionOutcome.Completed, store.SessionExecutions.TryFinish(sessionId, run.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
       return input;
     }
   }
@@ -81,10 +81,10 @@ public sealed class SessionSnapshotStorageTests {
     Assert.Equal(text[..256], pending.Preview);
     Assert.False(pending.IsClaimed);
     Assert.False(pending.CanRemove); // The lead cannot be removed, even before its request is claimed.
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
     Assert.Equal(pending with { IsClaimed = true }, Assert.Single(store.Snapshots.ReadPersisted(session).PendingInputs));
     Assert.Equal(text, store.UserMessages.ReadReceipt(session, input)!.Submission.Text);
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     Assert.Empty(store.Snapshots.ReadPersisted(session).PendingInputs);
   }
 
@@ -99,33 +99,33 @@ public sealed class SessionSnapshotStorageTests {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       Guid failedRequestExecution = Admit(store, session);
       var failedRequestIdentity = new ExecutionIdentity(session, failedRequestExecution, 0);
-      Guid request = store.Executions.CreateNextRequest(failedRequestIdentity)!.RequestId;
+      Guid request = store.SessionExecutions.CreateNextRequest(failedRequestIdentity)!.RequestId;
       Assert.True(store.LlmResponses.CompleteRequest(failedRequestIdentity,
           new(request, ExecutionOutcome.Failed, longError)));
       store.Compactions.RecordError(session, failedRequestExecution, "run-level fallback");
-      failedRequestSettlement = store.Executions.TryFinish(session, failedRequestExecution, ExecutionOutcome.Failed)!;
+      failedRequestSettlement = store.SessionExecutions.TryFinish(session, failedRequestExecution, ExecutionOutcome.Failed)!;
       Assert.Equal(longError[..1024], failedRequestSettlement.Error);
       Assert.Equal(1024, failedRequestSettlement.Error!.Length);
-      Assert.Equal(failedRequestSettlement, store.Executions.ReadSettlement(session, failedRequestExecution));
+      Assert.Equal(failedRequestSettlement, store.SessionExecutions.ReadSettlement(session, failedRequestExecution));
       Assert.Equal(failedRequestSettlement, store.Snapshots.ReadPersisted(session).LastSettlement);
 
       Guid failedRunExecution = Admit(store, session);
       store.Compactions.RecordError(session, failedRunExecution, "saved run error");
-      failedRunSettlement = store.Executions.TryFinish(session, failedRunExecution, ExecutionOutcome.Failed)!;
+      failedRunSettlement = store.SessionExecutions.TryFinish(session, failedRunExecution, ExecutionOutcome.Failed)!;
       Assert.Equal("saved run error", failedRunSettlement.Error);
       Assert.Equal(failedRunSettlement, store.Snapshots.ReadPersisted(session).LastSettlement);
     }
 
     using (UrdStore reopened = UrdStore.Open(database.Path)) {
-      Assert.Equal(failedRequestSettlement, reopened.Executions.ReadSettlement(session,
+      Assert.Equal(failedRequestSettlement, reopened.SessionExecutions.ReadSettlement(session,
           failedRequestSettlement.ExecutionId));
       Assert.Equal(failedRunSettlement, reopened.Snapshots.ReadPersisted(session).LastSettlement);
-      Assert.Equal(failedRunSettlement, reopened.Executions.ReadSettlement(session,
+      Assert.Equal(failedRunSettlement, reopened.SessionExecutions.ReadSettlement(session,
           failedRunSettlement.ExecutionId));
 
       Guid cancelledExecution = Admit(reopened, session);
       reopened.Compactions.RecordError(session, cancelledExecution, "must not be exposed");
-      SessionExecutionResult cancelled = reopened.Executions.TryFinish(session, cancelledExecution,
+      SessionExecutionResult cancelled = reopened.SessionExecutions.TryFinish(session, cancelledExecution,
           ExecutionOutcome.Cancelled)!;
       Assert.Null(cancelled.Error);
       Assert.Null(reopened.Snapshots.ReadPersisted(session).LastSettlement!.Error);
@@ -173,13 +173,13 @@ public sealed class SessionSnapshotStorageTests {
     SessionContextUsage? expected = changed ? null : new(12, SessionContextUsageSource.LastMeasured);
     Guid execution = Admit(store, session, selection);
     var identity = new ExecutionIdentity(session, execution, 0);
-    LlmRequest request = store.Executions.CreateNextRequest(identity)!;
-    Assert.True(store.Executions.StartRequest(identity, request.RequestId));
+    LlmRequest request = store.SessionExecutions.CreateNextRequest(identity)!;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request.RequestId));
     Assert.Equal(expected, store.Snapshots.ReadPersisted(session).ContextUsage);
     AssertBatchMatchesScalar(store, session);
 
     Assert.True(store.LlmResponses.CompleteRequest(identity, new(request.RequestId, ExecutionOutcome.Cancelled)));
-    Assert.NotNull(store.Executions.TryFinish(session, execution, ExecutionOutcome.Cancelled));
+    Assert.NotNull(store.SessionExecutions.TryFinish(session, execution, ExecutionOutcome.Cancelled));
     Assert.Equal(expected, store.Snapshots.ReadPersisted(session).ContextUsage);
     AssertBatchMatchesScalar(store, session);
   }
@@ -257,11 +257,11 @@ public sealed class SessionSnapshotStorageTests {
       LlmSelection? selection = null) {
     Guid execution = Admit(store, session, selection);
     var identity = new ExecutionIdentity(session, execution, 0);
-    LlmRequest request = store.Executions.CreateNextRequest(identity)!;
-    Assert.True(store.Executions.StartRequest(identity, request.RequestId));
+    LlmRequest request = store.SessionExecutions.CreateNextRequest(identity)!;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request.RequestId));
     Assert.True(store.LlmResponses.CompleteRequest(identity,
         new(request.RequestId, ExecutionOutcome.Failed, "request failed", Usage: usage)));
-    Assert.Equal(ExecutionOutcome.Failed, store.Executions.TryFinish(session, execution, ExecutionOutcome.Failed)!.Outcome);
+    Assert.Equal(ExecutionOutcome.Failed, store.SessionExecutions.TryFinish(session, execution, ExecutionOutcome.Failed)!.Outcome);
     return (execution, request.RequestId);
   }
 

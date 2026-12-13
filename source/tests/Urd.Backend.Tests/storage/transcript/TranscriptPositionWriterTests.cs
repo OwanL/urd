@@ -19,13 +19,13 @@ public sealed class TranscriptPositionWriterTests {
     UserMessageSubmission first = Input("🙂\0a"), second = Input("");
     Admit(store, session, run, first);
     Admit(store, session, run, second);
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
     Assert.Equal(0, ReadPositionState(store, session).EntryCount);
     Assert.Equal(0, ReadPositionState(store, session).PositionVersion);
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     TranscriptPositionWindow users = store.Positions.Locate(session, 0, 0);
     Assert.Equal(new long[] { 262, 256 }, users.Entries.Select(entry => entry.Position.Weight));
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     Assert.Equal(users.State, ReadPositionState(store, session));
     Assert.Equal(new[] { first.SubmissionId, second.SubmissionId }, new[] { first, second }
         .Select(input => store.Positions.LocateEntry(session, 0,
@@ -97,8 +97,8 @@ public sealed class TranscriptPositionWriterTests {
         Guid id = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid(), output = Guid.NewGuid();
         var identity = new ExecutionIdentity(id, run, 0);
         Admit(store, id, run, Input("input"));
-        Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
-        Assert.True(store.Executions.StartRequest(identity, request));
+        Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
+        Assert.True(store.SessionExecutions.StartRequest(identity, request));
         for (int index = 0; index < chunks.Length; index++)
           Assert.True(store.LlmResponses.Append(identity, new(request, output, index, chunks[index], index == chunks.Length - 1)));
         return id;
@@ -116,18 +116,18 @@ public sealed class TranscriptPositionWriterTests {
     var identity = new ExecutionIdentity(session, run, 0);
     Admit(store, session, run, Input("one"));
     Admit(store, session, run, Input("two"));
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
     database.Execute("""
       CREATE TRIGGER reject_position BEFORE INSERT ON transcript_positions WHEN NEW.rank = 1
       BEGIN SELECT RAISE(ABORT, 'position rejected'); END;
       """);
-    Assert.Throws<SqliteException>(() => store.Executions.StartRequest(identity, request));
+    Assert.Throws<SqliteException>(() => store.SessionExecutions.StartRequest(identity, request));
     Assert.Equal(0, ReadPositionState(store, session).EntryCount);
     Assert.Equal(0, ReadPositionState(store, session).PositionVersion);
     Assert.Equal(1L, database.Scalar("SELECT attempt FROM execution_requests;")); // raw-sql: Verify durable request state after a simulated failure.
     Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM execution_messages;")); // raw-sql: Verify no history row survived rollback.
     database.Execute("DROP TRIGGER reject_position;");
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     Assert.True(store.LlmResponses.Append(identity, new(request, output, 0, "a", false)));
     TranscriptPositionState before = ReadPositionState(store, session);
     database.Execute("""
@@ -152,8 +152,8 @@ public sealed class TranscriptPositionWriterTests {
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
     Admit(store, session, run, Input("user"));
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     Guid output = Guid.NewGuid();
     Assert.True(store.LlmResponses.Append(identity, new(request, output, 0, "a", false)));
     TranscriptPositionWindow before = store.Positions.Locate(session, 0, 0);
@@ -170,7 +170,7 @@ public sealed class TranscriptPositionWriterTests {
     Assert.Equal(0, revised.EntryCount);
     Assert.False(store.LlmResponses.Append(identity, new(request, output, 1, "b", false)));
     Assert.False(store.LlmResponses.RecordToolCall(identity, request, "stale", null));
-    Assert.False(store.Executions.StartRequest(identity, request));
+    Assert.False(store.SessionExecutions.StartRequest(identity, request));
     Assert.Equal(revised, store.Positions.Locate(session, 1, 0).State);
   }
 
@@ -182,8 +182,8 @@ public sealed class TranscriptPositionWriterTests {
     var identity = new ExecutionIdentity(session, run, 0);
     UserMessageSubmission input = Input("u");
     Admit(writer, session, run, input);
-    Guid request = writer.Executions.CreateNextRequest(identity)!.RequestId;
-    Assert.True(writer.Executions.StartRequest(identity, request));
+    Guid request = writer.SessionExecutions.CreateNextRequest(identity)!.RequestId;
+    Assert.True(writer.SessionExecutions.StartRequest(identity, request));
     var prompt = new TranscriptEntryRef(run, input.SubmissionId, TranscriptEntryKind.User, 0);
     using UrdStore reader = UrdStore.Open(database.Path);
     using var start = new ManualResetEventSlim();

@@ -117,7 +117,7 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     ClaimedLlmRequest? next = null;
     try {
       // Storage still claims undelivered tool results even after the live calls have finished.
-      next = store.Executions.CreateRequest(identity, requestId, question);
+      next = store.SessionExecutions.CreateRequest(identity, requestId, question);
       if (next is null && !canWake)
         agentQuestions?.CloseRecipient(session.Id);
       return next;
@@ -234,7 +234,7 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
         || executionId != (snapshot.QueuedInputExecutionId ?? current.ExecutionId))
       return false;
 
-    bool removed = session.WriteToStore(() => store.Executions.RemovePendingInput(current.Identity, executionId, submissionId));
+    bool removed = session.WriteToStore(() => store.SessionExecutions.RemovePendingInput(current.Identity, executionId, submissionId));
     if (removed) {
       InvalidatePromptQueueEntries();
       current.Wake();

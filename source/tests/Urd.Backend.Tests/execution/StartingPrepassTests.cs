@@ -52,7 +52,7 @@ public sealed class StartingPrepassTests {
 
     Assert.Equal("minimal", ModelReasoning.ReadExplicit(Assert.IsType<ChatOptions>(await main.Task.WaitAsync(TestTimeout))));
     Assert.Equal("max", ModelReasoning.ReadExplicit(Assert.IsType<ChatOptions>(await title.Task.WaitAsync(TestTimeout))));
-    Assert.Equal(selection, fixture.Store.Executions.ReadLatestSelection(fixture.Session.Id));
+    Assert.Equal(selection, fixture.Store.SessionExecutions.ReadLatestSelection(fixture.Session.Id));
   }
 
   [Fact]

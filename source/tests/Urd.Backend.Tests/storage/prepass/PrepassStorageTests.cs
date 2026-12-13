@@ -25,13 +25,13 @@ public sealed class PrepassStorageTests {
     Assert.True(store.Prepass.WritePruningProgress(identity, Guid.Empty,
         new StartingResourcePruningStatus("skills", "running", 2, 1), null, null));
 
-    store.Executions.RequestStop(session, identity.ExecutionId, ownsExecution: true);
+    store.SessionExecutions.RequestStop(session, identity.ExecutionId, ownsExecution: true);
     Assert.False(store.Prepass.WritePruningProgress(identity, Guid.Empty,
         new StartingResourcePruningStatus("tools", "running", 4, 3), null, null));
     Assert.True(store.Prepass.WritePruningProgress(identity, Guid.Empty,
         new StartingResourcePruningStatus("tools", "completed", 4, 3), null, null));
     Assert.Equal(ExecutionOutcome.Cancelled,
-        store.Executions.TryFinish(session, identity.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
+        store.SessionExecutions.TryFinish(session, identity.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
 
     SessionSnapshot snapshot = store.Snapshots.ReadPersisted(session);
     Assert.Equal("First request", snapshot.Title);
@@ -49,7 +49,7 @@ public sealed class PrepassStorageTests {
     Assert.True(store.Prepass.WritePruningProgress(retryIdentity, Guid.Empty,
         new StartingResourcePruningStatus("skills", "running", 2, 2), null, null));
     Assert.Equal(ExecutionOutcome.Cancelled,
-        store.Executions.TryFinish(session, identity.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
+        store.SessionExecutions.TryFinish(session, identity.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
     Assert.Contains(store.Snapshots.ReadPersisted(session).Pruning!,
         status => status.Category == "skills" && status.State == "running");
   }
@@ -116,9 +116,9 @@ public sealed class PrepassStorageTests {
       Assert.Equal(1L, database.Scalar("SELECT used_session_model FROM session_prepass_details WHERE category = 'tools';")); // raw-sql: the last recorded model fact survives same-run updates
 
       // A new run's detail starts without the previous run's recorded model fact.
-      store.Executions.RequestStop(session, identity.ExecutionId, ownsExecution: true);
+      store.SessionExecutions.RequestStop(session, identity.ExecutionId, ownsExecution: true);
       Assert.Equal(ExecutionOutcome.Cancelled,
-          store.Executions.TryFinish(session, identity.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
+          store.SessionExecutions.TryFinish(session, identity.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
       Guid retry = Guid.NewGuid();
       var retryIdentity = new ExecutionIdentity(session, retry, 0);
       store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "retry", TestLlmSelection.Default), true, retry, null);

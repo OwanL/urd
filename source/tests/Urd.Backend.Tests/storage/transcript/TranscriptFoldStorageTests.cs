@@ -25,7 +25,7 @@ public sealed class TranscriptFoldStorageTests {
       Answer(store, history.Identity, answer, "answer");
       Assert.Empty(StoredTranscriptFolds.Read(database));
       long before = store.Positions.Summary(session, 0).PositionVersion;
-      Assert.Equal(ExecutionOutcome.Completed, store.Executions.TryFinish(session, run, ExecutionOutcome.Completed)!.Outcome);
+      Assert.Equal(ExecutionOutcome.Completed, store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Completed)!.Outcome);
       fold = Assert.Single(StoredTranscriptFolds.Read(database));
       Assert.Equal(session, fold.SessionId);
       Assert.Equal(run, fold.RunId);
@@ -34,7 +34,7 @@ public sealed class TranscriptFoldStorageTests {
       Assert.Equal(new[] { TranscriptEntryKind.Text, TranscriptEntryKind.Tool,
           TranscriptEntryKind.ToolCompletion, TranscriptEntryKind.Text },
           StoredTranscriptFolds.ReadEntries(database, fold).Select(entry => entry.Kind));
-      Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Completed));
+      Assert.NotNull(store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Completed));
       Assert.Equal(fold, Assert.Single(StoredTranscriptFolds.Read(database)));
     }
     using UrdStore reopened = UrdStore.Open(database.Path);
@@ -57,7 +57,7 @@ public sealed class TranscriptFoldStorageTests {
     ToolReply(store, history.Identity, second, "later");
     Guid answer = Next(store, history.Identity);
     Answer(store, history.Identity, answer, "answer");
-    Assert.NotNull(store.Executions.TryFinish(session, history.Identity.ExecutionId, ExecutionOutcome.Completed));
+    Assert.NotNull(store.SessionExecutions.TryFinish(session, history.Identity.ExecutionId, ExecutionOutcome.Completed));
     Assert.Single(StoredTranscriptFolds.Read(database));
     AssertWholeRunFolded(store, session, history.Identity.ExecutionId, steering ? 2 : 1);
   }
@@ -73,7 +73,7 @@ public sealed class TranscriptFoldStorageTests {
     Assert.True(store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "steer", TestLlmSelection.Default),
         true, run, run).NewlyAccepted);
     Answer(store, history.Identity, Next(store, history.Identity), "Final reply");
-    Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Completed));
+    Assert.NotNull(store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Completed));
 
     var closed = store.Positions.LocateFraction(session, 0, 1, new HashSet<Guid>());
     Assert.Equal(4, closed.State.EntryCount);
@@ -95,7 +95,7 @@ public sealed class TranscriptFoldStorageTests {
     InsertHistoryBoundary(database, history.Identity, preceding.Identity.ExecutionId, compaction);
     ToolReply(store, history.Identity, Next(store, history.Identity), "later");
     Answer(store, history.Identity, Next(store, history.Identity), "answer");
-    Assert.NotNull(store.Executions.TryFinish(session, history.Identity.ExecutionId, ExecutionOutcome.Completed));
+    Assert.NotNull(store.SessionExecutions.TryFinish(session, history.Identity.ExecutionId, ExecutionOutcome.Completed));
 
     Assert.Single(StoredTranscriptFolds.Read(database), fold => fold.RunId == history.Identity.ExecutionId);
     AssertWholeRunFolded(store, session, history.Identity.ExecutionId, 1, preceding.Identity.ExecutionId);
@@ -114,7 +114,7 @@ public sealed class TranscriptFoldStorageTests {
     Guid answer = Next(store, history.Identity);
     if (answerText is not null) {
       Answer(store, history.Identity, answer, answerText);
-      Assert.NotNull(store.Executions.TryFinish(session, history.Identity.ExecutionId,
+      Assert.NotNull(store.SessionExecutions.TryFinish(session, history.Identity.ExecutionId,
           fail ? ExecutionOutcome.Failed : ExecutionOutcome.Completed));
     }
     Assert.Empty(StoredTranscriptFolds.Read(database));
@@ -136,7 +136,7 @@ public sealed class TranscriptFoldStorageTests {
     Assert.Equal(2, remaining.Count);
     Assert.Contains(remaining, fold => fold.RunId == first.Identity.ExecutionId && fold.HistoryRevision == 1);
     Assert.DoesNotContain(remaining, fold => fold.RunId == second.Identity.ExecutionId);
-    Assert.NotNull(store.Executions.TryFinish(session, edit.ExecutionId, ExecutionOutcome.Cancelled));
+    Assert.NotNull(store.SessionExecutions.TryFinish(session, edit.ExecutionId, ExecutionOutcome.Cancelled));
     Assert.True(store.DeletePrimarySession(session));
     Assert.Equal(other, Assert.Single(StoredTranscriptFolds.Read(database)).SessionId);
     Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM pragma_foreign_key_check;")); // raw-sql: check cascade integrity
@@ -240,8 +240,8 @@ public sealed class TranscriptFoldStorageTests {
   }
 
   private static Guid Next(UrdStore store, ExecutionIdentity identity) {
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     return request;
   }
 
@@ -263,7 +263,7 @@ public sealed class TranscriptFoldStorageTests {
     var history = Begin(store, session);
     ToolReply(store, history.Identity, history.Request, "fake");
     Answer(store, history.Identity, Next(store, history.Identity), "answer");
-    Assert.Equal(ExecutionOutcome.Completed, store.Executions.TryFinish(session, history.Identity.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
+    Assert.Equal(ExecutionOutcome.Completed, store.SessionExecutions.TryFinish(session, history.Identity.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
     return history;
   }
 

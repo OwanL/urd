@@ -164,7 +164,7 @@ public sealed class TranscriptProjectionTests {
         entry => entry.Entry.Kind == TranscriptEntryKind.User).Text!.From.Message;
     if (edit) {
       Assert.True(store.LlmResponses.CompleteRequest(run, new(request, ExecutionOutcome.Completed)));
-      Assert.NotNull(store.Executions.TryFinish(session, run.ExecutionId, ExecutionOutcome.Completed, canStartQueuedInput: false).Result);
+      Assert.NotNull(store.SessionExecutions.TryFinish(session, run.ExecutionId, ExecutionOutcome.Completed, canStartQueuedInput: false).Result);
     }
 
     using var release = new ManualResetEventSlim();

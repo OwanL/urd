@@ -120,7 +120,7 @@ public sealed class TranscriptChildWatchTests {
     Assert.True(host.Store.LlmResponses.Append(run, new(provider, Guid.NewGuid(), 0, "child content", IsFinal: closeRoot)));
     if (closeRoot) {
       Assert.True(host.Store.LlmResponses.CompleteRequest(run, new(provider, ExecutionOutcome.Completed)));
-      Assert.NotNull(host.Store.Executions.TryFinish(child, run.ExecutionId, ExecutionOutcome.Completed, canStartQueuedInput: false).Result);
+      Assert.NotNull(host.Store.SessionExecutions.TryFinish(child, run.ExecutionId, ExecutionOutcome.Completed, canStartQueuedInput: false).Result);
     }
     await host.Page.UpdateAsync(host.Sessions, [root, destination], [root], host.Deadline.Token);
     var watch = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, child, Guid.NewGuid(),

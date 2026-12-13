@@ -40,8 +40,8 @@ internal static class SchemaTestDatabase {
   }
 
   internal static void StartFirstRequest(this UrdStore store, ExecutionIdentity execution) {
-    Guid request = store.Executions.CreateNextRequest(execution)!.RequestId;
-    Assert.True(store.Executions.StartRequest(execution, request));
+    Guid request = store.SessionExecutions.CreateNextRequest(execution)!.RequestId;
+    Assert.True(store.SessionExecutions.StartRequest(execution, request));
   }
 
   internal static ContinuationReceipt ResumePause(this UrdStore store, ExecutionIdentity execution) {

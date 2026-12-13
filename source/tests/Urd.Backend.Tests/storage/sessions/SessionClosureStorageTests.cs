@@ -158,7 +158,7 @@ public sealed class SessionClosureStorageTests {
     canceled.Cancel();
     Assert.Throws<OperationCanceledException>(() => store.DeletePrimarySession(primary, canceled.Token));
     Assert.Throws<InvalidOperationException>(() => store.DeletePrimarySession(primary));
-    Assert.NotNull(store.Executions.TryFinish(child, run, ExecutionOutcome.Failed));
+    Assert.NotNull(store.SessionExecutions.TryFinish(child, run, ExecutionOutcome.Failed));
     database.Execute("""
         CREATE TABLE fail_parent (id INTEGER PRIMARY KEY);
         CREATE TABLE fail_child (parent_id INTEGER REFERENCES fail_parent(id) DEFERRABLE INITIALLY DEFERRED);
@@ -189,14 +189,14 @@ public sealed class SessionClosureStorageTests {
     Guid run = Guid.NewGuid();
     Assert.True(store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "conversation input", TestLlmSelection.Default), true, run).NewlyAccepted);
     var identity = new ExecutionIdentity(session, run, 0);
-    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
-    Assert.True(store.Executions.StartRequest(identity, request));
+    Guid request = store.SessionExecutions.CreateNextRequest(identity)!.RequestId;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request));
     Assert.True(store.LlmResponses.Append(identity, new(request, Guid.NewGuid(), 0, "assistant output", true)));
     var call = new LlmToolCall("tool", "fixture", JsonSerializer.SerializeToElement(new { argument = "secret" }));
     Assert.True(store.LlmResponses.CompleteRequest(identity, new(request, ExecutionOutcome.Completed, ToolCalls: [call])));
     Assert.True(store.Tools.TryStart(identity, request, call.CallId));
     Assert.True(store.Tools.Complete(identity, request, new(call.CallId, ExecutionOutcome.Completed, new ToolOutput("tool output", images))));
-    Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Failed));
+    Assert.NotNull(store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Failed));
     return (run, request);
   }
 

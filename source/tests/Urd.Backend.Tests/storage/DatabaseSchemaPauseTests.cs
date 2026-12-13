@@ -67,7 +67,7 @@ public sealed class DatabaseSchemaPauseTests {
     using UrdStore reopened = database.OpenCurrent();
     Assert.Equal(receipt, reopened.Continuations.ReadReceipt(identity.SessionId, receipt.OperationId));
     Assert.Equal(new SessionPause(PauseReason.Quota, provider, "fixture", 1), Assert.Single(reopened.Pauses.ReadNotices(identity.SessionId)));
-    Assert.Contains(identity.ExecutionId, reopened.Executions.RequestInterrupt(identity));
+    Assert.Contains(identity.ExecutionId, reopened.SessionExecutions.RequestInterrupt(identity));
     Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1), Assert.Single(reopened.Pauses.ReadNotices(identity.SessionId)));
   }
 
@@ -81,9 +81,9 @@ public sealed class DatabaseSchemaPauseTests {
       identity = store.SubmitPrompt("paused prompt");
       Assert.True(store.Prepass.WritePruningProgress(identity, Guid.Empty, new("tools", "running", 2, 2), null, null));
       Assert.True(store.Prepass.RecordPreview(identity, "pruning.tools", "retained output", "retained reasoning").Accepted);
-      Assert.Contains(identity.ExecutionId, store.Executions.RequestInterrupt(identity));
+      Assert.Contains(identity.ExecutionId, store.SessionExecutions.RequestInterrupt(identity));
       receipt = store.ResumePause(identity);
-      Assert.Contains(identity.ExecutionId, store.Executions.RequestInterrupt(identity, interrupt));
+      Assert.Contains(identity.ExecutionId, store.SessionExecutions.RequestInterrupt(identity, interrupt));
     }
     database.RecreateSchema(54, "CREATE VIEW auxiliary_preview_checkpoints AS SELECT 1;");
 
@@ -112,9 +112,9 @@ public sealed class DatabaseSchemaPauseTests {
     ContinuationReceipt receipt;
     using (UrdStore store = TestStore.Open(database)) {
       execution = store.SubmitPrompt();
-      Assert.Contains(execution.ExecutionId, store.Executions.RequestInterrupt(execution));
+      Assert.Contains(execution.ExecutionId, store.SessionExecutions.RequestInterrupt(execution));
       receipt = store.ResumePause(execution);
-      Assert.Contains(execution.ExecutionId, store.Executions.RequestInterrupt(execution, checkpoint));
+      Assert.Contains(execution.ExecutionId, store.SessionExecutions.RequestInterrupt(execution, checkpoint));
     }
     database.RecreateSchema(69, "ALTER TABLE execution_pauses ADD COLUMN resume_operation_id TEXT;");
 

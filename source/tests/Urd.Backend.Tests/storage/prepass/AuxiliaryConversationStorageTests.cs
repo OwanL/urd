@@ -32,7 +32,7 @@ public sealed class AuxiliaryConversationStorageTests {
       var streaming = store.PrepassDetails.Read(run.SessionId, run.HistoryRevision, Guid.Empty, "tools", 0, 0)!;
       Assert.Equal("committed outputprovisional", streaming.Output);
       Assert.True(streaming.ReasoningTruncated);
-      Assert.Contains(run.ExecutionId, store.Executions.RequestInterrupt(run));
+      Assert.Contains(run.ExecutionId, store.SessionExecutions.RequestInterrupt(run));
       // Drop all process-local state before any drain, as if the host exited here.
     }
 
@@ -131,7 +131,7 @@ public sealed class AuxiliaryConversationStorageTests {
     Assert.Equal(new[] { false, true, false, true }, output.Select(row => row.Final));
     SessionSnapshot restored = reopened.Snapshots.ReadPersisted(session);
     Assert.Equal(pendingInput, Assert.Single(restored.PendingInputs).SubmissionId);
-    LlmRequest next = reopened.Executions.CreateNextRequest(new(session, run, 0))!;
+    LlmRequest next = reopened.SessionExecutions.CreateNextRequest(new(session, run, 0))!;
     Assert.Equal(new[] { ChatRole.User, ChatRole.Assistant, ChatRole.User }, next.Messages.Select(message => message.Role));
     Assert.Equal(new[] { "first main input", "main answer", "still pending" }, next.Messages.Select(message => message.Text));
     Assert.Equal(2, StoredExecutions.ReadRequests(database).Count);
@@ -146,7 +146,7 @@ public sealed class AuxiliaryConversationStorageTests {
     Guid conversation = Guid.NewGuid(), request = Guid.NewGuid();
     Assert.True(store.AuxiliaryConversations.Create(identity, conversation, "lookup", TestLlmSelection.Default, [], []));
     Assert.True(store.AuxiliaryConversations.StartRequest(identity, conversation, request));
-    Assert.Null(store.Executions.TryFinish(session, run, ExecutionOutcome.Completed));
+    Assert.Null(store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Completed));
     Guid response = Guid.NewGuid();
     Assert.True(store.AuxiliaryConversations.Append(identity, conversation, new(request, response, 0, "checking", false)));
     Assert.True(store.AuxiliaryConversations.RecordToolCall(identity, conversation, request, "lookup-call", "inspect"));
@@ -156,11 +156,11 @@ public sealed class AuxiliaryConversationStorageTests {
     Assert.False(store.AuxiliaryConversations.CompleteRequest(identity, conversation, new(request, ExecutionOutcome.Completed, ToolCalls: [Call("different-call", "inspect")])));
     var completion = new LlmRequestResult(request, ExecutionOutcome.Completed, ToolCalls: [Call("lookup-call", "inspect")]);
     Assert.True(store.AuxiliaryConversations.CompleteRequest(identity, conversation, completion));
-    Assert.Null(store.Executions.TryFinish(session, run, ExecutionOutcome.Completed));
+    Assert.Null(store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Completed));
     Assert.True(store.AuxiliaryConversations.TryStartTool(identity, conversation, request, "lookup-call"));
     Assert.False(store.AuxiliaryConversations.TryStartTool(identity, conversation, request, "lookup-call"));
     Assert.True(store.AuxiliaryConversations.CompleteTool(identity, conversation, request, new("lookup-call", ExecutionOutcome.Completed, new ToolOutput("actual result", []))));
-    Assert.Equal(ExecutionOutcome.Completed, store.Executions.TryFinish(session, run, ExecutionOutcome.Completed)!.Outcome);
+    Assert.Equal(ExecutionOutcome.Completed, store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Completed)!.Outcome);
   }
 
   [Fact]
@@ -197,7 +197,7 @@ public sealed class AuxiliaryConversationStorageTests {
     Guid failedConversation = Guid.NewGuid(), failedRequest = Guid.NewGuid();
     Assert.True(store.AuxiliaryConversations.Create(identity, failedConversation, "failed request", TestLlmSelection.Default, [], []));
     Assert.True(store.AuxiliaryConversations.StartRequest(identity, failedConversation, failedRequest));
-    store.Executions.RequestStop(session, run, ownsExecution: true);
+    store.SessionExecutions.RequestStop(session, run, ownsExecution: true);
     Assert.False(store.AuxiliaryConversations.TryStartTool(identity, conversation, request, "unstarted-call"));
     Assert.False(store.AuxiliaryConversations.StartRequest(identity, failedConversation, Guid.NewGuid()));
     Assert.False(store.AuxiliaryConversations.Append(identity, failedConversation, new(failedRequest, Guid.NewGuid(), 0, "late output", false)));
@@ -205,7 +205,7 @@ public sealed class AuxiliaryConversationStorageTests {
     Assert.False(store.AuxiliaryConversations.CompleteRequest(identity, failedConversation, new(failedRequest, ExecutionOutcome.Completed)));
     Assert.True(store.AuxiliaryConversations.CompleteRequest(identity, failedConversation, new(failedRequest, ExecutionOutcome.Failed, "provider failed")));
     Assert.True(store.AuxiliaryConversations.CompleteTool(identity, conversation, request, new("running-call", ExecutionOutcome.Completed, new ToolOutput("saved after stop", []))));
-    Assert.Equal(ExecutionOutcome.Cancelled, store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled)!.Outcome);
+    Assert.Equal(ExecutionOutcome.Cancelled, store.SessionExecutions.TryFinish(session, run, ExecutionOutcome.Cancelled)!.Outcome);
     Assert.False(store.AuxiliaryConversations.TryStartTool(identity, conversation, request, "running-call"));
     Assert.False(store.AuxiliaryConversations.Append(identity, conversation, new(request, Guid.NewGuid(), 2, "retired", false)));
     Assert.Contains("saved after stop", Assert.IsType<string>(database.Scalar($"SELECT result_json FROM auxiliary_tools WHERE request_id = '{request:D}';"))); // raw-sql: auxiliary results have no production reader.
@@ -239,9 +239,9 @@ public sealed class AuxiliaryConversationStorageTests {
     }
 
     using UrdStore reopened = UrdStore.Open(database.Path);
-    Assert.Null(reopened.Executions.ReadSettlement(session, run));
+    Assert.Null(reopened.SessionExecutions.ReadSettlement(session, run));
     reopened.RecoverInterruptedExecutions();
-    Assert.Equal(ExecutionOutcome.Failed, reopened.Executions.ReadSettlement(session, run)!.Outcome);
+    Assert.Equal(ExecutionOutcome.Failed, reopened.SessionExecutions.ReadSettlement(session, run)!.Outcome);
     var tools = database.ReadRows($"SELECT call_id, started, interrupted, outcome, result_json FROM auxiliary_tools WHERE conversation_id = '{conversation:D}' ORDER BY call_index;",
         row => (Call: row.GetString(0), Started: row.GetInt64(1) != 0, Interrupted: row.GetInt64(2) != 0, Outcome: (ExecutionOutcome)row.GetInt64(3), Result: row.GetString(4))); // raw-sql: auxiliary tools have no production reader.
     var saved = Assert.Single(tools, tool => tool.Call == "saved");
@@ -266,8 +266,8 @@ public sealed class AuxiliaryConversationStorageTests {
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "first main input", TestLlmSelection.Default), true, run, run);
     var identity = new ExecutionIdentity(session, run, 0);
-    LlmRequest request = store.Executions.CreateNextRequest(identity)!;
-    Assert.True(store.Executions.StartRequest(identity, request.RequestId));
+    LlmRequest request = store.SessionExecutions.CreateNextRequest(identity)!;
+    Assert.True(store.SessionExecutions.StartRequest(identity, request.RequestId));
     return (session, run, identity, request.RequestId);
   }
 

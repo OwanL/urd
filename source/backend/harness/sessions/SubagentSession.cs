@@ -33,6 +33,9 @@ public sealed class SubagentSession : SessionBase {
     Bucket = bucket;
   }
 
+  // Inherited context is quoted parent data. Only the final prompt is the task.
+  internal override string SelectTitlePrompt(string[] prompts) => prompts[^1];
+
   internal async Task<SubagentCall> WithLiveCallStateAsync(StoredSubagentCall stored, CancellationToken cancellation) {
     using var held = await LockAsync(cancellation);
     if (!CanStartWork || IsInterrupted || HistoryRevision != stored.HistoryRevision

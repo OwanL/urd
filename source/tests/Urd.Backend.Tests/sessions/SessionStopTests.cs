@@ -6,6 +6,7 @@ using Urd.Core.Execution;
 using Urd.Core.Providers;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
+using Urd.Core.Tools;
 using Xunit;
 using static Urd.Backend.Tests.Support.ScriptedResponses;
 using static Urd.Backend.Tests.Support.TestAsync;
@@ -513,8 +514,62 @@ public sealed class SessionStopTests {
     Assert.DoesNotContain(history.Entries, entry => entry.Entry.EntryId == submission.SubmissionId);
   }
 
-  [Fact]
-  public async Task RetainedRecorderCannotWriteIntoAReplacementExecution() {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task RetainedRecorderCannotWakeOrStopTheResumedDriver(bool fatal) {
+    var entered = Signal();
+    var release = Signal();
+    var waiting = Signal();
+    var tool = new TestAgentTool("work", async (_, _, token) => {
+      await release.Task.WaitAsync(token);
+      return new ToolOutput("done", []);
+    });
+    int calls = 0;
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) switch {
+      1 => Paused(entered, release, token),
+      2 => ToolBatch(token, new FunctionCallContent("late", "work", new Dictionary<string, object?> { ["background"] = true })),
+      _ => Complete(token)
+    });
+    await using var fixture = new ExecutionFixture(client, [tool]);
+    PrimarySession session = fixture.Session;
+    using IDisposable subscription = await session.SubscribeAsync(change => {
+      if (change.Status == "waiting")
+        waiting.TrySetResult();
+    }, watched: true);
+    Guid run = await fixture.StartExecutionAsync("original");
+    try {
+      await entered.Task.WaitAsync(TestTimeout);
+      var retained = session.Recorder;
+      await session.RequestStopAsync(run);
+      SessionSnapshot paused = await WaitForPauseAsync(session, run);
+      Assert.Equal(run, (await session.ContinueAsync(new(Guid.NewGuid(), 0, run, TestLlmSelection.Default,
+          ResumePaused: true, ExpectedInterruptId: paused.InterruptId)))?.ExecutionId);
+      await waiting.Task.WaitAsync(TestTimeout);
+      Assert.Equal(retained.Identity, session.Recorder.Identity);
+      Assert.NotSame(retained, session.Recorder);
+      Task notification;
+      Task<bool> stillParked;
+      using (await session.LockAsync()) {
+        // Queue the observation immediately after the notification, before a woken driver can park again.
+        notification = fatal
+            ? retained.ReportAuxiliaryFailureAsync(new InvalidOperationException("late failure"))
+            : retained.RecheckReadinessAsync();
+        stillParked = session.ReadUnderLockAsync(() => session.CurrentExecution!.IsParkedOnBackgroundTools);
+      }
+      await notification;
+      Assert.True(await stillParked);
+      Assert.False((await session.ReadSnapshotAsync()).RequiresRecovery);
+    } finally {
+      release.TrySetResult();
+    }
+    await AssertExecutionOutcomeAsync(session, run, ExecutionOutcome.Completed);
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task RetainedRecorderCannotWriteIntoAReplacementExecution(bool resume) {
     var originalEntered = Signal();
     var originalRelease = Signal();
     var replacementEntered = Signal();
@@ -533,20 +588,29 @@ public sealed class SessionStopTests {
 
     Assert.Equal(StopStatus.Requested,
         (await fixture.Session.RequestStopAsync(original).WaitAsync(TestTimeout)).Status);
-    await EndInterruptedExecutionAsync(fixture.Session, original);
-
-    Guid replacement = await fixture.StartExecutionAsync("replacement");
+    Guid replacement;
+    if (resume) {
+      SessionSnapshot paused = await WaitForPauseAsync(fixture.Session, original);
+      Assert.Equal(original, (await fixture.Session.ContinueAsync(new(Guid.NewGuid(), 0, original, TestLlmSelection.Default,
+          ResumePaused: true, ExpectedInterruptId: paused.InterruptId)))?.ExecutionId);
+      replacement = original;
+    } else {
+      await EndInterruptedExecutionAsync(fixture.Session, original);
+      replacement = await fixture.StartExecutionAsync("replacement");
+      Assert.NotEqual(original, replacement);
+    }
     await replacementEntered.Task.WaitAsync(TestTimeout);
     var replacementRecorder = fixture.Session.Recorder;
     Assert.Equal(replacement, replacementRecorder.Identity.ExecutionId);
     Assert.Equal(originalRecorder.Identity.HistoryRevision, replacementRecorder.Identity.HistoryRevision);
-    Assert.NotEqual(originalRecorder.Identity.ExecutionId, replacementRecorder.Identity.ExecutionId);
-    StoredRequest request = Assert.Single(StoredExecutions.ReadRequests(fixture.Database), row => row.ExecutionId == replacement);
+    Assert.NotSame(originalRecorder, replacementRecorder);
+    StoredRequest request = Assert.Single(StoredExecutions.ReadRequests(fixture.Database),
+        row => row.ExecutionId == replacement && row.Outcome is null);
     // Both writes would be valid for the replacement recorder, even before buffered text flushes.
     Assert.False(await originalRecorder.RecordToolCallAsync(request.RequestId, "stale-call", "lookup"));
     Assert.False(await originalRecorder.CompleteRequestAsync(
         new(request.RequestId, ExecutionOutcome.Failed, "stale failure")));
-    Assert.Null(Assert.Single(StoredExecutions.ReadRequests(fixture.Database), row => row.ExecutionId == replacement).Outcome);
+    Assert.Null(Assert.Single(StoredExecutions.ReadRequests(fixture.Database), row => row.RequestId == request.RequestId).Outcome);
     var history = await fixture.Session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0));
     Assert.DoesNotContain(history.Entries, entry => entry.Tool?.CallId == "stale-call");
 

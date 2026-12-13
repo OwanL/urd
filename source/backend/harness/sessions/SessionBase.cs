@@ -87,6 +87,7 @@ public abstract partial class SessionBase {
   public string? WorkingDirectory { get; private set; }
 
   internal SessionKind Kind { get; }
+  internal abstract string SelectTitlePrompt(string[] prompts);
   private bool IsPrimary => Kind == SessionKind.Primary;
   internal int SubagentDepth { get; }
   internal bool IsClosed => closed;
@@ -405,13 +406,6 @@ public abstract partial class SessionBase {
   internal Lock ToolDraftGate => notifications.ToolDraftGate;
   internal void PublishToolDraft(ToolDraftUpdate draft, Func<ToolDraftUpdate>? readLatest) =>
       notifications.PublishToolDraft(draft, readLatest);
-
-  // Completion and cancellation-failure notifications never start another driver or join themselves.
-  internal async Task ReportToolOutcomeAsync(Guid executionId, Exception? failure = null) {
-    using var _ = await sessionLock.AcquireAsync();
-    if (IsCurrentExecution(executionId))
-      CurrentExecution!.ReportToolOutcome(failure);
-  }
 
   // Caller holds the session lock. The driver starts only after admission releases it.
   internal TaskCompletionSource StartExecutionAfterUnlock(Guid executionId, LlmSelection selection,

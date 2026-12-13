@@ -296,6 +296,62 @@ public sealed class StartingPrepassTests {
   }
 
   [Fact]
+  public async Task HeldTitleAllowsLateToolResultButDoesNotStartAnotherRequest() {
+    var waiting = Signal();
+    var releaseTool = Signal();
+    var releaseTitle = Signal();
+    var resultReceived = Signal();
+    var tool = new TestAgentTool("lookup", async (_, _, token) => {
+      await releaseTool.Task.WaitAsync(token);
+      return new ToolOutput("late result", []);
+    });
+    IReadOnlyList<ChatMessage> lastConversation = [];
+    int calls = 0;
+    var client = new ScriptedChatClient((request, token) => request.Purpose switch {
+      "conversation" when Interlocked.Increment(ref calls) == 1 => ToolBatch(token,
+          new FunctionCallContent("late", "lookup", new Dictionary<string, object?> { ["background"] = true })),
+      "conversation" => FinishConversation(request.Messages, token),
+      "title" => HeldTitle(token),
+      "pruning.skills" => TextUpdates([KeepNothing], token),
+      "pruning.tools" => TextUpdates([ToolsKeepLookup], token),
+      _ => throw new InvalidOperationException(request.Purpose)
+    });
+    await using var fixture = new ExecutionFixture(client, [tool], CreateProviders);
+    await ConfigureAuxiliaryModelAsync(fixture);
+    using IDisposable subscription = await fixture.Session.SubscribeAsync(change => {
+      if (change.Status == "waiting")
+        waiting.TrySetResult();
+      if (Volatile.Read(ref calls) == 3 && StoredExecutions.ReadRequests(fixture.Database) is [_, _, { Outcome: ExecutionOutcome.Completed }])
+        resultReceived.TrySetResult();
+    }, watched: true);
+    Guid run = await fixture.StartExecutionAsync("late tool");
+    try {
+      await waiting.Task.WaitAsync(TestTimeout);
+      releaseTool.TrySetResult();
+      await resultReceived.Task.WaitAsync(TestTimeout);
+      Assert.Contains(lastConversation, message => message.Text.Contains("late result", StringComparison.Ordinal));
+      Assert.False(fixture.Session.WaitForExecutionFinishAsync(run).IsCompleted);
+    } finally {
+      releaseTool.TrySetResult();
+      releaseTitle.TrySetResult();
+    }
+    await AssertExecutionOutcomeAsync(fixture.Session, run, ExecutionOutcome.Completed);
+    Assert.Equal(3, calls);
+    Assert.Equal(PublishedTitle, fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id).Title);
+
+    IAsyncEnumerable<ChatResponseUpdate> FinishConversation(IReadOnlyList<ChatMessage> messages, CancellationToken token) {
+      lastConversation = messages;
+      return Complete(token);
+    }
+
+    async IAsyncEnumerable<ChatResponseUpdate> HeldTitle([EnumeratorCancellation] CancellationToken token) {
+      await releaseTitle.Task.WaitAsync(token);
+      yield return Text(PublishedTitle);
+      yield return new() { FinishReason = ChatFinishReason.Stop };
+    }
+  }
+
+  [Fact]
   public async Task HeldTitlePublishesFirstMessageOnlyWithoutBlockingMainOutputSteeringOrLaterExecutions() {
     var titleHeld = Signal();
     var titleRelease = Signal();

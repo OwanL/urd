@@ -312,7 +312,7 @@ internal sealed class SessionExecution : IDisposable {
       try { claimed = await recorder.TryClaimTitleAsync(); }
       catch (Exception failure) { throw new AuxiliaryExecutionException("Saving the title attempt failed.", failure); }
       if (claimed)
-        titleWork = GenerateTitleAsync(TitlePrompt(newMessages), captured);
+        titleWork = GenerateTitleAsync(session.SelectTitlePrompt(newMessages), captured);
     }
 
     // A cold resume reuses saved context, or falls back without replaying auxiliary tool effects.
@@ -368,54 +368,43 @@ internal sealed class SessionExecution : IDisposable {
     await SaveTitleOutcomeAsync("failed", error);
   }
 
-  // A primary titles itself from its first prompt; an inherited context block is quoted parent
-  // data, so a subagent titles from its task input alone.
-  private string TitlePrompt(string[] prompts) =>
-      session.Kind == SessionKind.Subagent ? prompts[^1] : prompts[0];
-
   // Missing or unavailable choices use the caller's non-model fallback, never the chat model.
   private async Task<AuxiliaryModelResolution> ResolvePrepassModelAsync(AuxiliaryModelPurpose purpose,
       UserPreferences captured, CancellationToken cancellation) =>
       new(await session.ResolveAuxiliaryModelAsync(purpose, captured, cancellation), false);
 
-  // Title work never blocks or changes the execution. A failed or cancelled generation publishes
-  // the first prompt as the final title, so the session is addressable once the execution settles.
+  // Only generation can fall back. Failure to save either title must stop the other work.
   private async Task GenerateTitleAsync(string prompt, UserPreferences captured) {
     Exception? fatal = null;
     try {
-      AuxiliaryModelResolution model = await ResolvePrepassModelAsync(AuxiliaryModelPurpose.Title, captured, stop.Token);
-      string title = await TitleGenerator.GenerateAsync(auxiliary, model, prompt, stop.Token);
       try {
-        if (!await recorder.PublishTitleAsync(title)) {
-          stop.Token.ThrowIfCancellationRequested();
-          throw new AuxiliaryExecutionException("The generated title was rejected by its owner.");
-        }
-      } catch (OperationCanceledException) when (IsStopping) {
-        throw;
-      } catch (Exception failure) {
-        throw new AuxiliaryExecutionException("Saving the generated title failed.", failure);
-      }
-    } catch (AuxiliaryExecutionException failure) {
-      fatal = failure;
-      throw;
-    } catch (OperationCanceledException) when (IsStopping) {
-      // A cancelled generation still settles the one-shot attempt with the prompt fallback.
-      try {
-        await SaveFallbackTitleAsync(prompt, "Title generation was cancelled.");
-      } catch (Exception failure) {
-        fatal = failure;
-        throw;
+        AuxiliaryModelResolution model = await ResolvePrepassModelAsync(AuxiliaryModelPurpose.Title, captured, stop.Token);
+        string title = await TitleGenerator.GenerateAsync(auxiliary, model, prompt, stop.Token);
+        await SaveGeneratedTitleAsync(title);
+      } catch (Exception failure) when (failure is not AuxiliaryExecutionException) {
+        string error = failure is OperationCanceledException && IsStopping
+            ? "Title generation was cancelled." : failure.Message;
+        await SaveFallbackTitleAsync(prompt, error);
       }
     } catch (Exception failure) {
-      try {
-        await SaveFallbackTitleAsync(prompt, failure.Message);
-      } catch (Exception recordingFailure) {
-        fatal = recordingFailure;
-        throw;
-      }
+      fatal = failure;
+      throw;
     } finally {
       Volatile.Write(ref titleFinished, 1);
-      await session.ReportToolOutcomeAsync(ExecutionId, fatal);
+      await recorder.RecheckReadinessAsync(fatal);
+    }
+  }
+
+  private async Task SaveGeneratedTitleAsync(string title) {
+    try {
+      if (await recorder.PublishTitleAsync(title))
+        return;
+      stop.Token.ThrowIfCancellationRequested();
+      throw new AuxiliaryExecutionException("The generated title was rejected by its owner.");
+    } catch (OperationCanceledException) when (IsStopping) {
+      throw;
+    } catch (Exception failure) {
+      throw new AuxiliaryExecutionException("Saving the generated title failed.", failure);
     }
   }
 

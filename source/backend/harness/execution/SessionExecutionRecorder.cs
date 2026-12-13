@@ -38,7 +38,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
     // Cancellation beat child startup. A whole-run stop owns its saved tree (and an
     // interrupt must preserve it); only an individual cancellation ends this branch.
     using var _ = await sessionLock.AcquireAsync(CancellationToken.None);
-    if (!session.CanRecordExecution(Identity))
+    if (!CanRecord())
       return null;
     session.WriteToStore(() => store.Executions.CancelSavedDelegation(Identity, call));
     return SubagentRuns.Cancelled(call.ChildId) with { OwnerCancelled = true };
@@ -53,7 +53,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   internal async Task<ModelHistory> ReadModelHistoryAsync(Guid? requestId, CancellationToken cancellation) {
     Func<CancellationToken, ModelHistory> prepare;
     using (await sessionLock.AcquireAsync(cancellation)) {
-      if (!session.CanRecordExecution(Identity))
+      if (!CanRecord())
         throw new OperationCanceledException("The execution no longer accepts compaction.");
       prepare = store.Compactions.CaptureContext(session.Id, Identity.HistoryRevision,
           requestId is null ? null : Identity.ExecutionId, requestId);
@@ -62,7 +62,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
     ModelHistory history = prepare(cancellation);
     using (await sessionLock.AcquireAsync(cancellation)) {
       cancellation.ThrowIfCancellationRequested();
-      if (!session.CanRecordExecution(Identity))
+      if (!CanRecord())
         throw new OperationCanceledException("The execution no longer accepts compaction.");
     }
     return history;
@@ -71,14 +71,14 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   internal async Task<IReadOnlyList<BackgroundToolCallInput>> ReadCompactionBackgroundCallsAsync(
       HistoryMessageLocation firstRetained) {
     using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity))
+    if (!CanRecord())
       throw new OperationCanceledException("The execution no longer accepts compaction.");
     return store.Compactions.ReadBackgroundToolCalls(session.Id, session.HistoryRevision, firstRetained);
   }
 
   internal async Task<bool> SaveCompactionAsync(HistoryCompactionPlan plan, GeneratedCompactionSummary result) {
     using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity))
+    if (!CanRecord())
       return false;
     bool saved = session.WriteToStore(() => store.Compactions.Save(
         session.Id, Identity.ExecutionId, session.HistoryRevision, plan, result));
@@ -89,7 +89,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
 
   internal async Task SetCompactingAsync(bool compacting) {
     using var _ = await sessionLock.AcquireAsync();
-    if (session.CanRecordExecution(Identity.ExecutionId, allowStopping: true)) {
+    if (OwnsExecution && session.CanRecordExecution(Identity.ExecutionId, allowStopping: true)) {
       session.CurrentExecution!.SetCompacting(compacting);
       session.PublishChange();
     }
@@ -97,7 +97,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
 
   internal async Task PublishRateLimitRetryAsync(DateTimeOffset? retryAt) {
     using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity, allowStopping: retryAt is null))
+    if (!CanRecord(allowStopping: retryAt is null))
       return;
 
     SessionExecutionDriver execution = session.CurrentExecution!;
@@ -109,13 +109,13 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
 
   internal async Task RecordCompactionErrorAsync(string? error) {
     using var _ = await sessionLock.AcquireAsync();
-    if (session.CanRecordExecution(Identity.ExecutionId, allowStopping: true))
+    if (OwnsExecution && session.CanRecordExecution(Identity.ExecutionId, allowStopping: true))
       session.WriteToStore(() => store.Compactions.RecordError(session.Id, Identity.ExecutionId, error));
   }
 
   internal async Task<bool> CanRetryOverflowAsync(Guid requestId) {
     using var _ = await sessionLock.AcquireAsync();
-    return session.CanRecordExecution(Identity.ExecutionId)
+    return OwnsExecution && session.CanRecordExecution(Identity.ExecutionId)
         && store.Executions.CanRetryOverflow(session.Id, Identity.ExecutionId, requestId);
   }
 
@@ -124,7 +124,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
 
   internal async Task<bool> RecordOutputAsync(LlmResponseChunk chunk) {
     using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity)
+    if (!CanRecord()
         || !store.LlmResponses.Append(Identity, chunk, out TranscriptTailExtent? tailExtent))
       return false;
 
@@ -135,7 +135,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
 
   internal async Task<bool> RecordToolCallAsync(Guid requestId, string callId, string? name, ToolDraftBuffer? drafts = null) {
     using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity))
+    if (!CanRecord())
       return false;
 
     Guid? entryId = drafts?.FindEntryId(callId);
@@ -154,7 +154,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
 
   internal async Task<bool> RetractResponseAsync(Guid requestId, ToolDraftBuffer? drafts = null) {
     using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity))
+    if (!CanRecord())
       return false;
     var result = session.WriteToStore(() => store.LlmResponses.DiscardProvisionalResponse(Identity, requestId));
     if (!result.Accepted)
@@ -183,7 +183,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
 
   internal async Task PublishContextEstimateAsync(RequestContextEstimate estimate, CancellationToken cancellation) {
     using var _ = await sessionLock.AcquireAsync(cancellation);
-    if (session.CanRecordExecution(Identity) && ReferenceEquals(session.CurrentExecution!.ContextEstimate, estimate))
+    if (CanRecord() && ReferenceEquals(session.CurrentExecution!.ContextEstimate, estimate))
       session.PublishChange();
   }
 
@@ -212,7 +212,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
 
   private async Task<bool> RecordTitleAsync(Func<string?> publish, bool isFallback = false) {
     using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity, allowStopping: isFallback) || session.WriteToStore(publish) is not { } title)
+    if (!CanRecord(allowStopping: isFallback) || session.WriteToStore(publish) is not { } title)
       return false;
 
     // The fallback is a prompt excerpt, which can be raw delegation arguments for a child.
@@ -235,7 +235,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
 
   internal async Task<bool> RecordPrepassPreviewAsync(string purpose, string? output = null, string? reasoning = null) {
     using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity))
+    if (!CanRecord())
       return false;
 
     char? pendingOutput = ReadPending(purpose, "output");
@@ -251,7 +251,19 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
     return true;
   }
 
-  internal Task ReportAuxiliaryFailureAsync(Exception failure) => session.ReportToolOutcomeAsync(Identity.ExecutionId, failure);
+  internal Task ReportAuxiliaryFailureAsync(Exception failure) => RecheckReadinessAsync(failure);
+
+  internal async Task RecheckReadinessAsync(Exception? failure = null) {
+    using var _ = await sessionLock.AcquireAsync();
+    if (OwnsExecution)
+      session.CurrentExecution!.RecheckReadiness(failure);
+  }
+
+  // Under the session lock. A resumed execution can reuse both ID and revision, but not its recorder.
+  private bool OwnsExecution => ReferenceEquals(session.CurrentExecution?.Recorder, this);
+
+  private bool CanRecord(bool allowStopping = false) =>
+      OwnsExecution && session.CanRecordExecution(Identity, allowStopping);
 
   internal async Task<AuxiliaryConversationRecorder?> CreateConversationAsync(Guid conversationId, string purpose,
       AuxiliaryModelResolution model, IReadOnlyList<ChatMessage> input, IReadOnlyList<AIFunctionDeclaration> tools) {
@@ -281,7 +293,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
 
   internal async Task<bool> RecordChangeAsync(Func<bool> record, bool allowStopping = false, Action? afterSave = null) {
     using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity, allowStopping) || !session.WriteToStore(record))
+    if (!CanRecord(allowStopping) || !session.WriteToStore(record))
       return false;
 
     afterSave?.Invoke();

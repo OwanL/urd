@@ -25,6 +25,8 @@ public sealed partial class PrimarySession : SessionBase {
           modelSelector, subagents) {
   }
 
+  internal override string SelectTitlePrompt(string[] prompts) => prompts[0];
+
   internal Task<(SessionCloseStatus Status, IReadOnlyList<Guid>? DeletedSessions)> CloseIfIdleAsync(Action ensureManagerOpen, CancellationToken cancellation) =>
       DeleteIfIdleAsync(ensureManagerOpen, cancellation);
 

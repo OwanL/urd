@@ -10,7 +10,7 @@ namespace Urd.Core.Execution;
 internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sessionLock, SessionExecution execution, UrdStore store) {
   private readonly TaskCompletionSource<SessionExecutionResult> settlement = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private TaskCompletionSource? executionWake;
-  private Exception? backgroundToolFailure;
+  private Exception? workFailure;
   private bool savingSettlement;
 
   internal ExecutionIdentity Identity => execution.Identity;
@@ -50,10 +50,10 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
     return execution.StopAsync();
   }
 
-  // Caller holds the session lock. Notifications never join their own tool task.
-  internal void ReportToolOutcome(Exception? failure) {
+  // Caller holds the session lock. Never join the notifying task here.
+  internal void RecheckReadiness(Exception? failure) {
     if (failure is not null) {
-      backgroundToolFailure ??= failure;
+      workFailure ??= failure;
       session.MarkNeedsAttention();
       _ = StopAsync();
     } else {
@@ -287,7 +287,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   }
 
   private void ThrowIfExecutionFailed() {
-    if (backgroundToolFailure is not null)
-      throw new AggregateException("Tool cleanup or result recording failed.", backgroundToolFailure);
+    if (workFailure is not null)
+      throw new AggregateException("Tool cleanup or result recording failed.", workFailure);
   }
 }

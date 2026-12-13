@@ -735,6 +735,7 @@ public sealed class OperationInterruptTests {
       }
     }
 
+    internal override string SelectTitlePrompt(string[] prompts) => prompts[0];
     internal Task<UserMessageReceipt> SendAsync(UserMessageSubmission submission) => AdmitUserMessageAsync(submission);
     internal Task<PromptQueueReceipt> QueueAsync(UserMessageSubmission submission) => EnqueuePromptAsync(submission);
   }

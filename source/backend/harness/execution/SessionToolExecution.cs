@@ -92,7 +92,7 @@ internal sealed class SessionToolExecution {
       }
     } catch (Exception failure) {
       failures.Add(failure);
-      await session.ReportToolOutcomeAsync(ExecutionId, failure);
+      await recorder.RecheckReadinessAsync(failure);
     }
 
     // Even a failed start/save/encoding must join all launched siblings before fencing.
@@ -124,7 +124,7 @@ internal sealed class SessionToolExecution {
           foreground.Add(RunTrackedToolAsync(delegation.RequestId, call, background: false, run, stopToken));
       }
     } catch (Exception failure) {
-      await session.ReportToolOutcomeAsync(ExecutionId, failure);
+      await recorder.RecheckReadinessAsync(failure);
       throw;
     } finally {
       await Task.WhenAll(foreground);
@@ -151,7 +151,7 @@ internal sealed class SessionToolExecution {
       timing.StartBackground(requestId, call.CallId, ReadToolKind(call.Name));
     try {
       pendingToolCalls.Add(ExecutionId, requestId, call, completion.Task, cancellation,
-          failure => session.ReportToolOutcomeAsync(ExecutionId, failure));
+          recorder.RecheckReadinessAsync);
     } catch {
       FinishBackgroundTool(requestId, call.CallId);
       cancellation.Dispose();
@@ -178,7 +178,7 @@ internal sealed class SessionToolExecution {
     pendingToolCalls.MarkInvocationFinished(requestId, call.CallId);
     FinishBackgroundTool(requestId, call.CallId);
     try {
-      await session.ReportToolOutcomeAsync(ExecutionId, failure);
+      await recorder.RecheckReadinessAsync(failure);
     } catch (Exception error) {
       failure = failure is null ? error : new AggregateException(failure, error);
     }
@@ -227,7 +227,7 @@ internal sealed class SessionToolExecution {
         throw new InvalidOperationException("The tool result could not be saved.");
     } catch (Exception failure) when (!background) {
       // A sibling may be paused indefinitely. Fence the execution before joining the batch.
-      await session.ReportToolOutcomeAsync(ExecutionId, failure);
+      await recorder.RecheckReadinessAsync(failure);
       throw;
     } finally {
       try {

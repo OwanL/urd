@@ -79,7 +79,7 @@ flowchart TD
 
 | Lifetime | Where to read | Decision or guarantee |
 | --- | --- | --- |
-| Session and input | [SessionInputs.QueuePromptAsync](../../source/backend/harness/sessions/inputs/SessionInputs.cs#L52) and [DispatchPromptsAsync](../../source/backend/harness/sessions/inputs/SessionInputs.cs#L123) | `PromptQueueStorage.Enqueue` saves the queue decision. Scheduled dispatch uses `SessionInputStorage.DispatchPrompts`; steering calls `PromptQueueStorage.Admit` directly. A newly admitted input may start, restore or wake work. Registration happens under the session lock; new work starts after unlock. |
+| Session and input | [SessionInputs.QueuePromptAsync](../../source/backend/harness/sessions/inputs/SessionInputs.cs#L51) and [DispatchPromptsAsync](../../source/backend/harness/sessions/inputs/SessionInputs.cs#L143) | `PromptQueueStorage.Enqueue` saves the queue decision. Scheduled dispatch uses `SessionInputStorage.DispatchPrompts`; steering calls `PromptQueueStorage.Admit` directly. A newly admitted input may start, restore or wake work. Registration happens under the session lock; new work starts after unlock. |
 | Current run | [SessionExecutionController.Register](../../source/backend/harness/sessions/SessionExecutionController.cs#L24) | Registers a `SessionExecution` with its identity (session, execution, history revision) and retains its task. The controller coordinates Stop across the tree. |
 | Run loop | [SessionExecution.RunAsync](../../source/backend/harness/execution/SessionExecution.Lifetime.cs#L93) and `AdvanceAsync` | Claim a request, run it, then claim more, wait for background work or finish. Join owned tasks and Stop callbacks outside the session lock. |
 | Model request | [SessionExecution.RunRequestAsync](../../source/backend/harness/execution/SessionExecution.cs#L98) | Prepares input, handles context overflow, records the outcome and only then dispatches an accepted response's tools. The same class also coordinates titles, compaction and one tool-free replacement for oversized output. |
@@ -89,7 +89,7 @@ flowchart TD
 
 **Back to the reader.** [RecordOutputAsync](../../source/backend/harness/execution/SessionExecutionRecorder.cs#L112) appends a segment before `PublishChange`. [TranscriptSyncPublisher](../../source/hosting/server/transcript-sync/TranscriptSyncPublisher.cs#L111) schedules projection separately from the writer. `TranscriptProjectionReader` reads a bounded window; snapshot or delta frames reach the client via server-sent events. [TranscriptSync](../../source/ui/sessions/transcript/TranscriptSync.ts#L549) stages them for the viewport. Keep the separation: a slow view must not hold up execution writes.
 
-**Logging gap.** `DispatchPromptsAsync` passes the raw exception to `Trace.TraceError` rather than a structured diagnostic. Audit the configured listeners before drawing conclusions about what reaches disk. A failure here is different from a rejected enqueue or a later provider failure.
+**Scheduled dispatch failure.** `DispatchPromptsAsync` reports a [redacted local event](error-handling-plan.md#approved-local-diagnostics-pilot) after releasing the lock and handling any registered start. It does not retry or infer a commit. This failure is different from a rejected enqueue or a later provider failure.
 
 ## Migration and verification
 

@@ -248,6 +248,12 @@ manager-wide queue orders the same file's mutations (and later reads behind them
 order, accounting for Windows path aliases. This coordinates Urd file tools, not external editors or
 Bash.
 
+`FileMutationTool` validates the path argument and the operation’s payload, resolves the path
+and enters the queue before its first await. Each operation still owns the actual change.
+If cancellation prevents invocation, `ToolInvoker` asks the tool for its pre-start result.
+File mutations and their aliases can then confirm that nothing was saved. Once a mutation
+starts, its result, not the Stop signal alone, determines whether it saved the file.
+
 On Windows and Linux, `edit` and `write` prepare changes privately. Cancellation observed before
 publication leaves the destination unchanged; publication itself is not cancellable. Parent
 directories created by `write` are not rolled back. This guarantees atomic visibility, not

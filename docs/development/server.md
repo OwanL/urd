@@ -122,16 +122,23 @@ Use the actual printed origin, not this example or a guessed port. Startup and f
 messages go to stderr (`server.log` when started through the Windows launcher). Invalid
 arguments exit with code `2`; startup/run failures exit with code `1`.
 
-The server writes failed HTTP requests and model streaming failures to `errors.jsonl` in
-its data directory. It keeps one previous file, `errors.previous.jsonl`, with each file
-capped at 1 MiB. Provider entries distinguish HTTP from WebSocket, include the request
-stage, and record an HTTP status only if one was received. If available, they include
+The server writes HTTP, model streaming and scheduled prompt dispatch failures to
+`errors.jsonl` in its data directory. It keeps one previous file, `errors.previous.jsonl`.
+Each file is capped at 1 MiB. Provider entries distinguish HTTP from WebSocket, include
+the request stage, and record an HTTP status only if one was received. If available, they include
 safe exception categories such as DNS failure or connection reset. ChatGPT WebSocket
 failures record whether the socket was reused and the numeric peer close code when
 available, not the close reason. A dropped socket records whether Urd will retry on HTTPS.
 After partial output, that requires a consumer that can retract the failed attempt. A
 `provider-recovery` entry with the same recovery ID records whether the HTTPS recovery
 succeeded, failed or was cancelled.
+
+`prompt-dispatch-uncertain` identifies a scheduled dispatch fault, not a rejected enqueue.
+`fenceSession` means dispatch had no new start signal to fail and requested recovery.
+`faultRegisteredStart` means it failed the newly registered start after releasing the
+session lock. Neither tells you whether the input was committed. The record includes
+the session ID, Core module build ID, stage, exception type and up to five Core method names.
+
 The log does not contain request bodies, chat text, headers, URLs, or provider exception
 messages. It cannot see requests that never reach Urd, including browser-side connection failures.
 Ctrl+C requests graceful shutdown. The run returns successfully only after its HTTP

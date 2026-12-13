@@ -57,9 +57,9 @@ Keep the failure reason separate from the wording. Render it once with the invok
 
 ## Approved local diagnostics pilot
 
-The owner approved three changes to the existing local `errors.jsonl` log. These are planned, not yet implemented:
+The owner approved three changes to the existing local `errors.jsonl` log. Scheduled dispatch is implemented; the two remaining changes are planned:
 
-- **Uncertain queued dispatch:** replace the raw exception trace with a redacted event. Distinguish fencing the session from failing a registered start. Neither proves whether the database committed.
+- **Uncertain queued dispatch:** a redacted `prompt-dispatch-uncertain` event replaces the raw exception trace. It distinguishes fencing the session from failing a registered start. Neither proves whether the database committed.
 - **Oversized Responses output:** link the existing size diagnostic to the retraction decision and, if attempted, the tool-free replacement outcome. Distinguish provider completion from an accepted save. Missing evidence is not success.
 - **Argument rejection:** distinguish malformed provider data from an argument rejected by the tool path. Record the reason once at the deciding boundary, not by inspecting the result text.
 

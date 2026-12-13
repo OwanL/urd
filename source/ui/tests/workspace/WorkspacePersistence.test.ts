@@ -3,6 +3,7 @@ import test from "node:test";
 import { WorkspacePersistence } from "../../workspace/WorkspacePersistence.ts";
 import { appendDraftImage, beginSubmission, editDraft, newChat } from "../../chat/ChatState.ts";
 import { emptyWorkspace, removeWorkspaceSessions } from "../../workspace/WorkspaceState.ts";
+import { selection } from "./WorkspaceCommandsFixture.ts";
 import type { ChatState } from "../../chat/ChatState.ts";
 
 class MemoryStorage implements Storage {
@@ -37,6 +38,7 @@ class MemoryStorage implements Storage {
 
 const key = "urd.workspace.v1";
 const sessionId = "10000000-0000-0000-0000-000000000001";
+const otherId = "10000000-0000-0000-0000-000000000002";
 
 function chat(draft = ""): ChatState {
   return draft ? editDraft(newChat(null), draft) : newChat(null);
@@ -157,7 +159,6 @@ void test("confirmed closure clears the removed chat's draft overlay and transcr
     key,
     (id) => cleared.push(id),
   );
-  const otherId = "10000000-0000-0000-0000-000000000002";
   const state = {
     ...emptyWorkspace(),
     tabs: [sessionId, otherId],
@@ -207,7 +208,7 @@ void test("old saved workspaces and their draft overlays are discarded", () => {
   assert.deepEqual(saved.load(), { state: emptyWorkspace(), first: true, error: null });
 });
 
-void test("corrupt workspace and draft data are discarded with their overlays", () => {
+void test("a corrupt workspace root is discarded with its overlays", () => {
   const storage = new MemoryStorage();
   storage.values.set(key, "{");
   storage.values.set(`${key}.draft.${sessionId}`, "stale overlay");
@@ -215,16 +216,64 @@ void test("corrupt workspace and draft data are discarded with their overlays", 
   assert.deepEqual(saved.load(), { state: emptyWorkspace(), first: true, error: null });
   assert.equal(storage.getItem(key), null);
   assert.equal(storage.getItem(`${key}.draft.${sessionId}`), null);
+});
 
-  const valid = emptyWorkspace();
-  valid.tabs = [sessionId];
-  valid.activeId = sessionId;
-  valid.chats[sessionId] = newChat(null);
-  storage.values.set(key, JSON.stringify(valid));
-  storage.values.set(`${key}.draft.${sessionId}`, "{");
-  assert.deepEqual(saved.load(), { state: emptyWorkspace(), first: true, error: null });
-  assert.equal(storage.getItem(key), null);
+void test("a broken draft falls back to its snapshot without losing other edits or the journal", () => {
+  const storage = new MemoryStorage();
+  const saved = persistence(storage);
+  const original = {
+    submissionId: "30000000-0000-0000-0000-000000000003",
+    expectedHistoryRevision: 0,
+    text: "submitted",
+    llmSelection: selection,
+  };
+  const pending = beginSubmission(editDraft(newChat(selection), original.text), original);
+  const state = {
+    ...emptyWorkspace(),
+    tabs: [sessionId, otherId],
+    activeId: otherId,
+    lastSelection: selection,
+    chats: { [sessionId]: pending, [otherId]: chat() },
+  };
+  saved.save(state);
+  const newer = appendDraftImage(chat("keep"), { imageId: "image", width: 3, height: 4 });
+  saved.saveDraft(otherId, newer);
+  storage.setItem(`${key}.draft.${sessionId}`, "{");
+
+  const loaded = saved.load();
+  assert.equal(loaded.error, null);
+  assert.equal(loaded.first, false);
+  assert.deepEqual(loaded.recoveredDrafts, [sessionId]);
+  assert.equal(loaded.state.activeId, otherId);
+  assert.deepEqual(loaded.state.lastSelection, selection);
+  const restored = loaded.state.chats[sessionId]!;
+  assert.equal(restored.draft, original.text);
+  assert.deepEqual(restored.selection, selection);
+  assert.deepEqual(restored.pending, { ...pending.pending, status: "uncertain" });
+  assert.equal(loaded.state.chats[otherId]?.draft, newer.draft);
+  assert.deepEqual(loaded.state.chats[otherId]?.draftImages, newer.draftImages);
   assert.equal(storage.getItem(`${key}.draft.${sessionId}`), null);
+  assert.deepEqual(saved.load().state, loaded.state);
+});
+
+void test("retrying failed draft recovery cleanup rechecks the current overlay", () => {
+  const storage = new MemoryStorage();
+  const saved = persistence(storage);
+  const state = { ...emptyWorkspace(), tabs: [sessionId], chats: { [sessionId]: chat() } };
+  saved.save(state);
+  const draftKey = `${key}.draft.${sessionId}`;
+  storage.setItem(draftKey, "{}");
+  storage.removeItem = () => {
+    throw new Error("cleanup denied");
+  };
+  const loaded = saved.load();
+  assert.equal(loaded.error, null);
+  assert.equal(loaded.cleanupError, "cleanup denied");
+  assert.equal(loaded.state.chats[sessionId]?.draft, "");
+  storage.removeItem = MemoryStorage.prototype.removeItem.bind(storage);
+  saved.saveDraft(sessionId, chat("newer"));
+  assert.equal(saved.save(loaded.state).cleanupError, null);
+  assert.equal(saved.load().state.chats[sessionId]?.draft, "newer");
 });
 
 void test("workspace and draft storage access or discard failures remain errors", () => {
@@ -246,17 +295,22 @@ void test("workspace and draft storage access or discard failures remain errors"
     key,
     JSON.stringify({
       ...emptyWorkspace(),
-      tabs: [sessionId],
+      tabs: [sessionId, otherId],
       activeId: sessionId,
-      chats: { [sessionId]: newChat(null) },
+      chats: { [sessionId]: chat(), [otherId]: chat() },
     }),
   );
+  storage.setItem(`${key}.draft.${sessionId}`, "{");
+  storage.removeItem = MemoryStorage.prototype.removeItem.bind(storage);
   const getItem = MemoryStorage.prototype.getItem.bind(storage);
   storage.getItem = (itemKey) => {
-    if (itemKey.startsWith(`${key}.draft.`)) throw new Error("draft read unavailable");
+    if (itemKey === `${key}.draft.${otherId}`) throw new Error("draft read unavailable");
     return getItem(itemKey);
   };
   assert.match(saved.load().error ?? "", /draft read unavailable/);
+  assert.equal(storage.getItem(`${key}.draft.${sessionId}`), "{");
+  storage.getItem = getItem;
+  assert.deepEqual(saved.load().recoveredDrafts, [sessionId]);
 });
 
 void test("workspace writes validate and propagate storage failures", () => {

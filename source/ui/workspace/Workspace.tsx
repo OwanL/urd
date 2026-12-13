@@ -120,6 +120,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     previousSetup.current = setup;
   }, [setup, setupComplete, refreshPreferences]);
   const loaded = setupComplete && snoozed.ready ? workspace.loaded : null;
+  const [recoveryDismissed, dismissRecovery] = useState(false);
   const [tabView, setTabView] = useState<WorkspaceTabView | null>(null);
   const [tabSync] = useState(() => new WorkspaceTabSync(tabsClient, setTabView));
   useEffect(() => () => tabSync.close(), [tabSync]);
@@ -533,6 +534,16 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
           Chat closure could not be confirmed.{" "}
           <button type="button" onClick={() => void commands.retryCloseChecks(forgetClosed)}>
             Check again
+          </button>
+        </div>
+      )}
+      {!recoveryDismissed && loaded?.recoveredChats && (
+        <div class="workspace-error" role="alert">
+          <div class="draft-recovery" tabIndex={0}>
+            Restored the last saved snapshot for damaged drafts: {loaded.recoveredChats}
+          </div>
+          <button type="button" onClick={() => dismissRecovery(true)}>
+            Dismiss
           </button>
         </div>
       )}

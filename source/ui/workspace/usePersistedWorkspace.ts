@@ -11,7 +11,7 @@ import type { ChatState } from "../chat/ChatState.ts";
 import { removeWorkspaceSessions, type WorkspaceState } from "./WorkspaceState.ts";
 import { errorMessage } from "../http/ErrorMessages.ts";
 import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
-import type { WorkspacePersistence } from "./WorkspacePersistence.ts";
+import type { WorkspaceLoad, WorkspacePersistence } from "./WorkspacePersistence.ts";
 
 type StorageIssueKind = "read" | "write" | "cleanup";
 
@@ -22,7 +22,7 @@ export interface WorkspaceStorageIssue {
 
 export interface PersistedWorkspace {
   state: WorkspaceState;
-  loaded: { first: boolean } | null;
+  loaded: { first: boolean; recoveredChats: string | null } | null;
   storageIssue: WorkspaceStorageIssue | null;
   access: WorkspaceCommandAccess;
   forgetSessions(ids: ReadonlySet<string>, activeId: string | null): void;
@@ -34,6 +34,31 @@ export interface PersistedWorkspace {
   retryStorage(): void;
 }
 
+function loadIssue(load: WorkspaceLoad): WorkspaceStorageIssue | null {
+  if (load.error) return { kind: "read", message: load.error };
+  if (load.cleanupError)
+    return {
+      kind: "cleanup",
+      message: `Damaged drafts could not be cleared: ${load.cleanupError}`,
+    };
+  return null;
+}
+
+function loadedWorkspace({ first, error, state, recoveredDrafts }: WorkspaceLoad) {
+  if (error) return null;
+  if (!recoveredDrafts) return { first, recoveredChats: null };
+
+  const titles = new Map<string, number>();
+  for (const { title } of Object.values(state.chats))
+    titles.set(title, (titles.get(title) ?? 0) + 1);
+  const labels = recoveredDrafts.map((id) => {
+    const title = state.chats[id]?.title;
+    if (!title) return id;
+    return titles.get(title) === 1 ? title : `${title} (${id})`;
+  });
+  return { first, recoveredChats: labels.join(", ") };
+}
+
 // Owns the workspace snapshot and its browser-session persistence lifecycle.
 export function usePersistedWorkspace(persistence: WorkspacePersistence): PersistedWorkspace {
   const [initial] = useState(() => persistence.load());
@@ -42,13 +67,9 @@ export function usePersistedWorkspace(persistence: WorkspacePersistence): Persis
   const pendingCleanup = useRef(new Set<string>());
   const closed = useRef(new Set<string>());
   const isClosed = useCallback((id: string) => closed.current.has(id), []);
-  const storageProblem = useRef<StorageIssueKind | null>(initial.error ? "read" : null);
-  const [loaded, setLoaded] = useState<{ first: boolean } | null>(() =>
-    initial.error ? null : { first: initial.first },
-  );
-  const [storageIssue, setStorageIssue] = useState<WorkspaceStorageIssue | null>(() =>
-    initial.error ? { kind: "read", message: initial.error } : null,
-  );
+  const [loaded, setLoaded] = useState(() => loadedWorkspace(initial));
+  const [storageIssue, setStorageIssue] = useState(() => loadIssue(initial));
+  const storageProblem = useRef<StorageIssueKind | null>(storageIssue?.kind ?? null);
 
   const reportCleanup = useCallback((error: string | null) => {
     if (error) {
@@ -164,15 +185,13 @@ export function usePersistedWorkspace(persistence: WorkspacePersistence): Persis
   const retryStorage = useCallback(() => {
     if (storageProblem.current === "read") {
       const restored = persistence.load();
-      if (restored.error) {
-        setStorageIssue({ kind: "read", message: restored.error });
-        return;
-      }
+      const issue = loadIssue(restored);
+      storageProblem.current = issue?.kind ?? null;
+      setStorageIssue(issue);
+      if (restored.error) return;
       current.current = restored.state;
       setState(restored.state);
-      setLoaded({ first: restored.first });
-      storageProblem.current = null;
-      setStorageIssue(null);
+      setLoaded(loadedWorkspace(restored));
       return;
     }
     if (storageProblem.current !== "write" && storageProblem.current !== "cleanup") return;

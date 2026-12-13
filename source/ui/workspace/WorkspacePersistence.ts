@@ -8,6 +8,8 @@ import type { WorkspaceState } from "./WorkspaceState.ts";
 export interface WorkspaceLoad {
   state: WorkspaceState;
   first: boolean;
+  recoveredDrafts?: string[];
+  cleanupError?: string;
   error: string | null;
 }
 
@@ -48,16 +50,15 @@ export class WorkspacePersistence {
         return { state: emptyWorkspace(), first: true, error: null };
       }
 
-      const chats = { ...state.chats };
+      const recoveredDrafts: string[] = [];
+      const chats = state.chats;
       for (const [id, chat] of Object.entries(chats)) {
         const saved = storage.getItem(this.draftKey(id));
         if (saved === null) continue;
-        let draft: SavedDraft;
-        try {
-          draft = decodeDraft(saved);
-        } catch {
-          this.discard(storage);
-          return { state: emptyWorkspace(), first: true, error: null };
+        const draft = decodeDraft(saved);
+        if (!draft) {
+          recoveredDrafts.push(id);
+          continue;
         }
         chats[id] = {
           ...chat,
@@ -69,7 +70,17 @@ export class WorkspacePersistence {
             : {}),
         };
       }
-      return { state: { ...state, chats }, first: false, error: null };
+      // Finish reading before deleting anything: a failed read must be retryable.
+      const loaded: WorkspaceLoad = { state, first: false, error: null };
+      if (recoveredDrafts.length) loaded.recoveredDrafts = recoveredDrafts;
+      for (const id of recoveredDrafts) {
+        try {
+          storage.removeItem(this.draftKey(id));
+        } catch (cause) {
+          loaded.cleanupError = errorMessage(cause);
+        }
+      }
+      return loaded;
     } catch (cause) {
       return {
         state: emptyWorkspace(),
@@ -92,8 +103,9 @@ export class WorkspacePersistence {
         if (saved === null) continue;
         const draft = decodeDraft(saved);
         if (
-          draft.draftVersion <= chat.draftVersion &&
-          draft.draftImagesVersion <= chat.draftImagesVersion
+          !draft ||
+          (draft.draftVersion <= chat.draftVersion &&
+            draft.draftImagesVersion <= chat.draftImagesVersion)
         )
           storage.removeItem(this.draftKey(id));
       } catch (cause) {
@@ -142,8 +154,13 @@ export class WorkspacePersistence {
   }
 }
 
-function decodeDraft(raw: string): SavedDraft {
-  const value: unknown = JSON.parse(raw);
+function decodeDraft(raw: string): SavedDraft | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
   if (
     !isRecord(value) ||
     !Object.hasOwn(value, "draft") ||
@@ -159,7 +176,7 @@ function decodeDraft(raw: string): SavedDraft {
     !Number.isSafeInteger(value.draftImagesVersion) ||
     value.draftImagesVersion < 0
   )
-    throw new TypeError("Invalid saved draft.");
+    return null;
   return {
     draft: value.draft,
     draftVersion: value.draftVersion,

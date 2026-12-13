@@ -73,6 +73,11 @@
   overflow-wrap: anywhere;
 }
 
+.draft-recovery {
+  max-height: 20dvh;
+  overflow-y: auto;
+}
+
 .inline-error {
   color: var(--danger);
 }

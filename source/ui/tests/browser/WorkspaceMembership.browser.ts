@@ -98,3 +98,31 @@ void test(
     await secondPane.waitFor();
   },
 );
+
+void test("reload identifies the damaged draft and keeps the selected chat editable", async (t) => {
+  const first = chatId(1);
+  const second = chatId(2);
+  const host = await startMembershipHost(t, [first, second]);
+  const { page, url } = await host.view(second);
+  await page.goto(url);
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await page.locator(`#tab-${first}`).click();
+  await page.locator(`#chat-view[aria-labelledby="tab-${first}"]`).waitFor();
+  await composer.fill("Saved snapshot");
+  await page.locator(`#tab-${second}`).click();
+  await page.locator(`#chat-view[aria-labelledby="tab-${second}"]`).waitFor();
+  await composer.fill("Keep these edits");
+  await page.evaluate((id) => sessionStorage.setItem(`urd.workspace.v1.draft.${id}`, "{"), first);
+  await page.reload();
+
+  const notice = page.getByRole("alert").filter({ hasText: /saved snapshot.*Chat 1/ });
+  await notice.waitFor();
+  await page.locator(`#chat-view[aria-labelledby="tab-${second}"]`).waitFor();
+  assert.equal(await composer.inputValue(), "Keep these edits");
+  await composer.fill("Still editable");
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await notice.waitFor({ state: "hidden" });
+  await page.locator(`#tab-${first}`).click();
+  await page.locator(`#chat-view[aria-labelledby="tab-${first}"]`).waitFor();
+  assert.equal(await composer.inputValue(), "Saved snapshot");
+});

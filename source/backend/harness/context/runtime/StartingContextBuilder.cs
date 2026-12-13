@@ -35,14 +35,12 @@ internal sealed class StartingContextBuilder {
   internal async Task<StartingContext> PrepareAsync(
       StartingContextInput input,
       Guid boundaryId,
-      string taskInput,
       UserPreferences preferences,
       IReadOnlySet<string> runtimeProtectedTools,
       StartingResourcePruner? pruner,
       CancellationToken cancellation,
       StartingContext? inherited = null) {
     ArgumentNullException.ThrowIfNull(input);
-    ArgumentNullException.ThrowIfNull(taskInput);
     ArgumentNullException.ThrowIfNull(preferences);
     ArgumentNullException.ThrowIfNull(runtimeProtectedTools);
     cancellation.ThrowIfCancellationRequested();
@@ -55,21 +53,21 @@ internal sealed class StartingContextBuilder {
             preferences.ProtectedResources.Skills, preferences.ProtectedResources.Instructions, cancellation);
     cancellation.ThrowIfCancellationRequested();
 
-    HashSet<string> protectedToolNames = new(
+    HashSet<string> selectedCapabilities = new(
         preferences.ProtectedResources.Tools ?? toolCatalog.Tools.Select(tool => tool.Name), StringComparer.Ordinal);
-    protectedToolNames.UnionWith(runtimeProtectedTools.Select(toolCatalog.CapabilityName));
+    selectedCapabilities.UnionWith(runtimeProtectedTools.Select(toolCatalog.CapabilityName));
     AIFunctionDeclaration[] allTools = toolCatalog.ForFamily(input.ModelFamily).Select(AgentToolDeclaration.Create).ToArray();
     var protectedSkills = ProtectedPaths(preferences.ProtectedResources.Skills);
-    var protectedInstructions = ProtectedPaths(preferences.ProtectedResources.Instructions);
+    var selectedInstructionPaths = ProtectedPaths(preferences.ProtectedResources.Instructions);
 
     AIFunctionDeclaration[] toolCandidates = allTools
-        .Where(tool => !protectedToolNames.Contains(toolCatalog.CapabilityName(tool.Name)))
+        .Where(tool => !selectedCapabilities.Contains(toolCatalog.CapabilityName(tool.Name)))
         .ToArray();
     DiscoveredSkill[] skillCandidates = resources.Skills
         .Where(skill => !protectedSkills.Contains(CanonicalPath(skill.Identity)))
         .ToArray();
     DiscoveredInstructionDocument[] instructionCandidates = resources.Instructions
-        .Where(document => !protectedInstructions.Contains(CanonicalPath(document.Identity)))
+        .Where(document => !selectedInstructionPaths.Contains(CanonicalPath(document.Identity)))
         .ToArray();
 
     string? indexWarning = IndexWarning(input.WorkingDirectory, resources.Index);
@@ -78,38 +76,34 @@ internal sealed class StartingContextBuilder {
     int protectedSkillCount = resources.Skills.Count - skillCandidates.Length;
     int protectedInstructionCount = resources.Instructions.Count - instructionCandidates.Length;
 
-    // Start every independent category before awaiting any result. Task.WhenAll does not
-    // complete until all three operations have settled, including fatal and cancelled work.
-    Task<StartingResourcePruningResult<AIFunctionDeclaration>> toolPruning = inherited is null
-        ? pruner?.PruneAsync(toolCandidates, protectedToolCount, cancellation) ?? Task.FromResult(
-            new StartingResourcePruningResult<AIFunctionDeclaration>(toolCandidates))
-        : Task.FromResult(Inherit(toolCandidates, tool => toolCatalog.CapabilityName(tool.Name),
-            inherited.Tools.Select(tool => toolCatalog.CapabilityName(tool.Name)).ToHashSet(StringComparer.Ordinal)));
-    Task<StartingResourcePruningResult<DiscoveredSkill>> skillPruning =
-        pruner?.PruneAsync(skillCandidates, protectedSkillCount, cancellation, indexWarning) ?? Task.FromResult(
-            new StartingResourcePruningResult<DiscoveredSkill>([]));
-    Task<StartingResourcePruningResult<DiscoveredInstructionDocument>> instructionPruning =
-        inherited?.InstructionPaths is { } inheritedPaths
-        ? Task.FromResult(Inherit(instructionCandidates, document => CanonicalPath(document.Identity),
-            inheritedPaths.Select(CanonicalPath).ToHashSet(pathComparer)))
-        : pruner?.PruneAsync(instructionCandidates, protectedInstructionCount, cancellation, indexWarning) ?? Task.FromResult(
-            new StartingResourcePruningResult<DiscoveredInstructionDocument>([]));
-    await Task.WhenAll(toolPruning, skillPruning, instructionPruning);
-
+    // Start all live selectors before joining, even when one fails or is cancelled.
+    var toolPruning = inherited is null ? pruner?.PruneAsync(toolCandidates, protectedToolCount, cancellation) : null;
+    if (inherited is not null)
+      selectedCapabilities.UnionWith(inherited.Tools.Select(tool => toolCatalog.CapabilityName(tool.Name)));
+    var skillPruning = pruner?.PruneAsync(skillCandidates, protectedSkillCount, cancellation, indexWarning);
+    var instructionPruning = inherited?.InstructionPaths is null
+        ? pruner?.PruneAsync(instructionCandidates, protectedInstructionCount, cancellation, indexWarning) : null;
+    if (inherited?.InstructionPaths is { } inheritedPaths)
+      selectedInstructionPaths.UnionWith(inheritedPaths.Select(CanonicalPath));
+    await Task.WhenAll(toolPruning ?? Task.CompletedTask, skillPruning ?? Task.CompletedTask,
+        instructionPruning ?? Task.CompletedTask);
     cancellation.ThrowIfCancellationRequested();
-    HashSet<string> retainedToolNames = toolPruning.Result.Retained
-        .Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
-    HashSet<string> retainedSkillPaths = skillPruning.Result.Retained
-        .Select(skill => CanonicalPath(skill.Identity)).ToHashSet(pathComparer);
-    HashSet<string> retainedInstructionPaths = instructionPruning.Result.Retained
-        .Select(document => CanonicalPath(document.Identity)).ToHashSet(pathComparer);
 
-    AIFunctionDeclaration[] selectedTools = allTools
-        .Where(tool => protectedToolNames.Contains(toolCatalog.CapabilityName(tool.Name)) || retainedToolNames.Contains(tool.Name))
-        .ToArray();
+    // Inherit capabilities across model families, but match fresh selections by exact offered name.
+    AIFunctionDeclaration[] selectedTools = allTools;
+    if (inherited is not null) {
+      selectedTools = allTools.Where(tool => selectedCapabilities.Contains(toolCatalog.CapabilityName(tool.Name))).ToArray();
+    } else if (toolPruning is not null) {
+      var retainedNames = toolPruning.Result.Retained.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
+      selectedTools = allTools.Where(tool => selectedCapabilities.Contains(toolCatalog.CapabilityName(tool.Name))
+          || retainedNames.Contains(tool.Name)).ToArray();
+    }
+
+    var retainedSkillPaths = skillPruning?.Result.Retained
+        .Select(skill => CanonicalPath(skill.Identity)).ToHashSet(pathComparer);
     DiscoveredSkill[] retainedSkills = resources.Skills
         .Where(skill => protectedSkills.Contains(CanonicalPath(skill.Identity))
-            || retainedSkillPaths.Contains(CanonicalPath(skill.Identity)))
+            || retainedSkillPaths?.Contains(CanonicalPath(skill.Identity)) == true)
         .ToArray();
     HashSet<string> selectedProjectNames = retainedSkills
         .Where(skill => !discovery.IsPackagedSkill(skill))
@@ -119,9 +113,11 @@ internal sealed class StartingContextBuilder {
             || protectedSkills.Contains(CanonicalPath(skill.Identity))
             || !selectedProjectNames.Contains(skill.Name))
         .ToArray();
+
+    if (instructionPruning is not null)
+      selectedInstructionPaths.UnionWith(instructionPruning.Result.Retained.Select(document => CanonicalPath(document.Identity)));
     DiscoveredInstructionDocument[] selectedInstructions = resources.Instructions
-        .Where(document => protectedInstructions.Contains(CanonicalPath(document.Identity))
-            || retainedInstructionPaths.Contains(CanonicalPath(document.Identity)))
+        .Where(document => selectedInstructionPaths.Contains(CanonicalPath(document.Identity)))
         .OrderBy(document => document.ScopeDepth)
         .ThenBy(document => document.Path, StringComparer.Ordinal)
         .ToArray();
@@ -133,10 +129,6 @@ internal sealed class StartingContextBuilder {
       InstructionPaths = selectedInstructions.Select(document => document.Identity).ToArray().AsReadOnly()
     };
   }
-
-  private static StartingResourcePruningResult<T> Inherit<T>(
-      IEnumerable<T> candidates, Func<T, string> getIdentity, HashSet<string> inherited) =>
-      new(candidates.Where(candidate => inherited.Contains(getIdentity(candidate))).ToArray().AsReadOnly());
 
   private StartingContext Compose(
       StartingContextInput input,

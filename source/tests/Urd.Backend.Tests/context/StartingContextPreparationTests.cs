@@ -44,7 +44,7 @@ public sealed class StartingContextPreparationTests {
       Guid boundary = Guid.NewGuid();
 
       StartingContext context = await builder.PrepareAsync(
-          new(SessionKind.Primary, ModelFamily.Other, project), boundary, "Apply the project guidance.",
+          new(SessionKind.Primary, ModelFamily.Other, project), boundary,
           preferences, new HashSet<string>(["read"], StringComparer.Ordinal), pruner, CancellationToken.None)
           .WaitAsync(TestTimeout);
 
@@ -120,7 +120,7 @@ public sealed class StartingContextPreparationTests {
       };
 
       StartingContext context = await builder.PrepareAsync(
-          new(SessionKind.Primary, ModelFamily.Other, project), Guid.NewGuid(), "Use the skill.",
+          new(SessionKind.Primary, ModelFamily.Other, project), Guid.NewGuid(),
           preferences, new HashSet<string>(StringComparer.Ordinal), pruner, CancellationToken.None)
           .WaitAsync(TestTimeout);
 
@@ -163,7 +163,7 @@ public sealed class StartingContextPreparationTests {
       };
 
       StartingContext context = await builder.PrepareAsync(
-          new(SessionKind.Primary, ModelFamily.Other, project), Guid.NewGuid(), "Use the resources.",
+          new(SessionKind.Primary, ModelFamily.Other, project), Guid.NewGuid(),
           preferences, new HashSet<string>(StringComparer.Ordinal), pruner, CancellationToken.None)
           .WaitAsync(TestTimeout);
 
@@ -232,7 +232,7 @@ public sealed class StartingContextPreparationTests {
       };
 
       StartingContext context = await builder.PrepareAsync(
-          new(SessionKind.Primary, ModelFamily.Other, project), Guid.NewGuid(), "Use the resources.",
+          new(SessionKind.Primary, ModelFamily.Other, project), Guid.NewGuid(),
           preferences, new HashSet<string>(StringComparer.Ordinal), pruner, CancellationToken.None)
           .WaitAsync(TestTimeout);
 
@@ -290,7 +290,7 @@ public sealed class StartingContextPreparationTests {
           AgentToolDeclaration.Create(TestTool("parent_only"))]) { InstructionPaths = [rootDocument] };
 
       StartingContext context = await builder.PrepareAsync(
-          new(SessionKind.Subagent, ModelFamily.Google, project), Guid.NewGuid(), "Use the resources.",
+          new(SessionKind.Subagent, ModelFamily.Google, project), Guid.NewGuid(),
           preferences, new HashSet<string>(StringComparer.Ordinal), pruner, CancellationToken.None, inherited)
           .WaitAsync(TestTimeout);
 

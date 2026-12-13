@@ -55,7 +55,7 @@ internal sealed class SessionContextManager(SessionBase session, SessionExecutio
     HashSet<string> protectedTools = boundary == Guid.Empty ? []
         : pending.List().Select(call => call.Name).ToHashSet(StringComparer.Ordinal);
     activity.SetPhase("Preparing context");
-    startingContext = await builder.PrepareAsync(ContextInput(), boundary, plan.TaskInput,
+    startingContext = await builder.PrepareAsync(ContextInput(), boundary,
         plan.Preferences, protectedTools, pruner, stop, session.ReadInheritedSelection());
     activity.SetPhase("Preparing request");
     stop.ThrowIfCancellationRequested();

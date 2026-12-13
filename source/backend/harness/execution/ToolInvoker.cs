@@ -7,13 +7,16 @@ using Urd.Core.Tools;
 
 namespace Urd.Core.Execution;
 
+internal enum ToolArgumentRejection { BackgroundOptionNotBoolean }
+
 // Invokes one call using only the capabilities and model definitions supplied by its owner.
 internal static class ToolInvoker {
   internal static async Task<LlmToolResult?> InvokeAsync(Guid requestId, LlmToolCall call,
       IReadOnlyList<AgentTool> allowedTools, IReadOnlyList<AIFunctionDeclaration> offeredDefinitions,
       string? workingDirectory, bool supportsImages, bool background, Func<bool> isInterrupted, CancellationToken cancellation,
       ContextStamp? contextStamp = null, Func<string, bool, HarnessToolContext>? createHarnessContext = null,
-      Action<ToolOutput>? reportProgress = null, ActiveToolCalls.Call? activeCall = null) {
+      Action<ToolOutput>? reportProgress = null, ActiveToolCalls.Call? activeCall = null,
+      Action<Guid, ToolArgumentRejection>? reportRejection = null) {
     ToolOutput output;
     ExecutionOutcome? failure = null;
     try {
@@ -33,7 +36,8 @@ internal static class ToolInvoker {
       if (!AgentToolDeclaration.Matches(tool, offered))
         throw new InvalidOperationException($"This session has an outdated definition of tool '{call.Name}'. Retrying won't help. " +
             "If you still need this tool, ask the user to compact the session to refresh its tool list.");
-      JsonElement arguments = tool.SupportsBackgroundOption ? StripBackgroundOption(call.Arguments) : call.Arguments;
+      JsonElement arguments = tool.SupportsBackgroundOption
+          ? StripBackgroundOption(call.Arguments, requestId, reportRejection) : call.Arguments;
       if (tool is HarnessTool harnessTool) {
         HarnessToolContext context = createHarnessContext?.Invoke(call.CallId, background)
             ?? throw new InvalidOperationException("Harness tools require a session execution.");
@@ -102,11 +106,18 @@ internal static class ToolInvoker {
     return reader;
   }
 
-  private static JsonElement StripBackgroundOption(JsonElement arguments) {
+  private static JsonElement StripBackgroundOption(JsonElement arguments, Guid requestId,
+      Action<Guid, ToolArgumentRejection>? reportRejection) {
     if (!arguments.TryGetProperty("background", out JsonElement option))
       return arguments;
-    if (option.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+    if (option.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) {
+      try {
+        reportRejection?.Invoke(requestId, ToolArgumentRejection.BackgroundOptionNotBoolean);
+      } catch (Exception) {
+        // A broken observer must not replace the tool result.
+      }
       throw new ArgumentException("The background option must be a boolean.", nameof(arguments));
+    }
     JsonObject values = JsonNode.Parse(arguments.GetRawText())!.AsObject();
     values.Remove("background");
     return JsonSerializer.SerializeToElement(values);

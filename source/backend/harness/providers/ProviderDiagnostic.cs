@@ -1,7 +1,10 @@
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Text.Json.Serialization;
 
 namespace Urd.Core.Providers;
+
+internal enum ProviderArgumentRejection { MissingArguments, InvalidArgumentsJson, ArgumentsNotObject }
 
 // Safe to persist: no exception messages, URLs, credentials or request content.
 public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, Guid? SessionId, string Transport,
@@ -12,6 +15,8 @@ public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, 
   public int? WebSocketCloseStatus { get; init; }
   public bool? WebSocketReused { get; init; }
   public CompletedOutputLimit? CompletedOutputLimit { get; init; }
+  [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  internal ProviderArgumentRejection? ArgumentRejection { get; init; }
   public Guid? RecoveryId { get; init; }
   public ProviderRecovery? Recovery { get; init; }
 

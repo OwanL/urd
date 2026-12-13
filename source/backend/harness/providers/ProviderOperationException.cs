@@ -25,6 +25,7 @@ public sealed class ProviderOperationException : Exception {
 
   public ProviderFailure Failure { get; }
   public string? Reason { get; }
+  internal ProviderArgumentRejection? ArgumentRejection { get; set; }
   internal Guid? OutputRecoveryId { get; private init; }
   internal CompletedOutputLimit? OutputLimit {
     get;

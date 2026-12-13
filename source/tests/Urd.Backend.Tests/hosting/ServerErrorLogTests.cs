@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
+using Urd.Core.Execution;
 using Urd.Core.Providers;
 using Urd.Core.Sessions;
 using Urd.Server;
@@ -186,16 +187,38 @@ public sealed class ServerErrorLogTests {
   }
 
   [Fact]
-  public async Task FullAndClosedQueueSkipNewSizeRecordsWithoutBlockingOrRetrying() {
+  public async Task ArgumentReasonsOnlyAppearOnTheRejectedRecords() {
+    using var root = new TemporaryDataRoot();
+    var log = new ServerErrorLog(root.Path);
+    var diagnostics = new ResponseDiagnostics(log.Write);
+    var failure = SizeFailure(0) with { CompletedOutputLimit = null };
+    diagnostics.Report(failure);
+    diagnostics.Report(failure with { ArgumentRejection = ProviderArgumentRejection.MissingArguments });
+    diagnostics.Report(Guid.Empty, ToolArgumentRejection.BackgroundOptionNotBoolean);
+    await diagnostics.DrainAsync().WaitAsync(TestAsync.TestTimeout);
+    string[] rows = await File.ReadAllLinesAsync(Path.Combine(root.Path, "errors.jsonl"));
+    Assert.Equal(3, rows.Length);
+    Assert.DoesNotContain("argumentRejection", rows[0], StringComparison.Ordinal);
+    Assert.Contains("\"event\":\"provider-failure\"", rows[1], StringComparison.Ordinal);
+    Assert.Contains("\"argumentRejection\":\"missingArguments\"", rows[1], StringComparison.Ordinal);
+    Assert.Contains("\"event\":\"tool-rejected\"", rows[2], StringComparison.Ordinal);
+    Assert.Contains("\"reason\":\"backgroundOptionNotBoolean\"", rows[2], StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task FullAndClosedQueueSkipSizeAndArgumentRecordsWithoutBlockingOrRetrying() {
     using var release = new ManualResetEventSlim();
     var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var rejection = SizeFailure(0) with {
+      CompletedOutputLimit = null, ArgumentRejection = ProviderArgumentRejection.MissingArguments
+    };
     var writes = new List<int>();
     var context = new AsyncLocal<string> { Value = "startup" };
     string? observed = null;
     bool writerTimedOut = false;
     var diagnostics = new ResponseDiagnostics((_, diagnostic, _) => {
       observed = context.Value;
-      int index = ((ProviderDiagnostic)diagnostic).CompletedOutputLimit!.ItemIndex;
+      int index = (diagnostic as ProviderDiagnostic)?.CompletedOutputLimit?.ItemIndex ?? -1;
       writes.Add(index);
       if (index == 0) {
         entered.SetResult();
@@ -209,6 +232,8 @@ public sealed class ServerErrorLogTests {
       await entered.Task.WaitAsync(TestAsync.TestTimeout);
       for (int i = 1; i <= 100; i++)
         diagnostics.Report(SizeFailure(i));
+      diagnostics.Report(rejection);
+      diagnostics.Report(Guid.Empty, ToolArgumentRejection.BackgroundOptionNotBoolean);
       Task drain = diagnostics.DrainAsync();
       Assert.False(drain.IsCompleted);
     } finally {
@@ -216,6 +241,8 @@ public sealed class ServerErrorLogTests {
       await diagnostics.DrainAsync().WaitAsync(TestAsync.TestTimeout);
     }
     diagnostics.Report(SizeFailure(101));
+    diagnostics.Report(rejection);
+    diagnostics.Report(Guid.Empty, ToolArgumentRejection.BackgroundOptionNotBoolean);
     await diagnostics.DrainAsync().WaitAsync(TestAsync.TestTimeout);
     Assert.False(writerTimedOut);
     Assert.Null(observed);

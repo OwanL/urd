@@ -34,6 +34,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   private int completedBytes;
   private int argumentBytes;
 
+  internal bool InvalidArgumentsJson { get; private set; }
   internal bool ChatHitOutputLimit { get; private set; }
 
   internal ChatResponseUpdate? Accept(ChatResponseUpdate update) {
@@ -232,19 +233,38 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   private List<FunctionCallContent> ResponseCalls() {
     List<FunctionCallContent> calls = [];
     foreach (var item in output!.OfType<FunctionCallResponseItem>()) {
-      using var arguments = JsonDocument.Parse(item.FunctionArguments);
-      if (arguments.RootElement.ValueKind != JsonValueKind.Object) throw Invalid("function call arguments are not an object");
+      using var arguments = ParseArguments(item);
+      if (arguments.RootElement.ValueKind != JsonValueKind.Object) {
+        throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse, "function call arguments are not an object") {
+          ArgumentRejection = ProviderArgumentRejection.ArgumentsNotObject
+        };
+      }
       var values = JsonSerializer.Deserialize<Dictionary<string, object?>>(item.FunctionArguments.ToString())!;
       calls.Add(new FunctionCallContent(item.CallId, item.FunctionName, values));
     }
     return calls;
   }
 
+  private JsonDocument ParseArguments(FunctionCallResponseItem item) {
+    try {
+      return JsonDocument.Parse(item.FunctionArguments);
+    } catch (JsonException) {
+      // Complete's caller classifies the original parser error.
+      InvalidArgumentsJson = true;
+      throw;
+    }
+  }
+
   private void ValidateCall(FunctionCallContent call) {
     if (string.IsNullOrWhiteSpace(call.CallId)) throw Invalid("missing function call ID");
     if (string.IsNullOrWhiteSpace(call.Name)) throw Invalid("missing function name");
     if (!allowedFunctions.Contains(call.Name)) throw Invalid("call to undeclared tool", call.Name);
-    if (call.Arguments is null) throw Invalid("missing function call arguments");
+    if (call.Arguments is null) {
+      var failure = Invalid("missing function call arguments");
+      if (scope.Api == LlmApi.OpenAIResponses)
+        failure.ArgumentRejection = ProviderArgumentRejection.MissingArguments;
+      throw failure;
+    }
     if (call.Exception is not null) throw Invalid("function call contains execution error");
     if (call.InformationalOnly) throw Invalid("informational function call");
   }

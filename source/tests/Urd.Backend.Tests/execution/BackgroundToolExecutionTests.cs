@@ -16,6 +16,35 @@ namespace Urd.Backend.Tests.Execution;
 
 public sealed class BackgroundToolExecutionTests {
   [Fact]
+  public async Task InvalidBackgroundReportsOnceAfterForcedClaimEvenIfObserverFails() {
+    using var database = new TemporaryDatabase();
+    using var store = TestStore.Open(database);
+    int requests = 0;
+    var client = new ScriptedChatClient(token => ++requests == 1
+        ? ToolBatch(token, new FunctionCallContent("ask", "ask_agent", new Dictionary<string, object?> {
+          ["recipient"] = "other", ["prompt"] = "why?", ["wake"] = false, ["background"] = "private"
+        }))
+        : Complete(token));
+    using var wrapped = new PrepassTolerantChatClient(client);
+    List<(Guid, ToolArgumentRejection)> reports = [];
+    await using var manager = new SessionManager(store, _ => wrapped, [], Path.GetDirectoryName(database.Path)!) {
+      ReportToolRejection = (id, reason) => {
+        reports.Add((id, reason));
+        throw new InvalidOperationException("broken observer");
+      }
+    };
+    var session = await manager.CreatePrimaryAsync();
+    var receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "start", TestLlmSelection.Default));
+    var result = await session.WaitForExecutionFinishAsync(Assert.IsType<Guid>(receipt.ExecutionId)).WaitAsync(TestTimeout);
+    Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
+    var tool = Assert.Single(StoredTools.Read(database));
+    Assert.True(tool.Background);
+    Assert.Equal(ExecutionOutcome.Failed, tool.Outcome);
+    Assert.Contains("The background option must be a boolean.", tool.ResultJson, StringComparison.Ordinal);
+    Assert.Equal((tool.RequestId, ToolArgumentRejection.BackgroundOptionNotBoolean), Assert.Single(reports));
+  }
+
+  [Fact]
   public async Task WaitingSteeringAndCompletionShareOneDriverAndRespectRequestBoundaries() {
     var releaseTool = Signal();
     var waiting = Signal();

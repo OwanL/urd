@@ -446,6 +446,34 @@ public sealed class OpenAIInferenceClientTests {
     Assert.Single(handler.Requests);
   }
 
+  [Theory]
+  [InlineData(true, "[", "MissingArguments", "missing function call arguments")]
+  [InlineData(true, "[]", "MissingArguments", "missing function call arguments")]
+  [InlineData(false, "[]", "ArgumentsNotObject", "function call arguments are not an object")]
+  [InlineData(false, "[", "InvalidArgumentsJson", null)]
+  public async Task ResponsesReportsOnlyTheArgumentDecisionReached(bool itemDone, string arguments,
+      string rejection, string? reason) {
+    string item = JsonSerializer.Serialize(new {
+      type = "function_call", id = "fc_private", status = "completed", call_id = "call_private", name = "lookup", arguments
+    });
+    List<ProviderDiagnostic> diagnostics = [];
+    var error = await Rejected(Responses([Message, item], itemDone: itemDone), ProviderFailure.InvalidProviderResponse,
+        options: Options(tools: true), reason: reason, diagnose: diagnostics.Add);
+    if (reason is null)
+      Assert.Equal("InvalidProviderResponse (JsonReaderException)", error.Message);
+    ProviderDiagnostic entry = Assert.Single(diagnostics);
+    Assert.Equal(rejection, entry.ArgumentRejection.ToString());
+    Assert.DoesNotContain("private", JsonSerializer.Serialize(entry), StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task ChatMissingArgumentsIsNotAResponsesRejection() {
+    List<ProviderDiagnostic> diagnostics = [];
+    await Rejected(ChatCalls(arguments: "["), ProviderFailure.InvalidProviderResponse,
+        State(LlmApi.OpenAIChatCompletions), Options(tools: true), "missing function call arguments", diagnostics.Add);
+    Assert.Null(Assert.Single(diagnostics).ArgumentRejection);
+  }
+
   [Fact]
   public async Task ConnectionFailureReportsNoHttpResponseAndSafeCause() {
     using var http = new HttpClient(new DroppedConnection());
@@ -512,13 +540,13 @@ public sealed class OpenAIInferenceClientTests {
   }
 
   private static async Task<ProviderOperationException> Rejected(string wire, ProviderFailure failure, ProviderState? state = null,
-      ChatOptions? options = null, string? reason = null) {
+      ChatOptions? options = null, string? reason = null, Action<ProviderDiagnostic>? diagnose = null) {
     using var handler = new ScriptedOpenAIHandler(wire);
     using var http = new HttpClient(handler);
     List<ChatResponseUpdate> observed = [];
 
     var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
-      await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+      await foreach (var update in new OpenAIInferenceClient(http, diagnose: diagnose).GetStreamingResponseAsync(
           state ?? State(), History(), options ?? Options(), default))
         observed.Add(update);
     });

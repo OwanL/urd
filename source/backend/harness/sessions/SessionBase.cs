@@ -494,6 +494,7 @@ public abstract partial class SessionBase {
     }
   }
 
+  internal Action<Guid, ToolArgumentRejection>? ReportToolRejection => manager?.ReportToolRejection;
   internal Action<OutputRecovery>? ReportOutputRecovery => manager?.ReportOutputRecovery;
 
   internal void NotifyDiscovery() => manager?.NotifyPrimaryPromoted(Id);

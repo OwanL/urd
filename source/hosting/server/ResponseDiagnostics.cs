@@ -19,7 +19,7 @@ internal sealed class ResponseDiagnostics {
   }
 
   internal void Report(ProviderDiagnostic diagnostic) {
-    if (diagnostic.CompletedOutputLimit is null) {
+    if (diagnostic.CompletedOutputLimit is null && diagnostic.ArgumentRejection is null) {
       write(diagnostic.Recovery is ProviderRecovery.HttpsRetrySucceeded
           or ProviderRecovery.HttpsRetryFailed or ProviderRecovery.HttpsRetryCancelled
             ? "provider-recovery" : "provider-failure", diagnostic, DateTimeOffset.UtcNow);
@@ -32,12 +32,15 @@ internal sealed class ResponseDiagnostics {
   internal void Report(OutputRecovery recovery) =>
       Enqueue(recovery.Retraction is null ? "replacement-outcome" : "output-retraction", recovery);
 
+  internal void Report(Guid requestId, ToolArgumentRejection reason) =>
+      Enqueue("tool-rejected", new { requestId, reason });
+
   private void Enqueue(string eventName, object details) {
-    // Never wait for disk or queue space during output recovery. Full or closed means lost evidence.
+    // Never wait for disk or queue space when reporting a rejection or recovery. Full or closed means lost evidence.
     try {
       pending.Writer.TryWrite((DateTimeOffset.UtcNow, eventName, details));
     } catch (Exception) {
-      // Preserve the provider failure.
+      // Preserve the original outcome.
     }
   }
 

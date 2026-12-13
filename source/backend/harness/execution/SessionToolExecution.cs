@@ -85,7 +85,7 @@ internal sealed class SessionToolExecution {
         // admit to their shared path queue synchronously, preserving emitted order without Task.Run.
         RunTool run = (activity, reportProgress) => ToolInvoker.InvokeAsync(requestId, call, tools,
             offeredDefinitions, session.WorkingDirectory, supportsImages, runInBackground, recorder.IsInterrupted,
-            activity.Token, contextStamp, CreateHarnessContext, reportProgress, activity);
+            activity.Token, contextStamp, CreateHarnessContext, reportProgress, activity, session.ReportToolRejection);
         if (runInBackground)
           StartBackgroundTool(requestId, call, run);
         else

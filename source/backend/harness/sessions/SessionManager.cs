@@ -60,6 +60,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   public Guid BootId { get; } = Guid.NewGuid();
 
   internal Action<PromptDispatchFailure>? DispatchFailed { get; init; }
+  internal Action<Guid, ToolArgumentRejection>? ReportToolRejection { get; init; }
   internal Action<OutputRecovery>? ReportOutputRecovery { get; init; }
 
   public event Action<Guid>? SessionCreated;

@@ -40,14 +40,15 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         if (!await stream.MoveNextAsync().ConfigureAwait(false))
           break;
       } catch (ProviderOperationException failure) when (!cancellationToken.IsCancellationRequested) {
-        if (failure.OutputLimit is { } limit) {
+        if (failure.OutputLimit is not null || failure.ArgumentRejection is not null) {
           try {
             diagnose?.Invoke(CreateDiagnostic(state.Connection, sessionId, progress.Transport, progress.Stage,
                 failure.Failure, failure.DiagnosticCause, progress) with {
-              CompletedOutputLimit = limit, RecoveryId = failure.OutputRecoveryId
+              CompletedOutputLimit = failure.OutputLimit, RecoveryId = failure.OutputRecoveryId,
+              ArgumentRejection = failure.ArgumentRejection
             });
           } catch (Exception) {
-            // Recovery depends on the original typed failure, not delivery of its diagnostic.
+            // Preserve the original failure even if the diagnostic cannot be delivered.
           }
           throw;
         }
@@ -200,7 +201,10 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         try {
           final = guard.Complete();
         } catch (Exception error) when (CanClassify(error, cancellationToken)) {
-          throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: state.Credentials);
+          var failure = ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: state.Credentials);
+          if (guard.InvalidArgumentsJson)
+            failure.ArgumentRejection = ProviderArgumentRejection.InvalidArgumentsJson;
+          throw failure;
         }
         // Calls and the positive finish are published only after native iteration AND cleanup.
         accepted = true;

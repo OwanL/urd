@@ -18,7 +18,8 @@ export type BrowserPageCommand =
   | { type: "history"; direction: "back" | "forward" }
   | { type: "key"; key: string }
   | { type: "text"; text: string }
-  | { type: "copy"; requestId: number };
+  | { type: "copy"; requestId: number }
+  | { type: "audio"; requestId: number; offer: string | null };
 
 export interface BrowserCopyReply {
   type: "copy";
@@ -26,7 +27,15 @@ export interface BrowserCopyReply {
   text: string | null;
 }
 
-export const maxBrowserCopyRequestId = 0x7fffffff;
+export interface BrowserAudioReply {
+  type: "audio";
+  requestId: number;
+  answer: string | null;
+}
+
+export type BrowserPageControlReply = BrowserCopyReply | BrowserAudioReply;
+
+export const maxBrowserRequestId = 0x7fffffff;
 
 // Tab labels fall back to the page's host until the agent sets a title.
 export function pageTitle(page: BrowserPage): string {

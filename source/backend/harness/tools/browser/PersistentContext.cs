@@ -88,13 +88,20 @@ internal sealed class PersistentContext : IAsyncDisposable {
   }
 
   private Task<IBrowserContext> LaunchAsync(IPlaywright started, string executable, string? userAgent) {
+    string audio = Path.Combine(AppContext.BaseDirectory, "browser-audio");
+    // Chrome treats commas in extension switches as separators, not literal path characters.
+    bool enableAudio = !audio.Contains(',') && File.Exists(Path.Combine(audio, "manifest.json"));
     return ChromiumLaunch.WithDiagnosticsAsync(started.Chromium.LaunchPersistentContextAsync(profilePath,
       new BrowserTypeLaunchPersistentContextOptions {
         ExecutablePath = executable,
         ChromiumSandbox = true,
         Headless = true,
-        IgnoreDefaultArgs = ["--enable-automation"],
-        Args = ["--disable-blink-features=AutomationControlled"],
+        // --mute-audio silences tab capture too. Disable physical output instead.
+        IgnoreDefaultArgs = enableAudio ? ["--enable-automation", "--disable-extensions", "--mute-audio"] : ["--enable-automation"],
+        Args = enableAudio
+            ? ["--disable-blink-features=AutomationControlled", "--disable-audio-output",
+               $"--disable-extensions-except={audio}", $"--load-extension={audio}"]
+            : ["--disable-blink-features=AutomationControlled"],
         UserAgent = userAgent,
         ViewportSize = new ViewportSize { Width = 1280, Height = 800 },
         AcceptDownloads = true,

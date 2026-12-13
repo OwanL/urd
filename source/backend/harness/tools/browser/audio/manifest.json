@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Urd browser audio",
+  "version": "1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvL21eBqpXhuyjZ45M68q0RrU/wzzt4d0nX3/yIMug8VX6LJ5EwRXHPgGwA6c0qtDzXawGlCb+FF5PiYqfUd4JtZGAqLCDTsOSDsjvfU25Gd3ixknRbIIf4I2dl/lXjggUIdSWrOKhnKm8/B4Jq5nFBKuxu2tgBTAEqZVGhaFDIQ20VLOD8UVqnH9aLuPSuJOCKZ/l0NSpFiKCOiyjqY6/YWrCtP61ACVG9Cj/KZW4RBbp8eFq9IawcZ32MvVvypudRxmwCnxq5+uofQEn3K6lN4DQDiEvSNKbI/yaFlwyWJROvzBxJ3w5nwxqUvtX5TNL1/wsJl/7SQqwnQgKMmcRQIDAQAB",
+  "permissions": [
+    "tabCapture",
+    "debugger"
+  ],
+  "action": {}
+}

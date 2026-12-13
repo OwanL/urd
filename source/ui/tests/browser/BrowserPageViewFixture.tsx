@@ -1,5 +1,6 @@
 import "../../chat/browser/browser-viewer.css";
 import { render } from "preact";
+import { BrowserAudio } from "../../chat/browser/BrowserAudio.ts";
 import { BrowserPageView } from "../../chat/browser/BrowserPageView.tsx";
 import { BrowserPageStream } from "../../chat/browser/BrowserPageStream.ts";
 import type {
@@ -15,6 +16,7 @@ document.head.append(style);
 
 const commands: BrowserPageCommand[] = [];
 const connected = new WeakSet<BrowserPageStream>();
+const audioController = new BrowserAudio(() => {});
 Object.assign(window, { viewerCommands: commands });
 
 // Prototype stubs keep the real constructor so tests reach the handlers and
@@ -42,7 +44,7 @@ BrowserPageStream.prototype.open = function () {
         handlers.stateChange("closed", "Connection lost.");
       },
       frame: (blob: Blob) => handlers.frame(blob),
-      copy: (reply: BrowserCopyReply) => handlers.copy(reply),
+      copy: (reply: BrowserCopyReply) => handlers.control(reply),
     },
   });
   open();
@@ -90,7 +92,10 @@ Object.assign(globalThis, {
     stats: () => ({ decodeRequests, inFlight: decodesInFlight, peakConcurrent }),
   },
   viewerShowPage: (page: BrowserPage) =>
-    render(<BrowserPageView sessionId="session" page={page} enabled />, document.body),
+    render(
+      <BrowserPageView sessionId="session" page={page} enabled audioController={audioController} />,
+      document.body,
+    ),
   viewerHidePage: () => render(null, document.body),
 });
 
@@ -105,6 +110,7 @@ render(
       active: true,
     }}
     enabled
+    audioController={audioController}
   />,
   document.body,
 );

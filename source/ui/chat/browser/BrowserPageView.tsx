@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { BrowserAudio } from "./BrowserAudio.ts";
 import type { BrowserPage } from "./BrowserPage.ts";
 import { BrowserPageStream } from "./BrowserPageStream.ts";
 import type { BrowserPageStreamState } from "./BrowserPageStream.ts";
@@ -10,6 +11,7 @@ interface BrowserPageViewProps {
   sessionId: string;
   page: BrowserPage;
   enabled: boolean;
+  audioController: BrowserAudio;
 }
 
 // Keys forwarded as discrete key presses; everything printable goes through text
@@ -38,7 +40,12 @@ function paintFrame(canvas: HTMLCanvasElement, bitmap: ImageBitmap): boolean {
   return true;
 }
 
-export function BrowserPageView({ sessionId, page, enabled }: BrowserPageViewProps) {
+export function BrowserPageView({
+  sessionId,
+  page,
+  enabled,
+  audioController,
+}: BrowserPageViewProps) {
   const surface = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLCanvasElement>(null);
   const textInput = useRef<HTMLTextAreaElement>(null);
@@ -138,13 +145,17 @@ export function BrowserPageView({ sessionId, page, enabled }: BrowserPageViewPro
         if (painting) return;
         void paintQueuedFrames();
       },
-      copy: (reply) => {
-        if (live && connected) receiveCopy(reply);
+      control: (reply) => {
+        if (!live || !connected) return;
+        if (reply.type === "audio") audioController.receive(reply);
+        else receiveCopy(reply);
       },
       stateChange: (next, streamFailure) => {
         if (!live) return;
         connected = next === "open";
         streamConnected.current = connected;
+        if (connected) audioController.connectionOpened();
+        else audioController.connectionClosed();
         composing.current = false;
         if (textInput.current) textInput.current.value = "";
         setState(next);
@@ -162,6 +173,7 @@ export function BrowserPageView({ sessionId, page, enabled }: BrowserPageViewPro
         }
       },
     });
+    audioController.attach(pageStream);
     stream.current = pageStream;
     pageStream.open();
     // Scale the current frame locally throughout a drag. Reconfigure the remote
@@ -186,9 +198,19 @@ export function BrowserPageView({ sessionId, page, enabled }: BrowserPageViewPro
       cancelCopy();
       streamConnected.current = false;
       stream.current = null;
+      audioController.detach();
       pageStream.close();
     };
-  }, [sessionId, page.id, enabled, clearCopy, cancelCopy, receiveCopy, cancelPointer]);
+  }, [
+    sessionId,
+    page.id,
+    enabled,
+    clearCopy,
+    cancelCopy,
+    receiveCopy,
+    cancelPointer,
+    audioController,
+  ]);
 
   useLayoutEffect(() => {
     if (!enabled) return;

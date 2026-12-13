@@ -28,6 +28,8 @@
   <ItemGroup>
     <None Update="harness/usage/models-dev-LICENSE.txt" Link="licenses/models-dev-LICENSE.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="harness/tools/browser/audio/*" Link="browser-audio/%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- Packaged skills are files the model reads, so they are copied beside the server. -->
     <None Remove="harness/context/skills/**" />
     <None Include="harness/context/skills/**" Link="skills/%(RecursiveDir)%(Filename)%(Extension)"

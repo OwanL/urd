@@ -1,10 +1,22 @@
 import type { ComponentChildren } from "preact";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "preact/hooks";
 import { Tooltip } from "../../controls/Tooltip.tsx";
+import { BrowserAudio, initialAudioState } from "./BrowserAudio.ts";
+import type { BrowserAudioState } from "./BrowserAudio.ts";
 import { pageTitle, readBrowserPages, type BrowserPage } from "./BrowserPage.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import { OpenBrowserPage, type BrowserLinkRequest } from "./BrowserLink.tsx";
 import { BrowserPageView } from "./BrowserPageView.tsx";
+import { BrowserAudioControl } from "./BrowserAudioControl.tsx";
+import type { BrowserAudioControlModel } from "./BrowserAudioControl.tsx";
 import { BrowserWindow } from "./BrowserWindow.tsx";
 import { SavedLogin } from "./SavedLogin.tsx";
 import "./browser-viewer.css";
@@ -32,12 +44,17 @@ export function BrowserViewer({
   const [open, setOpen] = useState(false);
   const [fromQuestion, setFromQuestion] = useState(false);
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
+  const [audioState, setAudioState] = useState<BrowserAudioState>(initialAudioState);
   const dismissedLoginPrompts = useRef(new Set<string>());
   const trigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<(() => void) | null>(null);
   const panelId = useId();
   const hasPages = pages.length > 0;
   const viewerOpen = active && open && hasPages;
+  const audioManager = useMemo(
+    () => (viewerOpen ? new BrowserAudio(setAudioState) : null),
+    [viewerOpen],
+  );
 
   const pendingLink = useRef<BrowserLinkRequest | null>(null);
   const [linkRevision, setLinkRevision] = useState(0);
@@ -46,6 +63,11 @@ export function BrowserViewer({
     pendingLink.current = request;
     setLinkRevision((revision) => revision + 1);
   }, []);
+  const toggleAudio = useCallback(() => audioManager?.toggle(), [audioManager]);
+  const setAudioVolume = useCallback(
+    (volume: number) => audioManager?.setVolume(volume),
+    [audioManager],
+  );
 
   function finishLink(notice?: string) {
     pendingLink.current?.finish(notice);
@@ -102,6 +124,17 @@ export function BrowserViewer({
     returnFocus.current = null;
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (!audioManager) {
+      setAudioState(initialAudioState);
+      return;
+    }
+    return () => audioManager.dispose();
+  }, [audioManager]);
+
+  const audioControl: BrowserAudioControlModel | null = audioManager
+    ? { ...audioState, toggle: toggleAudio, setVolume: setAudioVolume }
+    : null;
   const minimize = (focus = () => trigger.current?.focus({ preventScroll: true })) => {
     finishLink();
     returnFocus.current = focus;
@@ -180,6 +213,7 @@ export function BrowserViewer({
         open={viewerOpen}
         pages={pages}
         selected={selected}
+        audioControl={audioControl ? <BrowserAudioControl control={audioControl} /> : null}
         savedLoginControl={
           viewerOpen && savedLoginsAvailable && selected && (origin || validPrompt) ? (
             <SavedLogin
@@ -194,7 +228,7 @@ export function BrowserViewer({
         }
         onSelect={(id) => {
           finishLink();
-          setSelectedPageId(id);
+          if (id !== selectedPageId) setSelectedPageId(id);
         }}
         onMinimize={() => minimize()}
         onQuestion={
@@ -206,12 +240,13 @@ export function BrowserViewer({
             {readFailure}
           </p>
         )}
-        {selected && (
+        {selected && audioManager && (
           <BrowserPageView
             key={selected.id}
             sessionId={sessionId}
             page={selected}
             enabled={active}
+            audioController={audioManager}
           />
         )}
       </BrowserWindow>

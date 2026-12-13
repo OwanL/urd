@@ -102,6 +102,31 @@ Its tab strip lists the chat's and its helpers' pages.
   There is no headed relaunch and no profile release.
 
 
+## Viewer audio
+
+Select the speaker in the viewer header to listen, or the adjacent arrow to adjust volume.
+Sound follows the displayed tab while the viewer is open. Minimizing it or switching chats
+stops playback; reopening starts muted. Each viewer chooses independently. The site's own
+mute, volume and playback controls still apply. This is one-way sound, not microphone access
+or recording.
+
+- The existing page WebSocket carries the WebRTC offer and answer. Sound goes directly from
+  headless Chromium to the viewing device. No external signaling, STUN or TURN servers are used.
+  As with other direct WebRTC connections, the peers can see each other's network addresses.
+  The devices need a direct network path; a proxy or tunnel that forwards only the Urd web port
+  may show the picture but not carry sound. An audio failure doesn't stop the image or input.
+- Only the persistent agent browser loads the bundled `browser-audio` extension. Chromium's
+  normal headless mute silences capture too, so Urd disables host device output instead. Install
+  paths containing a comma can't safely be passed to Chromium's extension list; in that case the
+  browser stays muted. The sandbox remains enabled.
+- On demand, Urd opens a private extension page outside the chat's tab list. Chromium requires
+  a foreground extension action to grant capture, so the source can gain focus without
+  changing the agent's selected page. The extension uses `chrome.debugger.getTargets()` to match
+  the requested DevTools page ID to a Chrome tab ID, never the URL or active tab. It doesn't
+  attach a debugger, inject scripts into sites or accept messages from them. Only that exact tab
+  is requested through `tabCapture`. One capture serves all listeners to that tab and closes
+  when the last listener leaves.
+
 ## Handoff
 
 - There is no dedicated handoff action. The primary agent uses `ask_user` to say what the user

@@ -11,6 +11,7 @@ interface BrowserWindowProps {
   pages: readonly BrowserPage[];
   selected: BrowserPage | undefined;
   savedLoginControl: ComponentChildren;
+  audioControl: ComponentChildren;
   onSelect(id: string): void;
   onMinimize(): void;
   onQuestion: (() => void) | undefined;
@@ -25,6 +26,7 @@ export function BrowserWindow({
   pages,
   selected,
   savedLoginControl,
+  audioControl,
   onSelect,
   onMinimize,
   onQuestion,
@@ -129,6 +131,7 @@ export function BrowserWindow({
             </button>
           )}
           {savedLoginControl}
+          {audioControl}
           <BrowserIconButton icon="minimize" label="Minimize viewer" onClick={onMinimize} />
           <BrowserIconButton
             icon={mode === "maximized" ? "restore" : "maximize"}

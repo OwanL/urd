@@ -235,7 +235,7 @@ internal sealed partial class BrowserHost : IAsyncDisposable {
 
   private static string TrimDetail(string text) => text.Length <= NoticeDetailLimit ? text : text[..NoticeDetailLimit] + "...";
 
-  private static async Task CloseQuietlyAsync(IPage page) {
+  internal static async Task CloseQuietlyAsync(IPage page) {
     try {
       await page.CloseAsync().WaitAsync(CloseTimeout);
     } catch (Exception error) when (error is PlaywrightException or TimeoutException) {

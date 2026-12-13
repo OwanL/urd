@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Urd.Server;
 
 internal sealed record BrowserViewerInput(BrowserViewerInputKind Kind, float X = 0, float Y = 0, float Dx = 0, float Dy = 0,
-    int Width = 0, int Height = 0, string Text = "", int RequestId = 0) {
+    int Width = 0, int Height = 0, string Text = "", int RequestId = 0, string? Offer = null) {
   private const int MaxCoordinate = 8192;
   private const int MaxWheelDelta = 10_000;
   private const int MinViewport = 240;
@@ -29,8 +29,9 @@ internal sealed record BrowserViewerInput(BrowserViewerInputKind Kind, float X =
         "text" when ReadString(root, "text") is { Length: > 0 } text => new(BrowserViewerInputKind.Text, Text: text),
         "history" when ReadString(root, "direction") == "back" => new(BrowserViewerInputKind.Back),
         "history" when ReadString(root, "direction") == "forward" => new(BrowserViewerInputKind.Forward),
-        "copy" when root.TryGetProperty("requestId", out JsonElement id) && id.ValueKind == JsonValueKind.Number
-            && id.TryGetInt32(out int requestId) && requestId > 0 => new(BrowserViewerInputKind.Copy, RequestId: requestId),
+        "copy" when ReadRequestId(root, out int copyRequestId) => new(BrowserViewerInputKind.Copy, RequestId: copyRequestId),
+        "audio" when ReadRequestId(root, out int audioRequestId) && ReadAudioOffer(root, out string? offer) =>
+            new(BrowserViewerInputKind.Audio, RequestId: audioRequestId, Offer: offer),
         _ => new(BrowserViewerInputKind.Unknown)
       };
     } catch (Exception error) when (error is JsonException or InvalidOperationException) {
@@ -57,6 +58,24 @@ internal sealed record BrowserViewerInput(BrowserViewerInputKind Kind, float X =
     return hasX && hasY;
   }
 
+  private static bool ReadRequestId(JsonElement root, out int requestId) {
+    requestId = 0;
+    return root.TryGetProperty("requestId", out JsonElement id) && id.ValueKind == JsonValueKind.Number
+        && id.TryGetInt32(out requestId) && requestId > 0;
+  }
+
+  private static bool ReadAudioOffer(JsonElement root, out string? offer) {
+    offer = null;
+    if (!root.TryGetProperty("offer", out JsonElement value))
+      return false;
+    if (value.ValueKind == JsonValueKind.Null)
+      return true;
+    if (value.ValueKind != JsonValueKind.String)
+      return false;
+    offer = value.GetString();
+    return offer is not null;
+  }
+
   private static string? ReadString(JsonElement root, string name) =>
       root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
@@ -70,6 +89,6 @@ internal sealed record BrowserViewerInput(BrowserViewerInputKind Kind, float X =
   }
 }
 
-internal enum BrowserViewerInputKind { Unknown, Resize, Click, PointerDown, PointerMove, PointerUp, PointerCancel, Wheel, Key, Text, Back, Forward, Copy }
+internal enum BrowserViewerInputKind { Unknown, Resize, Click, PointerDown, PointerMove, PointerUp, PointerCancel, Wheel, Key, Text, Back, Forward, Copy, Audio }
 
 internal readonly record struct QueuedBrowserViewerInput(BrowserViewerInput Input, Task DialogOpened);

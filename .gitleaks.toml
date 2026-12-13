@@ -1,2 +1,10 @@
 [extend]
 useDefault = true
+
+# Chrome derives the Urd audio extension ID from this public RSA key (not a credential).
+[[allowlists]]
+description = "Urd browser audio extension public key"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['^source/backend/harness/tools/browser/audio/manifest\.json$']
+regexes = ['^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvL21eBqpXhuyjZ45M68q0RrU/wzzt4d0nX3/yIMug8VX6LJ5EwRXHPgGwA6c0qtDzXawGlCb\+FF5PiYqfUd4JtZGAqLCDTsOSDsjvfU25Gd3ixknRbIIf4I2dl/lXjggUIdSWrOKhnKm8/B4Jq5nFBKuxu2tgBTAEqZVGhaFDIQ20VLOD8UVqnH9aLuPSuJOCKZ/l0NSpFiKCOiyjqY6/YWrCtP61ACVG9Cj/KZW4RBbp8eFq9IawcZ32MvVvypudRxmwCnxq5\+uofQEn3K6lN4DQDiEvSNKbI/yaFlwyWJROvzBxJ3w5nwxqUvtX5TNL1/wsJl/7SQqwnQgKMmcRQIDAQAB$']

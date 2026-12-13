@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test, type TestContext } from "node:test";
-import type { BrowserCopyReply } from "../../chat/browser/BrowserPage.ts";
+import type { BrowserPageControlReply } from "../../chat/browser/BrowserPage.ts";
 import { BrowserPageStream } from "../../chat/browser/BrowserPageStream.ts";
 import type { BrowserPageStreamState } from "../../chat/browser/BrowserPageStream.ts";
 
@@ -42,14 +42,14 @@ class FakeSocket {
 interface Recording {
   states: Array<[BrowserPageStreamState, string | null]>;
   frames: Blob[];
-  copies: BrowserCopyReply[];
+  replies: BrowserPageControlReply[];
 }
 
 function openStream(): { stream: BrowserPageStream; recording: Recording; socket: FakeSocket } {
-  const recording: Recording = { states: [], frames: [], copies: [] };
+  const recording: Recording = { states: [], frames: [], replies: [] };
   const stream = new BrowserPageStream("session", "page", {
     frame: (frame) => recording.frames.push(frame),
-    copy: (reply) => recording.copies.push(reply),
+    control: (reply) => recording.replies.push(reply),
     stateChange: (state, failure) => recording.states.push([state, failure]),
   });
   stream.open();
@@ -86,34 +86,48 @@ void test("an open socket delivers binary frames and carries commands", (t) => {
   socket.onmessage!({ data: frame });
   assert.deepEqual(recording.frames, [frame]);
   assert.equal(stream.send({ type: "click", x: 3, y: 4 }), true);
-  assert.deepEqual(socket.sent, [JSON.stringify({ type: "click", x: 3, y: 4 })]);
+  assert.equal(stream.send({ type: "audio", requestId: 41, offer: "raw offer" }), true);
+  assert.equal(stream.send({ type: "audio", requestId: 42, offer: null }), true);
+  // Oversized offers must not take down the frame and input socket.
+  const offer = "\r\n".repeat(4096);
+  assert.equal(stream.send({ type: "audio", requestId: 43, offer }), false);
+  assert.deepEqual(socket.sent, [
+    JSON.stringify({ type: "click", x: 3, y: 4 }),
+    JSON.stringify({ type: "audio", requestId: 41, offer: "raw offer" }),
+    JSON.stringify({ type: "audio", requestId: 42, offer: null }),
+  ]);
   socket.readyState = FakeSocket.CONNECTING;
   assert.equal(stream.send({ type: "click", x: 3, y: 4 }), false);
 });
 
-void test("copy replies are correlated text messages, not frames, and stale sockets are ignored", (t) => {
+void test("copy and audio replies are validated control messages, not frames", (t) => {
   useFakeSockets(t);
   FakeSocket.created = [];
   const { stream, recording, socket } = openStream();
   socket.onopen!();
   assert.equal(stream.send({ type: "copy", requestId: 42 }), true);
-  const selected = { type: "copy", requestId: 42, text: "selected 🐱\ntext" };
-  const missing = { type: "copy", requestId: 43, text: null };
+  const selected = { type: "copy", requestId: 42, text: "selected 🐱\ntext" } as const;
+  const missing = { type: "copy", requestId: 43, text: null } as const;
+  const answer = { type: "audio", requestId: 52, answer: "raw answer" } as const;
+  const failure = { type: "audio", requestId: 53, answer: null } as const;
   for (const message of [
     selected,
     missing,
+    answer,
+    failure,
     { ...selected, requestId: 0 },
     { ...selected, requestId: 0x80000000 },
     { ...selected, requestId: 1.5 },
     { ...selected, text: 2 },
+    { ...answer, answer: 2 },
     {},
   ])
     socket.onmessage!({ data: JSON.stringify(message) });
-  assert.deepEqual(recording.copies, [selected, missing]);
+  assert.deepEqual(recording.replies, [selected, missing, answer, failure]);
   assert.deepEqual(recording.frames, []);
   stream.close();
   socket.onmessage!({ data: JSON.stringify(selected) });
-  assert.deepEqual(recording.copies, [selected, missing]);
+  assert.deepEqual(recording.replies, [selected, missing, answer, failure]);
 });
 
 void test("socket backpressure drops drag samples but not releases", (t) => {

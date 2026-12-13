@@ -112,6 +112,94 @@ public sealed class BrowserViewerStreamsTests {
   }
 
   [Fact]
+  public async Task AudioOffersAreCorrelatedSupersededAndMutedWithoutBlockingInput() {
+    var started = Channel.CreateUnbounded<(Guid ListenerId, string Offer)>();
+    var stopped = Channel.CreateUnbounded<Guid>();
+    await using var browser = new ViewerPage(startAudio: async (_, listenerId, offer, cancellation) => {
+      started.Writer.TryWrite((listenerId, offer));
+      if (offer == "first offer")
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
+      return "raw answer\r\n" + offer;
+    }, stopAudio: (_, listenerId) => {
+      stopped.Writer.TryWrite(listenerId);
+      return Task.CompletedTask;
+    });
+    using var socket = new ViewerSocket();
+    using var end = new CancellationTokenSource();
+    using var deadline = new CancellationTokenSource(TestTimeout);
+    Task watching = browser.WatchAsync(socket, end.Token);
+    try {
+      await browser.ExpectAsync("Page.startScreencast");
+      socket.SendText("""{"type":"audio","requestId":1,"offer":"first offer"}""");
+      (Guid firstListener, string firstOffer) = await started.Reader.ReadAsync(deadline.Token);
+      Assert.Equal("first offer", firstOffer);
+
+      socket.SendText("""{"type":"text","text":"independent input"}""");
+      await browser.ExpectAsync("InsertTextAsync:independent input");
+
+      socket.SendText("""{"type":"audio","requestId":2,"offer":"second offer"}""");
+      Assert.Equal(firstListener, await stopped.Reader.ReadAsync(deadline.Token));
+
+      (Guid secondListener, string secondOffer) = await started.Reader.ReadAsync(deadline.Token);
+      Assert.NotEqual(firstListener, secondListener);
+      Assert.Equal("second offer", secondOffer);
+      using JsonDocument answered = JsonDocument.Parse(await socket.TextReplies.Reader.ReadAsync(deadline.Token));
+      Assert.Equal(2, answered.RootElement.GetProperty("requestId").GetInt32());
+      Assert.Equal("raw answer\r\nsecond offer", answered.RootElement.GetProperty("answer").GetString());
+
+      socket.SendText("""{"type":"audio","requestId":3,"offer":null}""");
+      socket.SendText("""{"type":"text","text":"after mute"}""");
+      await browser.ExpectAsync("InsertTextAsync:after mute");
+      Assert.Equal(secondListener, await stopped.Reader.ReadAsync(deadline.Token));
+      Assert.False(socket.TextReplies.Reader.TryRead(out _));
+
+      socket.SendText("""{"type":"audio","requestId":4,"offer":"rejoin"}""");
+      var rejoined = await started.Reader.ReadAsync(deadline.Token);
+      using JsonDocument last = JsonDocument.Parse(await socket.TextReplies.Reader.ReadAsync(deadline.Token));
+      Assert.Equal(4, last.RootElement.GetProperty("requestId").GetInt32());
+      socket.CloseFromClient();
+      await watching.WaitAsync(TestTimeout);
+      Assert.Equal(rejoined.ListenerId, await stopped.Reader.ReadAsync(deadline.Token));
+    } finally {
+      await end.CancelAsync();
+      await DrainAsync(watching);
+    }
+  }
+
+  [Fact]
+  public async Task AudioFailureDoesNotBreakViewerInputOrJpegFrames() {
+    var stopped = Channel.CreateUnbounded<Guid>();
+    await using var browser = new ViewerPage(startAudio: (_, _, _, _) => throw new InvalidOperationException("audio unavailable"),
+        stopAudio: (_, listenerId) => {
+          stopped.Writer.TryWrite(listenerId);
+          return Task.CompletedTask;
+        });
+    using var socket = new ViewerSocket();
+    using var end = new CancellationTokenSource();
+    using var deadline = new CancellationTokenSource(TestTimeout);
+    Task watching = browser.WatchAsync(socket, end.Token);
+    try {
+      await browser.ExpectAsync("Page.startScreencast");
+      socket.SendText("""{"type":"audio","requestId":9,"offer":"invalid"}""");
+      using JsonDocument failed = JsonDocument.Parse(await socket.TextReplies.Reader.ReadAsync(deadline.Token));
+      Assert.Equal(9, failed.RootElement.GetProperty("requestId").GetInt32());
+      Assert.Equal(JsonValueKind.Null, failed.RootElement.GetProperty("answer").ValueKind);
+      Assert.NotEqual(Guid.Empty, await stopped.Reader.ReadAsync(deadline.Token));
+
+      browser.EmitFrame(17, Convert.ToBase64String(ScreenshotBytes));
+      Assert.Equal(ScreenshotBytes, await socket.Frames.Reader.ReadAsync(deadline.Token));
+      await browser.ExpectAsync("Page.screencastFrameAck");
+      socket.SendText("""{"type":"text","text":"still responsive"}""");
+      await browser.ExpectAsync("InsertTextAsync:still responsive");
+      socket.CloseFromClient();
+      await watching.WaitAsync(TestTimeout);
+    } finally {
+      await end.CancelAsync();
+      await DrainAsync(watching);
+    }
+  }
+
+  [Fact]
   public async Task DialogAbandonsTheHeldPointerBeforeInputResumes() {
     await using var browser = new ViewerPage();
     var dialogOpened = Signal();
@@ -636,8 +724,10 @@ public sealed class BrowserViewerStreamsTests {
     private int sessionCount;
     private readonly bool recordScreenshots;
 
-    public ViewerPage(bool recordScreenshots = false, TimeProvider? clock = null) {
-      streams = new BrowserViewerStreams(clock);
+    public ViewerPage(bool recordScreenshots = false, TimeProvider? clock = null,
+        Func<IPage, Guid, string, CancellationToken, Task<string>>? startAudio = null,
+        Func<IPage, Guid, Task>? stopAudio = null) {
+      streams = new BrowserViewerStreams(clock, startAudio, stopAudio);
       Host = new(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
       this.recordScreenshots = recordScreenshots;
       ICDPSessionEvent frameEvent = Proxy<ICDPSessionEvent>((method, args) => {

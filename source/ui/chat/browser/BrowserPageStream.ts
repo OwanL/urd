@@ -1,14 +1,14 @@
 import {
-  maxBrowserCopyRequestId,
-  type BrowserCopyReply,
+  maxBrowserRequestId,
   type BrowserPageCommand,
+  type BrowserPageControlReply,
 } from "./BrowserPage.ts";
 
 export type BrowserPageStreamState = "connecting" | "open" | "closed";
 
 export interface BrowserPageStreamHandlers {
   frame(frame: Blob): void;
-  copy(reply: BrowserCopyReply): void;
+  control(reply: BrowserPageControlReply): void;
   stateChange(state: BrowserPageStreamState, failure: string | null): void;
 }
 
@@ -19,19 +19,35 @@ const firstFrameRetryLimit = 2;
 
 // A slow socket may drop intermediate drag samples, but never its boundaries.
 const moveBufferLimit = 16 * 1024;
+// BrowserViewerStreams closes the entire socket above this limit.
+const maxMessageBytes = 16 * 1024;
 
-function readCopyReply(data: string): BrowserCopyReply | null {
+function readControlReply(data: string): BrowserPageControlReply | null {
   try {
-    const reply = JSON.parse(data) as Partial<BrowserCopyReply> | null;
+    const reply = JSON.parse(data) as {
+      type?: unknown;
+      requestId?: unknown;
+      text?: unknown;
+      answer?: unknown;
+    } | null;
     if (
-      reply?.type === "copy" &&
-      typeof reply.requestId === "number" &&
-      Number.isInteger(reply.requestId) &&
-      reply.requestId > 0 &&
-      reply.requestId <= maxBrowserCopyRequestId &&
+      typeof reply?.requestId !== "number" ||
+      !Number.isInteger(reply.requestId) ||
+      reply.requestId <= 0
+    )
+      return null;
+    if (
+      reply.type === "copy" &&
+      reply.requestId <= maxBrowserRequestId &&
       (typeof reply.text === "string" || reply.text === null)
     )
       return { type: "copy", requestId: reply.requestId, text: reply.text };
+    if (
+      reply.type === "audio" &&
+      reply.requestId <= maxBrowserRequestId &&
+      (typeof reply.answer === "string" || reply.answer === null)
+    )
+      return { type: "audio", requestId: reply.requestId, answer: reply.answer };
   } catch {
     // Ignore malformed and unknown control messages without disrupting frames.
   }
@@ -81,7 +97,10 @@ export class BrowserPageStream {
       socket.bufferedAmount >= moveBufferLimit
     )
       return false;
-    socket.send(JSON.stringify(command));
+    const message = JSON.stringify(command);
+    if (command.type === "audio" && new TextEncoder().encode(message).length > maxMessageBytes)
+      return false;
+    socket.send(message);
     return true;
   }
 
@@ -103,8 +122,8 @@ export class BrowserPageStream {
     socket.onmessage = (event) => {
       if (socket !== this.socket) return;
       if (typeof event.data === "string") {
-        const copy = readCopyReply(event.data);
-        if (copy) this.handlers.copy(copy);
+        const reply = readControlReply(event.data);
+        if (reply) this.handlers.control(reply);
         return;
       }
       this.framesSinceOpen += 1;

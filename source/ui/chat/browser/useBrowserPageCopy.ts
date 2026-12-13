@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "preact/hooks";
-import { maxBrowserCopyRequestId, type BrowserCopyReply } from "./BrowserPage.ts";
+import { maxBrowserRequestId, type BrowserCopyReply } from "./BrowserPage.ts";
 import type { BrowserPageStream } from "./BrowserPageStream.ts";
 
 const replyTimeoutMs = 5000;
@@ -69,7 +69,7 @@ export function useBrowserPageCopy() {
 
   const requestCopy = async (stream: BrowserPageStream, input: HTMLTextAreaElement) => {
     clearCopy();
-    const id = (lastId.current % maxBrowserCopyRequestId) + 1;
+    const id = (lastId.current % maxBrowserRequestId) + 1;
     lastId.current = id;
     let finish!: CopyRequest["finish"];
     const reply = new Promise<string | null>((resolve) => {

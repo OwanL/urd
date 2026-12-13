@@ -3,7 +3,7 @@ using static Urd.Server.HttpRouteHelpers;
 
 namespace Urd.Server;
 
-// Optional mappings that differ across route groups; bad requests are always handled.
+// Route groups can extend the default mappings. ExplicitBadRequests endpoints own validation.
 [Flags]
 internal enum RouteExceptionPolicy {
   None = 0,

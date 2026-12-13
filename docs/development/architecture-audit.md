@@ -124,25 +124,17 @@ Use the existing local suites as starting points: `StartingPrepassTests`, `Subag
 
 Keep pending requests local to the browser tab. Reload checks the saved submission ID; only explicit Retry resends the original request. Other clients can read the conversation without inheriting the pending request.
 
-For direct Send and queued prompts, reserve HTTP 400 for known invalid requests rejected before commit. Narrow the [route exception filter](../../source/hosting/server/RouteExceptionFilter.cs) mapping: an `ArgumentException` or `JsonException` from inside Core is not by itself proof of bad input. Keep unexpected failures as server errors so the client can check the receipt.
-
-Test both paths: a malformed first attempt leaves the draft editable and stores no submission. Inject a failure after commit, reload and verify the matching receipt resolves the uncertainty without another submission. A missing receipt is not a refusal.
+For direct Send and queued prompts, [submission routes](../../source/hosting/server/SessionRoutes.cs) distinguish malformed bodies and known validation errors from uncertain outcomes. An unexpected `ArgumentException` or `JsonException` from Core is not proof of bad input. A missing receipt is not a refusal.
 
 ### Browser transcript — decided
 
-Apply the [browser responsibilities](../architecture/transcript.md#browser-responsibilities) in separate steps. Keep the wire protocol and rendering behaviour unchanged.
+The [browser responsibilities](../architecture/transcript.md#browser-responsibilities) now use named navigation options and one coverage calculation. Staging stays with the viewport: moving it to a hook would require sharing most of the state needed to cancel a superseded handoff. No second cache or protocol change.
 
-1. Use named options in `TranscriptSync.select` and `open`. Check held tab switches, explicit seeks and reconnects with `TranscriptSync.test.ts`.
-2. Consolidate history sizing in `TranscriptCoverage`. Check both directions at the selection limit, a change of direction during a pending read and a window that does not fill the viewport. Verify that dragging a selection into older history preserves the text and reading anchor.
-3. Assess the `useTranscriptStaging` interface before extracting it. Check that a superseded candidate cannot replace the live view. Reuse the viewport and streaming image browser cases for resize, focus, image reuse and fallback when the live rows do not fill the viewport.
+### UI reliability and performance
 
-### UI reliability and performance — planned
-
-Keep the [workspace owners](ui.md#workspace-composition) and shared controls. Make three local changes:
-
-1. **Isolate damaged drafts.** If the workspace is valid, [WorkspacePersistence](../../source/ui/workspace/WorkspacePersistence.ts) should discard only the malformed draft record. Show that the affected chat reverted to its last saved snapshot. Corrupt one of two drafts and verify the other draft, selection and pending submission journal survive reload. Keep whole-workspace discard for invalid workspace shapes and explicit Retry for storage access failures.
-2. **Batch title saves.** In a cold Chromium fixture with 128 chats, [incoming titles](../../source/ui/workspace/useSessionEvents.ts) contributed to 129 full workspace writes and 16,512 draft reads. Display titles immediately but persist a burst together. Count writes and reads again. Verify typing still writes one draft and a command during the batch still saves the latest workspace synchronously before dispatch.
-3. **Handle lost MCP acknowledgements.** If Connect or Reconnect may have started, [McpSettingsController](../../source/ui/mcp/McpSettingsController.ts) should report an unknown outcome and refresh the server list. Absence from the list does not prove failure. Simulate acceptance followed by a lost response: verify one POST, a list read and no automatic retry. Keep specific errors for confirmed rejections.
+1. **Damaged drafts.** [WorkspacePersistence](../../source/ui/workspace/WorkspacePersistence.ts) isolates a bad overlay when the root is valid. The affected chat reverts to its last full snapshot. Invalid roots and failed storage reads still require different recovery paths.
+2. **Title bursts.** [Incoming titles](../../source/ui/workspace/useSessionEvents.ts) update immediately. The [workspace](ui.md#workspace-composition) batches generated-title cache writes only. Drafts and command journals remain synchronous.
+3. **MCP acknowledgements.** If Connect or Reconnect may have started, [McpSettingsController](../../source/ui/mcp/McpSettingsController.ts) reports an unknown outcome, clears the credential and refreshes the server list once. Neither absence nor a pre-existing entry proves what happened. Do not repeat the POST. Keep specific errors for confirmed rejections.
 
 ### Preference updates across clients — keep as is
 
@@ -152,11 +144,7 @@ Keep the existing refresh behaviour and collection writes. Two clients editing t
 
 Keep the [profile key and recovery rules](../features/profile-secrets.md). An unreadable key is not a request to replace it or sign in again. Keep the existing provider, browser and MCP integration boundaries.
 
-[ProfileSecrets](../../source/hosting/server/security/ProfileSecrets.cs) reports storage as unavailable after five seconds, but the original vault call can still succeed. An open provider setup or Settings view can then keep showing the warning until Retry or refocus. Expose whether that attempt is still pending in the local status response rather than matching the warning text.
-
-While the view is visible and that attempt is pending, let [useProfileSecrets](../../source/ui/profile-secrets/useProfileSecrets.ts) recheck status for a bounded period. Use reads only, not automatic Retry. Stop on completion or expiry; do not extend the deadline on every read. Preserve manual Retry, focus refresh and the separate systemd repair watch. Do not add general cross-client polling.
-
-Test a late unlock without a focus change: refresh provider choices once, with no second vault call. Also check a completed failure, a permanently pending call, hiding the view and closing it.
+[ProfileSecrets](../../source/hosting/server/security/ProfileSecrets.cs) identifies pending initialization even when the five-second check has timed out. A visible [provider view](../../source/ui/profile-secrets/useProfileSecrets.ts) follows that attempt with [bounded status reads](../features/profile-secrets.md#startup-and-availability). This is not a vault retry or a general cross-client watch.
 
 ### Launchers, CLI and packaging — decided direction
 
@@ -192,11 +180,9 @@ Test the [dispatch design](../architecture/execution.md#tool-dispatch) independe
 
 **Approved separately from C3:** finish the eligibility check before the [guarded commit](../architecture/execution.md#send-attempt-and-result-recording) so both interruptions leave input pending. Verify question presentation, context activation and a failed commit with no provider call. Once the attempt commits, keep the input in history even if contact is uncertain. Do not replay it.
 
-### Conversation history query — planned, not implemented
+### Conversation history query
 
-In [LlmContextReader.ReadRows](../../source/backend/harness/storage/execution/LlmContextReader.cs#L39), use `WITH requests AS MATERIALIZED` so SQLite selects eligible requests once and reuses them across the query. Keep history capture inside the request claim transaction and message preparation outside it. This optimisation does not depend on splitting the reader into separate classes.
-
-On synthetic histories using Urd’s .NET SQLite runtime (3.53.3), median CPU time for the query and row iteration fell from 1.16 to 0.84 ms at 16 requests and from 3.53 to 2.67 ms at 256 requests. Ordered rows matched. These are not end-to-end timings. Before shipping, recheck ordered results with provider responses, tool completions, continuation omissions and compaction boundaries. Measure the full claim separately to check the effect on time holding the writer lock.
+[LlmContextReader.ReadRows](../../source/backend/harness/storage/execution/LlmContextReader.cs#L39) now uses `WITH requests AS MATERIALIZED` to share eligible request metadata across the branches and final join. Keep history capture inside the request claim transaction and message preparation outside it. This optimisation does not depend on splitting the reader into separate classes. Measure the complete claim, not just query CPU, when changing request ownership.
 
 ### Tool result pruning — proposed for review
 

@@ -23,7 +23,12 @@ Provider setup checks credential storage before it offers provider choices. If s
 attention, the same setup step shows what to do first. **Continue without secure storage**
 offers only providers that do not need credentials; it does not enable plaintext storage.
 Settings → Providers also reports availability and offers Retry
-when appropriate. A vault error is not a request to sign in again: saved credential presence
+when appropriate. A visible provider view follows pending initialization with status
+reads every two seconds for up to a minute. The original attempt can succeed even after
+the five-second startup check times out. Status reads do not retry the vault or extend
+the deadline. The systemd repair watch is separate.
+
+A vault error is not a request to sign in again: saved credential presence
 remains distinct from availability. Authenticated queued prompts remain undispatched
 while the shared protector is unavailable and can resume once initialization succeeds.
 

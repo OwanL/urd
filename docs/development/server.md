@@ -659,6 +659,8 @@ Errors: 400 malformed input/cursor, 413 oversized body/text, 415 non-JSON POST o
 404 missing session/message/execution, 409 conflicting submission identity, stale content revision or unavailable Stop,
 503 shutdown admission/storage failure. Submission conflicts are classified by Core's
 `UserMessageConflictException`, not exception text or every `InvalidOperationException`.
+For direct Send and enqueue, 400 means malformed input or a known validation failure.
+Unexpected argument or JSON errors from Core return 500: the submission may have committed.
 None of these errors—or an absent receipt—proves an earlier Send was durably refused.
 Only a receipt matching the session and entire original submission resolves unknown admission.
 An explicit retry repeats the exact ID/text/revision/selection; no server mutation retries occur.

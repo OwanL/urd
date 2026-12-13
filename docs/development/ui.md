@@ -336,9 +336,12 @@ A rejected close restores the tab. If the outcome is unclear, the workspace
 checks whether the chat still exists. If the check fails, the tab stays hidden and **Check again**
 retries only the check, not the close.
 The workspace keeps open chats' local state in this browser tab's `sessionStorage`.
-Ordinary draft edits write only that chat's draft record. A full workspace save folds in and then removes stale draft records; a
-newer draft overlay is retained. Command journals synchronously save the complete
-workspace before dispatch. Queued Send retains its exact start target after enqueue acknowledgement;
+Ordinary draft edits write only that chat's draft record. A full workspace save folds in and
+then removes stale draft records; a newer draft overlay is retained. Generated titles appear
+immediately, but their cache writes share a 50 ms window. Hiding, freezing, leaving or
+unmounting the workspace flushes pending titles. An abrupt exit can leave a stale cached
+title until reconnect. Command journals synchronously save the latest complete workspace
+before dispatch, superseding any pending title save. Queued Send retains its exact start target after enqueue acknowledgement;
 queue-only Resume journals its release identity before dispatch. Both survive reload until bounded,
 read-only receipt reconciliation and authoritative session observation establish their outcome.
 A missing receipt does not authorize replay or prove that admission was prevented.
@@ -359,7 +362,9 @@ was closed and its outcome cannot be checked, **Keep draft** retains the content
 closed operation. Storage failures block dispatch until retry succeeds.
 
 Browser state is separate from the backend database: incompatible or malformed saved workspace
-shapes are discarded, not migrated. A malformed current New chat journal is not silently discarded.
+shapes are discarded, not migrated. With a valid workspace, a malformed draft record affects
+only its chat. The workspace names the chat and restores its last full snapshot. A malformed
+current New chat journal is not silently discarded.
 The current shape in [`WorkspaceState.ts`](../../source/ui/workspace/WorkspaceState.ts) preserves explicit model metadata
 alongside placeholder/generated title provenance, so a generated backend title is not
 mistaken for an unnamed tab. Incompatible earlier state is discarded.

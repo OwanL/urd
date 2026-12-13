@@ -4,9 +4,8 @@ using System.Text.Json;
 namespace Urd.Core.Tools;
 
 // Matches every replacement against one original snapshot without normalizing untouched text.
-internal sealed class EditTool(FileMutationQueue files) : AgentTool {
+internal sealed class EditTool(FileMutationQueue files) : FileMutationTool<JsonElement>(files) {
   public override string Name => "edit";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => """
     Replace exact, unique, non-overlapping text in one file. Batch separate replacements in one call; combine nearby changes into one replacement if their match text would overlap. Edits match the original snapshot; no fuzzy matching.
     """;
@@ -33,24 +32,19 @@ internal sealed class EditTool(FileMutationQueue files) : AgentTool {
     }
     """);
 
-  public override async Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {
-    try {
-      string path = ToolArguments.RequireString(arguments, "path");
-      if (!arguments.TryGetProperty("edits", out JsonElement edits) || edits.ValueKind != JsonValueKind.Array
-          || edits.GetArrayLength() == 0)
-        throw new ArgumentException("edits must contain at least one replacement.");
-      string absolutePath = ToolPaths.Resolve(path, context.WorkingDirectory);
-      // Queue before the first suspension, including the initial file read.
-      return await files.RunMutationAsync(absolutePath, async token => {
-        await FileEdits.ApplyAsync(absolutePath, edits, token).ConfigureAwait(false);
-        return new FileSaveResult($"Successfully replaced {edits.GetArrayLength()} block(s) in {path}.");
-      }, cancellation).ConfigureAwait(false);
-    } catch (OperationCanceledException failure) when (cancellation.IsCancellationRequested && failure.CancellationToken == cancellation) {
-      return FileSaveResult.Interrupted;
-    } catch (DecoderFallbackException) {
-      return new ToolOutput("edit failed: file is not valid UTF-8. No changes were written.", [], IsError: true);
-    } catch (Exception error) when (ToolFailures.IsExpected(error)) {
-      return new ToolOutput($"edit failed: {error.Message}", [], IsError: true);
-    }
+  protected override JsonElement ParseChange(JsonElement arguments) {
+    if (!arguments.TryGetProperty("edits", out JsonElement edits) || edits.ValueKind != JsonValueKind.Array
+        || edits.GetArrayLength() == 0)
+      throw new ArgumentException("edits must contain at least one replacement.");
+    return edits;
   }
+
+  protected override async Task<FileSaveResult> ApplyAsync(
+      string path, string absolutePath, JsonElement edits, CancellationToken cancellation) {
+    await FileEdits.ApplyAsync(absolutePath, edits, cancellation).ConfigureAwait(false);
+    return new FileSaveResult($"Successfully replaced {edits.GetArrayLength()} block(s) in {path}.");
+  }
+
+  protected override string FailureMessage(Exception error) => error is DecoderFallbackException
+      ? "file is not valid UTF-8. No changes were written." : base.FailureMessage(error);
 }

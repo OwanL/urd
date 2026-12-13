@@ -4,9 +4,8 @@ using System.Text.Json;
 namespace Urd.Core.Tools;
 
 // Creates or replaces a UTF-8 file, ordered with other Urd mutations of that path.
-internal sealed class WriteTool(FileMutationQueue files) : AgentTool {
+internal sealed class WriteTool(FileMutationQueue files) : FileMutationTool<string>(files) {
   public override string Name => "write";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => "Write UTF-8 content to a file, creating parent directories. Use for new files or complete rewrites.";
   public override JsonElement ParametersSchema { get; } = ToolSchema.Parse("""
     {
@@ -20,23 +19,14 @@ internal sealed class WriteTool(FileMutationQueue files) : AgentTool {
     """);
   private static readonly UTF8Encoding utf8 = new(false, true);
 
-  public override async Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {
-    try {
-      string path = ToolArguments.RequireString(arguments, "path");
-      string content = ToolArguments.RequireString(arguments, "content");
-      string absolutePath = ToolPaths.Resolve(path, context.WorkingDirectory);
-      // Admission is synchronous: no earlier await may reorder calls from one reply.
-      return await files.RunMutationAsync(absolutePath, async token => {
-        token.ThrowIfCancellationRequested();
-        byte[] bytes = utf8.GetBytes(content);
-        await AtomicFileSave.SaveAsync(absolutePath, create: true,
-            (_, stage, writeCancellation) => stage.WriteAsync(bytes, writeCancellation).AsTask(), token).ConfigureAwait(false);
-        return new FileSaveResult($"Successfully wrote {bytes.Length} bytes to {path}");
-      }, cancellation).ConfigureAwait(false);
-    } catch (OperationCanceledException failure) when (cancellation.IsCancellationRequested && failure.CancellationToken == cancellation) {
-      return FileSaveResult.Interrupted;
-    } catch (Exception error) when (ToolFailures.IsExpected(error)) {
-      return new ToolOutput($"write failed: {error.Message}", [], IsError: true);
-    }
+  protected override string ParseChange(JsonElement arguments) => ToolArguments.RequireString(arguments, "content");
+
+  protected override async Task<FileSaveResult> ApplyAsync(
+      string path, string absolutePath, string content, CancellationToken cancellation) {
+    cancellation.ThrowIfCancellationRequested();
+    byte[] bytes = utf8.GetBytes(content);
+    await AtomicFileSave.SaveAsync(absolutePath, create: true,
+        (_, stage, token) => stage.WriteAsync(bytes, token).AsTask(), cancellation).ConfigureAwait(false);
+    return new FileSaveResult($"Successfully wrote {bytes.Length} bytes to {path}");
   }
 }

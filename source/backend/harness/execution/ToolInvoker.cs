@@ -20,8 +20,8 @@ internal static class ToolInvoker {
       AgentTool? tool = allowedTools.FirstOrDefault(tool =>
           string.Equals(tool.Name, call.Name, StringComparison.Ordinal));
       if (cancellation.IsCancellationRequested) {
-        if (tool is EditTool or WriteTool or EditFileToolVariant or WriteFileToolVariant)
-          return new(call.CallId, ExecutionOutcome.Cancelled, FileSaveResult.Interrupted);
+        if (tool?.CancelledBeforeStart is { } cancelled)
+          return new(call.CallId, ExecutionOutcome.Cancelled, cancelled);
         cancellation.ThrowIfCancellationRequested();
       }
       if (tool is null)

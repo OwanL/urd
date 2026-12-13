@@ -11,6 +11,9 @@ internal abstract class AgentTool {
   public abstract string Description { get; }
   public abstract JsonElement ParametersSchema { get; }
 
+  // A known result when cancellation prevents invocation, before checking the offer.
+  internal virtual ToolOutput? CancelledBeforeStart => null;
+
   // Whether invocation needs the chat's saved working folder. Tools that do not use it can run
   // when no folder was configured.
   internal virtual bool RequiresWorkingDirectory => true;

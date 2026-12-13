@@ -53,11 +53,14 @@ public sealed class ToolInvokerWorkingDirectoryTests {
     Assert.False(invoked);
   }
 
-  [Fact]
-  public async Task StopBeforeFileToolInvocationConfirmsNothingWasSaved() {
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task StopBeforeFileToolInvocationConfirmsNothingWasSaved(bool offered) {
     var write = new GeminiWriteTool(new WriteTool(new FileMutationQueue()));
     var call = new LlmToolCall("call", write.Name, JsonSerializer.SerializeToElement(new { }));
-    LlmToolResult? result = await ToolInvoker.InvokeAsync(Guid.NewGuid(), call, [write], [AgentToolDeclaration.Create(write)],
+    LlmToolResult? result = await ToolInvoker.InvokeAsync(Guid.NewGuid(), call, [write],
+        offered ? [AgentToolDeclaration.Create(write)] : [],
         workingDirectory: null, supportsImages: false, background: false, static () => true, new CancellationToken(canceled: true));
     Assert.NotNull(result);
     Assert.Equal(ExecutionOutcome.Cancelled, result.Outcome);

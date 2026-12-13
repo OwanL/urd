@@ -57,11 +57,13 @@ Keep the failure reason separate from the wording. Render it once with the invok
 
 ## Approved local diagnostics pilot
 
-The owner approved three changes to the existing local `errors.jsonl` log. Scheduled dispatch is implemented; the two remaining changes are planned:
+The [local `errors.jsonl` log](server.md#run) now covers the three approved cases:
 
 - **Uncertain queued dispatch:** a redacted `prompt-dispatch-uncertain` event replaces the raw exception trace. It distinguishes fencing the session from failing a registered start. Neither proves whether the database committed.
-- **Oversized Responses output:** link the existing size diagnostic to the retraction decision and, if attempted, the tool-free replacement outcome. Distinguish provider completion from an accepted save. Missing evidence is not success.
-- **Argument rejection:** distinguish malformed provider data from an argument rejected by the tool path. Record the reason once at the deciding boundary, not by inspecting the result text.
+- **Oversized Responses output:** the size record, main exchange retraction decision and any tool-free replacement outcome share a recovery ID. Provider completion is not an accepted save. Missing evidence is not success.
+- **Argument rejection:** Responses marks the existing provider failure when call arguments are missing, fail JSON parsing or are not an object. Main session execution separately reports rejection of a non-boolean shared `background` option. Each check supplies its own reason. No classification by exception message or result text.
+
+**Delivery decision.** Use one small background queue for oversized-response and invalid-argument records only. If full or closed, skip the new diagnostic without waiting, retrying or falling back to a direct write. Never drop a chat message or tool result. Other events still write directly to the same file and may contend with the background writer. File order need not match event order. On normal shutdown, drain accepted records before releasing the profile; stalled I/O can delay shutdown.
 
 Keep the existing 1 MiB file and one previous file. Record only sizes, categories, outcomes, timing and local correlation IDs. For unexpected internal faults, include build identity, exception type and at most five Urd method names. Never include chat, arguments, results, credentials, paths or exception messages. No new reader, endpoint, telemetry or UI.
 

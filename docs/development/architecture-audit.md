@@ -140,6 +140,16 @@ Apply the [browser responsibilities](../architecture/transcript.md#browser-respo
 
 Keep the existing refresh behaviour and collection writes. Two clients editing the same list can overwrite each other's changes, but there's no reported problem to justify new server events or per-item commands. Revisit if concurrent edits cause lost changes in practice.
 
+### Profile secrets and integrations — decided
+
+Keep the [profile key and recovery rules](../features/profile-secrets.md). An unreadable key is not a request to replace it or sign in again. Keep the existing provider, browser and MCP integration boundaries.
+
+[ProfileSecrets](../../source/hosting/server/security/ProfileSecrets.cs) reports storage as unavailable after five seconds, but the original vault call can still succeed. An open provider setup or Settings view can then keep showing the warning until Retry or refocus. Expose whether that attempt is still pending in the local status response rather than matching the warning text.
+
+While the view is visible and that attempt is pending, let [useProfileSecrets](../../source/ui/profile-secrets/useProfileSecrets.ts) recheck status for a bounded period. Use reads only, not automatic Retry. Stop on completion or expiry; do not extend the deadline on every read. Preserve manual Retry, focus refresh and the separate systemd repair watch. Do not add general cross-client polling.
+
+Test a late unlock without a focus change: refresh provider choices once, with no second vault call. Also check a completed failure, a permanently pending call, hiding the view and closing it.
+
 ### Tool migration
 
 Test the [dispatch design](../architecture/execution.md#tool-dispatch) independently of the loop extraction. Use local, owned profiles. Start with `read` and its family variants before migrating other built-ins.

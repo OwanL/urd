@@ -8,7 +8,7 @@ using Urd.Core.Tools;
 
 namespace Urd.Core.Sessions;
 
-// Owns delivery of questions to this session through the agent question broker.
+// Handles incoming questions and idle wake-ups. SessionInputs collects questions for active runs.
 internal sealed class QuestionDelivery(SessionBase session, UrdStore store, AsyncLock sessionLock, AgentQuestions? agentQuestions) {
   internal async Task<AgentQuestionResult> QueueQuestionAsync(HarnessToolContext caller, string prompt,
       bool wake, CancellationToken cancellation) {
@@ -74,30 +74,6 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
     TaskCompletionSource executionStart = session.StartExecutionAfterUnlock(run.ExecutionId, selection, firstRequest: firstRequest);
     session.PublishChange();
     return executionStart;
-  }
-
-  // Caller holds the session lock; the driver publishes after updating its waiting state.
-  internal ClaimedLlmRequest? ClaimNextRequest(ExecutionIdentity identity, bool hasPendingTools) {
-    if (!session.CanRecordExecution(identity))
-      return null;
-
-    Guid requestId = Guid.NewGuid();
-    QuestionPresentation? question = agentQuestions?.Present(session.Id, requestId);
-    bool canWake = session.Kind == SessionKind.Primary || hasPendingTools;
-    if (!canWake && question is { Wakes: true })
-      question = question with { Wakes = false };
-    ClaimedLlmRequest? next = null;
-    try {
-      // A child's question may accompany owned work, but cannot replace its final report.
-      // Storage still claims undelivered tool results even after the live calls have finished.
-      next = store.Executions.ClaimNextRequest(identity, requestId, question);
-      if (next is null && !canWake)
-        agentQuestions?.CloseRecipient(session.Id);
-      return next;
-    } finally {
-      if (next is null && question is not null)
-        agentQuestions!.Withdraw(session.Id, question, requestId);
-    }
   }
 
   // Project a live, request-bound question after context preparation. Neither the reminder nor

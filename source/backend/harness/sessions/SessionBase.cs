@@ -61,7 +61,7 @@ public abstract partial class SessionBase {
     this.modelSelector = modelSelector;
     this.subagentBucket = subagentBucket;
     manager = subagents as SessionManager;
-    inputs = new SessionInputs(this, store, sessionLock);
+    inputs = new SessionInputs(this, store, sessionLock, manager?.Questions);
     manualCompaction = new ManualCompaction(this, store, sessionLock);
     Questions = new QuestionDelivery(this, store, sessionLock, manager?.Questions);
     executionController = new SessionExecutionController(this, store, sessionLock, createChatClient,
@@ -344,7 +344,19 @@ public abstract partial class SessionBase {
 
   internal Task OpenPromptQueueAsync() => inputs.OpenPromptQueueAsync();
 
-  internal void AdmitPromptsBeforeClaim() => inputs.AdmitPromptsBeforeClaim();
+  // Claim under the session lock. The driver prepares the captured history after unlocking.
+  internal ClaimedLlmRequest? CreateNextRequest(SessionExecution execution) {
+    inputs.AdmitPromptsBeforeClaim();
+    if (execution.IsManualCompaction)
+      return null;
+
+    bool hasPendingTools = execution.HasPendingTools;
+    if (!CanRecordExecution(execution.Identity))
+      return null;
+
+    return inputs.CollectPending(execution.Identity, Guid.NewGuid(), hasPendingTools);
+  }
+
   private protected Task<Guid> AdmitAssignmentAsync(string task, SubagentContextInput? context,
       LlmSelection selection, Guid parentSessionId) => inputs.AdmitAssignmentAsync(task, context, selection, parentSessionId);
 

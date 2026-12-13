@@ -275,9 +275,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
 
   // Caller holds the session lock. Admission cannot slip between recheck and settlement.
   private ClaimedLlmRequest? ClaimContinuation() {
-    session.AdmitPromptsBeforeClaim();
-    ClaimedLlmRequest? next = execution.IsManualCompaction ? null
-        : session.Questions.ClaimNextRequest(Identity, execution.HasPendingTools);
+    ClaimedLlmRequest? next = session.CreateNextRequest(execution);
     if (next is not null) {
       IsWaitingForBackgroundTools = false;
       session.InvalidatePromptQueueEntries();

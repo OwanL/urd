@@ -1,9 +1,13 @@
 using Urd.Core.Execution;
+using Urd.Core.Storage;
 
 namespace Urd.Backend.Tests.Support;
 
-// Reads persisted execution and request rows directly from a test database.
+// Creates requests and reads persisted execution and request rows in storage tests.
 internal static class StoredExecutions {
+  internal static LlmRequest? CreateNextRequest(this SessionExecutionStorage storage, ExecutionIdentity execution) =>
+      storage.CreateRequest(execution, Guid.NewGuid(), question: null)?.Prepare();
+
   internal static List<StoredExecution> Read(TemporaryDatabase database) => database.ReadRows(
       "SELECT session_id, run_id, input_id, stopping, outcome FROM execution_runs ORDER BY ordinal;",
       row => new StoredExecution(Guid.Parse(row.GetString(0)), Guid.Parse(row.GetString(1)),

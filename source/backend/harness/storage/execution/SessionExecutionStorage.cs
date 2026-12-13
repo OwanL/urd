@@ -12,14 +12,10 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     UserImageStorage userImages, Action<Guid> historyRetracted) {
   private readonly LlmContextReader contextReader = new(database, toolResults, userImages);
 
-  // Eager storage callers use the same claim and preparation as the driver.
-  internal LlmRequest? CreateNextRequest(ExecutionIdentity execution) =>
-      ClaimNextRequest(execution, Guid.NewGuid(), question: null)?.Prepare();
-
   // A first-presented agent question is written into the request it is claimed by. A waking
   // question may create the request on its own; otherwise it rides along with other ready work.
-  internal ClaimedLlmRequest? ClaimNextRequest(ExecutionIdentity execution, Guid requestId, QuestionPresentation? question) =>
-      database.Write(transaction => ClaimNextRequest(transaction, execution, requestId, question));
+  internal ClaimedLlmRequest? CreateRequest(ExecutionIdentity execution, Guid requestId, QuestionPresentation? question) =>
+      database.Write(transaction => CreateRequest(transaction, execution, requestId, question));
 
   // Starts an idle session's run for its broker head: the question is admitted like new input
   // with agent provenance, and the run's first request claims it in the same transaction, so the
@@ -32,7 +28,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
         senderSessionId: question.SenderId);
     if (!accepted || receipt.ExecutionId != run.ExecutionId)
       throw new InvalidOperationException("The recipient agent refused new work.");
-    return ClaimNextRequest(transaction, run, requestId, question: null)
+    return CreateRequest(transaction, run, requestId, question: null)
         ?? throw new InvalidOperationException("The recipient agent's run could not claim its question.");
   });
 
@@ -46,7 +42,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
       ORDER BY r.ordinal DESC LIMIT 1;
       """, ("$session", sessionId))));
 
-  private ClaimedLlmRequest? ClaimNextRequest(SqliteTransaction transaction, ExecutionIdentity execution, Guid requestId,
+  private ClaimedLlmRequest? CreateRequest(SqliteTransaction transaction, ExecutionIdentity execution, Guid requestId,
       QuestionPresentation? question) {
     int insertedRequestCount = database.Execute(transaction, $"""
       INSERT INTO execution_requests (request_id, run_id, request_index, attempt)

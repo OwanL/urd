@@ -52,7 +52,7 @@ internal sealed record TranscriptWorkFixture(ExecutionIdentity Run, TranscriptEn
     Guid first = ToolReply(firstRequest, "before", "working");
     var question = new QuestionPresentation(Guid.NewGuid(), sender, "question?", First: true, Wakes: true);
     Guid nextRequest = Guid.NewGuid();
-    Assert.NotNull(store.Executions.ClaimNextRequest(run, nextRequest, question));
+    Assert.NotNull(store.Executions.CreateRequest(run, nextRequest, question));
     Assert.True(store.Executions.StartRequest(run, nextRequest));
     ToolReply(nextRequest, "after", "more work");
 

@@ -7,8 +7,8 @@ using Urd.Core.Storage;
 
 namespace Urd.Core.Sessions;
 
-// Admits session inputs and reads their delivery receipts.
-internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLock sessionLock) {
+// Admits session inputs, collects pending work for requests and reads delivery receipts.
+internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLock sessionLock, AgentQuestions? agentQuestions) {
   private bool hasWaitingPrompts = session.Kind == SessionKind.Primary && store.PromptQueue.HasWaiting(session.Id);
   private bool promptDispatchScheduled;
   private bool queueMayHaveEntries = session.Kind == SessionKind.Primary;
@@ -105,6 +105,27 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
       return;
     promptDispatchScheduled = true;
     _ = DispatchPromptsAsync();
+  }
+
+  // Caller holds the session lock. Only a committed request keeps its question presentation.
+  internal ClaimedLlmRequest? CollectPending(ExecutionIdentity identity, Guid requestId, bool hasPendingTools) {
+    QuestionPresentation? question = agentQuestions?.Present(session.Id, requestId);
+    bool canWake = session.Kind == SessionKind.Primary || hasPendingTools;
+    // A child's question may accompany owned work, but cannot replace its final report.
+    if (!canWake && question is { Wakes: true })
+      question = question with { Wakes = false };
+
+    ClaimedLlmRequest? next = null;
+    try {
+      // Storage still claims undelivered tool results even after the live calls have finished.
+      next = store.Executions.CreateRequest(identity, requestId, question);
+      if (next is null && !canWake)
+        agentQuestions?.CloseRecipient(session.Id);
+      return next;
+    } finally {
+      if (next is null && question is not null)
+        agentQuestions!.Withdraw(session.Id, question, requestId);
+    }
   }
 
   // A fast run must not settle before an eligible steering prompt waiting in the queue.

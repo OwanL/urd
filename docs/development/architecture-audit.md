@@ -1,6 +1,6 @@
-# Urd architecture audit and implementation plan
+# Urd architecture audit
 
-This is a plan for a design review, not a list of confirmed defects or approval to rewrite Urd. The goal is to make the next few years of changes easier to reason about. The [error-handling plan](error-handling-plan.md) provides the first concrete test of the design. Behavioural investigations can supply examples; they do not substitute for reading the code.
+This is the decision record, not a list of confirmed defects or approval to rewrite Urd. See the [implementation plan](implementation-plan.md) for sequencing and review gates and the [diagnostics plan](error-handling-plan.md) for cross-cutting checks.
 
 ## Agreed direction
 
@@ -112,7 +112,7 @@ Use the existing local suites as starting points: `StartingPrepassTests`, `Subag
 
 1. Move transaction composition from [SessionInputs](../../source/backend/harness/sessions/inputs/SessionInputs.cs) into `SessionInputStorage.SubmitUserMessage`. Reuse the existing pause and transaction logic. Keep live execution decisions in the session. Verify a failed write rolls back all related records and a lost acknowledgement returns the saved receipt on retry.
 2. Apply the same boundary to `QueuePrompt`, `DispatchPrompts` and `Continue`. Check that a queued prompt survives restart, a repeated Continue cannot resume a later pause, and shutdown cannot race a new start. Inject a publication failure after commit: the receipt must survive without a provider call.
-3. Use `store.SessionExecutions.CreateRequest` inside the session's `CreateNextRequest` path. Keep input assignment and history capture together; prepare messages after releasing both locks. Check a late tool result against the next request and restart.
+3. For the session's `CreateNextRequest` path, adapt the existing [storage operation](../../source/backend/harness/storage/execution/SessionExecutionStorage.cs#L21) to the planned name `store.SessionExecutions.CreateRequest`. It already assigns inputs and captures history together. Keep preparation outside both locks; do not add another path. Check a late tool result against the next request and restart.
 
 ### Storage review — decisions and follow-up
 
@@ -157,6 +157,24 @@ Keep the [profile key and recovery rules](../features/profile-secrets.md). An un
 While the view is visible and that attempt is pending, let [useProfileSecrets](../../source/ui/profile-secrets/useProfileSecrets.ts) recheck status for a bounded period. Use reads only, not automatic Retry. Stop on completion or expiry; do not extend the deadline on every read. Preserve manual Retry, focus refresh and the separate systemd repair watch. Do not add general cross-client polling.
 
 Test a late unlock without a focus change: refresh provider choices once, with no second vault call. Also check a completed failure, a permanently pending call, hiding the view and closing it.
+
+### Launchers, CLI and packaging — decided direction
+
+Urd is a server. The browser and VS Code are clients. Keep [simple startup and profile ownership](../releases/guide.md#profiles-and-activation). The following CLI behaviour is **planned**, not available today.
+
+| User action | Target and result |
+| --- | --- |
+| Install, or first normal portable launch | Make `urd` available on the user's PATH by default. Automatically add a reversible entry if needed, including on Unix. Do this once, not on every server start. The command installation is independent of the selected build. |
+| Status, open, logs, settings and lifecycle | Use the running instance for the selected profile, not the copy that installed the command or the current directory. If stopped, status and open report that; neither silently starts a server. Include diagnostics and build management, not just read-only commands. |
+| Test or build | Use the current checkout or an explicit source path. Ask for a path if no checkout can be identified. Producing a build does not activate it. |
+| Start | Resume the last confirmed build for that profile: a successful normal launch or an explicitly kept trial. Never choose the newest output just because it exists. If the recorded build is missing, require an explicit choice. Let the service manager control managed services. |
+| Stop or restart | Immediately interrupt all sessions without a prompt or waiting for their work to finish. Drain cleanup safely. Roll back an unconfirmed trial. Stop leaves the profile stopped; restart returns to the confirmed build. Do not report completion from the departing server's acknowledgement. |
+
+**Compatibility constraints.** Preserve [Windows copy selection](../../source/hosting/launcher/Program.cs), PortableGit, tray handoff and the [sidebar](../../source/vscode/launcher.js) invoking the selected `Start.exe --no-open` with only the loopback origin on stdout. Keep [Start.sh](../../Start.sh) in the foreground with terminal signals and the current [readiness record](server.md#run). Neither client selection nor `--no-open` determines installation intent. Keep CLI output separate.
+
+**Design to verify, not settled policy.** Use positive package intent plus launcher context, not a directory name, `.git` or `build-manifest.json`: [Unix build and package](../../scripts/portable-unix.sh) both write the manifest. A package-only marker inside `app/` avoids the [three-entry Windows stage](../../scripts/windows-stage.ps1); it is not proof of identity. Exclude tests, stages, trials and isolated launches from automatic registration. Never overwrite an unrelated command. Resolve opt-out, multiple copies, source installs and unsupported shells before shipping.
+
+**Lifecycle gap.** [BuildHost](../../source/hosting/server/build-management/BuildHost.cs#L150-L187) can roll back and launch another child after trial exit, or defer rollback until next startup when the host stops. [Server shutdown](../../source/hosting/server/Program.cs#L234-L265) can lose its discovery pipe before releasing the profile lock. Neither event proves the requested final state. The [image rollback limitation](#storage-review--decisions-and-follow-up) remains deferred; a successful database rollback is not a full file restore.
 
 ### Tool migration
 

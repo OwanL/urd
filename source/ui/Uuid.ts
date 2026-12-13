@@ -1,5 +1,13 @@
 type FillRandomBytes = (bytes: Uint8Array<ArrayBuffer>) => void;
 
+export function isNonEmptyUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value) &&
+    value !== "00000000-0000-0000-0000-000000000000"
+  );
+}
+
 // getRandomValues remains available for browser clients on an HTTP LAN origin.
 export function newUuid(
   fillRandomBytes: FillRandomBytes = (bytes) => {

@@ -176,17 +176,19 @@ export class McpSettingsController {
     this.patch({ busy: true, error: "", operation: null });
     try {
       const operationId = (await run()).id;
+      if (this.disposed) return;
       this.patch({ operationId });
       const token = ++this.pollToken;
       void this.poll(operationId, token);
     } catch (error) {
-      const description =
-        error instanceof RequestError
-          ? requestErrorDescription(error)
-          : errorMessage(error, "Request failed.");
-      this.patch({ error: `Could not start connection: ${description}` });
+      if (this.disposed) return;
+      if (isDefiniteStartRejection(error)) {
+        this.patch({ error: `Could not start connection: ${requestErrorDescription(error)}` });
+      } else {
+        this.stopTracking();
+      }
     } finally {
-      this.patch({ busy: false });
+      if (!this.disposed) this.patch({ busy: false });
     }
   }
 
@@ -255,6 +257,13 @@ export class McpSettingsController {
     this.currentSnapshot = { ...this.currentSnapshot, ...update };
     for (const listener of this.listeners) listener();
   }
+}
+
+function isDefiniteStartRejection(error: unknown): error is RequestError {
+  // These MCP route responses happen before Begin can create an operation.
+  return (
+    error instanceof RequestError && [400, 403, 404, 413, 415, 501, 503].includes(error.status)
+  );
 }
 
 function emptyForm(): McpConnectForm {

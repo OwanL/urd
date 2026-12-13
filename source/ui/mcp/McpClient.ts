@@ -1,3 +1,4 @@
+import { isNonEmptyUuid } from "../Uuid.ts";
 import { requestJson } from "../http/Requests.ts";
 import type { McpConnectRequest } from "./McpConnectRequest.ts";
 import type { McpOperation, McpServer } from "./McpServer.ts";
@@ -25,13 +26,12 @@ export class McpClient implements McpSettingsClient {
   }
 
   connect(request: McpConnectRequest): Promise<{ id: string }> {
-    return requestJson(this.url("/mcp-servers"), "POST", request);
+    return this.startConnection(this.url("/mcp-servers"), request);
   }
 
   reconnect(serverId: string): Promise<{ id: string }> {
-    return requestJson(
+    return this.startConnection(
       this.url(`/mcp-servers/${encodeURIComponent(serverId)}/reconnect`),
-      "POST",
       {},
     );
   }
@@ -49,6 +49,13 @@ export class McpClient implements McpSettingsClient {
 
   async remove(serverId: string): Promise<void> {
     await requestJson<unknown>(this.url(`/mcp-servers/${encodeURIComponent(serverId)}`), "DELETE");
+  }
+
+  private async startConnection(url: URL, request: unknown): Promise<{ id: string }> {
+    const result = await requestJson<{ id: string }>(url, "POST", request);
+    if (!isNonEmptyUuid(result?.id))
+      throw new TypeError("Server returned an invalid MCP operation identity.");
+    return result;
   }
 
   private url(path: string): URL {

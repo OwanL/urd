@@ -1,3 +1,4 @@
+import { isNonEmptyUuid } from "../Uuid.ts";
 import { RequestError } from "../http/RequestError.ts";
 import { requestEmpty, requestJson, requestNoContent } from "../http/Requests.ts";
 import type {
@@ -62,12 +63,7 @@ export class SessionClient {
   async create(): Promise<string> {
     const result = await requestJson<{ sessionId: string }>(this.url(""), "POST", {});
     const id = result?.sessionId;
-    if (
-      typeof id !== "string" ||
-      !/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) ||
-      id === "00000000-0000-0000-0000-000000000000"
-    )
-      throw new TypeError("Server returned an invalid session identity.");
+    if (!isNonEmptyUuid(id)) throw new TypeError("Server returned an invalid session identity.");
     return id;
   }
 

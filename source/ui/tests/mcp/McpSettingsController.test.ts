@@ -1,28 +1,119 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RequestError } from "../../http/RequestError.ts";
+import { McpClient } from "../../mcp/McpClient.ts";
+import { McpSettingsController } from "../../mcp/McpSettingsController.ts";
 import type { McpOperation } from "../../mcp/McpServer.ts";
 import { connecting, deferred, flush, savedServer, setup } from "./McpSettingsFixtures.ts";
 
 const emptyForm = { url: "", authentication: "automatic", headerName: "", credential: "" };
 
-void test("connect displays the server message from a failed request", async () => {
-  const message = "Authenticated MCP connections are only supported on Windows.";
-  const { state } = setup({
-    connect: () => Promise.reject(new RequestError(501, { error: message })),
-  });
-  state.setActivity(true);
-  await flush();
-  state.editForm({
-    url: "https://mcp.example",
-    authentication: "bearerToken",
-    credential: "secret",
+for (const command of ["connect", "reconnect"] as const) {
+  void test(`${command} refreshes once without retrying an uncertain start`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const servers = command === "connect" ? [] : [savedServer];
+    const path = command === "connect" ? "/api/mcp-servers" : "/api/mcp-servers/one/reconnect";
+    const calls: string[] = [];
+    let reply: Response | undefined;
+    t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
+      calls.push(`${options.method} ${url.pathname}`);
+      if (options.method === "GET") return Response.json(servers);
+      if (!reply) throw new TypeError("response lost");
+      return reply;
+    });
+    for (reply of [
+      undefined,
+      new Response(null, { status: 502 }),
+      new Response(null, { status: 408 }),
+      new Response("{", { headers: { "Content-Type": "application/json" } }),
+      Response.json({ id: "not-an-id" }),
+      Response.json({ id: "00000000-0000-0000-0000-000000000000" }),
+    ]) {
+      calls.length = 0;
+      const state = new McpSettingsController(new McpClient(new URL("https://server.example")));
+      state.editForm({ url: savedServer.url, credential: "secret" });
+      if (command === "connect") state.connect();
+      else state.reconnect(savedServer.id);
+      await flush();
+      t.mock.timers.tick(10_000);
+      await flush();
+      assert.deepEqual(calls, [`POST ${path}`, "GET /api/mcp-servers"]);
+      assert.deepEqual(state.snapshot.servers, servers);
+      assert.match(state.snapshot.error, /unknown/i);
+      assert.equal(state.snapshot.busy, false);
+      assert.equal(state.snapshot.operationId, null);
+      assert.equal(state.snapshot.form.url, savedServer.url);
+      assert.equal(state.snapshot.form.credential, "");
+      state.dispose();
+    }
   });
 
-  assert.equal(state.connect(), null);
+  void test(`${command} ignores a late acknowledgement or loss after disposal`, async () => {
+    for (const accepted of [true, false]) {
+      const pending = deferred<{ id: string }>();
+      const start = () => pending.promise;
+      const { state, notifications } = setup({ connect: start, reconnect: start });
+      state.editForm({ url: savedServer.url, credential: "secret" });
+      if (command === "connect") state.connect();
+      else state.reconnect(savedServer.id);
+      state.dispose();
+      const before = notifications();
+      if (accepted) pending.resolve({ id: "op" });
+      else pending.reject(new TypeError("response lost"));
+      await flush();
+      assert.equal(notifications(), before);
+    }
+  });
+}
+
+void test("a failed server refresh keeps the uncertain start visible", async (t) => {
+  const connect = t.mock.fn(() => Promise.reject(new TypeError("response lost")));
+  const list = t.mock.fn(() => Promise.reject(new TypeError("offline")));
+  const { state } = setup({ connect, list });
+  state.editForm({ url: savedServer.url });
+  state.connect();
   await flush();
-  assert.equal(state.snapshot.error, `Could not start connection: ${message}`);
+  assert.equal(connect.mock.callCount(), 1);
+  assert.equal(list.mock.callCount(), 1);
+  assert.match(state.snapshot.error, /unknown/i);
+  assert.match(state.snapshot.loadError, /offline/);
+});
+
+void test("definite start rejections retain their errors without refreshing", async () => {
+  const message = "Authenticated MCP connections are only supported on Windows.";
+  const rejections = [
+    [new RequestError(400, { error: "Invalid MCP request." }), "Invalid MCP request."],
+    [new RequestError(403, null), "Request failed (HTTP 403)."],
+    [new RequestError(413, null), "Request failed (HTTP 413)."],
+    [new RequestError(415, null), "Request failed (HTTP 415)."],
+    [new RequestError(501, { error: message }), message],
+    [new RequestError(503, null), "Request failed (HTTP 503)."],
+  ] as const;
+  let nextRejection = 0;
+  let reads = 0;
+  const { state } = setup({
+    list: async () => {
+      reads++;
+      return [];
+    },
+    connect: () => Promise.reject(rejections[nextRejection++]![0]),
+    reconnect: () => Promise.reject(new RequestError(404, null)),
+  });
+  state.editForm({ url: savedServer.url, authentication: "bearerToken", credential: "secret" });
+  for (const [, description] of rejections) {
+    assert.equal(state.connect(), null);
+    await flush();
+    assert.equal(state.snapshot.error, `Could not start connection: ${description}`);
+    assert.equal(state.snapshot.form.credential, "secret");
+    assert.equal(state.snapshot.busy, false);
+  }
+  state.reconnect(savedServer.id);
+  await flush();
+  assert.equal(state.snapshot.error, "Could not start connection: Request failed (HTTP 404).");
+  assert.equal(state.snapshot.servers, null);
+  assert.equal(state.snapshot.form.credential, "secret");
   assert.equal(state.snapshot.busy, false);
+  assert.equal(reads, 0);
 });
 
 void test("connect validates the form before any request and reports the failing field", async () => {

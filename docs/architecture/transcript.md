@@ -38,6 +38,14 @@ Send acknowledges locally and restores follow without waiting for formatting. Du
 
 Open tabs, order and pins are host-wide. Reading positions, active tab, drafts and watch state are browser-local. Multiple pages can reuse immutable formatted content without sharing watches or selection. Closing a tab does not select a hidden working session.
 
+## Browser responsibilities
+
+**Decided, not yet implemented.** Keep the measured viewport and one `TranscriptSync` coordinator. A complete update can be the base for the next network update before the reader sees it. Keep received, staged and applied windows distinct: receiving a new window must not confirm its controls or change the composer target. Use named options for `select` and `open` so callers distinguish a deliberate seek from a background read or recovery.
+
+Consolidate the shared window sizing rules in `TranscriptCoverage`. The viewport reports the direction, mounted block count and whether a selection needs those blocks preserved. One calculation determines whether more history fits and how many blocks to request on either side of the anchor. `TranscriptSync` owns whether to start or supersede a request. Pixel measurements and native selection stay in the viewport.
+
+Extract `useTranscriptStaging` only if it can prepare, measure and grow a candidate and report readiness through a small interface. `TranscriptViewport` keeps the live surface, scrolling, focus and reading position. Recheck that the candidate is still wanted and safe to display before replacing the live surface. If the hook would need to share most of the viewport's mutable state, keep staging inline.
+
 ## Qualification
 
 The targets are next-paint input feedback, 100 ms p95 from committed output to visible text, a 33 ms warm return and a 100 ms cold open, with no transcript-attributable task over 50 ms or settled layout shift. Test warm, valid-disk and ordinary-miss opens separately, including throttled Chromium. A huge first format, host startup and page navigation are reported independently. Synthetic desktop runs are not a physical phone/LAN trial or a resident-memory qualification. See the [feature guide](../features/transcript.md) for what readers can do.

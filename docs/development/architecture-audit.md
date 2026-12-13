@@ -128,6 +128,14 @@ For direct Send and queued prompts, reserve HTTP 400 for known invalid requests 
 
 Test both paths: a malformed first attempt leaves the draft editable and stores no submission. Inject a failure after commit, reload and verify the matching receipt resolves the uncertainty without another submission. A missing receipt is not a refusal.
 
+### Browser transcript — decided
+
+Apply the [browser responsibilities](../architecture/transcript.md#browser-responsibilities) in separate steps. Keep the wire protocol and rendering behaviour unchanged.
+
+1. Use named options in `TranscriptSync.select` and `open`. Check held tab switches, explicit seeks and reconnects with `TranscriptSync.test.ts`.
+2. Consolidate history sizing in `TranscriptCoverage`. Check both directions at the selection limit, a change of direction during a pending read and a window that does not fill the viewport. Verify that dragging a selection into older history preserves the text and reading anchor.
+3. Assess the `useTranscriptStaging` interface before extracting it. Check that a superseded candidate cannot replace the live view. Reuse the viewport and streaming image browser cases for resize, focus, image reuse and fallback when the live rows do not fill the viewport.
+
 ### Tool migration
 
 Test the [dispatch design](../architecture/execution.md#tool-dispatch) independently of the loop extraction. Use local, owned profiles. Start with `read` and its family variants before migrating other built-ins.

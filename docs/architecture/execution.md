@@ -6,7 +6,7 @@ Today, shared model I/O uses `Microsoft.Extensions.AI.Abstractions` and request-
 The [provider design](provider-resilience.md#provider-architecture) gives the harness a typed
 `LlmModel.StreamAsync` entry point over that same pipeline. Keep native request/response data
 where needed. The common interface is not a durable
-format; default serialization can drop native items. Core owns one narrow loop: validate and
+format; default serialization can drop native items. Both loops in Core must validate and
 record a model response before dispatching its tools, then record results and continue.
 No parallel inference pipeline, global serial executor, provider-specific session engines or full
 MEAI function-loop dependency. The disposable comparison saved only 20 owned probe lines with
@@ -16,8 +16,8 @@ recreates substantial machinery.
 Today, `LlmResponseRunner` supplies stream validation, timed output
 flush and cleanup; `ToolInvoker` checks tool definitions against the supplied capabilities.
 The [session](sessions.md) owns admission. Its `SessionExecutionController` starts and tracks the
-current driver and decides how to stop the run, including when a paused run has no live driver.
-`SessionExecutionDriver` owns request order, background waits and settlement. Compaction uses
+current execution and decides how to stop the tree, even for a saved pause with no live owner.
+`SessionExecution` owns request order, background waits, cancellation and settlement. Compaction uses
 request-only model I/O. Tool-capable title/pruning reuse turn mechanics through
 `ConversationRunner`, with isolated durable snapshots, histories and usage, the
 parent's execution guard and only their supplied exploration capabilities. They do not claim main
@@ -29,14 +29,18 @@ See [providers](../features/providers.md) for route/auth and request retry polic
 
 ### Session execution
 
-**Decided design, not yet implemented.** Share [turn ordering](sessions.md#session-loop) through
-`SessionLoop` instead of maintaining separate loops in `SessionExecutionDriver` and
-`ConversationRunner`. Keep `LlmResponseRunner` and `ToolInvoker` for their existing jobs.
+`SessionExecution` now owns the live run. [Turn ordering](sessions.md#session-loop) is still
+separate in `SessionExecution` and `ConversationRunner`. A shared `SessionLoop` must pair the
+winning response with its effective offers and context stamp, and require an accepted save
+before dispatch. Stream cleanup alone does not establish that boundary.
+
+Target owners are below. Only `SessionExecution` has its final name; keep the other current
+names until their responsibilities change.
 
 | Owner | Responsibility |
 | --- | --- |
 | `SessionControl` (replaces `SessionExecutionController`) | Register and track the session's current execution, coordinate Stop across the tree and wait for completion. It can end a saved pause or read a saved result even without a live execution. |
-| `SessionExecution` | Own one execution's cancellation, wake signal, pending work, activity, cleanup and settlement. `CurrentExecution` returns this object. Remove `SessionExecutionDriver` after migrating its callers. |
+| `SessionExecution` | Own one execution's cancellation, wake signal, pending work, activity, cleanup and settlement. `CurrentExecution` returns this object. |
 | `SessionWriter` (narrows `SessionExecutionRecorder`) | Guard writes for one execution, save and then publish accepted changes. Keep auxiliary writes scoped to their own records. |
 | `SessionToolScheduler` (replaces `SessionToolExecution`) | Manage foreground and background calls across batches, including cancellation and joining. `ToolInvoker` invokes one authorised call. |
 
@@ -47,9 +51,9 @@ work and Stop callbacks outside the lock, then recheck late input and Stop under
 settling. A restored execution can have the same ID: check the live owner as well as the saved
 identity and history revision. A stale callback cannot wake, write to or release its replacement.
 
-Narrow the recorder before renaming it. The session handles provider resume, the subagent path
-rejoins saved delegations and tool code creates invocation contexts. Keep the guarded write for
-individual cancellation during rejoin; an interrupt must preserve the saved delegation.
+`SessionToolExecution` creates a context per call using shared session services. It rejoins
+saved delegations through the session. If cancellation wins before child startup, the recorder
+must save individual cancellation before reporting it. An interrupt preserves the delegation.
 An existing call may finish during Stop; a new call cannot start. Bind the
 writer to its original owner rather than looking up the latest writer from a delayed callback.
 
@@ -57,7 +61,7 @@ writer to its original owner rather than looking up the latest writer from a del
 
 Admission does not place input in the transcript or prove provider contact. The request claim
 captures its assigned input, eligible history and compaction boundary in one transaction. The
-owning driver builds model messages from that capture, including reading and verifying images,
+execution builds model messages from that capture, including reading and verifying images,
 without holding the database or session lock. New input cannot change the captured request, and
 Stop can interrupt preparation without sending a partial request. Compaction uses the same
 capture when reading history; it rechecks the execution before using the result or saving a summary.
@@ -90,8 +94,8 @@ unknown effects and never automatically invokes historical tools.
 
 ## Working-time attribution
 
-Each live primary driver uses a monotonic timer and one exclusive interval at a time. An interval
-can be model, foreground tools, a driver parked for background tools, provider admission retry
+Each live primary execution uses a monotonic timer and one exclusive interval at a time. An interval
+can be model, foreground tools, a wait for background tools, provider admission retry
 wait, other work that gates the primary, or excluded. Other includes preparing context and
 recording and cleaning up responses. The ordinary title-only tail is excluded. Subagents retain
 their existing elapsed aggregate; they do not contribute separate durations to the primary.
@@ -108,14 +112,14 @@ their existing elapsed aggregate; they do not contribute separate durations to t
   if the child is awaiting human input or a provider. Tool kinds use bounded canonical
   capabilities; remote and unknown tools are grouped together. Two or more simultaneous eligible
   calls use one overlap bucket without a kind, even if every call has the same kind.
-- Background tools do not count alongside model or foreground work. When the driver parks for
+- Background tools do not count alongside model or foreground work. When the execution parks for
   background results, its wait uses the remaining calls' kind or overlap until a call ends or
-  the driver wakes. Only a real provider admission queue contributes retry wait. Its reason
+  the execution wakes. Only a real provider admission queue contributes retry wait. Its reason
   follows the actual blocker: delay, in-flight probe, or recovery capacity. A manual provider
   pause excludes only that request's wait; a tree pause notice does not stop the primary clock.
 
 The snapshot's optional breakdown partitions known completed milliseconds, including closed
-intervals of the active primary driver, and mirrors the total's active start anchor. Phase
+intervals of the active primary execution, and mirrors the total's active start anchor. Phase
 changes coalesce into watched-state hints, not durable writes or elapsed-time ticks. See
 [sessions](sessions.md#ownership-and-retention) for persistence and unknown time.
 
@@ -215,7 +219,7 @@ rejected result, replay a recorded result through the pruner or retry an uncerta
   actual completion, never a replacement placeholder or second function result. Store the result and
   completion event atomically. Claim completions once into the next request, after direct results
   and before steering; do not mutate in-flight input. A run with pending calls and no next request
-  waits; input or a completion wakes the same driver. Stop or terminal provider failure joins
+  waits; input or a completion wakes the same execution. Stop or terminal provider failure joins
   pending cleanup and saves without waking another request. Recover recorded but undelivered
   completions without replaying effects; release never-attempted claims without rewriting attempted
   history.

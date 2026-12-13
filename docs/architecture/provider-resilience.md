@@ -180,7 +180,7 @@ the one-off tool-free replacement for oversized output with pending work.
   reported as a successfully drained pause. The snapshot keeps the unsettled run and stop fence but
   has no interrupted pause; the browser clears the pending Stop acknowledgement on recovery state.
 - End is terminal and only applies to a saved pause with no live execution owner. It can
-  cancel a saved tree directly after restart without starting a driver for that run. A provider
+  cancel a saved tree directly after restart without resuming the run. A provider
   pause by itself parks only the affected requests; healthy work can continue until Stop or
   shutdown. Provider health and queue waits remain live independently of the pause: the chat can
   show outstanding retry/queue rows alongside the pause notice.

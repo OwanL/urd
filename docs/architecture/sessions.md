@@ -80,7 +80,7 @@ alone cannot replace its final report. An idle recipient instead starts its run 
 first request together through `QuestionDelivery`.
 
 Storage assigns eligible inputs and captures history in one transaction. If no request is created,
-withdraw any question presentation for that request. The driver decides whether to wait or finish
+withdraw any question presentation for that request. The execution decides whether to wait or finish
 under the session lock, but reconstructs model messages only after releasing both locks. The turn
 receives a prepared `LlmRequest`, never the intermediate claim. New input cannot change a request
 already in flight. Saving the request does not mean it was sent to the model.

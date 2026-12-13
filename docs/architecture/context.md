@@ -224,7 +224,7 @@ a tool.
   compaction, starting after execution cleanup and any waking question run; no replay on reopen.
   Its ID is reserved across sessions while the in-memory receipt is readable. Fencing or a
   revision change invalidates the work. Interrupt preserves a separately queued compaction;
-  terminal Stop on a saved tree without a driver invalidates it.
+  terminal Stop on a saved tree without a live owner invalidates it.
 - **Concurrent input:** Send during automatic compaction uses ordinary steering. During manual
   compaction, the first accepted prompt reserves one conversation execution with its own model and
   reasoning settings, without changing the compaction. Later prompts use that reserved selection,

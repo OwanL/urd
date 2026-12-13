@@ -72,18 +72,18 @@ and durable readiness to choose the next action. A rejected write is not a decis
 - **Finish** when neither applies. Recheck under the lock before settling so a late input or
   completion is not lost. Finishing a run does not close the session.
 
-For primary and subagent work, `SessionBase.CreateNextRequest()` generates the new request ID
-and supplies a prepared `LlmRequest` to the loop. The loop never receives a claim or calls
-`Prepare()` separately.
+For a running primary or subagent, `SessionBase.CreateNextRequest` checks for steering input,
+checks the execution and assigns a request ID under the session lock. `SessionInputs.CollectPending`
+coordinates user messages, agent questions and background tool completions. Each source keeps its
+own ordering and wake rules. A child can receive a question alongside other work, but a question
+alone cannot replace its final report. An idle recipient instead starts its run and creates the
+first request together through `QuestionDelivery`.
 
-`SessionInputs.CollectPending(requestId)` coordinates user messages, agent questions and
-background tool completions. Each source retains its own ordering, delivery and wake rules.
-To avoid unnecessary model turns, include all inputs eligible for the same request together.
-Do not wait for more inputs or change a request already in flight.
-
-`CreateNextRequest()` assigns inputs and captures history in one
-transaction, then reconstructs the messages after releasing both the database and session locks.
-Saving the request does not mean it has been sent to the model.
+Storage assigns eligible inputs and captures history in one transaction. If no request is created,
+withdraw any question presentation for that request. The driver decides whether to wait or finish
+under the session lock, but reconstructs model messages only after releasing both locks. The turn
+receives a prepared `LlmRequest`, never the intermediate claim. New input cannot change a request
+already in flight. Saving the request does not mean it was sent to the model.
 
 [Pruning](context.md#pruning) is a starting-context prepass, not a step on every request.
 Before the first main model call, use the initial prompt or subagent task to select resources,

@@ -55,9 +55,23 @@ Keep the failure reason separate from the wording. Render it once with the invok
 4. Verify on synthetic profiles with sentinel secrets and forced logging failures. Measure overhead on the normal path and under bursts. Keep unrelated work, live data and the existing harness audit untouched.
 5. Force a starting-resource selection failure in each category. Identify the category, fallback and outcome without logging candidate content. Distinguish fallback from a save or cleanup fault.
 
+## Approved local diagnostics pilot
+
+The owner approved three changes to the existing local `errors.jsonl` log. These are planned, not yet implemented:
+
+- **Uncertain queued dispatch:** replace the raw exception trace with a redacted event. Distinguish fencing the session from failing a registered start. Neither proves whether the database committed.
+- **Oversized Responses output:** link the existing size diagnostic to the retraction decision and, if attempted, the tool-free replacement outcome. Distinguish provider completion from an accepted save. Missing evidence is not success.
+- **Argument rejection:** distinguish malformed provider data from an argument rejected by the tool path. Record the reason once at the deciding boundary, not by inspecting the result text.
+
+Keep the existing 1 MiB file and one previous file. Record only sizes, categories, outcomes, timing and local correlation IDs. For unexpected internal faults, include build identity, exception type and at most five Urd method names. Never include chat, arguments, results, credentials, paths or exception messages. No new reader, endpoint, telemetry or UI.
+
+**Access checked; preserve current permissions.** In a Linux fixture, both files were `0644` with umask `022` and `0666` with umask `000`. Other accounts able to reach the files may read them, and with permissive settings may also write them. The owner accepts that existing readers can see the additional redacted metadata. Do not broaden access, assume the records are trustworthy, or change file or directory permissions. This check does not establish Windows ACLs, access on other filesystems or the contents of the separate `server.log`.
+
+Do not log routine cancellations. If cancellation ends an already recorded recovery, record the observed outcome without inferring external effects. Logging failure must not affect execution, retries or cleanup. Test redaction, rotation, failed writes and normal-path costs on owned profiles.
+
 ## Still to decide
 
-- Scope and order of the first end-to-end change; which refactors pay for themselves.
-- Safe fields, privacy across outputs and storage budget.
-- Which cancellations and uncertain effects warrant diagnostics or user feedback. Preserve the [execution guarantees](../architecture/execution.md#running-a-call).
+- Which refactors pay for themselves beyond this pilot.
+- Privacy across other outputs and any wider storage budget.
+- Which other cancellations and uncertain effects warrant diagnostics or user feedback. Preserve the [execution guarantees](../architecture/execution.md#running-a-call).
 - Reader and skill workflow, portability, verification and rollout.

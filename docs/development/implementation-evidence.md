@@ -2,7 +2,7 @@
 
 See the [plan](implementation-plan.md) for acceptance criteria and the [audit](architecture-audit.md) for decisions. The application baseline is `00e9eea2`. The full local Linux x64 suite passed at the planning commit `ae7d9efc`. Tests use owned fixtures, not live accounts or profiles. Changes interleave: compare each revision to its parent. Deltas are net [source lines](testing.md), including test helpers.
 
-Full Linux x64 verification passed at `c65df37c` (B), `d5566c71` (A including the expiry fix), `4f7c50c2` (both audit follow-ups, C through scheduled dispatch, the send-marker and fallback-title fixes, E2 characterization tests) and `05d438a5` (C through Continue and D1). At the last revision, application / test lines were 110,881 / 95,715, up 276 / 1,141 from baseline.
+Full Linux x64 verification passed at `c65df37c` (B), `d5566c71` (A including the expiry fix), `4f7c50c2` (both audit follow-ups, C through scheduled dispatch, the send-marker and fallback-title fixes, E2 characterization tests), `05d438a5` (C through Continue and D1) and `5bf4e98e` (C3). At the last revision, application / test lines were 110,884 / 95,719, up 279 / 1,145 from baseline.
 
 ## A. Protect saved work
 
@@ -37,8 +37,13 @@ The independent audit found no production regression. Pin the complete claim wor
 | C2 dispatch `6e4168ad` | Scheduled dispatch delegates the transaction to `SessionInputStorage.DispatchPrompts`. Aborting pause deletion rolled back promotion and generation without releasing the waiter or calling the model. Reopen restored the same run with both inputs in order. | +9 / +45 |
 | C2 Continue `c624f032` | `SessionInputStorage.Continue` decides replay and pause release. Aborting pause deletion rolled back the receipt without waking the waiter. Concurrent Resume retries retained one intent. Restart during cleanup revoked the intent but preserved the receipt and queue. | +14 / +31 |
 | Before C3 `cd8d3456` | Stop during delegation eligibility: user rows placed in model history 1→0, model calls 0→0. Reopen retained the pending submission; ending the pause reported it as not sent. No automatic resend. The disposable probe blocked eligibility using private state. The committed test fails the lookup instead. | +2 / +27 |
+| C3 `5bf4e98e` | The driver now asks the session for the next request instead of coordinating steering and calling `QuestionDelivery`. `SessionInputs` collects eligible inputs. Idle question start remains atomic. A failed active claim withdrew the question presentation in a disposable probe. | +3 / +4 |
 
 A separate Continue probe threw during publication after registering the driver. Before and after C2, retry returned the exact committed receipt, the registered run required recovery and the Continue client received no calls. This did not simulate a crash between commit and registration.
+
+Compared with `05d438a5`, the B2 storage workload retained the same ordered history checks, one writer entry per claim and identical median managed allocations. Across five histories, warm median writer time changed by −5.5% to +0.4%. Fresh-copy timings varied widely: query CPU for one prior request rose from 1.85 to 3.50 ms while writer wall time fell from 91 to 62 ms. These separate runs do not establish a speed change. They exclude writer lock acquisition, session coordination and request preparation.
+
+The independent C audit found no regression. Snooze expiry while waiting for the writer was checked by inspection, not forced in a test. One pre-existing risk remains for lifecycle review: if internal publication throws after registering an idle question run, the driver could wait indefinitely for its start signal. No ordinary production trigger was established.
 
 ## D. Share the turn, not the lifetime
 
@@ -49,14 +54,20 @@ A separate Continue probe threw during publication after registering the driver.
 
 The tests deliberately retained an old recorder. They do not show that work escaped a normal join. Reverting the notification guard to ID-only failed both checks in six runs. The wake check depends on lock-queue ordering, which is not guaranteed. The D1 comparison against `4f7c50c2` preserved inputs and effects for first Send, follow-up, continuation after compaction and cold resume. Model calls stayed at 3/1/2/1 and storage transactions at 38/10/26/18. Median managed allocation changed by less than 1% in each case. Repeat on the integrated base before D2.
 
+D2 experiments against `05d438a5` rejected two approaches. A common turn added 75 production lines and required both callers to supply role-specific state. A narrower save helper added 41 lines but still relied on callers to decide success and pair the winning response with its offers and stamp. Neither changed the observed calls or transactions or demonstrated a reliable allocation benefit. Keep the two implementations for now and revisit the shared boundary after narrowing their responsibilities.
+
 ## E. Simplify extension points
 
 | Item | Before and after | App / tests |
 | --- | --- | ---: |
 | E2 baseline `88c1c653` | Added tests for Copilot protocol drift, stale catalogue removal and distinct endpoints sharing one model alias. No production change. Scripted client baseline only, not a comparison with the proposed model entry point. | 0 / +74 |
 
+E3 baseline at `c624f032`: a scripted provider wrote oversized-response metadata to the local log but separate session recovery checks found no structured retraction or replacement outcome. A malformed provider response and a tool argument rejection did not have distinct structured reasons. An attached trace listener received raw exception text on queued dispatch failure. These are separate probes, not an end-to-end test. The [approved diagnostics pilot](error-handling-plan.md#approved-local-diagnostics-pilot) still needs a normal-path cost comparison.
+
 ## F. CLI feasibility
 
 F1 remains an experiment. In a disposable Linux x64 build of `6889361d`, a separate selector found the ready server by profile, both standalone and as a supervised child. The fixture compared the connected peer's credentials and kernel lock ownership with the selected profile. The captured open target matched the ready address. A second responder repeating valid details without holding the lock failed verification. No browser was opened.
 
 This is not an installed command or a combined three-copy test. Checkout routing was tested separately with stubbed build and test steps. Crash recovery for stale sockets, long paths, native Windows and macOS discovery, and the [stopped-build guarantee](architecture-audit.md#launchers-cli-and-packaging--decided-direction) remain unproven. No launcher or installation changes.
+
+In a separate in-memory fixture, changing a DLL left the manifest, apphost and build ID unchanged. Even matching file contents cannot identify the last successful launch if an intervening launch left no record. The host also sets its initial build ID before readiness. Do not infer permission to start from that ID or from an unresponsive server.

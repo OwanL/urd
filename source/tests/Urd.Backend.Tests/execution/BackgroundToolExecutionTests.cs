@@ -263,38 +263,54 @@ public sealed class BackgroundToolExecutionTests {
   }
 
   [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task OversizedResponseDuringBackgroundWorkGetsOneReplacement(bool repeatFailure) {
+  [InlineData("oversized", 3)]
+  [InlineData("text", 4)]
+  [InlineData("tool", 5)]
+  public async Task OversizedResponseDuringBackgroundWorkGetsOneReplacement(string replacement, int expectedRequests) {
     var release = Signal();
-    var tool = new TestAgentTool("work", async (_, _, cancellation) => {
-      await release.Task.WaitAsync(cancellation);
+    int invocations = 0;
+    var tool = new TestAgentTool("work", async (_, context, cancellation) => {
+      Interlocked.Increment(ref invocations);
+      if (context.CallId == "running")
+        await release.Task.WaitAsync(cancellation);
       return new ToolOutput("work survived", []);
     });
     int requests = 0;
     var client = new ScriptedChatClient(token => ++requests switch {
       1 => ToolBatch(token, Background("running")),
       2 => Oversized(),
-      3 when repeatFailure => Oversized(),
-      3 => Replacement(token),
+      3 when replacement == "oversized" => Oversized(),
+      3 when replacement == "tool" => ToolBatch(token, new FunctionCallContent("replacement", "work", null)),
+      3 => ReleaseWork(token),
+      4 when replacement == "tool" => ReleaseWork(token),
       _ => Complete(token)
     });
     await using var fixture = new ExecutionFixture(client, tools: [tool]);
     Guid run = await fixture.StartExecutionAsync("start");
     var result = await fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout);
-    Assert.Equal(repeatFailure ? ExecutionOutcome.Failed : ExecutionOutcome.Completed, result.Outcome);
-    Assert.Equal(repeatFailure ? 3 : 4, client.Calls);
+    Assert.Equal(replacement == "oversized" ? ExecutionOutcome.Failed : ExecutionOutcome.Completed, result.Outcome);
+    Assert.Equal(expectedRequests, client.Calls);
+    Assert.Equal("work", Assert.Single(client.Options[1]!.Tools!).Name);
     Assert.Null(client.Options[2]!.Tools);
-    Assert.Single(StoredTools.Read(fixture.Database));
-    if (!repeatFailure) {
+    Assert.Equal(1, invocations);
+    var tools = StoredTools.Read(fixture.Database);
+    Assert.Equal(replacement == "tool" ? 2 : 1, tools.Count);
+    if (replacement == "tool") {
+      var rejected = Assert.Single(tools, call => call.CallId == "replacement");
+      Assert.Equal(ExecutionOutcome.Failed, rejected.Outcome);
+      Assert.Contains("not offered", rejected.ResultJson, StringComparison.Ordinal);
+      var feedback = Assert.Single(client.Requests[3].SelectMany(message => message.Contents)
+          .OfType<FunctionResultContent>(), result => result.CallId == "replacement");
+      Assert.Contains("not offered", Assert.IsType<string>(feedback.Result), StringComparison.Ordinal);
+    }
+    if (replacement != "oversized") {
       Assert.Contains(client.LastRequest, message => message.Text.Contains("work survived", StringComparison.Ordinal));
       Assert.DoesNotContain(client.LastRequest, message => message.Text.Contains("discard me", StringComparison.Ordinal));
     }
 
-    async IAsyncEnumerable<ChatResponseUpdate> Replacement([EnumeratorCancellation] CancellationToken token) {
+    IAsyncEnumerable<ChatResponseUpdate> ReleaseWork(CancellationToken token) {
       release.TrySetResult();
-      await foreach (var update in Complete(token))
-        yield return update;
+      return Complete(token);
     }
 
     static async IAsyncEnumerable<ChatResponseUpdate> Oversized() {

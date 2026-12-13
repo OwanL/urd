@@ -295,6 +295,72 @@ public sealed class StartingPrepassTests {
     }
   }
 
+  [Theory]
+  [InlineData("conversation")]
+  [InlineData("title")]
+  public async Task RejectedResponseSaveCancelsOtherRequestBeforeAnyToolRuns(string purpose) {
+    var waiting = Signal();
+    var release = Signal();
+    int invocations = 0;
+    var tool = new TestAgentTool("bash", (_, _, _) => {
+      Interlocked.Increment(ref invocations);
+      return Task.FromResult(new ToolOutput("unexpected", []));
+    });
+    var requests = new ConcurrentQueue<ScriptedRequest>();
+    var client = new ScriptedChatClient((request, token) => {
+      requests.Enqueue(request);
+      return request.Purpose switch {
+        "pruning.skills" => TextUpdates([KeepNothing], token),
+        "conversation" or "title" when request.Purpose == purpose => RequestTool(token),
+        "conversation" or "title" => Paused(waiting, release, token),
+        _ => throw new InvalidOperationException(request.Purpose)
+      };
+    });
+    await using var fixture = new ExecutionFixture(client, [tool], CreateProviders) { ExpectFencedExecution = true };
+    await ConfigureAuxiliaryModelAsync(fixture);
+    new PreferenceManager(fixture.Store).SetProtectedItems(ProtectedResourceCategory.Tools, ["bash"]);
+    bool title = purpose == "title";
+    string table = title ? "auxiliary_tools" : "execution_tools";
+    fixture.Database.Execute($"""
+        CREATE TRIGGER reject_completion BEFORE INSERT ON {table}
+        WHEN NEW.call_id = 'blocked'
+        BEGIN SELECT RAISE(ABORT, 'Rejected response completion'); END;
+        """);
+    Guid run = await fixture.StartExecutionAsync("request a tool");
+    try {
+      Task settlement = fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout);
+      if (title) {
+        var failure = await Assert.ThrowsAsync<AggregateException>(() => settlement);
+        Assert.Contains(failure.Flatten().InnerExceptions, error => error.InnerException is SqliteException cause
+            && cause.Message.Contains("Rejected response completion", StringComparison.Ordinal));
+      } else {
+        var cause = await Assert.ThrowsAsync<SqliteException>(() => settlement);
+        Assert.Contains("Rejected response completion", cause.Message, StringComparison.Ordinal);
+      }
+      string observations = title ? "auxiliary_observed_calls" : "execution_messages";
+      Assert.Equal(1L, fixture.Database.Scalar($"SELECT COUNT(*) FROM {observations} WHERE call_id = 'blocked';")); // raw-sql: observed, not authorized
+      Assert.True((await fixture.Session.ReadSnapshotAsync()).RequiresRecovery);
+      Assert.Equal(0, invocations);
+      Assert.Empty(StoredTools.Read(fixture.Database));
+      Assert.Equal(0L, fixture.Database.Scalar("SELECT COUNT(*) FROM auxiliary_tools;")); // raw-sql: no durable auxiliary claim
+      Assert.Equal(title ? ExecutionOutcome.Cancelled : null, Assert.Single(StoredExecutions.ReadRequests(fixture.Database)).Outcome);
+      Assert.Equal(title ? null : ExecutionOutcome.Cancelled, ReadTitleRequestOutcome(fixture));
+      foreach (string kind in new[] { "conversation", "title" }) {
+        var request = Assert.Single(requests, request => request.Purpose == kind);
+        Assert.Equal("bash", Assert.Single(request.Options!.Tools!).Name);
+        Assert.Contains("request a tool", request.LastUserText, StringComparison.Ordinal);
+      }
+    } finally {
+      release.TrySetResult();
+    }
+
+    async IAsyncEnumerable<ChatResponseUpdate> RequestTool([EnumeratorCancellation] CancellationToken token) {
+      await waiting.Task.WaitAsync(token);
+      await foreach (var update in ToolBatch(token, new FunctionCallContent("blocked", "bash", null)))
+        yield return update;
+    }
+  }
+
   [Fact]
   public async Task HeldTitleAllowsLateToolResultButDoesNotStartAnotherRequest() {
     var waiting = Signal();
@@ -541,10 +607,7 @@ public sealed class StartingPrepassTests {
       PrepassDetails title = TitleDetails(fixture, execution);
       Assert.Equal("fallback", title.State);
       Assert.Equal("Title generation was cancelled.", title.Error);
-      Assert.Equal([(long)ExecutionOutcome.Failed], fixture.Database.ReadRows("""
-          SELECT r.outcome FROM auxiliary_requests r JOIN auxiliary_conversations c ON c.conversation_id = r.conversation_id
-          WHERE c.purpose = 'title' ORDER BY r.request_index;
-          """, row => row.GetInt64(0)));
+      Assert.Equal(ExecutionOutcome.Failed, ReadTitleRequestOutcome(fixture));
       const string titleOutput = """
           SELECT COUNT(*) FROM auxiliary_output o JOIN auxiliary_conversations c ON c.conversation_id = o.conversation_id
           WHERE c.purpose = 'title';
@@ -709,6 +772,12 @@ public sealed class StartingPrepassTests {
       return Task.FromResult(CompactedSummaryResponse());
     }
   }
+
+  private static ExecutionOutcome? ReadTitleRequestOutcome(ExecutionFixture fixture) =>
+      Assert.Single(fixture.Database.ReadRows<ExecutionOutcome?>("""
+          SELECT r.outcome FROM auxiliary_requests r JOIN auxiliary_conversations c USING (conversation_id)
+          WHERE c.purpose = 'title';
+          """, row => row.IsDBNull(0) ? null : (ExecutionOutcome)row.GetInt64(0)));
 
   private static PrepassDetails TitleDetails(ExecutionFixture fixture, Guid execution) {
     var title = Assert.IsType<PrepassDetails>(fixture.Store.PrepassDetails.Read(fixture.Session.Id, 0, Guid.Empty, "title", 0, 0));

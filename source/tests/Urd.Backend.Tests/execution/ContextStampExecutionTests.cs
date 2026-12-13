@@ -125,7 +125,8 @@ public sealed class ContextStampExecutionTests {
       });
     });
     await using var fixture = new ExecutionFixture(client, tools: [tool]);
-    Guid first = await fixture.StartExecutionAsync(new string('o', 100_000));
+    string history = new('o', 100_000);
+    Guid first = await fixture.StartExecutionAsync(history);
     await AssertExecutionOutcomeAsync(fixture.Session, first, ExecutionOutcome.Completed);
 
     var selection = TestLlmSelection.Default with { ContextWindow = overflow ? null : 8_192 };
@@ -139,7 +140,12 @@ public sealed class ContextStampExecutionTests {
     Assert.Equal(overflow ? CompactionReason.Overflow : CompactionReason.Threshold,
         (await fixture.Session.ReadCompactionAsync(boundary.Id, revision))?.Reason);
     Assert.Equal(1, summaryCalls);
-    Assert.Contains(client.Requests[overflow ? 3 : 2], message => message.Contents.OfType<TextContent>()
+    Assert.Equal(overflow ? 4 : 3, calls);
+    if (overflow)
+      Assert.Contains(client.Requests[1], message => message.Text.Contains(history, StringComparison.Ordinal));
+    var accepted = client.Requests[overflow ? 3 : 2];
+    Assert.DoesNotContain(accepted, message => message.Text.Contains(history, StringComparison.Ordinal));
+    Assert.Contains(accepted, message => message.Contents.OfType<TextContent>()
         .Any(content => content.Text.Contains("Retained history summary.", StringComparison.Ordinal)));
     Assert.Equal(new ContextStamp(revision, boundary.Id, 0), Assert.Single(tool.Stamps));
   }

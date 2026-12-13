@@ -50,6 +50,8 @@ See [implementation evidence](implementation-evidence.md) for delivered changes,
 
 ## D. Share the turn, not the lifetime
 
+**Approved separately before D1:** a failed fallback-title save must request cancellation just as promptly as a failed generated-title save. Preserve the original error and do not retry. A generation failure alone still permits the fallback.
+
 1. **Separate title policy and wake-up.** Move prompt selection to the primary and child owners. Before replacing the title's `ReportToolOutcome` with a readiness recheck, verify late success and fatal failure cannot affect a replacement with the same execution ID. Check the live owner, not just the ID. Hold the title across steering, a late result and Stop. Completion alone must not send another request. Generation can fall back; save failure must stop work promptly.
 2. **Prove a shared turn** after C3 and D1. Compare `SessionExecution.RunRequestAsync` with `ConversationRunner`. Move [shared ordering](../architecture/sessions.md#session-loop) into `SessionLoop` using the existing response runner and invoker. Migrate main and title first. Reject a response save in each: no tool may run. On replacement, only the accepted attempt's offers and context stamp count. Keep distinct scheduling, histories, permissions, answer rules and retry policies. Exclude one-shot summaries. Stop if both old algorithms survive behind callbacks.
 3. **Move context decisions.** Route reuse, restore and compaction through [SessionContextManager](../architecture/context.md#sessioncontextmanager). Preserve the same-boundary fast path; no second cache. Check cold resume with and without saved context: no replay of title or pruning effects.

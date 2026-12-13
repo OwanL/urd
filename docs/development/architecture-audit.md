@@ -98,6 +98,8 @@ flowchart TD
 
 Keep the [existing session hierarchy](../architecture/sessions.md#session-core). The registry, shutdown and transcript sync need a common type for primary and subagent sessions. Title and pruning need the same turn safeguards, not that lifetime. Share `SessionLoop` by composition. The map above describes the current code, not the [target execution owners](../architecture/execution.md#session-execution).
 
+**Title-save fault reproduced at `1dd94c28`.** Hold a scripted main request and reject a title update in SQLite. Failure to save a generated title requested cancellation immediately. After ordinary generation failure, the same rejection saving a fallback left the main request running until the test released it. Both cases required recovery. The owner approved fixing this separately before D1: signal the same fatal outcome for either save failure, without retrying or hiding the cause.
+
 **Implementation order and checks:**
 
 1. **Move session-specific choices first.** Move [title input selection](../../source/backend/harness/execution/SessionExecution.cs#L373) to the primary and subagent types. Check the first user prompt versus the child's assignment, not its inherited quote. Keep public commands stable; remove unnecessary forwarding through `SessionBase`.

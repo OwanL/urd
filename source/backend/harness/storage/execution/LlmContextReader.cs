@@ -39,7 +39,7 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
   private List<ContextRow> ReadRows(SqliteTransaction transaction, Guid sessionId, long historyRevision,
       Guid? executionId, Guid? requestId, HistoryMessageLocation? firstRetained) =>
       database.Query(transaction, $"""
-      WITH requests AS (
+      WITH requests AS MATERIALIZED (
           SELECT r.ordinal AS run_ordinal, q.request_index, q.request_id, q.usage_json, q.compaction_id,
               1 AS include_response,
               CASE WHEN EXISTS (SELECT 1 FROM execution_runs continuation

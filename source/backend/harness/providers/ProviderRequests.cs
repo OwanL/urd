@@ -50,13 +50,13 @@ internal sealed class ProviderRequests(
   }
 
   internal async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
-      ProviderConnection expectedBinding, LlmApi? modelApi, IEnumerable<ChatMessage> messages, ChatOptions options,
+      Provider provider, LlmApi? modelApi, IEnumerable<ChatMessage> messages, ChatOptions options,
       [EnumeratorCancellation] CancellationToken cancellationToken) {
     IReadOnlyList<ChatMessage> input = messages as IReadOnlyList<ChatMessage> ?? messages.ToArray();
     UsageContext? owner = UsageContext.Read(options);
     while (true) {
       ProviderPauseException? paused = null;
-      await using (var stream = SendAsync(expectedBinding, modelApi, input, options, cancellationToken)
+      await using (var stream = SendAsync(provider, modelApi, input, options, cancellationToken)
           .GetAsyncEnumerator(cancellationToken)) {
         while (true) {
           bool hasUpdate;
@@ -83,8 +83,9 @@ internal sealed class ProviderRequests(
     }
   }
 
-  private async IAsyncEnumerable<ChatResponseUpdate> SendAsync(ProviderConnection expectedBinding, LlmApi? modelApi,
+  private async IAsyncEnumerable<ChatResponseUpdate> SendAsync(Provider provider, LlmApi? modelApi,
       IReadOnlyList<ChatMessage> input, ChatOptions options, [EnumeratorCancellation] CancellationToken cancellationToken) {
+    ProviderConnection expectedBinding = provider.Connection;
     var (request, generation) = await BeginRequestAsync(expectedBinding.Id, cancellationToken,
         Timeout.InfiniteTimeSpan, expectedBinding);
     ChatResponseUpdate? completion = null;
@@ -120,7 +121,7 @@ internal sealed class ProviderRequests(
               new(outage.Reason, "The provider did not make progress within ten minutes."));
         }
         using var admitted = attempt;
-        var (state, transport, wireOptions) = await PrepareInferenceAsync(expectedBinding.Id, generation, prepared,
+        var (state, transport, wireOptions) = await PrepareInferenceAsync(provider, generation, prepared,
             modelApi, imageModel, token);
         if (!await IsCurrentHealthAsync(expectedBinding.Id, health, token))
           continue;
@@ -205,13 +206,13 @@ internal sealed class ProviderRequests(
           && ReferenceEquals(current, health));
 
   private async Task<(ProviderState State, ProviderState Transport, ChatOptions Options)> PrepareInferenceAsync(
-      Guid id, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel,
+      Provider provider, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel,
       CancellationToken cancellationToken) {
     try {
-      ProviderState state = await getCredentials(id, generation, cancellationToken);
+      ProviderState state = await getCredentials(provider.Connection.Id, generation, cancellationToken);
       cancellationToken.ThrowIfCancellationRequested();
       RequireImagesAllowed(state, imageModel);
-      var (transport, wireOptions) = SelectInference(state, options, modelApi);
+      var (transport, wireOptions) = provider.SelectInference(state, options, modelApi);
       return (state, transport, wireOptions);
     } catch (ProviderOperationException failure) when (IsUnavailableBinding(failure)) {
       throw ProviderOperationException.FromModelAdmissionFailure(failure);
@@ -233,10 +234,11 @@ internal sealed class ProviderRequests(
     }
   }
 
-  internal async Task<ProviderModelTestResult> TestCopilotModelAsync(ProviderState state, string modelId, CancellationToken token) {
+  internal async Task<ProviderModelTestResult> TestCopilotModelAsync(Provider provider, ProviderState state,
+      string modelId, CancellationToken token) {
     const int previewLimit = 4096;
     ChatMessage[] input = [new(ChatRole.User, "Reply with one short greeting.")];
-    var (transport, options) = SelectInference(state, new() { ModelId = modelId }, null);
+    var (transport, options) = provider.SelectInference(state, new() { ModelId = modelId }, null);
     var preview = new StringBuilder();
     UsageDetails? counts = null;
     bool truncated = false, completed = false;
@@ -272,27 +274,6 @@ internal sealed class ProviderRequests(
         ? anthropic.GetStreamingResponseAsync(state, input, options, ct, attempt?.IsProbe == true, retryClock, recordProgress)
         : inference.GetStreamingResponseAsync(state, input, options, ct, cache, retryClock, reportSocketLoss)).GetAsyncEnumerator(ct),
         usage, state.Connection, input, options, context, prices, cache, state.Catalog);
-  }
-
-  private static (ProviderState State, ChatOptions Options) SelectInference(ProviderState state, ChatOptions options,
-      LlmApi? expectedModelApi) {
-    ProviderModel? model = state.Catalog?.Models.FirstOrDefault(candidate => candidate.Id == options.ModelId);
-    if (state.Connection.Route == ProviderRoute.GitHubCopilot) {
-      if (model?.Api is not { } api || expectedModelApi is { } expected && expected != api)
-        throw new ProviderOperationException(ProviderFailure.ConnectionChanged,
-            "This Copilot model or its protocol changed. Refresh the catalog and reselect the model.");
-      state = state with { Connection = state.Connection with {
-        Api = api, Endpoint = GitHubCopilotAuthentication.GetEndpoint(state.Credentials!)
-      } };
-    }
-    if (ModelReasoning.ReadExplicit(options) is { } effort) {
-      string? resolved = ModelReasoning.Resolve(state.Connection, model, effort);
-      if (resolved != effort) {
-        options = options.Clone();
-        ModelReasoning.Apply(options, resolved);
-      }
-    }
-    return (state, options);
   }
 
   private async ValueTask<(bool HasUpdate, ProviderOperationException? Rejected)> ReadUpdateAsync(

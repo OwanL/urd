@@ -73,7 +73,13 @@ public sealed class ProviderManager : IDisposable {
     if (expectedBinding.Route == ProviderRoute.GitHubCopilot ? modelApi is null || !Enum.IsDefined(modelApi.Value) : modelApi is not null)
       throw new ArgumentException("A model API is required for Copilot and not used by other providers.", nameof(modelApi));
     ObjectDisposedException.ThrowIf(disposed, this);
-    return new ProviderChatClient(requests, expectedBinding, modelApi);
+    return new ProviderChatClient(new(expectedBinding, requests), modelApi);
+  }
+
+  internal LlmModel GetModel(LlmSelection selection) {
+    selection.Validate();
+    ObjectDisposedException.ThrowIf(disposed, this);
+    return new Provider(selection.Connection, requests).GetModel(selection);
   }
 
   internal event Action? HealthAttention;
@@ -223,7 +229,7 @@ public sealed class ProviderManager : IDisposable {
     using var held = await gate.AcquireAsync(cancellationToken);
     ObjectDisposedException.ThrowIf(disposed, this);
     ProviderState state = storage.GetMetadata(connectionId);
-    return EnrichCatalog(state.Connection, state.Catalog ?? new(connectionId, null, []));
+    return new Provider(state.Connection, requests).ReadModels(state.Catalog, prices);
   }
 
   public async Task<BucketSuggestions> GetBucketSuggestionsAsync(Guid connectionId, PreferenceManager preferences,
@@ -281,6 +287,7 @@ public sealed class ProviderManager : IDisposable {
     foreach (ProviderState state in AvailableProviders(requested)) {
       if (state.Catalog is not { Models.Count: > 0 } catalog)
         continue;
+      var provider = new Provider(state.Connection, requests);
       IReadOnlyList<ModelSettings>? settings = null;
       foreach (ConfiguredModel assignment in assigned[state.Connection.Id]) {
         ProviderModel? model = catalog.Models.FirstOrDefault(candidate => candidate.Id == assignment.ModelId &&
@@ -289,14 +296,7 @@ public sealed class ProviderManager : IDisposable {
           continue;
         settings ??= modelSettings.List(state.Connection.Id);
         ModelSettings? overrides = settings.FirstOrDefault(candidate => candidate.ModelId == model.Id);
-        ModelFamily family = overrides is { FamilyExplicit: true }
-            ? overrides.Family : ModelIdentity.Resolve(state.Connection, model);
-        string effort = assignment.ReasoningEffort ?? ModelReasoning.Default;
-        effort = ModelReasoning.Resolve(state.Connection, model, effort) ?? effort;
-        bool supportsImages = overrides?.SupportsImages ?? FindMetadata(state.Connection, model)?.SupportsImages ?? true;
-        selections.Add(new(state.Connection, model.Id, effort, family,
-            supportsImages, overrides?.ContextWindow ?? model.ContextWindow,
-            state.Connection.Route == ProviderRoute.GitHubCopilot ? model.Api : null));
+        selections.Add(provider.ResolveSelection(model, assignment.ReasoningEffort, overrides, prices));
       }
     }
     return selections.ToArray();
@@ -367,16 +367,14 @@ public sealed class ProviderManager : IDisposable {
       TaskCompletionSource<ProviderModelCatalog> completion, CancellationToken cancellationToken) {
     try {
       ProviderModelCatalog catalog = await requests.RunRequestAsync(connectionId, async (state, token) => {
-        IReadOnlyList<ProviderModel> fetched = state.Connection.Route == ProviderRoute.GitHubCopilot
-            ? await copilotModels.GetModelsAsync(state.Credentials!, token)
-            : await modelProbe.GetModelsAsync(state.Connection, state.Credentials, token);
-        var fetchedCatalog = new ProviderModelCatalog(connectionId, DateTimeOffset.UtcNow, fetched);
+        var provider = new Provider(state.Connection, requests);
+        ProviderModelCatalog fetchedCatalog = await provider.RefreshModelsAsync(state.Credentials, modelProbe, copilotModels, token);
         using var held = await gate.AcquireAsync(token);
         token.ThrowIfCancellationRequested();
         RequireCurrentGrant(state);
         if (!storage.SaveCatalog(connectionId, state.Generation, fetchedCatalog))
           throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
-        return EnrichCatalog(state.Connection, fetchedCatalog);
+        return provider.ReadModels(fetchedCatalog, prices);
       }, cancellationToken, generation);
       using var held = await gate.AcquireAsync(CancellationToken.None);
       catalogRefreshes.Remove(connectionId);
@@ -389,36 +387,14 @@ public sealed class ProviderManager : IDisposable {
     }
   }
 
-  private ProviderModelCatalog EnrichCatalog(ProviderConnection connection, ProviderModelCatalog catalog) =>
-      catalog with {
-        // Sample before enrichment so a concurrent publication can still trigger a reread.
-        ReferenceCapturedAt = prices?.MetadataCapturedAt,
-        Models = catalog.Models.Select(model => {
-          UsageRates? rates = prices?.FindRates(connection, model.Id, remoteModel: model.OllamaRemoteModel);
-          ModelCatalogMetadata? metadata = FindMetadata(connection, model);
-          return model with {
-            Price = rates is null ? null : new(rates.Input, rates.Output, rates.Source, rates.CapturedAt, rates.CachedInput),
-            Family = ModelIdentity.Resolve(connection, model),
-            ReleaseDate = metadata?.ReleaseDate,
-            ModelSeries = metadata?.ModelSeries,
-            CanonicalModelId = metadata?.CanonicalModelId,
-            SupportsImages = metadata?.SupportsImages
-          };
-        }).ToArray()
-      };
-
-  private ModelCatalogMetadata? FindMetadata(ProviderConnection connection, ProviderModel model) =>
-      prices?.FindMetadata(connection, model.Id, model.OllamaRemoteModel);
-
   public Task<ProviderModelTestResult> TestModelAsync(Guid connectionId, string modelId,
       CancellationToken cancellationToken = default) {
     if (string.IsNullOrWhiteSpace(modelId) || modelId.Length > 256 || modelId.Any(char.IsControl))
       throw new ArgumentException("A model ID must be nonempty and at most 256 characters.", nameof(modelId));
     return requests.RunRequestAsync(connectionId,
         (state, token) => ServiceUnavailableRetry.RunOnceAsync(
-            () => state.Connection.Route == ProviderRoute.GitHubCopilot
-                ? requests.TestCopilotModelAsync(state, modelId, token)
-                : modelProbe.TestModelAsync(state, modelId, token), retryClock, token), cancellationToken);
+            () => new Provider(state.Connection, requests).TestModelAsync(state, modelId, modelProbe, token),
+            retryClock, token), cancellationToken);
   }
 
   public async Task ShutdownAsync() {
@@ -508,15 +484,13 @@ public sealed class ProviderManager : IDisposable {
 
   private async Task RefreshAsync(ProviderState state, TaskCompletionSource<ProviderState> completion) {
     Guid id = state.Connection.Id;
+    var provider = new Provider(state.Connection, requests);
     bool signInRejected = false;
     try {
       using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-      ProviderCredentials credentials = state.Connection.Route == ProviderRoute.GitHubCopilot
-          ? await copilot.RefreshAsync(state.Registration!, state.Credentials!, timeout.Token)
-          : await authentication.RefreshAsync(state.Registration!, state.Credentials!, timeout.Token);
+      ProviderCredentials credentials = await provider.RefreshCredentialsAsync(state, authentication, copilot, timeout.Token);
       signInRejected = credentials.RequiresSignIn;
-      bool endpointChanged = state.Connection.Route == ProviderRoute.GitHubCopilot &&
-          GitHubCopilotAuthentication.GetEndpoint(state.Credentials!) != GitHubCopilotAuthentication.GetEndpoint(credentials);
+      bool endpointChanged = provider.EndpointChanged(state.Credentials!, credentials);
       using var held = await gate.AcquireAsync();
       if (!storage.SaveRefresh(id, state.Generation, state.CredentialVersion, credentials, endpointChanged))
         throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
@@ -526,10 +500,7 @@ public sealed class ProviderManager : IDisposable {
     } catch (Exception failure) {
       // A lost refresh acknowledgement may have rotated the remote token; require explicit recovery.
       using var held = await gate.AcquireAsync();
-      bool requireSignIn = failure is not ProfileSecretException && (state.Connection.Route == ProviderRoute.GitHubCopilot
-          ? signInRejected || failure is ProviderOperationException { Failure: ProviderFailure.AuthenticationRequired }
-          : failure is not ProviderOperationException { Failure: ProviderFailure.ProviderUnavailable or ProviderFailure.ConnectionChanged });
-      if (requireSignIn) {
+      if (provider.RequiresSignIn(failure, signInRejected)) {
         signInRequired[id] = state.Generation;
         try {
           storage.SaveRefresh(id, state.Generation, state.CredentialVersion, state.Credentials! with { RequiresSignIn = true });
@@ -633,9 +604,7 @@ public sealed class ProviderManager : IDisposable {
     if (!HasPlanAccess(current))
       throw new ProviderOperationException(ProviderFailure.PlanAccessDenied);
     if (!current.Credentials.Scopes.ToHashSet(StringComparer.Ordinal).SetEquals(snapshot.Credentials!.Scopes) ||
-        current.Connection.Route == ProviderRoute.GitHubCopilot &&
-        GitHubCopilotAuthentication.GetEndpoint(current.Credentials) !=
-            GitHubCopilotAuthentication.GetEndpoint(snapshot.Credentials))
+        new Provider(current.Connection, requests).EndpointChanged(snapshot.Credentials, current.Credentials))
       throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
   }
 

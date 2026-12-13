@@ -3,7 +3,7 @@ using Microsoft.Extensions.AI;
 namespace Urd.Core.Providers;
 
 // A borrowed connection binding, not an agent/session or a credential-bearing SDK client.
-internal sealed class ProviderChatClient(ProviderRequests requests, ProviderConnection connection, LlmApi? modelApi) : IChatClient {
+internal sealed class ProviderChatClient(Provider provider, LlmApi? modelApi) : IChatClient {
   private bool disposed;
 
   public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
@@ -31,7 +31,7 @@ internal sealed class ProviderChatClient(ProviderRequests requests, ProviderConn
     ObjectDisposedException.ThrowIf(disposed, this);
     ArgumentNullException.ThrowIfNull(messages);
     ArgumentNullException.ThrowIfNull(options);
-    return requests.GetStreamingResponseAsync(connection, modelApi, messages, options, cancellationToken);
+    return provider.StreamAsync(modelApi, messages, options, cancellationToken);
   }
 
   public object? GetService(Type serviceType, object? serviceKey = null) {
@@ -39,7 +39,7 @@ internal sealed class ProviderChatClient(ProviderRequests requests, ProviderConn
     ObjectDisposedException.ThrowIf(disposed, this);
     if (serviceKey is not null) return null;
     if (serviceType == typeof(ChatClientMetadata))
-      return new ChatClientMetadata(connection.Route.ToString(), connection.Endpoint);
+      return new ChatClientMetadata(provider.Connection.Route.ToString(), provider.Connection.Endpoint);
     return serviceType.IsInstanceOfType(this) ? this : null;
   }
 

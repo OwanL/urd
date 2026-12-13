@@ -13,6 +13,34 @@ public sealed class ChatGptSocketRunTests {
   private const string Followup = "{\"model\":\"model\",\"input\":[{\"role\":\"user\",\"content\":\"hello\"},{\"type\":\"message\"},{\"role\":\"user\",\"content\":\"next\"}]}";
 
   [Fact]
+  public async Task PendingFallbackBelongsOnlyToTheNextMatchingSessionRun() {
+    var recovery = new ChatGptSocketFallback();
+    var state = CreateState();
+    Guid session = Guid.NewGuid();
+    using (var interrupted = new ChatGptSocketRun(fallback: recovery))
+      interrupted.ScheduleHttpFallback(state);
+
+    await AssertSocketAsync(new(), state, Guid.NewGuid());
+    await AssertSocketAsync(recovery, state with { Generation = state.Generation + 1 }, session);
+    await AssertSocketAsync(recovery, CreateState(), session);
+    using (var resumed = new ChatGptSocketRun(fallback: recovery)) {
+      Assert.Null(await resumed.OpenTurnAsync(state, session, Connect, default));
+      Assert.Null(await resumed.OpenTurnAsync(state, session, Connect, default));
+    }
+    await AssertSocketAsync(recovery, state, session);
+
+    static Task<WebSocket> Connect(string token, Guid id, CancellationToken ct) =>
+        Task.FromResult<WebSocket>(new ScriptedWebSocket());
+
+    static async Task AssertSocketAsync(ChatGptSocketFallback recovery, ProviderState state, Guid session) {
+      using var run = new ChatGptSocketRun(fallback: recovery);
+      using HttpClient? turn = await run.OpenTurnAsync(state, session, Connect, default);
+      Assert.NotNull(turn);
+      run.EndTurn(false);
+    }
+  }
+
+  [Fact]
   public async Task HandshakeTimeoutLatchesHttpAndDisposesLateSocket() {
     var clock = new ManualProviderClock();
     using var run = new ChatGptSocketRun(clock);

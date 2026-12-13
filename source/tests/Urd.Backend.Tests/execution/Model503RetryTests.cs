@@ -120,6 +120,10 @@ public sealed class Model503RetryTests {
       Assert.Equal("hello", response.Text);
       Assert.Equal(2, handler.Requests.Count);
       Assert.Equal(handler.Requests[0], handler.Requests[1]);
+      var usage = store.ReadUsage(null, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow).Recent;
+      Assert.Equal(2, usage.Count);
+      Assert.NotEqual(usage[0].Id, usage[1].Id);
+      Assert.All(usage, attempt => Assert.NotNull(attempt.FinishedAt));
       Assert.Equal(TimeSpan.FromSeconds(1), Assert.Single(clock.Delays));
     } finally {
       await providers.ShutdownAsync().WaitAsync(TestTimeout);

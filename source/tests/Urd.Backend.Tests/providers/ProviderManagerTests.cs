@@ -131,6 +131,38 @@ public sealed class ProviderManagerTests {
   }
 
   [Fact]
+  public async Task CompletedStreamCannotPublishSuccessAfterItsGrantChanges() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
+    var handler = new ControlledProviderHandler((request, _) => Task.FromResult(
+        StreamResponse(request, ProviderModelStreams.Responses())));
+    var manager = Manager(store, handler);
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(Settings(AuthenticationMethod.ApiKey));
+      await manager.SetApiKeyAsync(connection, "synthetic-key");
+      using var client = manager.CreateChatClient(connection);
+      bool replaced = false;
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
+        await foreach (var update in client.GetStreamingResponseAsync([new(ChatRole.User, "Hi")],
+            new() { ModelId = "fixture-model" })) {
+          Assert.Null(update.FinishReason);
+          if (replaced || string.IsNullOrEmpty(update.Text))
+            continue;
+          // Advance the generation without triggering manager cancellation, isolating the final grant check.
+          ProviderState current = store.Providers.Get(connection.Id);
+          store.Providers.SetCredentials(connection.Id, current.Generation, null, current.Credentials!);
+          replaced = true;
+        }
+      });
+      Assert.True(replaced);
+      Assert.Equal(ProviderFailure.ConnectionChanged, failure.Failure);
+      Assert.Single(handler.Requests);
+    } finally {
+      await CloseAsync(manager);
+    }
+  }
+
+  [Fact]
   public async Task CopilotRetryRejectsProtocolDriftUntilTheModelIsReselected() {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestProfileSecrets.Open(database.Path);
@@ -161,6 +193,10 @@ public sealed class ProviderManagerTests {
           new(null, "synthetic-access", "synthetic-github", null, DateTimeOffset.UtcNow.AddHours(1), []));
       ProviderModel original = Assert.Single((await manager.RefreshModelCatalogAsync(connection.Id)).Models);
       Assert.Equal(LlmApi.OpenAIResponses, original.Api);
+      var selection = new LlmSelection(connection, original.Id, null, ModelFamily.Other, true);
+      Assert.Throws<ArgumentException>(() => manager.GetModel(selection));
+      var bound = manager.GetModel(selection with { ModelApi = original.Api });
+      Assert.Throws<ArgumentException>(() => bound.StreamAsync([], new() { ModelId = "different" }, default));
       using var client = manager.CreateChatClient(connection, original.Api);
       pending = client.GetResponseAsync([new(ChatRole.User, "Hi")], new() { ModelId = original.Id });
       await entered.Task.WaitAsync(TestTimeout);

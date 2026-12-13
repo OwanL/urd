@@ -402,14 +402,14 @@ internal sealed class SessionExecution : IDisposable {
       // A cancelled generation still settles the one-shot attempt with the prompt fallback.
       try {
         await SaveFallbackTitleAsync(prompt, "Title generation was cancelled.");
-      } catch (AuxiliaryExecutionException failure) {
+      } catch (Exception failure) {
         fatal = failure;
         throw;
       }
     } catch (Exception failure) {
       try {
         await SaveFallbackTitleAsync(prompt, failure.Message);
-      } catch (AuxiliaryExecutionException recordingFailure) {
+      } catch (Exception recordingFailure) {
         fatal = recordingFailure;
         throw;
       }

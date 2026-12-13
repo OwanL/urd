@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Compaction;
@@ -247,6 +248,51 @@ public sealed class StartingPrepassTests {
     Assert.NotNull(title.Error);
     Assert.Equal(1L, fixture.Database.Scalar("SELECT COUNT(*) FROM session_prepass_title;")); // raw-sql: the one-shot title claim survives failure
     Assert.Equal(1L, fixture.Database.Scalar("SELECT COUNT(*) FROM auxiliary_conversations WHERE purpose = 'title';")); // raw-sql: failed title work is not retried
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task TitleSaveFailureCancelsHeldMainRequest(bool generated) {
+    const string launch = "title save failure";
+    var mainWaiting = Signal();
+    var release = Signal();
+    var client = new ScriptedChatClient((request, token) => request.Purpose switch {
+      "conversation" => Paused(mainWaiting, release, token),
+      "title" => TitleAfterMainStarts(token),
+      "pruning.skills" => TextUpdates([KeepNothing], token),
+      _ => throw new InvalidOperationException(request.Purpose)
+    });
+    await using var fixture = new ExecutionFixture(client, [], CreateProviders) { ExpectFencedExecution = true };
+    await ConfigureAuxiliaryModelAsync(fixture);
+    string rejectedTitle = generated ? PublishedTitle : launch;
+    fixture.Database.Execute($"""
+        CREATE TRIGGER reject_title BEFORE UPDATE OF title ON session_prepass_title
+        WHEN NEW.title = '{rejectedTitle}'
+        BEGIN SELECT RAISE(ABORT, 'Rejected title publication'); END;
+        """);
+    Guid run = await fixture.StartExecutionAsync(launch);
+    try {
+      var failure = await Assert.ThrowsAsync<AggregateException>(() =>
+          fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout));
+      Assert.Contains(failure.Flatten().InnerExceptions, error =>
+          (generated ? error.InnerException : error) is SqliteException cause
+          && cause.Message.Contains("Rejected title publication", StringComparison.Ordinal));
+      Assert.Equal(ExecutionOutcome.Cancelled, Assert.Single(StoredExecutions.ReadRequests(fixture.Database)).Outcome);
+      SessionSnapshot snapshot = await fixture.Session.ReadSnapshotAsync();
+      Assert.True(snapshot.RequiresRecovery);
+      Assert.Null(snapshot.Title);
+    } finally {
+      release.TrySetResult();
+    }
+
+    async IAsyncEnumerable<ChatResponseUpdate> TitleAfterMainStarts([EnumeratorCancellation] CancellationToken token) {
+      await mainWaiting.Task.WaitAsync(token);
+      if (!generated)
+        throw new InvalidOperationException("Title model unavailable.");
+      yield return Text(PublishedTitle);
+      yield return new() { FinishReason = ChatFinishReason.Stop };
+    }
   }
 
   [Fact]

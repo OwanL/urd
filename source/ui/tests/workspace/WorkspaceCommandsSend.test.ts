@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { RequestError } from "../../http/RequestError.ts";
 import { appendDraftImage, removeDraftImage, editDraft } from "../../chat/ChatState.ts";
 import { deriveChatStatus } from "../../chat/ChatStatus.ts";
 import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
@@ -196,6 +197,29 @@ void test("a failed synchronous Send journal stays unsaved and dispatches nothin
   assert.equal(workspace.reload().chats[sessionId]?.pending, null);
 });
 
+void test("a 500 on Send resolves from the exact receipt after reload without reposting", async () => {
+  const workspace = fixture();
+  const posts: UserMessageSubmission[] = [];
+  const reads: string[][] = [];
+  const client = {
+    ...emptyClient(async (_id, submission) => {
+      posts.push(submission);
+      throw new RequestError(500, null);
+    }),
+    async getMessageReceipt(id: string, submissionId: string) {
+      reads.push([id, submissionId]);
+      return receipt(posts[0]!);
+    },
+  };
+  await commands(workspace.access, client).send(sessionId, snapshot(), false, true);
+  assert.equal(workspace.reload().chats[sessionId]?.pending?.status, "uncertain");
+  const restored = commands(workspace.access, client);
+  await withVisibleDocument(() => restored.checkReceipt(sessionId));
+  assert.deepEqual(reads, [[sessionId, posts[0]!.submissionId]]);
+  assert.equal(posts.length, 1);
+  assert.equal(workspace.reload().chats[sessionId]?.pending, null);
+});
+
 void test("retry resends a saved uncertain original while retaining a newer draft", async () => {
   const workspace = fixture();
   let loseFirstAcknowledgement = true;
@@ -222,15 +246,21 @@ void test("retry resends a saved uncertain original while retaining a newer draf
   const original = workspace.read().chats[sessionId]!.pending!.original;
   let dispatched: UserMessageSubmission | null = null;
   let journaledBeforeDispatch = false;
-  const retry = commands(
-    workspace.access,
-    emptyClient(async (_id, submission) => {
-      dispatched = submission;
-      journaledBeforeDispatch = workspace.durable().chats[sessionId]?.pending?.status === "sending";
-      return receipt(submission);
-    }),
-  );
-
+  const reads: string[][] = [];
+  const client = emptyClient(async (_id, submission) => {
+    dispatched = submission;
+    journaledBeforeDispatch = workspace.durable().chats[sessionId]?.pending?.status === "sending";
+    return receipt(submission);
+  });
+  client.getMessageReceipt = async (id, submissionId) => {
+    reads.push([id, submissionId]);
+    return null;
+  };
+  const retry = commands(workspace.access, client);
+  await withVisibleDocument(() => retry.checkReceipt(sessionId));
+  assert.deepEqual(reads, [[sessionId, original.submissionId]]);
+  assert.equal(dispatched, null);
+  assert.equal(workspace.read().chats[sessionId]?.pending?.status, "uncertain");
   await retry.retryOriginalSubmission(sessionId);
 
   assert.deepEqual(dispatched, original);

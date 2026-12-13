@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { RequestError } from "../../http/RequestError.ts";
 import { appendDraftImage, capturePromptDraft, editDraft } from "../../chat/ChatState.ts";
 import type { QueueResumeReceipt } from "../../sessions/inputs/StartOperation.ts";
 import { nextSnapshotOrder } from "../../sessions/SessionSnapshot.ts";
@@ -13,6 +14,7 @@ import {
   selection,
   sessionId,
   snapshot,
+  withVisibleDocument,
 } from "./WorkspaceCommandsFixture.ts";
 
 void test("queues during Stop drain and leaves newer draft text alone", async () => {
@@ -77,27 +79,41 @@ void test("waiting for an upload keeps the prompt and attachments captured at qu
   );
 });
 
-void test("retries an uncertain queue submission with exactly the saved payload after reload", async () => {
-  const workspace = fixture();
-  const posts: UserMessageSubmission[] = [];
-  const client = {
-    ...emptyClient(),
-    async enqueuePrompt(id: string, submission: UserMessageSubmission) {
-      posts.push(submission);
-      if (posts.length === 1) throw new Error("connection lost after posting");
-      return { sessionId: id, submission, status: "dispatched" as const };
-    },
-  };
-  const coordinator = commands(workspace.access, client);
-  assert.equal(await coordinator.enqueuePrompt(sessionId, snapshot(), selection), null);
-  assert.equal(workspace.reload().chats[sessionId]?.pendingPrompt?.status, "uncertain");
-  const retry = await commands(workspace.access, client).retryEnqueuePrompt(sessionId);
-  assert.equal(retry?.status, "dispatched");
-  assert.equal(posts.length, 2);
-  assert.deepEqual(posts[0], posts[1]);
-  assert.equal(workspace.read().chats[sessionId]?.pendingPrompt, undefined);
-  assert.equal(workspace.read().chats[sessionId]?.draft, "");
-});
+for (const saved of [true, false]) {
+  void test(`after a 500, reload checks the ${saved ? "saved" : "missing"} prompt receipt before Retry`, async () => {
+    const workspace = fixture();
+    const posts: UserMessageSubmission[] = [];
+    const reads: string[][] = [];
+    const client = {
+      ...emptyClient(),
+      async enqueuePrompt(id: string, submission: UserMessageSubmission) {
+        posts.push(submission);
+        if (posts.length === 1) throw new RequestError(500, null);
+        return { sessionId: id, submission, status: "dispatched" as const };
+      },
+      async getPromptQueueReceipt(id: string, submissionId: string) {
+        reads.push([id, submissionId]);
+        return saved ? { sessionId: id, submission: posts[0]!, status: "queued" as const } : null;
+      },
+    };
+    const coordinator = commands(workspace.access, client);
+    assert.equal(await coordinator.enqueuePrompt(sessionId, snapshot(), selection), null);
+    assert.equal(workspace.reload().chats[sessionId]?.pendingPrompt?.status, "uncertain");
+    const restored = commands(workspace.access, client);
+    await withVisibleDocument(() => restored.checkPromptQueueReceipt(sessionId));
+    assert.deepEqual(reads, [[sessionId, posts[0]!.submissionId]]);
+    assert.equal(posts.length, 1);
+    if (!saved) {
+      assert.equal(workspace.read().chats[sessionId]?.pendingPrompt?.status, "uncertain");
+      const retry = await restored.retryEnqueuePrompt(sessionId);
+      assert.equal(retry?.status, "dispatched");
+      assert.equal(posts.length, 2);
+      assert.deepEqual(posts[0], posts[1]);
+    }
+    assert.equal(workspace.reload().chats[sessionId]?.pendingPrompt, undefined);
+    assert.equal(workspace.read().chats[sessionId]?.draft, "");
+  });
+}
 
 for (const acknowledged of [false, true]) {
   void test(`interrupting an idle queue start holds the exact prompt ${acknowledged ? "after" : "before"} its receipt across reload`, async () => {

@@ -29,6 +29,7 @@ function fixture() {
   const prepared: { id: string; body: SessionPreparation }[] = [];
   const submitted: { id: string; body: UserMessageSubmission }[] = [];
   const accepted: UserMessageReceipt[] = [];
+  const reads: string[][] = [];
   const uploads: string[] = [];
   const closed: string[] = [];
   const image = new Blob(["draft image"], { type: "image/png" });
@@ -56,7 +57,8 @@ function fixture() {
       submitted.push({ id, body });
       return accept(id, body);
     },
-    async getMessageReceipt() {
+    async getMessageReceipt(id: string, submissionId: string) {
+      reads.push([id, submissionId]);
       return receipt;
     },
     async getSnapshot(sessionId: string) {
@@ -98,6 +100,7 @@ function fixture() {
     client,
     prepared,
     submitted,
+    reads,
     accepted,
     uploads,
     closed,
@@ -118,6 +121,24 @@ function accept(sessionId: string, submission: UserMessageSubmission): UserMessa
     executionId: "execution",
   };
 }
+
+void test("first Send after a 500 checks the exact receipt on reload without resubmitting", async () => {
+  const env = fixture();
+  const submit = env.client.submitMessage;
+  env.client.submitMessage = async (id, body) => {
+    env.setReceipt(await submit(id, body));
+    throw new RequestError(500, null);
+  };
+  const draft = env.draft();
+  draft.editText("hello");
+  await draft.send(model, settings);
+  assert.equal(draft.editable, false);
+  await env.draft().check();
+  const { id, body } = env.submitted[0]!;
+  assert.deepEqual(env.reads, [[id, body.submissionId]]);
+  assert.deepEqual(env.accepted, [accept(id, body)]);
+  assert.equal(env.submitted.length, 1);
+});
 
 void test("a lost first acknowledgement checks on reload and only repeats the exact submission on explicit Retry", async () => {
   const env = fixture();
@@ -146,6 +167,12 @@ void test("a lost first acknowledgement checks on reload and only repeats the ex
   assert.deepEqual(env.uploads, ["original-image"]);
 
   env.setReceipt(null);
+  await restored.check();
+  assert.equal(restored.view.status.kind, "unknown");
+  assert.equal(env.submitted.length, 1);
+  const { id, body } = env.submitted[0]!;
+  const lookup = [id, body.submissionId];
+  assert.deepEqual(env.reads, [lookup, lookup]);
   env.client.submitMessage = originalSubmit;
   await restored.retry();
   assert.deepEqual(env.submitted, [env.submitted[0], env.submitted[0]]);

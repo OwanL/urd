@@ -53,13 +53,13 @@ public sealed class UserImageIntegrationTests {
     Guid foreignId = Guid.NewGuid();
     await fixture.Store.UserImages.SaveAsync(foreignSession, foreignId, ImageBytes(9, 7), default);
     var selection = TestLlmSelection.Default with { SupportsImages = true };
-    await Assert.ThrowsAsync<ArgumentException>(() => session.SubmitUserMessageAsync(
+    await Assert.ThrowsAsync<InvalidSubmissionException>(() => session.SubmitUserMessageAsync(
         new(Guid.NewGuid(), 0, "text", selection with { SupportsImages = false }, [image.ImageId])));
-    await Assert.ThrowsAsync<ArgumentException>(() => session.SubmitUserMessageAsync(
+    await Assert.ThrowsAsync<InvalidSubmissionException>(() => session.SubmitUserMessageAsync(
         new(Guid.NewGuid(), 0, "text", selection, [foreignId])));
-    await Assert.ThrowsAsync<ArgumentException>(() => session.SubmitUserMessageAsync(
+    await Assert.ThrowsAsync<InvalidSubmissionException>(() => session.SubmitUserMessageAsync(
         new(Guid.NewGuid(), 0, "text", selection, Enumerable.Repeat(image.ImageId, 9).ToArray())));
-    await Assert.ThrowsAsync<ArgumentException>(() => session.SubmitUserMessageAsync(
+    await Assert.ThrowsAsync<InvalidSubmissionException>(() => session.SubmitUserMessageAsync(
         new(Guid.NewGuid(), 0, "text", selection, [image.ImageId, image.ImageId])));
     Assert.Null(await session.ReadUserImageAsync(foreignId));
     Assert.NotNull(await session.ReadUserImageAsync(image.ImageId));

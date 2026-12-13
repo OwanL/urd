@@ -251,33 +251,36 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
     if (imageIds is not { Count: > 0 })
       return;
     if (!selection.SupportsImages)
-      throw new ArgumentException("The selected model does not support images.", nameof(selection));
+      throw new InvalidSubmissionException("The selected model does not support images.", nameof(selection));
     if (!inherited && imageIds.Count > MaxImagesPerMessage)
-      throw new ArgumentException($"A message can include at most {MaxImagesPerMessage} images.", nameof(imageIds));
+      throw new InvalidSubmissionException($"A message can include at most {MaxImagesPerMessage} images.", nameof(imageIds));
     if (imageIds.Distinct().Count() != imageIds.Count)
-      throw new ArgumentException("An image ID may only appear once per message.", nameof(imageIds));
+      throw new InvalidSubmissionException("An image ID may only appear once per message.", nameof(imageIds));
 
     foreach (Guid imageId in imageIds) {
       if (imageId == Guid.Empty || !database.Scalar<bool>(transaction, """
           SELECT EXISTS (SELECT 1 FROM user_images WHERE session_id = $session AND image_id = $image);
           """, ("$session", sessionId), ("$image", imageId)))
-        throw new ArgumentException("An image does not belong to this session.", nameof(imageIds));
+        throw new InvalidSubmissionException("An image does not belong to this session.", nameof(imageIds));
     }
   }
 
   internal static void Validate(Guid sessionId, UserMessageSubmission submission) {
     if (sessionId == Guid.Empty)
-      throw new ArgumentException("Session ID cannot be empty.", nameof(sessionId));
+      throw new InvalidSubmissionException("Session ID cannot be empty.", nameof(sessionId));
 
     if (submission.SubmissionId == Guid.Empty)
-      throw new ArgumentException("Submission ID cannot be empty.", nameof(submission));
+      throw new InvalidSubmissionException("Submission ID cannot be empty.", nameof(submission));
 
     if (submission.LlmSelection is not { Connection: not null } selection)
-      throw new ArgumentException("An LLM selection and connection are required.", nameof(submission));
+      throw new InvalidSubmissionException("An LLM selection and connection are required.", nameof(submission));
 
-    selection.Validate();
-
-    ArgumentOutOfRangeException.ThrowIfNegative(submission.ExpectedHistoryRevision);
-    _ = StorageText.StrictUtf8.GetByteCount(submission.Text);
+    try {
+      selection.Validate();
+      ArgumentOutOfRangeException.ThrowIfNegative(submission.ExpectedHistoryRevision);
+      _ = StorageText.StrictUtf8.GetByteCount(submission.Text);
+    } catch (ArgumentException failure) {
+      throw new InvalidSubmissionException(failure);
+    }
   }
 }

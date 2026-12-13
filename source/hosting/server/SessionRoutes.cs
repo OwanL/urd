@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Urd.Core.Execution;
 using Urd.Core.Compaction;
@@ -14,8 +15,11 @@ internal static class SessionRoutes {
     RouteGroupBuilder routes = app.MapGroup("/api/sessions");
     routes.AddEndpointFilter<JsonRequestFilter>();
     routes.AddRouteExceptionFilter(RouteExceptionPolicy.MissingKey | RouteExceptionPolicy.StorageAndShutdown,
-        (_, failure) => failure is UserMessageConflictException or HistoryRevisionConflictException
-            ? Results.Conflict() : null);
+        (_, failure) => failure switch {
+          UserMessageConflictException or HistoryRevisionConflictException => Results.Conflict(),
+          InvalidSubmissionException => Results.BadRequest(),
+          _ => null
+        });
     routes.MapGet("", (Delegate)((HttpContext http) => ListAsync(http, sessions)));
     routes.MapPost("", (Delegate)((HttpContext http) => CreateAsync(http, sessions)));
     routes.MapPut("/{sessionId}/preparation", (HttpContext http, Guid sessionId) => PrepareAsync(http, sessions, sessionId));
@@ -25,7 +29,8 @@ internal static class SessionRoutes {
         WithSessionAsync(http, sessions, sessionId, async session =>
             Results.Ok(await session.ReadPromptQueueAsync(http.RequestAborted))));
     routes.MapPost("/{sessionId}/prompt-queue", (HttpContext http, Guid sessionId) =>
-        QueuePromptAsync(http, sessions, sessionId));
+        SubmitAsync(http, sessions, sessionId, queue: true))
+        .WithMetadata(RouteExceptionFilter.ExplicitBadRequests.Instance);
     routes.MapDelete("/{sessionId}/prompt-queue", (HttpContext http, Guid sessionId) =>
         ClearPromptQueueAsync(http, sessions, sessionId, null));
     routes.MapGet("/{sessionId}/prompt-queue/{submissionId}", (HttpContext http, Guid sessionId, Guid submissionId) =>
@@ -33,7 +38,8 @@ internal static class SessionRoutes {
     routes.MapDelete("/{sessionId}/prompt-queue/{submissionId}", (HttpContext http, Guid sessionId, Guid submissionId) =>
         ClearPromptQueueAsync(http, sessions, sessionId, submissionId));
     routes.MapPost("/{sessionId}/message-submissions", (HttpContext http, Guid sessionId) =>
-        SubmitAsync(http, sessions, sessionId));
+        SubmitAsync(http, sessions, sessionId, queue: false))
+        .WithMetadata(RouteExceptionFilter.ExplicitBadRequests.Instance);
     routes.MapGet("/{sessionId}/message-submissions/{submissionId}", (HttpContext http, Guid sessionId, Guid submissionId) =>
         ReadReceiptAsync(http, sessions, sessionId, submissionId));
     routes.MapGet("/{sessionId}/message-submissions/{submissionId}/presentation", (HttpContext http, Guid sessionId, Guid submissionId) =>
@@ -166,27 +172,21 @@ internal static class SessionRoutes {
     };
   }
 
-  private static async Task<IResult> SubmitAsync(HttpContext http, SessionManager sessions, Guid sessionId) {
-    UserMessageSubmission? submission = await http.Request.ReadFromJsonAsync<UserMessageSubmission>(http.RequestAborted);
+  private static async Task<IResult> SubmitAsync(HttpContext http, SessionManager sessions, Guid sessionId, bool queue) {
+    UserMessageSubmission? submission;
+    try {
+      submission = await http.Request.ReadFromJsonAsync<UserMessageSubmission>(http.RequestAborted);
+    } catch (Exception failure) when (failure is JsonException or ArgumentException) {
+      return Results.BadRequest();
+    }
     if (submission is null || submission.SubmissionId == Guid.Empty || submission.ExpectedHistoryRevision < 0
         || submission.Text is null)
       return Results.BadRequest();
 
-    return await WithSessionAsync(http, sessions, sessionId, async session => {
-      // Core retains the decision; a disconnected request never owns accepted work.
-      UserMessageReceipt receipt = await session.SubmitUserMessageAsync(submission);
-      return Results.Ok(receipt);
-    });
-  }
-
-  private static async Task<IResult> QueuePromptAsync(HttpContext http, SessionManager sessions, Guid sessionId) {
-    UserMessageSubmission? submission = await http.Request.ReadFromJsonAsync<UserMessageSubmission>(http.RequestAborted);
-    if (submission is null || submission.SubmissionId == Guid.Empty || submission.ExpectedHistoryRevision < 0
-        || submission.Text is null)
-      return Results.BadRequest();
-
-    return await WithSessionAsync(http, sessions, sessionId, async session =>
-        Results.Ok(await session.QueuePromptAsync(submission)));
+    // Core retains the decision; only explicit validation errors prove no receipt was saved.
+    return await WithSessionAsync(http, sessions, sessionId, async session => queue
+        ? Results.Ok(await session.QueuePromptAsync(submission))
+        : Results.Ok(await session.SubmitUserMessageAsync(submission)));
   }
 
   private static Task<IResult> ReadPromptQueueReceiptAsync(

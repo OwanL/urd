@@ -15,6 +15,11 @@ internal enum RouteExceptionPolicy {
 
 // Translates known endpoint failures without changing admission or masking unknown exceptions.
 internal static class RouteExceptionFilter {
+  // These endpoints handle malformed bodies and known validation failures themselves.
+  internal sealed class ExplicitBadRequests {
+    internal static readonly ExplicitBadRequests Instance = new();
+  }
+
   internal static void AddRouteExceptionFilter(this RouteGroupBuilder routes,
       RouteExceptionPolicy policy = RouteExceptionPolicy.None,
       Func<HttpContext, Exception, IResult?>? mapRouteException = null) =>
@@ -37,6 +42,8 @@ internal static class RouteExceptionFilter {
 
   private static IResult? MapCommonException(HttpContext http, Exception failure, RouteExceptionPolicy policy) =>
       failure switch {
+        ArgumentException or JsonException when http.GetEndpoint()?.Metadata.GetMetadata<ExplicitBadRequests>() is not null
+            => null,
         JsonException => Results.BadRequest(),
         BadHttpRequestException badRequest => Results.StatusCode(badRequest.StatusCode),
         ArgumentException when policy.HasFlag(RouteExceptionPolicy.ArgumentErrorBody) =>

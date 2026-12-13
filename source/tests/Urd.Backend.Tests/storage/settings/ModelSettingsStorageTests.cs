@@ -76,8 +76,9 @@ public sealed class ModelSettingsStorageTests {
       Assert.Equal(selection, store.UserMessages.ReadReceipt(sessionId, submissionId)!.Submission.LlmSelection);
 
       var invalid = submission with { SubmissionId = Guid.NewGuid(), LlmSelection = selection with { ContextWindow = 0 } };
-      Assert.Throws<ArgumentOutOfRangeException>(() => store.UserMessages.Submit(
+      var failure = Assert.Throws<InvalidSubmissionException>(() => store.UserMessages.Submit(
           sessionId, 0, invalid, true, Guid.NewGuid()));
+      Assert.IsType<ArgumentOutOfRangeException>(failure.InnerException);
     }
 
     using UrdStore reopened = UrdStore.Open(database.Path);

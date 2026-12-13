@@ -35,7 +35,7 @@ internal sealed class PromptQueueStorage(Database database, UserMessageStorage m
       throw new UserMessageConflictException(submission.SubmissionId);
     UserMessageStorage.Validate(sessionId, submission);
     if (string.IsNullOrWhiteSpace(submission.Text) && submission.ImageIds is not { Count: > 0 })
-      throw new ArgumentException("A prompt needs text or an image.");
+      throw new InvalidSubmissionException("A prompt needs text or an image.");
     messages.ValidateImages(transaction, sessionId, submission.ImageIds, submission.LlmSelection!);
     database.Execute(transaction, """
       INSERT INTO prompt_queue (session_id, input_id, expected_history_revision, original_text_utf8,

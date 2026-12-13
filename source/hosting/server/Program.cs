@@ -24,6 +24,8 @@ namespace Urd.Server;
 // Owns the local process boundary: database lease, Core composition, HTTP and their ordered shutdown.
 internal static class Program {
   public static async Task<int> Main(string[] args) {
+    if (args is ["--cli", ..])
+      return await CheckoutCommand.RunAsync(args[1..]);
     if (OperatingSystem.IsLinux() && LinuxShellSupervisor.TryRun(args, out int supervisorExitCode))
       return supervisorExitCode;
     if (BuildHost.TryRun(args, out int hostExitCode))

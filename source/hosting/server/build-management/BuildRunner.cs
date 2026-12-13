@@ -74,7 +74,7 @@ internal sealed class BuildRunner(string buildsRoot, string sourceRoot) : IAsync
       using var process = Process.Start(CreateStartInfo()) ?? throw new InvalidOperationException("Could not start build.");
       Task<string?> stdout = DrainAsync(process.StandardOutput, output);
       Task<string?> stderr = DrainAsync(process.StandardError, output);
-      await WaitForBuildAsync(process);
+      await WaitForExitAsync(process, stopping.Token);
       string?[] markers = await Task.WhenAll(stdout, stderr);
       exitCode = process.ExitCode;
       if (exitCode == 0) {
@@ -112,15 +112,19 @@ internal sealed class BuildRunner(string buildsRoot, string sourceRoot) : IAsync
     }
     start.ArgumentList.Add(windows ? "Build.cmd" : "./Build.sh");
     start.Environment["URD_BUILD_OUTPUT_ROOT"] = buildsRoot;
-    foreach (string key in start.Environment.Keys.Where(key => key.StartsWith("URD_HOST_", StringComparison.Ordinal)).ToArray())
-      start.Environment.Remove(key);
-    start.Environment.Remove(SystemdProfileCredential.EnrollmentVariable);
+    RemoveHostEnvironment(start);
     return start;
   }
 
-  private async Task WaitForBuildAsync(Process process) {
+  internal static void RemoveHostEnvironment(ProcessStartInfo start) {
+    foreach (string key in start.Environment.Keys.Where(key => key.StartsWith("URD_HOST_", StringComparison.Ordinal)).ToArray())
+      start.Environment.Remove(key);
+    start.Environment.Remove(SystemdProfileCredential.EnrollmentVariable);
+  }
+
+  internal static async Task WaitForExitAsync(Process process, CancellationToken stopping) {
     try {
-      await process.WaitForExitAsync(stopping.Token);
+      await process.WaitForExitAsync(stopping);
     } catch (OperationCanceledException) when (stopping.IsCancellationRequested) {
       try {
         process.Kill(entireProcessTree: true);

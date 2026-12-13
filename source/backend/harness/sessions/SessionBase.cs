@@ -102,7 +102,8 @@ public abstract partial class SessionBase {
       !closed && acceptingUserMessages && !messageEditing.IsEditing && snoozeCleanup is null, snoozedUntil);
   internal bool IsAcceptingWork => WorkAvailability.IsAvailable;
   // Caller holds the session lock.
-  internal bool CanStartWork => IsAcceptingWork && !needsAttention;
+  internal WorkAvailability StartAvailability => needsAttention ? default : WorkAvailability;
+  internal bool CanStartWork => StartAvailability.IsAvailable;
 
   internal T DecideInputAdmission<T>(Func<bool, T> decide) => manager is null
       ? decide(true) : manager.Registry.DecideInputAdmission(decide);

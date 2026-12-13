@@ -9,7 +9,11 @@ internal readonly record struct UserMessageResult(UserMessageReceipt Receipt, bo
 internal readonly record struct PromptDispatchResult(UserMessageReceipt? First, bool Promoted, bool More,
     bool Resumed, Guid? ResumeOperationId, RecoveredExecution? Recovery);
 
-internal sealed class SessionInputStorage(UserMessageStorage messages, PromptQueueStorage queue, ExecutionPauseStorage pauses) {
+internal readonly record struct ContinuationResult(ContinuationReceipt? Receipt, bool NewlyAccepted, bool Resumed,
+    RecoveredExecution? Recovery);
+
+internal sealed class SessionInputStorage(UserMessageStorage messages, PromptQueueStorage queue,
+    ContinuationStorage continuations, ExecutionPauseStorage pauses) {
   internal UserMessageResult SubmitUserMessage(Guid sessionId, SessionKind kind, long historyRevision,
       UserMessageSubmission submission, WorkAvailability availability, OperationExecution? current) {
     Guid? generation = null;
@@ -42,5 +46,21 @@ internal sealed class SessionInputStorage(UserMessageStorage messages, PromptQue
       return (result, result.First is not null);
     });
     return new(admission.First, admission.Promoted, admission.More, resumed, generation, recovery);
+  }
+
+  internal ContinuationResult Continue(Guid sessionId, long historyRevision, ContinuationSubmission submission,
+      WorkAvailability availability, Guid? current, bool stopping, bool draining, bool interrupted) {
+    var (admission, _, resumed, recovery) = pauses.Admit(sessionId, current is not null, (transaction, cold, paused) => {
+      Guid? resumable = paused && (!stopping || draining) ? current ?? cold?.Id : null;
+      InterruptControl? interrupt = resumable is { } run && interrupted
+          ? pauses.ReadInterrupt(transaction, new(sessionId, run, historyRevision)) : null;
+      bool prevented = messages.Operations.IsPrevented(transaction, sessionId,
+          new(SessionOperationKind.Continuation, submission.OperationId));
+      var decision = continuations.Start(transaction, sessionId, historyRevision, submission,
+          !prevented && availability.IsAvailable && (current is null || resumable is not null), resumable, new(interrupt, draining));
+      // A new intent during drain owns a receipt but must not release the pause yet.
+      return (decision, decision?.New == true && !draining);
+    });
+    return new(admission?.Receipt, admission?.New == true, resumed, recovery);
   }
 }

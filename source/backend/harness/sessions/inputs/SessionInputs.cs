@@ -226,29 +226,22 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
         session.ThrowIfClosed();
         SessionExecutionDriver? current = session.CurrentExecution;
         bool draining = current?.IsDrainingInterrupt == true;
-        var (admission, _, resumed, recovery) = session.WriteToStore(() => session.DecideInputAdmission(open => store.Pauses.Admit(session.Id,
-            current is not null, (transaction, cold, paused) => {
-              Guid? resumable = paused && (current?.IsStopping != true || draining) ? current?.ExecutionId ?? cold?.Id : null;
-              InterruptControl? interrupt = resumable is { } run && session.IsInterrupted
-                  ? store.Pauses.ReadInterrupt(transaction, new(session.Id, run, session.HistoryRevision)) : null;
-              bool prevented = store.UserMessages.Operations.IsPrevented(transaction, session.Id,
-                  new(SessionOperationKind.Continuation, submission.OperationId));
-              var decision = store.Continuations.Start(transaction, session.Id, session.HistoryRevision, submission,
-                  open && !prevented && session.CanStartWork && (current is null || resumable is not null), resumable, new(interrupt, draining));
-              return (decision, decision?.New == true && !draining);
-            })));
-        if (admission is null)
+        var result = session.WriteToStore(() => session.DecideInputAdmission(open =>
+            store.SessionInputs.Continue(session.Id, session.HistoryRevision, submission,
+                open ? session.StartAvailability : default, current?.ExecutionId, stopping: current?.IsStopping == true,
+                draining: draining, interrupted: session.IsInterrupted)));
+        receipt = result.Receipt;
+        if (receipt is null)
           return null;
 
-        receipt = admission.Value.Receipt;
-        if (admission.Value.New) {
-          if (recovery is not null)
+        if (result.NewlyAccepted) {
+          if (result.Recovery is { } recovery)
             executionStart = session.RestoreExecutionAfterUnlock(recovery, receipt.OperationId);
-          else if (!resumed && !draining)
+          else if (!result.Resumed && !draining)
             executionStart = session.StartExecutionAfterUnlock(receipt.ExecutionId, submission.LlmSelection!);
-          else if (resumed && current is not null)
+          else if (result.Resumed && current is not null)
             current.ResumeOperationId = receipt.OperationId;
-          if (resumed)
+          if (result.Resumed)
             session.RefreshPauses();
           else
             session.PublishChange();

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
@@ -14,6 +15,31 @@ using static Urd.Backend.Tests.Support.TestAsync;
 namespace Urd.Backend.Tests.Sessions;
 
 public sealed class ContinuationFlowTests {
+  [Fact]
+  public async Task FailedResumeRollsBackReceiptAndLeavesPauseWaiterBlocked() {
+    using var database = new TemporaryDatabase();
+    using var store = TestStore.Open(database);
+    using var client = new ScriptedChatClient(Complete);
+    var record = store.Sessions.CreatePrimary(Guid.NewGuid());
+    Guid run = Guid.NewGuid();
+    Assert.True(store.UserMessages.Submit(record.Id, 0,
+        new(Guid.NewGuid(), 0, "paused", TestLlmSelection.Default), accepting: true, run).NewlyAccepted);
+    var cause = new PauseCause(PauseReason.Quota, TestLlmSelection.Default.Connection.Id, "fixture", () => true);
+    var wait = store.Pauses.Register(new(record.Id, run, 0), cause, "main");
+    var session = new PrimarySession(record, store, _ => client);
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default, ResumePaused: true);
+    database.Execute("""
+        CREATE TRIGGER fail_resume AFTER DELETE ON execution_pauses
+        BEGIN SELECT RAISE(ABORT, 'fixture'); END;
+        """); // raw-sql: abort after writing the resume receipt
+    await Assert.ThrowsAsync<SqliteException>(() => session.ContinueAsync(resume));
+    Assert.Null(await session.ReadContinuationReceiptAsync(resume.OperationId));
+    Assert.True((await session.ReadSnapshotAsync()).RequiresRecovery);
+    Assert.Equal(PauseReason.Quota, Assert.Single(store.Pauses.ReadNotices(record.Id)).Reason);
+    Assert.False(wait.Resume.Task.IsCompleted);
+    Assert.Equal(0, client.Calls);
+  }
+
   [Fact]
   public async Task ContinueUsesAttemptedContextAndKeepsItsReceiptAcrossEdits() {
     var continuationEntered = Signal();

@@ -158,9 +158,14 @@ public sealed class PromptQueueTests {
       Assert.Null(await session.ContinueAsync(resume with { ExpectedInterruptId = null }));
       Assert.Null(await session.ContinueAsync(resume with { ExpectedInterruptId = Guid.NewGuid() }));
       var expected = new ContinuationReceipt(session.Id, resume.OperationId, run);
-      Assert.Equal(expected, await session.ContinueAsync(resume).WaitAsync(TestTimeout));
+      Task<ContinuationReceipt?> first, retry;
+      using (await session.LockAsync()) {
+        first = session.ContinueAsync(resume);
+        retry = session.ContinueAsync(resume);
+      }
+      Assert.Equal(expected, await first.WaitAsync(TestTimeout));
+      Assert.Equal(expected, await retry.WaitAsync(TestTimeout));
       Assert.Equal(expected, await session.ReadContinuationReceiptAsync(resume.OperationId));
-      Assert.Equal(expected, await session.ContinueAsync(resume));
       await Assert.ThrowsAsync<UserMessageConflictException>(() => session.ContinueAsync(resume with { ExpectedInterruptId = null }));
       SessionSnapshot pending = await session.ReadSnapshotAsync();
       Assert.False(pending.CanContinue);

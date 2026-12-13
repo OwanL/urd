@@ -84,12 +84,12 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   // Focused execution tests supply Urd-owned tools without composing shell processes.
   internal SessionManager(UrdStore store, Func<ProviderConnection, IChatClient> createChatClient,
       IReadOnlyList<AgentTool> tools, string workingDirectory, ModelSelector? modelSelector = null,
-      Func<Guid, Task>? beforeChildStart = null)
+      Func<Guid, CancellationToken, Task>? beforeChildStart = null)
       : this(store, IgnoreModelApi(createChatClient), tools, workingDirectory, modelSelector, beforeChildStart) { }
 
   internal SessionManager(UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
       IReadOnlyList<AgentTool> tools, string workingDirectory, ModelSelector? modelSelector = null,
-      Func<Guid, Task>? beforeChildStart = null)
+      Func<Guid, CancellationToken, Task>? beforeChildStart = null)
       : this(store, createChatClient, null, null, modelSelector, null, tools, Path.GetFullPath(workingDirectory), beforeChildStart) { }
 
   private static Func<ProviderConnection, LlmApi?, IChatClient> IgnoreModelApi(Func<ProviderConnection, IChatClient> createChatClient) {
@@ -100,7 +100,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   private SessionManager(UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
       AgentToolSettings? toolSettings, PreferenceManager? preferences, ModelSelector? modelSelector,
       IRemoteMcpTools? remoteMcpTools, IReadOnlyList<AgentTool> injectedTools, string? fallbackWorkingDirectory,
-      Func<Guid, Task>? beforeChildStart = null) {
+      Func<Guid, CancellationToken, Task>? beforeChildStart = null) {
     ArgumentNullException.ThrowIfNull(store);
     ArgumentNullException.ThrowIfNull(createChatClient);
     this.store = store;

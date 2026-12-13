@@ -119,9 +119,9 @@ public sealed class PausedExecutionRecoveryTests {
       Assert.False(await tree.Manager.IsSubagentLiveAsync(savedChild.SessionId));
       Assert.Equal(1, tree.ToolStarts());
       Assert.Equal(0, tree.ProviderSends());
-    }, beforeStart: child => {
+    }, beforeStart: (child, _) => {
       registered.TrySetResult(child);
-      return release.Task.WaitAsync(TestTimeout);
+      return release.Task.WaitAsync(TestTimeout, CancellationToken.None);
     });
   }
 
@@ -154,11 +154,11 @@ public sealed class PausedExecutionRecoveryTests {
         await shutdown.WaitAsync(TestTimeout);
       }
       Assert.Equal(0, tree.ProviderSends());
-    }, nested: true, beforeStart: child => {
+    }, nested: true, beforeStart: (child, _) => {
       if (Interlocked.Increment(ref registrations) != 2)
         return Task.CompletedTask;
       grandchildRegistered.TrySetResult(child);
-      return release.Task.WaitAsync(TestTimeout);
+      return release.Task.WaitAsync(TestTimeout, CancellationToken.None);
     });
   }
 
@@ -208,16 +208,18 @@ public sealed class PausedExecutionRecoveryTests {
   [InlineData(false)]
   [InlineData(true)]
   public async Task CancellingBeforeRestoreSettlesOnlyTheSavedBranch(bool cancelPending) {
-    var registered = Signal();
+    var registered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
     var release = Signal();
     int registrations = 0;
     await WithPausedTreeAsync(async tree => {
       try {
         await tree.ResumeAsync();
-        await registered.Task.WaitAsync(TestTimeout);
+        CancellationToken invocation = await registered.Task.WaitAsync(TestTimeout);
         if (cancelPending) {
           await WaitUntilAsync(() => Task.FromResult(StoredTools.Read(tree.Database)
               .Any(tool => tool.CallId == "cancel" && tool.Outcome is not null)));
+          // The saved result acknowledges the request, not delivery to the child invocation.
+          await WaitUntilAsync(() => Task.FromResult(invocation.IsCancellationRequested));
         } else {
           await tree.CancelFirstChildAsync();
         }
@@ -239,11 +241,11 @@ public sealed class PausedExecutionRecoveryTests {
       foreach (StoredExecution child in children)
         Assert.False(await tree.Manager.IsSubagentLiveAsync(child.SessionId));
     }, twoChildren: true, nested: true, firstChildBackground: cancelPending, cancelPendingOnResume: cancelPending,
-        recoveredReport: token => TextUpdates(["sibling report"], token), beforeStart: _ => {
+        recoveredReport: token => TextUpdates(["sibling report"], token), beforeStart: (_, token) => {
           if (Interlocked.Increment(ref registrations) != 1)
             return Task.CompletedTask;
-          registered.TrySetResult();
-          return release.Task.WaitAsync(TestTimeout);
+          registered.TrySetResult(token);
+          return release.Task.WaitAsync(TestTimeout, CancellationToken.None);
         });
   }
 
@@ -270,9 +272,9 @@ public sealed class PausedExecutionRecoveryTests {
       Assert.True((await tree.Primary.ReadSnapshotAsync()).RequiresRecovery);
       Assert.All(StoredExecutions.Read(tree.Database), run => Assert.Null(run.Outcome));
       Assert.Null(Assert.Single(StoredTools.Read(tree.Database), tool => tool.CallId == "first-child").ResultJson);
-    }, nested: true, expectedShutdownError: failure, beforeStart: _ => {
+    }, nested: true, expectedShutdownError: failure, beforeStart: (_, _) => {
       registered.TrySetResult();
-      return release.Task.WaitAsync(TestTimeout);
+      return release.Task.WaitAsync(TestTimeout, CancellationToken.None);
     });
   }
 
@@ -373,7 +375,7 @@ public sealed class PausedExecutionRecoveryTests {
   }
 
   private static async Task WithPausedTreeAsync(Func<PausedTree, Task> verify, bool twoChildren = false,
-      Func<Guid, Task>? beforeStart = null, Func<CancellationToken, IAsyncEnumerable<ChatResponseUpdate>>? recoveredReport = null,
+      Func<Guid, CancellationToken, Task>? beforeStart = null, Func<CancellationToken, IAsyncEnumerable<ChatResponseUpdate>>? recoveredReport = null,
       string? expectedShutdownError = null, bool nested = false, bool firstChildBackground = false,
       bool cancelPendingOnResume = false) {
     const string model = "fixture-model";

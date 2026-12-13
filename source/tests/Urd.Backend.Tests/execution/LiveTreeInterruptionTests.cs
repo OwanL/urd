@@ -107,11 +107,11 @@ public sealed class LiveTreeInterruptionTests {
           _ => ToolBatch(cancellation, Delegate("paused", "paused branch"), new("healthy", "hold_delegation"))
         }, cancellation));
     var manager = new SessionManager(store, _ => client, [holdDelegation], Path.GetDirectoryName(database.Path)!,
-        new ModelSelector(providers), async id => {
+        new ModelSelector(providers), async (id, _) => {
           if (store.Sessions.Read(id)!.OwningCallId != "nested")
             return;
           nestedRegistered.TrySetResult(id);
-          await releaseStart.Task.WaitAsync(TestTimeout);
+          await releaseStart.Task.WaitAsync(TestTimeout, CancellationToken.None);
         });
     PrimarySession root = await manager.CreatePrimaryAsync();
     Guid run = await StartAsync(root, connection);

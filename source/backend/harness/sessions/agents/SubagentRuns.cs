@@ -11,7 +11,7 @@ namespace Urd.Core.Sessions;
 internal sealed class SubagentRuns(
     UrdStore store, PreferenceManager preferences, ModelSelector? modelSelector, AgentQuestions questions,
     SessionRegistry registry, Func<SessionRecord, int, ModelBucket, SubagentSession> createChild, Func<Guid, Task> closeBrowserOwner,
-    Func<Guid, Task>? beforeChildStart = null) {
+    Func<Guid, CancellationToken, Task>? beforeChildStart = null) {
   // Runs one bounded child to its final report. The child is registered under the shutdown fence
   // before any of its work runs, cancellation stops and joins it, and its processes and registry
   // entry are released only after the run finishes. Cross-session waits hold no manager locks.
@@ -56,7 +56,7 @@ internal sealed class SubagentRuns(
       }, cancellation);
       if (child is not null) {
         if (beforeChildStart is not null)
-          await beforeChildStart(child.Id);
+          await beforeChildStart(child.Id, cancellation);
         started = await registry.WithChildAdmissionAsync(parent, async () => {
           RecoveredExecution run = store.Pauses.ReadExecution(child.Id)
               ?? throw new InvalidOperationException("The recovered subagent has no execution.");
@@ -157,7 +157,7 @@ internal sealed class SubagentRuns(
     Guid? executionId;
     try {
       if (beforeChildStart is not null)
-        await beforeChildStart(child.Id);
+        await beforeChildStart(child.Id, cancellation);
       executionId = await registry.WithChildAdmissionAsync<Guid?>(assignment.Owner, async () => {
         cancellation.ThrowIfCancellationRequested();
         // Capture and bind attachments before releasing the owner fence, using the resolved

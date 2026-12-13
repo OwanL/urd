@@ -6,8 +6,8 @@ This is a plan for a design review, not a list of confirmed defects or approval 
 
 Follow a request through the [session and shared turn](../architecture/sessions.md#session-loop),
 [context preparation](../architecture/context.md#sessioncontextmanager), [provider architecture](../architecture/provider-resilience.md#provider-architecture),
-[execution owners](../architecture/execution.md#session-execution)
-and [tool dispatch](../architecture/execution.md#tool-dispatch). Those guides own the decisions.
+[execution owners](../architecture/execution.md#session-execution), [tool dispatch](../architecture/execution.md#tool-dispatch)
+and [storage-owned transactions](../architecture/overview.md#storage-owned-transactions). Those guides own the decisions.
 The source map below describes existing code; the checks here guide migration, not a second design.
 
 ### Naming conventions
@@ -23,6 +23,19 @@ names in the source map describe today's code.
   does not mean it has been sent.
 - Use `Try` when refusal is an expected result, as in `TryStart`. Keep storage failures
   distinct from refusals.
+
+Name the storage class and `UrdStore` property explicitly, then keep the verb short.
+Use `store.SessionInputs.SubmitUserMessage`, not `store.Inputs.SubmitSessionInput`.
+
+| Storage class | Planned access |
+| --- | --- |
+| `SessionStorage` | `store.Sessions` |
+| `SessionInputStorage` | `store.SessionInputs` |
+| `SessionExecutionStorage` | `store.SessionExecutions` |
+| `LlmResponseStorage` | `store.LlmResponses` |
+| `ToolStorage` | `store.Tools` |
+| `ProviderStorage` | `store.Providers` |
+| `PreferencesStorage` | `store.Preferences` |
 
 ## How we will judge the design
 
@@ -94,6 +107,12 @@ Keep the [existing session hierarchy](../architecture/sessions.md#session-core).
 5. **Extend to pruning.** Preserve [prepass timing and inheritance](../architecture/context.md#pruning), ordinary context reuse, parallel category selection, instruction-only overflow retries and distinct `PruningCategory<T>` fallbacks. Compare first Send, follow-up and prepass costs against the original paths, including provider calls and storage transactions.
 
 Use the existing local suites as starting points: `StartingPrepassTests`, `SubagentRunTests`, `AuxiliaryRecordingTests`, `BackgroundToolExecutionTests`, `SessionStopTests`, `SessionShutdownTests`, `PausedExecutionRecoveryTests` and `AutomaticCompactionTests`. Check behaviour rather than the names of the internal owners.
+
+### Session input storage — decided
+
+1. Move transaction composition from [SessionInputs](../../source/backend/harness/sessions/inputs/SessionInputs.cs) into `SessionInputStorage.SubmitUserMessage`. Reuse the existing pause and transaction logic. Keep live execution decisions in the session. Verify a failed write rolls back all related records and a lost acknowledgement returns the saved receipt on retry.
+2. Apply the same boundary to `QueuePrompt`, `DispatchPrompts` and `Continue`. Check that a queued prompt survives restart, a repeated Continue cannot resume a later pause, and shutdown cannot race a new start. Inject a publication failure after commit: the receipt must survive without a provider call.
+3. Use `store.SessionExecutions.CreateRequest` inside the session's `CreateNextRequest` path. Keep input assignment and history capture together; prepare messages after releasing both locks. Check a late tool result against the next request and restart.
 
 ### Tool migration
 

@@ -51,6 +51,35 @@ also protects queued compaction reservations and reads of image files that sessi
 unlink. SQLite's automatic checkpoints remain enabled; read transactions must not span network
 work, waits, or unbounded rendering. Shutdown drains storage before closing the connections.
 
+### Storage-owned transactions
+
+**Decided design, not yet implemented.** Use one transaction per durable decision, not one
+per user action. `UrdStore` constructs and exposes domain storage classes. Each class groups
+related checks and writes into a complete operation. They share `Database` for connections,
+locking, commit and rollback. Keep SQL and transactions inside storage; callers never supply
+transaction callbacks. No common storage base class or generic repository is needed.
+
+For example, [session input](sessions.md#session-loop) crosses two boundaries:
+
+- `SessionInputs` holds the session lock, checks live state and keeps the shutdown check valid
+  through the write. It passes the relevant facts to `store.SessionInputs.SubmitUserMessage`.
+- `SessionInputStorage` checks for a saved decision and any earlier interrupt. It saves the
+  receipt, the accepted message's execution link and any applicable pause change together.
+  It reuses `UserMessageStorage`, `PromptQueueStorage`, `ContinuationStorage` and
+  `ExecutionPauseStorage` for the operations they already implement.
+
+Return a typed result distinguishing a new decision from a replay. An exact retry returns
+its original receipt without starting work or resuming a later pause. After commit, the
+session can register, wake or restore an execution and publish changes. Release a new execution
+only after unlocking. A failure after commit does not turn acceptance into refusal.
+
+`QueuePrompt` saves a place in the queue. `DispatchPrompts` later assigns eligible prompts to
+an execution and updates the queue atomically. `Continue` can record a pending resume without
+starting work while cleanup is still running. Creating the next request assigns its inputs and
+captures history together; recording the send attempt is a separate decision. Keep provider
+calls, tool invocation and notifications outside transactions. [SessionWriter](execution.md#session-execution)
+guards writes for its execution and publishes only saved changes.
+
 ## Access and delivery
 
 Deliver same-machine browser use first, then LAN, then Tailscale. Local access trusts programs

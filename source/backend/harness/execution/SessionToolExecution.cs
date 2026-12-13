@@ -66,7 +66,8 @@ internal sealed class SessionToolExecution {
     var foregroundTasks = new List<Task>(calls.Count);
     var failures = new List<Exception>();
     HarnessToolContext CreateHarnessContext(string callId, bool background) =>
-        recorder.CreateHarnessToolContext(callId, background) with {
+        new(recorder.Identity.SessionId, ExecutionId, callId, session.ToolServices) {
+          Background = background,
           SetWaitingForUser = timing is null ? null : waiting => timing.SetUserWait(requestId, callId, waiting)
         };
     try {
@@ -132,8 +133,15 @@ internal sealed class SessionToolExecution {
   }
 
   private async Task<LlmToolResult?> RejoinAsync(RecoveredDelegation call, ModelBucket bucket, ActiveToolCalls.Call activity) {
-    SubagentRunResult? report = await recorder.RejoinSubagentAsync(call, bucket, activity.Token);
-    if (report is null || recorder.IsInterrupted())
+    SubagentRunResult? report = await session.RejoinSubagentAsync(recorder.Identity,
+        call, bucket, activity.Token);
+    if (report is null) {
+      // Cancellation beat child startup. Report it only after saving the branch cancellation.
+      if (!await recorder.TryCancelSavedDelegationAsync(call))
+        return null;
+      report = SubagentRuns.Cancelled(call.ChildId) with { OwnerCancelled = true };
+    }
+    if (recorder.IsInterrupted())
       return null;
     ToolOutput output = SubagentTool.FormatReport(report);
     output = activity.SelectResult(output.CancellationObserved) ?? output;

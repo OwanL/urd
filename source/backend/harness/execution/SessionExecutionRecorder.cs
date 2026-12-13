@@ -5,7 +5,6 @@ using Urd.Core.Concurrency;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
 using Urd.Core.Providers;
-using Urd.Core.Preferences;
 using Urd.Core.Storage;
 using Urd.Core.Tools;
 
@@ -13,7 +12,7 @@ namespace Urd.Core.Execution;
 
 // Persists request and tool progress under the session lock, rejecting stale or stopped work.
 internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore store, AsyncLock sessionLock,
-    ExecutionIdentity identity, ISubagentRunner? subagents = null) {
+    ExecutionIdentity identity) {
   private readonly Dictionary<(string Purpose, string Channel), char> pendingPreviewSurrogates = [];
   private readonly MarkdownImageImports.Observer imageImports = store.MarkdownImageImports.ObserveExecution(identity, session.WorkingDirectory);
   // Published under the session guard; tool returns check it before formatting or waiting to save.
@@ -28,27 +27,15 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   // Tool-specific saved arguments are not dispatched. The existing child and call are rejoined.
   internal IReadOnlyList<RecoveredDelegation> ReadRecoveredDelegations() => store.Pauses.ReadDelegations(Identity);
 
-  internal async Task<SubagentRunResult?> RejoinSubagentAsync(RecoveredDelegation call, ModelBucket bucket,
-      CancellationToken cancellation) {
-    SubagentRunResult? report = await ((SessionManager)subagents!).RejoinSubagentAsync(Identity, session.SubagentDepth + 1,
-        call, bucket, cancellation);
-    if (report is not null)
-      return report;
-
-    // Cancellation beat child startup. A whole-run stop owns its saved tree (and an
-    // interrupt must preserve it); only an individual cancellation ends this branch.
+  // Only an individual cancellation ends this branch. Stop owns the whole tree;
+  // an interrupt must preserve the saved delegation.
+  internal async Task<bool> TryCancelSavedDelegationAsync(RecoveredDelegation call) {
     using var _ = await sessionLock.AcquireAsync(CancellationToken.None);
     if (!CanRecord())
-      return null;
+      return false;
     session.WriteToStore(() => store.Executions.CancelSavedDelegation(Identity, call));
-    return SubagentRuns.Cancelled(call.ChildId) with { OwnerCancelled = true };
+    return true;
   }
-
-  // One calling context per tool call. The manager owns both bounded child runs and the
-  // question broker, so ask support derives from the same instance as subagent runs.
-  internal HarnessToolContext CreateHarnessToolContext(string callId, bool background) =>
-      new(Identity.SessionId, Identity.ExecutionId, callId,
-          new ToolSessionServices(store.Sessions, subagents, (IAgentQuestions?)subagents)) { Background = background };
 
   internal async Task<ModelHistory> ReadModelHistoryAsync(Guid? requestId, CancellationToken cancellation) {
     Func<CancellationToken, ModelHistory> prepare;

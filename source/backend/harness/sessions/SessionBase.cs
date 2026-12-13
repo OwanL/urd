@@ -61,11 +61,12 @@ public abstract partial class SessionBase {
     this.modelSelector = modelSelector;
     this.subagentBucket = subagentBucket;
     manager = subagents as SessionManager;
+    ToolServices = new(store.Sessions, subagents, subagents as IAgentQuestions);
     inputs = new SessionInputs(this, store, sessionLock, manager?.Questions);
     manualCompaction = new ManualCompaction(this, store, sessionLock);
     Questions = new QuestionDelivery(this, store, sessionLock, manager?.Questions);
     executionController = new SessionExecutionController(this, store, sessionLock, createChatClient,
-        tools ?? new ToolCatalog([]), pending ?? new PendingToolCalls(), subagents);
+        tools ?? new ToolCatalog([]), pending ?? new PendingToolCalls(), manager);
     messageEditing = new MessageEditing(this, store, sessionLock, executionController);
     this.processes = processes;
   }
@@ -91,6 +92,7 @@ public abstract partial class SessionBase {
   private bool IsPrimary => Kind == SessionKind.Primary;
   internal int SubagentDepth { get; }
   internal bool IsClosed => closed;
+  internal ToolSessionServices ToolServices { get; }
   internal QuestionDelivery Questions { get; }
   internal PromptCacheMonitor PromptCache { get; } = new();
   internal SessionExecutionRecorder Recorder => CurrentExecution?.Recorder
@@ -398,6 +400,12 @@ public abstract partial class SessionBase {
     using var _ = await sessionLock.AcquireAsync();
     return StopTree(executionId, [this], expectedAction, expectedResumeOperationId, expectedInterruptId);
   }
+
+  internal Task<SubagentRunResult?> RejoinSubagentAsync(ExecutionIdentity parent, RecoveredDelegation call,
+      ModelBucket bucket, CancellationToken cancellation) =>
+      manager?.RejoinSubagentAsync(parent, SubagentDepth + 1, call, bucket, cancellation)
+          ?? throw new InvalidOperationException("This session does not support subagent runs.");
+
   internal Task<SessionExecutionResult> WaitForExecutionFinishAsync(Guid executionId, CancellationToken cancellation = default) =>
       executionController.WaitForFinishAsync(executionId, cancellation);
 

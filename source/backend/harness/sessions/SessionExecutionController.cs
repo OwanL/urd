@@ -12,7 +12,7 @@ namespace Urd.Core.Sessions;
 // Starts, stops and tracks a session's runs. The driver owns the work inside a run.
 internal sealed partial class SessionExecutionController(SessionBase session, UrdStore store, AsyncLock sessionLock,
     Func<ProviderConnection, LlmApi?, IChatClient> createChatClient, ToolCatalog tools, PendingToolCalls pending,
-    ISubagentRunner? subagents) {
+    SessionManager? manager) {
   private readonly StartingContextBuilder startingContextBuilder = new(tools, instructionDiscovery: store.InstructionDiscovery);
   private ChatGptSocketFallback? socketFallback;
   private Guid? interruptedExecutionId;
@@ -26,11 +26,11 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
       bool recovering = false, Guid? resumeOperationId = null) {
     var executionStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var identity = new ExecutionIdentity(session.Id, executionId, session.HistoryRevision);
-    var recorder = new SessionExecutionRecorder(session, store, sessionLock, identity, subagents);
+    var recorder = new SessionExecutionRecorder(session, store, sessionLock, identity);
     var fallback = selection.Connection.Route == ProviderRoute.ChatGpt ? socketFallback ??= new() : null;
     var work = new SessionExecution(recorder, session, createChatClient, selection,
         startingContextBuilder, tools, pending, compaction, compactionSkipReason,
-        (subagents as SessionManager)?.RemoteMcpTools, fallback);
+        manager?.RemoteMcpTools, fallback);
     interruptedExecutionId = null;
     Current = new SessionExecutionDriver(session, sessionLock, work, store) { ResumeOperationId = resumeOperationId };
     RetainedTask = Current.RunAsync(executionStart.Task, firstRequest, recovering);
@@ -168,7 +168,7 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
 
   internal async Task StopAndDrainAsync(bool includeDescendants = false) {
     Task drained;
-    if (includeDescendants && subagents is SessionManager manager) {
+    if (includeDescendants && manager is not null) {
       drained = manager.SignalEditStopAsync(session, BeginStop);
     } else {
       using var _ = await sessionLock.AcquireAsync();

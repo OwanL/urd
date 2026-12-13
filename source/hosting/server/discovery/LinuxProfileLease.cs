@@ -1,0 +1,129 @@
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace Urd.Server;
+
+internal static class LinuxProfileLease {
+  private const int SocketLevel = 1, PeerCredentials = 17, PeerPidFd = 77;
+  private const int CurrentDirectory = -100, NoFollow = 0x100;
+  private const int DirectoryMode = 0x4000, RegularFileMode = 0x8000;
+  private const uint IdentityFields = 0x10f; // statx: type, mode, links, UID and inode
+
+  // An abstract address has no filesystem entry or stale socket to unlink. Aliases resolve to one name.
+  internal static UnixDomainSocketEndPoint Endpoint(string root) {
+    if (!Owned(root, DirectoryMode, out var directory))
+      throw new IOException("Cannot verify the profile directory.");
+    return new UnixDomainSocketEndPoint($"\0urd.{directory.Owner:x}.{directory.DeviceMajor:x}.{directory.DeviceMinor:x}.{directory.Inode:x}");
+  }
+
+  internal static bool SameUser(Socket connection) => Peer(connection) > 0;
+
+  private static int Peer(Socket connection) {
+    Span<byte> credentials = stackalloc byte[12]; // Linux ucred: pid, uid, gid
+    return connection.GetRawSocketOption(SocketLevel, PeerCredentials, credentials) == credentials.Length &&
+        BitConverter.ToUInt32(credentials[4..]) == geteuid() ? BitConverter.ToInt32(credentials) : 0;
+  }
+
+  internal static bool Verify(Socket connection, string root, int leaseFd) {
+    try {
+      return VerifyPeer(connection, root, leaseFd);
+    } catch (Exception error) when (error is SocketException or IOException or UnauthorizedAccessException) {
+      // Missing SO_PEERPIDFD, inaccessible procfs or a disappearing peer is not proof.
+      return false;
+    }
+  }
+
+  private static bool VerifyPeer(Socket connection, string root, int leaseFd) {
+    int pid = Peer(connection);
+    if (pid <= 0 || leaseFd < 0)
+      return false;
+
+    // Get the original peer's pidfd from the socket, never by reopening a reusable PID.
+    Span<byte> bytes = stackalloc byte[sizeof(int)];
+    if (connection.GetRawSocketOption(SocketLevel, PeerPidFd, bytes) != bytes.Length)
+      return false;
+    int fd = BitConverter.ToInt32(bytes);
+    using var peer = new SafeFileHandle(fd, ownsHandle: true);
+    string path = Path.Combine(root, "urd.lock");
+    if (peer.IsInvalid || !Owned(root, DirectoryMode, out _) || !Owned(path, RegularFileMode, out var lease))
+      return false;
+
+    var watch = new PollDescriptor { Descriptor = fd, Events = 1 }; // POLLIN on exit
+    return HoldsLock(pid, leaseFd, lease) && Owned(path, RegularFileMode, out var current) &&
+        current.DeviceMajor == lease.DeviceMajor && current.DeviceMinor == lease.DeviceMinor &&
+        current.Inode == lease.Inode && poll(ref watch, 1, 0) == 0;
+  }
+
+  // Open without following a swapped symlink or waiting on a FIFO. Check the handle, not the pathname.
+  internal static FileStream OpenLog(string path) {
+    const int nonBlocking = 0x800, noFollow = 0x20000, closeOnExec = 0x80000, emptyPath = 0x1000;
+    int fd = Open(path, nonBlocking | noFollow | closeOnExec);
+    if (fd < 0) {
+      if (Marshal.GetLastPInvokeError() == 2)
+        throw new FileNotFoundException();
+      throw new IOException();
+    }
+    var handle = new SafeFileHandle(fd, ownsHandle: true);
+    try {
+      if (StatPath(fd, "", emptyPath, IdentityFields, out var info) != 0 || !Matches(info, RegularFileMode, geteuid()))
+        throw new IOException();
+      return new FileStream(handle, FileAccess.Read);
+    } catch {
+      handle.Dispose();
+      throw;
+    }
+  }
+
+  [DllImport("libc", EntryPoint = "open", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
+  private static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+  private static bool Owned(string path, int type, out LinuxStat info) =>
+      StatPath(CurrentDirectory, path, NoFollow, IdentityFields, out info) == 0 && Matches(info, type, geteuid());
+
+  private static bool Matches(LinuxStat info, int type, uint owner) =>
+      (info.Mask & IdentityFields) == IdentityFields && info.Owner == owner &&
+      (info.Mode & 0xf000) == type && (type == DirectoryMode || info.Links == 1);
+
+  private static bool HoldsLock(int pid, int leaseFd, LinuxStat lease) {
+    // Inspect just the hinted descriptor, without opening or competing for urd.lock.
+    using var info = File.Open($"/proc/{pid}/fdinfo/{leaseFd}", FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+    Span<byte> buffer = stackalloc byte[4096];
+    int size = info.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+    if (size == buffer.Length)
+      return false;
+
+    string device = $"{lease.DeviceMajor:x2}:{lease.DeviceMinor:x2}:{lease.Inode}";
+    string expected = $"lock: 1: FLOCK ADVISORY WRITE {pid} {device} 0 EOF";
+    return Encoding.ASCII.GetString(buffer[..size]).Split('\n').Any(line =>
+        string.Join(' ', line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) == expected);
+  }
+
+  [StructLayout(LayoutKind.Explicit, Size = 256)]
+  private struct LinuxStat {
+    [FieldOffset(0)] internal uint Mask;
+    [FieldOffset(16)] internal uint Links;
+    [FieldOffset(20)] internal uint Owner;
+    [FieldOffset(28)] internal ushort Mode;
+    [FieldOffset(32)] internal ulong Inode;
+    [FieldOffset(136)] internal uint DeviceMajor;
+    [FieldOffset(140)] internal uint DeviceMinor;
+  }
+
+  [StructLayout(LayoutKind.Explicit, Size = 8)]
+  private struct PollDescriptor {
+    [FieldOffset(0)] internal int Descriptor;
+    [FieldOffset(4)] internal short Events;
+  }
+
+  [DllImport("libc", EntryPoint = "statx", BestFitMapping = false, ThrowOnUnmappableChar = true)]
+  private static extern int StatPath(int directory, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+      int flags, uint mask, out LinuxStat info);
+
+  [DllImport("libc")]
+  private static extern uint geteuid();
+
+  [DllImport("libc")]
+  private static extern int poll(ref PollDescriptor descriptor, nuint count, int timeout);
+}

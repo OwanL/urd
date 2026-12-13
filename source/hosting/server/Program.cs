@@ -25,7 +25,7 @@ namespace Urd.Server;
 internal static class Program {
   public static async Task<int> Main(string[] args) {
     if (args is ["--cli", ..])
-      return await CheckoutCommand.RunAsync(args[1..]);
+      return await CommandLine.RunAsync(args[1..]);
     if (OperatingSystem.IsLinux() && LinuxShellSupervisor.TryRun(args, out int supervisorExitCode))
       return supervisorExitCode;
     if (BuildHost.TryRun(args, out int hostExitCode))
@@ -205,6 +205,8 @@ internal static class Program {
       }
       if (options.LauncherPipe is not null)
         launcherPipe = new LauncherPipe(options.LauncherPipe, origin);
+      await using var discovery = ProfileDiscovery.Listen(options.DataRoot, directoryLock, origin.Port,
+          app.Lifetime.ApplicationStopping, new ProfileOperations(options.DataRoot, buildManagement, preferences, store));
       onReady(origin, lanHosting);
       if (launcherPipe is null)
         await shutdownRequested.Task;

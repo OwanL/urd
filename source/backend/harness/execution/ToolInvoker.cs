@@ -92,7 +92,7 @@ internal static class ToolInvoker {
   internal static LocalReader ResolveReader(IReadOnlyList<AgentTool> tools, IReadOnlyList<AIFunctionDeclaration> offered) {
     LocalReader reader = LocalReader.None;
     foreach (AgentTool tool in tools) {
-      if (tool is not (ReadTool or ReadFileToolVariant or BashTool)
+      if (tool is not (ReadTool or BashTool)
           || !offered.Any(definition => definition.Name == tool.Name && AgentToolDeclaration.Matches(tool, definition)))
         continue;
       if (tool is BashTool)

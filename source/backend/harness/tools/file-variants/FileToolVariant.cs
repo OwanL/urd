@@ -11,20 +11,21 @@ internal abstract class FileToolVariant(AgentTool generic) : AgentTool {
 
   public override Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {
     try {
-      if (arguments.ValueKind != JsonValueKind.Object)
-        throw new ArgumentException("Arguments must be an object.");
-      JsonElement properties = ParametersSchema.GetProperty("properties");
-      foreach (string name in arguments.EnumerateObject().Select(property => property.Name))
-        if (!properties.TryGetProperty(name, out _))
-          throw new ArgumentException($"Unsupported argument: {name}.");
-      JsonElement translated = Translate(arguments);
-      return RunTranslated(generic, translated, context, cancellation);
+      Validate(arguments, ParametersSchema);
+      return generic.RunAsync(Translate(arguments), context, cancellation);
     } catch (Exception error) when (ToolFailures.IsExpected(error)) {
       return Task.FromResult(new ToolOutput($"{Name} failed: {error.Message}", [], IsError: true));
     }
   }
 
   protected abstract JsonElement Translate(JsonElement arguments);
-  protected virtual Task<ToolOutput> RunTranslated(AgentTool tool, JsonElement arguments, ToolContext context,
-      CancellationToken cancellation) => tool.RunAsync(arguments, context, cancellation);
+
+  internal static void Validate(JsonElement arguments, JsonElement schema) {
+    if (arguments.ValueKind != JsonValueKind.Object)
+      throw new ArgumentException("Arguments must be an object.");
+    JsonElement properties = schema.GetProperty("properties");
+    foreach (string name in arguments.EnumerateObject().Select(property => property.Name))
+      if (!properties.TryGetProperty(name, out _))
+        throw new ArgumentException($"Unsupported argument: {name}.");
+  }
 }

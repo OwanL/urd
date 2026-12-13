@@ -10,6 +10,19 @@ public sealed class FileToolVariantTests : IDisposable {
   private readonly FileMutationQueue files = new();
 
   [Theory]
+  [InlineData(ModelFamily.Anthropic, "Read")]
+  [InlineData(ModelFamily.Google, "read_file")]
+  public void BoundReadKeepsItsSurfaceAcrossFamilies(ModelFamily original, string name) {
+    AgentTool bound = FileToolVariants.For(new ReadTool(files), original);
+    var catalog = new ToolCatalog([bound]);
+    foreach (ModelFamily family in Enum.GetValues<ModelFamily>()) {
+      Assert.Same(bound, FileToolVariants.For(bound, family));
+      Assert.Same(bound, Assert.Single(catalog.ForFamily(family)));
+      Assert.Equal(name, Assert.Single(catalog.Restore([AgentToolDeclaration.Create(bound)], family)).Name);
+    }
+  }
+
+  [Theory]
   [InlineData(ModelFamily.Anthropic, "Read", "Write", "Edit")]
   [InlineData(ModelFamily.Google, "read_file", "write_file", "replace")]
   public void SelectsNamesAndSupportedSchemas(ModelFamily family, string read, string write, string edit) {

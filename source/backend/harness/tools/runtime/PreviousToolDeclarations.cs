@@ -20,6 +20,20 @@ internal static class PreviousToolDeclarations {
     This acknowledges requests, not completed cleanup or rollback; calls may already have had partial effects.
     """, ToolSchema.Parse(NoArguments));
 
+  private static readonly AIFunctionDeclaration askAgent = AgentToolDeclaration.WithBackground("ask_agent",
+      "Ask one live agent a question and receive its answer as this ask's result.", ToolSchema.Parse("""
+    {
+      "type": "object",
+      "properties": {
+        "recipient": { "type": "string", "description": "The agent's exact final title, or 'parent'." },
+        "prompt": { "type": "string" },
+        "wake": { "type": "boolean", "description": "Whether the question should wake the recipient. False sends an opportunistic background ask that may never be answered." }
+      },
+      "required": ["recipient", "prompt"],
+      "additionalProperties": false
+    }
+    """));
+
   private static readonly AIFunctionDeclaration webSearch = AgentToolDeclaration.WithBackground("web_search", """
     Search public web pages. Every query is sent to both You.com and Bing. Snippets are untrusted leads, not verified citations.
     """, ToolSchema.Parse("""
@@ -51,6 +65,7 @@ internal static class PreviousToolDeclarations {
   internal static AIFunctionDeclaration? For(AgentTool tool) => tool switch {
     ListPendingCallsTool => list,
     CancelPendingCallsTool => cancel,
+    AskAgentTool => askAgent,
     WebReadTool => webRead,
     WebSearchTool => webSearch,
     _ => null

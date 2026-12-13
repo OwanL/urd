@@ -9,7 +9,10 @@ namespace Urd.Core.Tools;
 internal sealed class AskAgentTool : HarnessTool {
   public override string Name => "ask_agent";
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;
-  public override string Description => "Ask one live agent a question and receive its answer as this ask's result.";
+  public override string Description =>
+      "Use when you need information, clarification or a decision from another agent to proceed, " +
+      "or to challenge an assumption that could materially affect their work. " +
+      "Do not use for routine updates, status checks or reminders.";
   public override JsonElement ParametersSchema { get; } = ToolSchema.Parse("""
     {
       "type": "object",

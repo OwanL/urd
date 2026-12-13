@@ -2,7 +2,7 @@
 
 See the [plan](implementation-plan.md) for acceptance criteria and the [audit](architecture-audit.md) for decisions. The application baseline is `00e9eea2`. The full local Linux x64 suite passed at the planning commit `ae7d9efc`. Tests use owned fixtures, not live accounts or profiles. Changes interleave: compare each revision to its parent. Deltas are net [source lines](testing.md), including test helpers.
 
-Full Linux x64 verification passed at `c65df37c` (B), `d5566c71` (A including the expiry fix) and `4f7c50c2` (both audit follow-ups, C through scheduled dispatch, the send-marker and fallback-title fixes, E2 characterization tests). At the last revision, application / test lines were 110,867 / 95,563, up 262 / 989 from baseline.
+Full Linux x64 verification passed at `c65df37c` (B), `d5566c71` (A including the expiry fix), `4f7c50c2` (both audit follow-ups, C through scheduled dispatch, the send-marker and fallback-title fixes, E2 characterization tests) and `05d438a5` (C through Continue and D1). At the last revision, application / test lines were 110,881 / 95,715, up 276 / 1,141 from baseline.
 
 ## A. Protect saved work
 
@@ -27,3 +27,36 @@ The independent audit caught the A4 regression. Keep refusal decisions at the re
 | B3 `c65df37c` | Named request options replace positional flags. `TranscriptCoverage` matched 772 sizing cases. Staging stays with the viewport that cancels it. Checked supersession in the coordinator; Chromium verified reversed scrolling and drag selection across arrivals after mouse-up, not mid-drag promotion. | +43 / +41 |
 
 The independent audit found no production regression. Pin the complete claim workload to an exact source revision before C3. Do not infer smoother rendering or lower total memory use from these measurements.
+
+## C. Move durable decisions
+
+| Item | Before and after | App / tests |
+| --- | --- | ---: |
+| C1 `4411dbce` | Send calls `store.SessionInputs.SubmitUserMessage` instead of composing the transaction. On both paths, forced rollback preserved the pause and pending input; retry after reopen started once. Publication failure after driver registration retained the committed receipt without another start. | +25 / +41 |
+| C2 queue `bb1c59b1` | `PromptQueueStorage.Enqueue` already owned the write. Removed a duplicate hold lookup, not the post-commit refresh. Concurrent retries published twice with one receipt, advanced the queue version once and retained the hold. | −1 / +55 |
+| C2 dispatch `6e4168ad` | Scheduled dispatch delegates the transaction to `SessionInputStorage.DispatchPrompts`. Aborting pause deletion rolled back promotion and generation without releasing the waiter or calling the model. Reopen restored the same run with both inputs in order. | +9 / +45 |
+| C2 Continue `c624f032` | `SessionInputStorage.Continue` decides replay and pause release. Aborting pause deletion rolled back the receipt without waking the waiter. Concurrent Resume retries retained one intent. Restart during cleanup revoked the intent but preserved the receipt and queue. | +14 / +31 |
+| Before C3 `cd8d3456` | Stop during delegation eligibility: user rows placed in model history 1→0, model calls 0→0. Reopen retained the pending submission; ending the pause reported it as not sent. No automatic resend. The disposable probe blocked eligibility using private state. The committed test fails the lookup instead. | +2 / +27 |
+
+A separate Continue probe threw during publication after registering the driver. Before and after C2, retry returned the exact committed receipt, the registered run required recovery and the Continue client received no calls. This did not simulate a crash between commit and registration.
+
+## D. Share the turn, not the lifetime
+
+| Item | Before and after | App / tests |
+| --- | --- | ---: |
+| Before D1 `4f7c50c2` | A fallback-title save failure left a held main request running. Rejecting either generated or fallback title publication in SQLite now cancels held work, preserves the error and does not retry. Generation errors alone still allow fallback. | 0 / +46 |
+| D1 `05d438a5` | Each session selects its own title input. Title and tool notifications now check the live recorder, not just the run ID. A retained recorder could previously write to a resumed run with the same ID and revision. Tests now reject stale writes, wake-ups and fatal notifications. A held title allowed one late tool result without an extra request. | 0 / +121 |
+
+The tests deliberately retained an old recorder. They do not show that work escaped a normal join. Reverting the notification guard to ID-only failed both checks in six runs. The wake check depends on lock-queue ordering, which is not guaranteed. The D1 comparison against `4f7c50c2` preserved inputs and effects for first Send, follow-up, continuation after compaction and cold resume. Model calls stayed at 3/1/2/1 and storage transactions at 38/10/26/18. Median managed allocation changed by less than 1% in each case. Repeat on the integrated base before D2.
+
+## E. Simplify extension points
+
+| Item | Before and after | App / tests |
+| --- | --- | ---: |
+| E2 baseline `88c1c653` | Added tests for Copilot protocol drift, stale catalogue removal and distinct endpoints sharing one model alias. No production change. Scripted client baseline only, not a comparison with the proposed model entry point. | 0 / +74 |
+
+## F. CLI feasibility
+
+F1 remains an experiment. In a disposable Linux x64 build of `6889361d`, a separate selector found the ready server by profile, both standalone and as a supervised child. The fixture compared the connected peer's credentials and kernel lock ownership with the selected profile. The captured open target matched the ready address. A second responder repeating valid details without holding the lock failed verification. No browser was opened.
+
+This is not an installed command or a combined three-copy test. Checkout routing was tested separately with stubbed build and test steps. Crash recovery for stale sockets, long paths, native Windows and macOS discovery, and the [stopped-build guarantee](architecture-audit.md#launchers-cli-and-packaging--decided-direction) remain unproven. No launcher or installation changes.

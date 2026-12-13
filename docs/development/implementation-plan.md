@@ -89,7 +89,7 @@ Follow the [targeting and lifecycle decisions](architecture-audit.md#launchers-c
 
    | Case | Required result |
    | --- | --- |
-   | Start while stopped | Find the confirmed build even with a custom host state path and newer output. A missing build requires a choice. No second build catalogue. |
+   | Start while stopped | Find the confirmed build even with a custom host state path and newer output. Require a choice if the record is missing, conflicting or the build has been replaced. No second build catalogue. |
    | Agent restarts its own server | Hand off before interrupting sessions. Simulate loss of the [initiating shell](../../source/backend/harness/tools/shell/ShellProcess.cs#L73-L84) on acceptance. The operation must survive without waiting on itself. |
    | Slow or failed shutdown | Reuse server shutdown and `SessionManager.ShutdownSessionsAsync`. Hold cleanup beyond [the host's five-second stop limit](../../source/hosting/server/build-management/BuildHost.cs#L281-L294). Neither timeout nor pipe loss proves safe drain or profile release. |
    | Supervised trial | Coordinate with Keep in the host. Test both race winners and a competing standalone start during restore. Reuse rollback for an unconfirmed trial; Stop must exit without relaunch, restart must reach readiness on the confirmed build. A failed restore is not success. |

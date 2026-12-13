@@ -53,16 +53,16 @@ work, waits, or unbounded rendering. Shutdown drains storage before closing the 
 
 ### Storage-owned transactions
 
-**Decided design, not yet implemented.** Use one transaction per durable decision, not one
-per user action. `UrdStore` constructs and exposes domain storage classes. Each class groups
-related checks and writes into a complete operation. They share `Database` for connections,
-locking, commit and rollback. Keep SQL and transactions inside storage; callers never supply
-transaction callbacks. No common storage base class or generic repository is needed.
+Use one transaction per durable decision, not one per user action. `UrdStore` exposes domain
+storage classes. Each groups related checks and writes into a complete operation. They share
+`Database` for connections, locking, commit and rollback. Keep SQL and transaction callbacks
+inside storage. No common storage base class or generic repository is needed.
 
 For example, [session input](sessions.md#session-loop) crosses two boundaries:
 
 - `SessionInputs` holds the session lock, checks live state and keeps the shutdown check valid
-  through the write. It passes the relevant facts to `store.SessionInputs.SubmitUserMessage`.
+  through the write. For Send and Continue, it passes the snooze deadline rather than a fixed
+  decision: the snooze can expire while waiting for the writer.
 - `SessionInputStorage` checks for a saved decision and any earlier interrupt. It saves the
   receipt, the accepted message's execution link and any applicable pause change together.
   It reuses `UserMessageStorage`, `PromptQueueStorage`, `ContinuationStorage` and
@@ -73,12 +73,16 @@ its original receipt without starting work or resuming a later pause. After comm
 session can register, wake or restore an execution and publish changes. Release a new execution
 only after unlocking. A failure after commit does not turn acceptance into refusal.
 
-`QueuePrompt` saves a place in the queue. `DispatchPrompts` later assigns eligible prompts to
-an execution and updates the queue atomically. `Continue` can record a pending resume without
-starting work while cleanup is still running. Creating the next request assigns its inputs and
-captures history together; recording the send attempt is a separate decision. Keep provider
-calls, tool invocation and notifications outside transactions. [SessionWriter](execution.md#session-execution)
-guards writes for its execution and publishes only saved changes.
+`PromptQueueStorage.Enqueue` saves a place in the queue. When steering a running execution,
+the queue can attach eligible prompts directly before the next request. Scheduled dispatch
+uses `SessionInputStorage.DispatchPrompts` because it may also restore a paused execution.
+`SessionInputStorage.Continue` can record a pending resume without releasing the pause during
+cleanup. Restart revokes that intent, not its receipt or queued input.
+
+Creating the next request assigns its inputs and captures history together. Recording the
+send attempt is a separate decision. Keep provider calls, tool invocation and notifications
+outside transactions. The [execution writer](execution.md#session-execution) guards writes
+for its execution and publishes only saved changes.
 
 ## Access and delivery
 

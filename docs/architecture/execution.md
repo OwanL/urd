@@ -22,8 +22,10 @@ request-only model I/O. Tool-capable title/pruning reuse turn mechanics through
 `ConversationRunner`, with isolated durable snapshots, histories and usage, the
 parent's execution guard and only their supplied exploration capabilities. They do not claim main
 input or deliver completions to main history. Join all owned branches before settlement; a late
-title does not block main requests. See [providers](../features/providers.md) for route/auth and
-request retry policies.
+title does not block main requests. Title and tool completions ask the recorder to recheck
+readiness under the session lock. It checks that it still owns the run before waking or
+stopping it. A resume can reuse the execution ID and history revision with a new recorder.
+See [providers](../features/providers.md) for route/auth and request retry policies.
 
 ### Session execution
 

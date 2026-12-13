@@ -48,8 +48,7 @@ internal sealed class PromptQueueStorage(Database database, UserMessageStorage m
     // resumed. Rehold only on its first enqueue, atomically with the queue insertion.
     var operation = new SessionOperation(SessionOperationKind.Prompt, submission.SubmissionId);
     var interrupted = messages.Operations.ReadInterrupt(transaction, sessionId, operation);
-    if (interrupted?.Status == OperationInterruptStatus.Requested && !executionInterrupted
-        && messages.Operations.ReadQueueHold(transaction, sessionId) is null)
+    if (interrupted?.Status == OperationInterruptStatus.Requested && !executionInterrupted)
       messages.Operations.HoldQueue(transaction, sessionId);
     return (new PromptQueueReceipt(sessionId, submission, PromptQueueStatus.Queued), true);
   });

@@ -13,6 +13,61 @@ namespace Urd.Backend.Tests.Sessions;
 
 public sealed class PromptQueueTests {
   [Fact]
+  public async Task ConcurrentRetriesPublishTheCommittedPromptTwiceButAdvanceQueueVersionOnce() {
+    using var database = new TemporaryDatabase();
+    using var store = TestStore.Open(database);
+    using var client = new ScriptedChatClient(Complete);
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, _ => client);
+    UserMessageSubmission prompt = MakePrompts(1)[0];
+    var hold = await session.InterruptOperationAsync(new(SessionOperationKind.Prompt, prompt.SubmissionId));
+    long version = Assert.IsType<long>((await session.ReadSnapshotAsync()).PromptQueueVersion);
+    var published = new List<PromptQueueReceipt?>();
+    using var subscription = await session.SubscribeAsync(_ =>
+        published.Add(store.PromptQueue.ReadReceipt(session.Id, prompt.SubmissionId)), watched: true);
+    published.Clear();
+
+    Task<PromptQueueReceipt> first, retry;
+    using (await session.LockAsync()) {
+      first = session.QueuePromptAsync(prompt);
+      retry = session.QueuePromptAsync(prompt);
+    }
+    var receipt = await first.WaitAsync(TestTimeout);
+    Assert.Equal(receipt, await retry.WaitAsync(TestTimeout));
+    Assert.Equal([receipt, receipt], published);
+    SessionSnapshot snapshot = await session.ReadSnapshotAsync();
+    Assert.Equal(version + 1, snapshot.PromptQueueVersion);
+    Assert.Equal(hold.InterruptId, snapshot.PromptQueueInterruptId);
+    await AssertPromptQueueAsync(session, held: true, [prompt]);
+    Assert.Equal(0, client.Calls);
+  }
+
+  [Fact]
+  public async Task ShutdownFencesBothNewAndRetriedEnqueuesWaitingForTheSessionLock() {
+    using var database = new TemporaryDatabase();
+    using var store = TestStore.Open(database);
+    using var client = new ScriptedChatClient(Complete);
+    await using var manager = new SessionManager(store, _ => client);
+    PrimarySession session = await manager.CreatePrimaryAsync();
+    UserMessageSubmission[] prompts = MakePrompts(2);
+    await session.InterruptOperationAsync(new(SessionOperationKind.Prompt, prompts[0].SubmissionId));
+    var receipt = await session.QueuePromptAsync(prompts[0]);
+
+    Task<PromptQueueReceipt> fresh, retry;
+    Task shutdown;
+    using (await session.LockAsync()) {
+      fresh = session.QueuePromptAsync(prompts[1]);
+      retry = session.QueuePromptAsync(prompts[0]);
+      shutdown = manager.ShutdownSessionsAsync();
+    }
+    await Assert.ThrowsAsync<InvalidOperationException>(() => fresh.WaitAsync(TestTimeout));
+    await Assert.ThrowsAsync<InvalidOperationException>(() => retry.WaitAsync(TestTimeout));
+    await shutdown.WaitAsync(TestTimeout);
+    Assert.Equal(receipt, store.PromptQueue.ReadReceipt(session.Id, prompts[0].SubmissionId));
+    Assert.Null(store.PromptQueue.ReadReceipt(session.Id, prompts[1].SubmissionId));
+    Assert.Equal(0, client.Calls);
+  }
+
+  [Fact]
   public async Task PromptsQueuedWhileStopDrainsStayHeldAndCanBeRemoved() {
     var entered = Signal();
     var releaseProvider = Signal();

@@ -8,7 +8,7 @@ namespace Urd.Core.Context;
 // Asks an auxiliary model which unprotected starting resources a task needs, one category at a time,
 // in an isolated conversation. A failed selection falls back instead of failing the session.
 internal sealed class StartingResourcePruner(
-    ConversationRunner runner,
+    SessionLoop runner,
     ResolvePruningModel resolveModel,
     SavePruningProgress saveProgress,
     string taskInput) {
@@ -37,7 +37,7 @@ internal sealed class StartingResourcePruner(
     RetainsAllOnFailure = true
   };
 
-  private readonly ConversationRunner runner = runner ?? throw new ArgumentNullException(nameof(runner));
+  private readonly SessionLoop runner = runner ?? throw new ArgumentNullException(nameof(runner));
   private readonly ResolvePruningModel resolveModel = resolveModel ?? throw new ArgumentNullException(nameof(resolveModel));
   private readonly SavePruningProgress saveProgress = saveProgress ?? throw new ArgumentNullException(nameof(saveProgress));
   private readonly string taskInput = taskInput ?? throw new ArgumentNullException(nameof(taskInput));

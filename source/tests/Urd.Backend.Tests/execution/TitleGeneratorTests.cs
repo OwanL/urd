@@ -49,7 +49,7 @@ public sealed class TitleGeneratorTests {
 
     var answers = new Queue<string>(retry is null ? [first] : [first, retry]);
     var client = new ScriptedChatClient(token => TextUpdates([answers.Dequeue()], token));
-    var runner = new ConversationRunner(fixture.Session.Recorder, _ => client, [], fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(fixture.Session.Recorder, _ => client, [], fixture.Session.WorkingDirectory);
     try {
       Task<string> generation = TitleGenerator.GenerateAsync(runner, TestLlmSelection.DefaultResolution,
           "name this session", CancellationToken.None).WaitAsync(TestTimeout);

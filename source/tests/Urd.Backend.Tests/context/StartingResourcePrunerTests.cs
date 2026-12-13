@@ -28,7 +28,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
     var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
     var client = new ScriptedChatClient(token => TextUpdates([answer], token));
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     int resolutions = 0;
     var pruner = new StartingResourcePruner(runner, (purpose, _) => {
       Assert.Equal(AuxiliaryModelPurpose.Skills, purpose);
@@ -75,7 +75,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
     string answer = JsonSerializer.Serialize(new { keptIds = new[] { "s3", "s2" } });
     var client = new ScriptedChatClient(token => TextUpdates([answer], token));
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var pruner = CreatePruner(runner, _ => Task.CompletedTask);
 
     var result = await pruner.PruneAsync([first, different, second], 0, CancellationToken.None).WaitAsync(TestTimeout);
@@ -103,7 +103,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
     int response = -1;
     var client = new ScriptedChatClient(token => TextUpdates([answers[Interlocked.Increment(ref response)]], token));
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var pruner = CreatePruner(runner, _ => Task.CompletedTask);
 
     for (int index = 0; index < answers.Length; index++) {
@@ -129,7 +129,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
         JsonSerializer.SerializeToElement(new { type = "object", properties = new { path = new { type = "string" } } }));
     var client = new ScriptedChatClient(token => TextUpdates(["{\"keptIds\":[\"candidate-tool\"]}"], token));
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var pruner = CreatePruner(runner, _ => Task.CompletedTask);
 
     StartingResourcePruningResult<AIFunctionDeclaration> result =
@@ -148,7 +148,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
     var expected = new InvalidOperationException("status write failed");
     var client = new ScriptedChatClient(token => TextUpdates(["unused"], token));
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution),
         (_, _, _) => Task.FromException(expected), "task");
 
@@ -168,7 +168,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
       BEGIN SELECT RAISE(ABORT, 'Injected auxiliary output failure'); END;
       """);
     var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution), (status, _, _) => {
       statuses.Enqueue(status);
       return Task.CompletedTask;
@@ -184,7 +184,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
   public async Task CancellationWritesTerminalStatusAndPropagates() {
     var client = new ScriptedChatClient(token => TextUpdates(["unused"], token));
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
     var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution), (status, _, _) => {
       statuses.Enqueue(status);
@@ -222,7 +222,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
       }
     });
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
     var pruner = CreatePruner(runner, status => { statuses.Enqueue(status); return Task.CompletedTask; });
 
@@ -259,7 +259,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
     DiscoveredInstructionDocument document = Instruction("one", "inline optional content");
     var client = new ScriptedChatClient(_ => throw new ProviderOperationException(ProviderFailure.ContextWindowExceeded));
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
     var pruner = CreatePruner(runner, status => { statuses.Enqueue(status); return Task.CompletedTask; });
 
@@ -288,7 +288,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
     DiscoveredInstructionDocument document = Instruction("too-large-to-inline", new string('x', 4096));
     var client = new ScriptedChatClient(_ => throw new ProviderOperationException(ProviderFailure.ContextWindowExceeded));
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var pruner = CreatePruner(runner, _ => Task.CompletedTask);
 
     StartingResourcePruningResult<DiscoveredInstructionDocument> result =
@@ -314,7 +314,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
       _ => throw new ProviderOperationException(ProviderFailure.ProviderUnavailable)
     });
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var pruner = CreatePruner(runner, _ => Task.CompletedTask);
 
     StartingResourcePruningResult<DiscoveredInstructionDocument> result =
@@ -334,7 +334,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
     DiscoveredSkill[] skills = [Skill("first-overflow", "First"), Skill("second-overflow", "Second")];
     var client = new ScriptedChatClient(_ => throw new ProviderOperationException(ProviderFailure.ContextWindowExceeded));
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var pruner = CreatePruner(runner, _ => Task.CompletedTask);
 
     StartingResourcePruningResult<DiscoveredSkill> result =
@@ -351,7 +351,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
         JsonSerializer.SerializeToElement(new { type = "object" }));
     var client = new ScriptedChatClient(_ => throw new ProviderOperationException(ProviderFailure.ProviderUnavailable));
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var pruner = CreatePruner(runner, _ => Task.CompletedTask);
 
     var result = await pruner.PruneAsync([tool], 1, CancellationToken.None).WaitAsync(TestTimeout);
@@ -372,7 +372,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
       return TextUpdates([JsonSerializer.Serialize(new { keptIds = new[] { "i2" } })], token);
     });
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
     var pruner = CreatePruner(runner, status => { statuses.Enqueue(status); return Task.CompletedTask; });
 
@@ -403,7 +403,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
     string[] values = Enumerable.Range(0, 40).Select(index => $"{index:D2}" + new string('é', 250)).ToArray();
     var client = new ScriptedChatClient(token => TextUpdates([skills ? "{\"keptIds\":[\"s1\",\"s43\"]}" : "{\"keptIds\":[\"i1\",\"i43\"]}"], token));
     await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
     var pruner = CreatePruner(runner, _ => Task.CompletedTask);
     int estimatedTokens;
     if (skills) {
@@ -483,7 +483,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
         return TextUpdates([JsonSerializer.Serialize(new { keptIds = selected })], token);
       });
       await using RunningParent parent = await StartParentAsync();
-      var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [new ReadTool(new FileMutationQueue())], directory);
+      var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => client, [new ReadTool(new FileMutationQueue())], directory);
       var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution),
           (_, _, _) => Task.CompletedTask, "Audit the project.");
       object[] previousManifest;
@@ -549,7 +549,7 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
       new(text, Path.Combine(Path.GetTempPath(), $"{name}.instructions.md"), Path.GetTempPath());
 
   private static StartingResourcePruner CreatePruner(
-      ConversationRunner runner,
+      SessionLoop runner,
       Func<StartingResourcePruningStatus, Task> saveStatus) =>
       new(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution), (status, _, _) => saveStatus(status), "Choose relevant resources.");
 

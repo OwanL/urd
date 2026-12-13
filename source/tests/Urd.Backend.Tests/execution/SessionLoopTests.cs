@@ -10,9 +10,9 @@ using static Urd.Backend.Tests.Support.TestAsync;
 
 namespace Urd.Backend.Tests.Execution;
 
-// ConversationRunner owns one isolated auxiliary loop over a borrowed client; the parent
+// SessionLoop owns one isolated auxiliary loop over a borrowed client; the parent
 // execution stays paused and must settle cleanly after the auxiliary run joins.
-public sealed class ConversationRunnerTests {
+public sealed class SessionLoopTests {
   [Fact]
   public async Task ToolRoundCompletesDurablyAndProjectsPortableContinuation() {
     var mainWaiting = Signal();
@@ -31,7 +31,7 @@ public sealed class ConversationRunnerTests {
     ];
     int scriptedCalls = 2;
     var client = new ScriptedChatClient(token => Script(token));
-    var runner = new ConversationRunner(fixture.Session.Recorder, _ => client, tools, directory);
+    var runner = new SessionLoop(fixture.Session.Recorder, _ => client, tools, directory);
     ChatMessage[] input = [new(ChatRole.System, "Choose resources."), new(ChatRole.User, "explore")];
 
     var gemini = new AuxiliaryModelResolution(TestLlmSelection.Default with { Family = ModelFamily.Google }, false);
@@ -108,7 +108,7 @@ public sealed class ConversationRunnerTests {
       Interlocked.Increment(ref evaluations);
       return text == "second" ? null : "The session name must be short.";
     }
-    var runner = new ConversationRunner(fixture.Session.Recorder, _ => client, [], fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(fixture.Session.Recorder, _ => client, [], fixture.Session.WorkingDirectory);
 
     string answer = await runner.RunAsync("title", TestLlmSelection.DefaultResolution,
         [new(ChatRole.User, "name this session")], Evaluate, CancellationToken.None).WaitAsync(TestTimeout);
@@ -148,7 +148,7 @@ public sealed class ConversationRunnerTests {
       BEGIN SELECT RAISE(ABORT, 'Injected auxiliary output failure'); END;
       """);
     var client = new ScriptedChatClient(token => TextUpdates(["first"], token));
-    var runner = new ConversationRunner(fixture.Session.Recorder, _ => client, [], fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(fixture.Session.Recorder, _ => client, [], fixture.Session.WorkingDirectory);
 
     try {
       await Assert.ThrowsAsync<AuxiliaryExecutionException>(() => runner.RunAsync("title", TestLlmSelection.DefaultResolution,
@@ -173,7 +173,7 @@ public sealed class ConversationRunnerTests {
     await mainWaiting.Task.WaitAsync(TestTimeout);
 
     var client = new ScriptedChatClient(token => TextUpdates(["ignored"], token));
-    var runner = new ConversationRunner(fixture.Session.Recorder, _ => client, [], fixture.Session.WorkingDirectory);
+    var runner = new SessionLoop(fixture.Session.Recorder, _ => client, [], fixture.Session.WorkingDirectory);
 
     await Assert.ThrowsAsync<OperationCanceledException>(() => runner.RunAsync("title", TestLlmSelection.DefaultResolution,
         [new(ChatRole.User, "private title task")], null, new CancellationToken(canceled: true)).WaitAsync(TestTimeout));

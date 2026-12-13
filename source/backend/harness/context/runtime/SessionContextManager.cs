@@ -46,7 +46,7 @@ internal sealed class SessionContextManager(SessionBase session, SessionExecutio
     return new(boundary, task, newMessages, captured);
   }
 
-  internal async Task<StartingContext> PrepareAsync(Preparation plan, ConversationRunner auxiliary, bool recovering) {
+  internal async Task<StartingContext> PrepareAsync(Preparation plan, SessionLoop auxiliary, bool recovering) {
     Guid boundary = plan.Boundary;
     // A cold resume reuses saved context, or falls back without replaying auxiliary tool effects.
     StartingResourcePruner? pruner = recovering ? null : new(auxiliary,

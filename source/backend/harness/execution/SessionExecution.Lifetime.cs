@@ -118,7 +118,7 @@ internal sealed partial class SessionExecution {
 
       while (claim is not null) {
         LlmRequest? request = PrepareRequest(claim);
-        ExecutionOutcome outcome = request is null ? ExecutionOutcome.Cancelled : await RunRequestAsync(request, recovering);
+        ExecutionOutcome outcome = request is null ? ExecutionOutcome.Cancelled : await loop.RunMainAsync(this, request, recovering);
         recovering = false;
         claim = await AdvanceAsync(outcome);
       }

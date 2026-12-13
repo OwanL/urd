@@ -8,16 +8,49 @@ using Urd.Core.Usage;
 
 namespace Urd.Core.Execution;
 
-// One isolated tool-capable auxiliary conversation loop. It reuses LlmResponseRunner,
-// ToolInvoker and the parent's scoped AuxiliaryConversationRecorder, but owns no session
-// admission, stopping, settlement or pending-tool registry; the caller owns the run task
-// and must join it before the parent execution settles.
-internal sealed class ConversationRunner(SessionExecutionRecorder parent,
+// The run owns all tasks. Auxiliary histories are local to each invocation, so title
+// and pruning can run concurrently with the main exchange and each other.
+internal sealed class SessionLoop(SessionExecutionRecorder parent,
     Func<ProviderConnection, LlmApi?, IChatClient> createChatClient, IReadOnlyList<AgentTool> tools,
     string? workingDirectory) {
-  internal ConversationRunner(SessionExecutionRecorder parent, Func<ProviderConnection, IChatClient> createChatClient,
+  internal SessionLoop(SessionExecutionRecorder parent, Func<ProviderConnection, IChatClient> createChatClient,
       IReadOnlyList<AgentTool> tools, string? workingDirectory)
       : this(parent, (connection, _) => createChatClient(connection), tools, workingDirectory) { }
+
+  // Replacement and overflow retries return the whole winning attempt, never just a new response.
+  internal readonly record struct Attempt(LlmRequestResult Result, IReadOnlyList<AIFunctionDeclaration> Offered,
+      ContextStamp? Stamp = null, OutputRecovery? Replacement = null, ToolDraftBuffer? Drafts = null);
+
+  internal Task<ExecutionOutcome> RunMainAsync(SessionExecution execution, LlmRequest request, bool recovering) =>
+      RunTurnAsync(execution.ExchangeAsync(request, recovering), execution, null);
+
+  private async Task<ExecutionOutcome> RunTurnAsync(Task<Attempt> exchange, SessionExecution? main, AuxiliaryTurn? auxiliary) {
+    Attempt attempt;
+    try {
+      attempt = await exchange;
+      bool accepted = main is not null
+          ? await main.SaveResponseAsync(attempt)
+          : await RequireAcceptedAsync(auxiliary!.Recorder.CompleteRequestAsync(attempt.Result), auxiliary.Cancellation);
+      if (!accepted)
+        return ExecutionOutcome.Cancelled;
+      if (attempt.Result.Outcome != ExecutionOutcome.Completed)
+        return attempt.Result.Outcome;
+    } finally {
+      main?.RetireDrafts();
+    }
+
+    if (main is not null)
+      return await main.DispatchAsync(attempt);
+    await AppendAndDispatchAsync(auxiliary!, attempt);
+    return ExecutionOutcome.Completed;
+  }
+
+  private sealed record AuxiliaryTurn(AuxiliaryConversationRecorder Recorder, List<ChatMessage> Messages,
+      AgentTool[] Allowed, LlmSelection Selection, CancellationToken Cancellation) {
+    internal StringBuilder Text { get; } = new();
+    internal string? Answer { get; set; }
+    internal Exception? Failure { get; set; }
+  }
 
   // Runs one auxiliary conversation and returns its accepted final answer. validateResult
   // returns null for an accepted answer or corrective user input; one corrected final
@@ -51,66 +84,48 @@ internal sealed class ConversationRunner(SessionExecutionRecorder parent,
     IChatClient client = createChatClient(selection.Connection, selection.ModelApi); // Borrowed; disposal stays with its owner.
     int answers = 0;
     string? answer = null;
-
     while (answer is null) {
       cancellation.ThrowIfCancellationRequested();
-      Guid requestId = Guid.NewGuid();
-      var text = new StringBuilder();
-      // The request is durable before any provider contact and before any tool result.
-      await RequireAcceptedAsync(recorder.StartRequestAsync(requestId), cancellation);
-      LlmResponseRunner.Result response = await StreamResponseAsync(recorder, client, purpose, selection,
-          messages, offered, requestId, text, cancellation);
-      Exception? failure = response.Failure;
-
-      if (failure is null) {
-        await RequireAcceptedAsync(recorder.CompleteRequestAsync(new(requestId, ExecutionOutcome.Completed,
-            ToolCalls: response.ToolCalls, ProviderResponse: response.ProviderResponse, Usage: response.Usage)), cancellation);
-        ChatMessage? assistant = ProjectAssistantMessage(response, text);
-        if (assistant is not null)
-          messages.Add(assistant);
-
-        if (response.ToolCalls.Count == 0) {
-          string candidate = text.ToString();
-          string? correction = validateResult?.Invoke(candidate);
-          if (correction is null) {
-            answer = candidate;
-            continue;
-          }
-          if (answers++ != 0)
-            throw new InvalidDataException("The auxiliary response failed validation after its one correction.");
-          messages.Add(new(ChatRole.User, correction));
-          continue;
-        }
-
-        var results = new List<AIContent>(response.ToolCalls.Count);
-        foreach (LlmToolCall call in response.ToolCalls) {
-          // Claim durably before invoking; every result is saved before any continuation.
-          await RequireAcceptedAsync(recorder.TryStartToolAsync(requestId, call.CallId), cancellation);
-          LlmToolResult result = await InvokeToolAsync(requestId, call, allowed, offered, selection, cancellation);
-          await RequireAcceptedAsync(recorder.CompleteToolAsync(requestId, result), cancellation);
-          results.Add(ProjectResult(result));
-          if (result.Outcome == ExecutionOutcome.Cancelled)
-            cancellation.ThrowIfCancellationRequested();
-        }
-        messages.Add(new(ChatRole.Tool, results));
+      var turn = new AuxiliaryTurn(recorder, messages, allowed, selection, cancellation);
+      await RunTurnAsync(ExchangeAsync(turn, client, purpose, offered), null, turn);
+      if (turn.Failure is { } failure) {
+        if (failure is not OperationCanceledException)
+          cancellation.ThrowIfCancellationRequested();
+        ExceptionDispatchInfo.Throw(failure);
+      }
+      if (turn.Answer is not { } candidate)
+        continue;
+      string? correction = validateResult?.Invoke(candidate);
+      if (correction is null) {
+        answer = candidate;
         continue;
       }
-
-      if (failure is AuxiliaryExecutionException)
-        ExceptionDispatchInfo.Throw(failure); // Recording faults are fatal, never failed requests.
-
-      ExecutionOutcome outcome = cancellation.IsCancellationRequested
-          ? ExecutionOutcome.Cancelled : ExecutionOutcome.Failed;
-      await RequireAcceptedAsync(recorder.CompleteRequestAsync(new(requestId, outcome,
-          Error: outcome == ExecutionOutcome.Failed ? failure.Message : null,
-          Failure: (failure as ProviderOperationException)?.Failure)), cancellation);
-      if (failure is OperationCanceledException)
-        ExceptionDispatchInfo.Throw(failure);
-      cancellation.ThrowIfCancellationRequested();
-      ExceptionDispatchInfo.Throw(failure); // Ordinary failures throw normally after safe closing.
+      if (answers++ != 0)
+        throw new InvalidDataException("The auxiliary response failed validation after its one correction.");
+      messages.Add(new(ChatRole.User, correction));
     }
-
     return answer;
+  }
+
+  private async Task AppendAndDispatchAsync(AuxiliaryTurn turn, Attempt attempt) {
+    ChatMessage? assistant = ProjectAssistantMessage(attempt.Result, turn.Text);
+    if (assistant is not null)
+      turn.Messages.Add(assistant);
+    if (attempt.Result.ToolCalls is not { Count: > 0 } calls) {
+      turn.Answer = turn.Text.ToString();
+      return;
+    }
+    Guid requestId = attempt.Result.RequestId;
+    var results = new List<AIContent>(calls.Count);
+    foreach (LlmToolCall call in calls) {
+      await RequireAcceptedAsync(turn.Recorder.TryStartToolAsync(requestId, call.CallId), turn.Cancellation);
+      LlmToolResult result = await InvokeToolAsync(requestId, call, turn.Allowed, attempt.Offered, turn.Selection, turn.Cancellation);
+      await RequireAcceptedAsync(turn.Recorder.CompleteToolAsync(requestId, result), turn.Cancellation);
+      results.Add(ProjectResult(result));
+      if (result.Outcome == ExecutionOutcome.Cancelled)
+        turn.Cancellation.ThrowIfCancellationRequested();
+    }
+    turn.Messages.Add(new(ChatRole.Tool, results));
   }
 
   // A scoped durable conversation freezes this run's purpose, selection, input and definitions.
@@ -130,9 +145,11 @@ internal sealed class ConversationRunner(SessionExecutionRecorder parent,
     throw new AuxiliaryExecutionException("The auxiliary conversation could not be created.");
   }
 
-  private async Task<LlmResponseRunner.Result> StreamResponseAsync(AuxiliaryConversationRecorder recorder,
-      IChatClient client, string purpose, LlmSelection selection, IReadOnlyList<ChatMessage> messages,
-      IReadOnlyList<AIFunctionDeclaration> offered, Guid requestId, StringBuilder text, CancellationToken cancellation) {
+  private async Task<Attempt> ExchangeAsync(AuxiliaryTurn turn, IChatClient client, string purpose,
+      IReadOnlyList<AIFunctionDeclaration> offered) {
+    var (recorder, messages, _, selection, cancellation) = turn;
+    Guid requestId = Guid.NewGuid();
+    await RequireAcceptedAsync(recorder.StartRequestAsync(requestId), cancellation);
     ChatOptions options = selection.CreateChatOptions();
     options.Tools = [.. offered];
     (options.AdditionalProperties ??= new())[UsageContext.PropertyName] =
@@ -140,10 +157,11 @@ internal sealed class ConversationRunner(SessionExecutionRecorder parent,
           WaitForResume = parent.WaitForResumeAsync
         };
     IReadOnlyList<ChatMessage> adapted = LlmMessageProjection.AdaptForModel(messages, selection.SupportsImages);
+    LlmResponseRunner.Result response;
     try {
-      return await LlmResponseRunner.RunAsync(client, adapted, options, requestId,
+      response = await LlmResponseRunner.RunAsync(client, adapted, options, requestId,
           async chunk => {
-            text.Append(chunk.Text);
+            turn.Text.Append(chunk.Text);
             await RequireAcceptedAsync(recorder.RecordOutputAsync(chunk), cancellation);
             // Preview capture is advisory; a parent with no active prepass work stays benign.
             await parent.RecordPrepassPreviewAsync(purpose, output: chunk.Text);
@@ -151,18 +169,28 @@ internal sealed class ConversationRunner(SessionExecutionRecorder parent,
           (callId, name) => RequireAcceptedAsync(recorder.RecordToolCallAsync(requestId, callId, name), cancellation),
           async () => {
             await RequireAcceptedAsync(recorder.RetractResponseAsync(requestId), cancellation);
-            text.Clear();
+            turn.Text.Clear();
           },
           cancellation,
           chunk => parent.RecordPrepassPreviewAsync(purpose, reasoning: chunk.Text));
     } catch (AggregateException cleanup) {
       throw new AuxiliaryExecutionException("The auxiliary request could not be cleaned up.", cleanup);
     }
+
+    if (response.Failure is not { } failure)
+      return new(new(requestId, ExecutionOutcome.Completed, ToolCalls: response.ToolCalls,
+          ProviderResponse: response.ProviderResponse, Usage: response.Usage), offered);
+    if (failure is AuxiliaryExecutionException)
+      ExceptionDispatchInfo.Throw(failure);
+    turn.Failure = failure;
+    ExecutionOutcome outcome = cancellation.IsCancellationRequested ? ExecutionOutcome.Cancelled : ExecutionOutcome.Failed;
+    return new(new(requestId, outcome, Error: outcome == ExecutionOutcome.Failed ? failure.Message : null,
+        Failure: (failure as ProviderOperationException)?.Failure), offered);
   }
 
   // Ordinary invocation errors become tool feedback; only cleanup loss is fatal.
   private async Task<LlmToolResult> InvokeToolAsync(Guid requestId, LlmToolCall call, AgentTool[] allowed,
-      AIFunctionDeclaration[] offered, LlmSelection selection, CancellationToken cancellation) {
+      IReadOnlyList<AIFunctionDeclaration> offered, LlmSelection selection, CancellationToken cancellation) {
     try {
       return await ToolInvoker.InvokeAsync(requestId, call, allowed, offered, workingDirectory,
           selection.SupportsImages, background: false, parent.IsInterrupted, cancellation)
@@ -173,14 +201,14 @@ internal sealed class ConversationRunner(SessionExecutionRecorder parent,
   }
 
   // Native provider context replays as itself; portable responses project text and calls.
-  private static ChatMessage? ProjectAssistantMessage(LlmResponseRunner.Result response, StringBuilder text) {
+  private static ChatMessage? ProjectAssistantMessage(LlmRequestResult response, StringBuilder text) {
     if (response.ProviderResponse is { } providerResponse)
       return LlmProviderContext.Restore(providerResponse);
 
     var contents = new List<AIContent>();
     if (text.Length != 0)
       contents.Add(new TextContent(text.ToString()));
-    contents.AddRange(response.ToolCalls.Select(call => new FunctionCallContent(call.CallId, call.Name,
+    contents.AddRange((response.ToolCalls ?? []).Select(call => new FunctionCallContent(call.CallId, call.Name,
         JsonSerializer.Deserialize<Dictionary<string, object?>>(call.Arguments.GetRawText())!)));
     return contents.Count == 0 ? null : new(ChatRole.Assistant, contents);
   }

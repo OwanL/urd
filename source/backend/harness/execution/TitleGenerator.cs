@@ -43,7 +43,7 @@ internal static class TitleGenerator {
         : value;
   }
 
-  internal static async Task<string> GenerateAsync(ConversationRunner runner, AuxiliaryModelResolution model,
+  internal static async Task<string> GenerateAsync(SessionLoop runner, AuxiliaryModelResolution model,
       string prompt, CancellationToken cancellation) {
     bool correcting = false;
     string answer = await runner.RunAsync("title", model, [

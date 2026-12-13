@@ -28,7 +28,7 @@ public sealed class StartingContextPreparationTests {
       string answer = JsonSerializer.Serialize(new { keptIds = new[] { "i1", "i2" } });
       var auxiliary = new ScriptedChatClient(token => TextUpdates([answer], token));
       await using RunningParent parent = await StartParentAsync();
-      var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
+      var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
       var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
       var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution), (status, _, _) => {
         statuses.Enqueue(status);
@@ -102,7 +102,7 @@ public sealed class StartingContextPreparationTests {
       string answer = JsonSerializer.Serialize(new { keptIds = kept });
       var auxiliary = new ScriptedChatClient(token => TextUpdates([answer], token));
       await using RunningParent parent = await StartParentAsync();
-      var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
+      var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
       var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
       var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution), (status, _, _) => {
         statuses.Enqueue(status);
@@ -152,7 +152,7 @@ public sealed class StartingContextPreparationTests {
       string localSkill = Write(project, "local/SKILL.md", "---\nname: local\ndescription: Eligible skill.\n---\n");
       var auxiliary = new ScriptedChatClient(token => TextUpdates(["{\"keptIds\":[\"s1\"]}"], token));
       await using RunningParent parent = await StartParentAsync();
-      var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
+      var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
       var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution),
           (_, _, _) => Task.CompletedTask, "Use the resources.");
       await using var catalog = Catalog(root, [ignoredInstruction, protectedInstruction, localSkill]);
@@ -204,7 +204,7 @@ public sealed class StartingContextPreparationTests {
       string answer = JsonSerializer.Serialize(new { keptIds = new[] { "s1", "i1" } });
       var auxiliary = new ScriptedChatClient(token => TextUpdates([answer], token));
       await using RunningParent parent = await StartParentAsync();
-      var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
+      var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
       var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
       var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution), (status, _, _) => {
         statuses.Enqueue(status);
@@ -272,7 +272,7 @@ public sealed class StartingContextPreparationTests {
       string skill = Write(project, "skills/local/SKILL.md", "---\nname: local\ndescription: Local skill.\n---\n");
       var auxiliary = new ScriptedChatClient(token => TextUpdates(["{\"keptIds\":[\"s1\"]}"], token));
       await using RunningParent parent = await StartParentAsync();
-      var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
+      var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
       var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
       var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution), (status, _, _) => {
         statuses.Enqueue(status);

@@ -29,7 +29,7 @@ internal sealed partial class SessionExecution : IDisposable {
   private readonly SubagentActivity? subagentActivity;
   private readonly AIFunctionDeclaration? answerAgentDeclaration;
   private readonly PendingToolCalls pending;
-  private readonly ConversationRunner auxiliary;
+  private readonly SessionLoop loop;
   private Task? titleWork;
   private int titleFinished;
   private RequestContextEstimate? contextEstimate;
@@ -62,7 +62,7 @@ internal sealed partial class SessionExecution : IDisposable {
         toolCatalog, WorkingTime, stop.Token, subagentActivity);
     if (tools.OfType<AnswerAgentTool>().SingleOrDefault() is { } answerTool)
       answerAgentDeclaration = AgentToolDeclaration.Create(answerTool);
-    auxiliary = new(recorder, createChatClient, toolCatalog.Tools, session.WorkingDirectory);
+    loop = new(recorder, createChatClient, toolCatalog.Tools, session.WorkingDirectory);
     manualCompactionRequest = compaction;
     this.compactionSkipReason = compactionSkipReason;
     IsCompacting = compaction is not null;
@@ -93,63 +93,52 @@ internal sealed partial class SessionExecution : IDisposable {
   internal bool HasPendingTools => toolExecution.HasRunningBackgroundTools;
   internal BackgroundToolActivity? ReadBackgroundTools() => pending.ReadActivity(ExecutionId);
 
-  // Called sequentially outside the session lock. Foreground calls join here;
-  // registered background calls remain owned until the session drains them.
-  private async Task<ExecutionOutcome> RunRequestAsync(LlmRequest request, bool recovering) {
+  // Retry only a rejected exchange, never a tool or any observed partial output.
+  internal async Task<SessionLoop.Attempt> ExchangeAsync(LlmRequest request, bool recovering) {
     Activity.SetPhase("Preparing request");
     ToolDraftBuffer? drafts = CreateDrafts(request.RequestId);
-    LlmRequestResult result;
-    IReadOnlyList<AIFunctionDeclaration> offeredTools;
-    ContextStamp? stamp;
-    OutputRecovery? replacement;
-    try {
-      (result, offeredTools, stamp, replacement) = await SendLlmRequestAsync(request, drafts, recovering: recovering);
-      if (result.Outcome != ExecutionOutcome.Completed)
-        RetireDrafts();
-
-      // Retry only the rejected model exchange, never a tool or any observed partial output.
-      bool canCompactAndRetry = result.Failure == ProviderFailure.ContextWindowExceeded
-          && !result.OutputObserved && !IsStopping;
-      if (canCompactAndRetry && await recorder.CanRetryOverflowAsync(request.RequestId)) {
-        RetireContextEstimate();
-        try {
-          LlmRequest? reducedRequest = await CompactHistoryAsync(request.RequestId, CompactionReason.Overflow,
-              stamp: request.Stamp);
-          if (reducedRequest is null) {
-            result = result with { Error = $"{NoCompactionCut} Shorten the input or use a larger-context model. ({result.Error})" };
-          } else {
-            drafts = CreateDrafts(request.RequestId);
-            (result, offeredTools, stamp, replacement) = await SendLlmRequestAsync(reducedRequest, drafts, allowAutomaticCompaction: false, recovering: recovering);
-          }
-        } catch (Exception failure) {
-          result = CreateRequestResult(request.RequestId, failure);
-        }
-      }
-
-      Activity.SetPhase("Finishing response");
-      bool accepted;
-      try {
-        accepted = await recorder.CompleteRequestAsync(result, drafts);
-      } catch (Exception failure) {
-        replacement?.ReportReplacement(session, Replacement.Completed, ResponseSave.Uncertain, failure);
-        throw;
-      }
-      // Interruption can short-circuit the write or race a real save. Neither proves acceptance.
-      replacement?.ReportReplacement(session, Replacement.Completed, accepted switch {
-        false => ResponseSave.Refused,
-        true when recorder.IsInterrupted() => ResponseSave.UncertainAfterInterrupt,
-        _ => ResponseSave.Accepted
-      });
-      if (!accepted)
-        return ExecutionOutcome.Cancelled;
-      if (result.Outcome != ExecutionOutcome.Completed)
-        return result.Outcome;
-    } finally {
+    var attempt = await SendLlmRequestAsync(request, drafts, recovering: recovering);
+    if (attempt.Result.Outcome != ExecutionOutcome.Completed)
       RetireDrafts();
-    }
+    if (attempt.Result.Failure != ProviderFailure.ContextWindowExceeded || attempt.Result.OutputObserved
+        || IsStopping || !await recorder.CanRetryOverflowAsync(request.RequestId))
+      return attempt;
 
+    RetireContextEstimate();
+    try {
+      LlmRequest? reduced = await CompactHistoryAsync(request.RequestId, CompactionReason.Overflow, stamp: request.Stamp);
+      if (reduced is null) {
+        string error = $"{NoCompactionCut} Shorten the input or use a larger-context model. ({attempt.Result.Error})";
+        return attempt with { Result = attempt.Result with { Error = error } };
+      }
+      drafts = CreateDrafts(request.RequestId);
+      return await SendLlmRequestAsync(reduced, drafts, allowAutomaticCompaction: false, recovering: recovering);
+    } catch (Exception failure) {
+      return new(CreateRequestResult(request.RequestId, failure), [], Drafts: drafts);
+    }
+  }
+
+  internal async Task<bool> SaveResponseAsync(SessionLoop.Attempt attempt) {
+    Activity.SetPhase("Finishing response");
+    bool accepted;
+    try {
+      accepted = await recorder.CompleteRequestAsync(attempt.Result, attempt.Drafts);
+    } catch (Exception failure) {
+      attempt.Replacement?.ReportReplacement(session, Replacement.Completed, ResponseSave.Uncertain, failure);
+      throw;
+    }
+    // Interruption can short-circuit the write or race a real save. Neither proves acceptance.
+    attempt.Replacement?.ReportReplacement(session, Replacement.Completed, accepted switch {
+      false => ResponseSave.Refused,
+      true when recorder.IsInterrupted() => ResponseSave.UncertainAfterInterrupt,
+      _ => ResponseSave.Accepted
+    });
+    return accepted;
+  }
+
+  internal Task<ExecutionOutcome> DispatchAsync(SessionLoop.Attempt attempt) {
     Activity.SetPhase(null);
-    return await toolExecution.RunBatchAsync(request.RequestId, result.ToolCalls ?? [], offeredTools, stamp);
+    return toolExecution.RunBatchAsync(attempt.Result.RequestId, attempt.Result.ToolCalls ?? [], attempt.Offered, attempt.Stamp);
   }
 
   private async Task<ExecutionOutcome> RunCompactionAsync() {
@@ -255,7 +244,7 @@ internal sealed partial class SessionExecution : IDisposable {
         titleWork = GenerateTitleAsync(session.SelectTitlePrompt(plan.NewMessages), plan.Preferences);
     }
 
-    return await contexts.PrepareAsync(plan, auxiliary, recovering);
+    return await contexts.PrepareAsync(plan, loop, recovering);
   }
 
   private async Task SaveTitleOutcomeAsync(string state, string? error) {
@@ -286,7 +275,7 @@ internal sealed partial class SessionExecution : IDisposable {
     try {
       try {
         AuxiliaryModelResolution model = await contexts.ResolvePrepassModelAsync(AuxiliaryModelPurpose.Title, captured, stop.Token);
-        string title = await TitleGenerator.GenerateAsync(auxiliary, model, prompt, stop.Token);
+        string title = await TitleGenerator.GenerateAsync(loop, model, prompt, stop.Token);
         await SaveGeneratedTitleAsync(title);
       } catch (Exception failure) when (failure is not AuxiliaryExecutionException) {
         string error = failure is OperationCanceledException && IsStopping
@@ -341,8 +330,7 @@ internal sealed partial class SessionExecution : IDisposable {
       toolExecution.AddRemoteTools(tools);
   }
 
-  private async Task<(LlmRequestResult Result, IReadOnlyList<AIFunctionDeclaration> OfferedTools, ContextStamp? Stamp,
-      OutputRecovery? Replacement)> SendLlmRequestAsync(
+  private async Task<SessionLoop.Attempt> SendLlmRequestAsync(
       LlmRequest request, ToolDraftBuffer? drafts, bool allowAutomaticCompaction = true, bool recovering = false) {
     IChatClient client;
     IReadOnlyList<ChatMessage> messages;
@@ -391,7 +379,7 @@ internal sealed partial class SessionExecution : IDisposable {
       messages = LlmMessageProjection.AdaptForModel(input, selection.SupportsImages);
     } catch (Exception failure) {
       session.PromptCache.Reset();
-      return (CreateRequestResult(request.RequestId, failure), [], null, null);
+      return new(CreateRequestResult(request.RequestId, failure), [], Drafts: drafts);
     }
 
     // The sent request's stamp: the storage claim, rebased when compaction re-read the context.
@@ -450,13 +438,13 @@ internal sealed partial class SessionExecution : IDisposable {
       }, failure: result.Outcome == ExecutionOutcome.Failed ? response.Failure : null);
       replacement = null;
     }
-    return (result with {
+    return new(result with {
       ToolCalls = result.Outcome == ExecutionOutcome.Completed ? response.ToolCalls : null,
       ProviderResponse = result.Outcome == ExecutionOutcome.Completed ? response.ProviderResponse : null,
       Usage = response.Usage,
       OutputObserved = response.OutputObserved,
       ResponseWarning = result.Outcome == ExecutionOutcome.Completed ? response.ResponseWarning : null
-    }, offeredTools, stamp, replacement);
+    }, offeredTools, stamp, replacement, drafts);
 
     Task<LlmResponseRunner.Result> ReadResponseAsync() {
       subagentActivity?.BeginResponse();
@@ -528,7 +516,7 @@ internal sealed partial class SessionExecution : IDisposable {
     Activity.SetProviderWait(reason, retryAt);
   }
 
-  private void RetireDrafts() {
+  internal void RetireDrafts() {
     lock (session.ToolDraftGate) {
       activeDrafts?.Retire();
       activeDrafts = null;

@@ -1,22 +1,25 @@
+using System.Buffers.Binary;
+using System.Net.WebSockets;
+using System.Text.Json;
 using Microsoft.Playwright;
 
 namespace Urd.Server;
 
-// One active listener and one pending change per viewer. Superseding an offer cancels
-// negotiation immediately; its cleanup finishes before the next capture starts.
-internal sealed class BrowserViewerAudio(IPage page,
-    Func<IPage, Guid, string, CancellationToken, Task<string>> start,
-    Func<IPage, Guid, Task> stop, Action<int, string?> reply) {
+// A viewer can change tabs, mute or disconnect while Chromium is still granting capture.
+// Only the latest request can publish. Never wait for Chromium on the input or send loop.
+internal sealed class BrowserViewerAudio(IPage page, ListenForBrowserAudio listen, Action wakeSender) {
+  internal const int MaxPackets = 3; // 120 ms of audio, independent of the latest JPEG.
   private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(10);
   private readonly Lock gate = new();
-  private BrowserViewerInput? pending;
-  private CancellationTokenSource? negotiating;
-  private Guid? listener;
+  private readonly Queue<(byte[] Data, WebSocketMessageType Type)> packets = new(MaxPackets);
+  private BrowserViewerInput? requested;
+  private CancellationTokenSource? opening;
+  private IAsyncDisposable? subscription;
   private Task? worker;
   private bool admitted;
   private bool closed;
 
-  internal void Enable() {
+  internal void Admit() {
     lock (gate) {
       admitted = true;
       StartWorker();
@@ -25,87 +28,101 @@ internal sealed class BrowserViewerAudio(IPage page,
 
   internal void Receive(BrowserViewerInput request) {
     lock (gate) {
-      if (closed)
-        return;
-      pending = request;
-      negotiating?.Cancel();
-      StartWorker();
+      if (!closed)
+        Change(request.AudioEnabled ? request : null);
     }
   }
 
   internal Task CloseAsync() {
     lock (gate) {
       closed = true;
-      pending = null;
-      negotiating?.Cancel();
-      StartWorker();
-      return worker ?? Task.CompletedTask;
+      Change(null);
+      return worker?.WaitAsync(OperationTimeout, CancellationToken.None) ?? Task.CompletedTask;
     }
   }
 
-  // Caller holds the gate. A pending offer cannot start before screencast admission.
+  internal (byte[] Data, WebSocketMessageType Type)? TakePacket() {
+    lock (gate)
+      return packets.TryDequeue(out var packet) ? packet : null;
+  }
+
+  // Caller holds the gate. A packet already in flight is fenced by the request ID.
+  private void Change(BrowserViewerInput? request) {
+    requested = request;
+    packets.Clear();
+    opening?.Cancel();
+    StartWorker();
+  }
+
   private void StartWorker() {
-    if (admitted && worker is null && (pending is not null || listener is not null))
+    if (admitted && worker is null && (requested is not null || subscription is not null))
       worker = RunAsync();
+  }
+
+  private void Publish(BrowserViewerInput request, byte[]? samples) {
+    lock (gate) {
+      if (!ReferenceEquals(requested, request))
+        return;
+      if (samples is not { Length: 960 }) {
+        Change(null);
+        byte[] error = JsonSerializer.SerializeToUtf8Bytes(new { type = "audio", requestId = request.RequestId, error = true });
+        packets.Enqueue((error, WebSocketMessageType.Text));
+      } else {
+        // JPEGs start with FF D8. 'A' marks 40 ms of independently decodable mono audio.
+        byte[] packet = new byte[5 + samples.Length];
+        packet[0] = (byte)'A';
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(1), request.RequestId);
+        samples.CopyTo(packet, 5);
+        if (packets.Count == MaxPackets)
+          packets.Dequeue();
+        packets.Enqueue((packet, WebSocketMessageType.Binary));
+      }
+    }
+    wakeSender();
   }
 
   private async Task RunAsync() {
     await Task.Yield();
     while (true) {
-      Guid? previous;
-      lock (gate) {
-        previous = listener;
-        listener = null;
+      if (subscription is { } previous) {
+        try {
+          await previous.DisposeAsync();
+        } catch (Exception error) when (IsAudioFailure(error)) {
+          // The page or its browser may already be gone.
+        }
       }
-      if (previous is { } id)
-        await StopAsync(id);
 
-      BrowserViewerInput? request;
+      BrowserViewerInput request;
       using var deadline = new CancellationTokenSource(OperationTimeout);
       lock (gate) {
-        request = pending;
-        pending = null;
-        if (closed || request?.Offer is null) {
+        subscription = null;
+        if (requested is null) {
           worker = null;
           return;
         }
-        negotiating = deadline;
+        request = requested;
+        opening = deadline;
       }
-      Guid next = Guid.NewGuid();
-      string? answer = await NegotiateAsync(next, request.Offer, deadline.Token);
+      IAsyncDisposable? next = null;
+      try {
+        next = await listen(page, samples => Publish(request, samples), deadline.Token);
+      } catch (Exception error) when (IsAudioFailure(error)) {
+        Publish(request, null);
+      }
       lock (gate) {
-        negotiating = null;
-        listener = next;
-        if (closed || pending is not null)
-          continue;
-        reply(request.RequestId, answer);
-        if (answer is not null) {
+        opening = null;
+        subscription = next;
+        if (ReferenceEquals(requested, request)) {
           worker = null;
           return;
         }
       }
-      // Failure, closure or supersession: the next iteration retires this listener.
+      // Superseded during startup: retire even a late successful subscription.
     }
   }
 
-  private async Task<string?> NegotiateAsync(Guid id, string offer, CancellationToken cancellation) {
-    try {
-      string answer = await start(page, id, offer, cancellation).WaitAsync(cancellation);
-      return answer.Length <= 16 * 1024 ? answer : null;
-    } catch (Exception error) when (IsAudioFailure(error)) {
-      return null;
-    }
-  }
-
-  private async Task StopAsync(Guid id) {
-    try {
-      await stop(page, id).WaitAsync(OperationTimeout, CancellationToken.None);
-    } catch (Exception error) when (IsAudioFailure(error)) {
-      // A slow or disconnected browser must not hold up viewer shutdown.
-    }
-  }
-
-  // The experimental CDP target metadata can also be absent on unsupported browsers.
   private static bool IsAudioFailure(Exception error) => error is PlaywrightException or TimeoutException
-      or InvalidOperationException or OperationCanceledException or KeyNotFoundException or System.Text.Json.JsonException;
+      or InvalidOperationException or OperationCanceledException or KeyNotFoundException or JsonException;
 }
+
+internal delegate Task<IAsyncDisposable> ListenForBrowserAudio(IPage page, Action<byte[]?> receive, CancellationToken cancellation);

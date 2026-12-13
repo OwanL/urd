@@ -5,85 +5,116 @@ using Urd.Core.Concurrency;
 
 namespace Urd.Core.Tools;
 
-// One capture per source page, with an independent WebRTC peer for each listening viewer.
-// Extension pages have no opener and never enter the chat's page registry.
-internal sealed class BrowserAudio {
-  // Derived from the public key in audio/manifest.json so moving the app doesn't change it.
+// Captures each source page in a private extension page, then fans out bounded audio blocks.
+internal sealed class BrowserAudio(IPage source) {
   private const string ExtensionId = "gdoemngkmeancihlkdhgiimcifofjkpa";
-  private const string RelayUrl = $"chrome-extension://{ExtensionId}/audio.html";
+  private const string ExtensionOrigin = $"chrome-extension://{ExtensionId}";
+  private const string RelayUrl = $"{ExtensionOrigin}/audio.html";
+  private const int BlockBytes = 960;
+  private const int EncodedBlockCharacters = 1280;
   private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
   private static readonly ConditionalWeakTable<IPage, BrowserAudio> captures = new();
   private static readonly ConditionalWeakTable<IBrowserContext, AsyncLock> activations = new();
+
   private readonly AsyncLock gate = new();
-  private readonly HashSet<Guid> listeners = [];
+  private readonly HashSet<Subscription> subscriptions = [];
   private IPage? relay;
+  private EventHandler<IPage>? closed;
 
-  internal static Task<string> StartAsync(IPage page, Guid listenerId, string offer, CancellationToken cancellation) =>
-      captures.GetValue(page, static _ => new()).ListenAsync(page, listenerId, offer, cancellation);
+  internal static Task<IAsyncDisposable> ListenAsync(IPage page, Action<byte[]?> receive, CancellationToken cancellation) {
+    ArgumentNullException.ThrowIfNull(page);
+    ArgumentNullException.ThrowIfNull(receive);
+    cancellation.ThrowIfCancellationRequested();
+    return captures.GetValue(page, static source => new BrowserAudio(source)).ListenAsync(receive, cancellation);
+  }
 
-  internal static Task StopAsync(IPage page, Guid listenerId) => captures.TryGetValue(page, out BrowserAudio? capture)
-      ? capture.RemoveAsync(listenerId) : Task.CompletedTask;
-
-  private async Task<string> ListenAsync(IPage page, Guid listenerId, string offer, CancellationToken cancellation) {
+  private async Task<IAsyncDisposable> ListenAsync(Action<byte[]?> receive, CancellationToken cancellation) {
     using var lease = await gate.AcquireAsync(cancellation);
-    try {
-      if (relay is null || relay.IsClosed) {
-        listeners.Clear();
-        relay = await OpenAsync(page, cancellation);
-      }
-      cancellation.ThrowIfCancellationRequested();
-      string answer = await relay.EvaluateAsync<string>("request => listen(request)", new { id = listenerId.ToString(), offer })
-          .WaitAsync(Timeout, cancellation);
-      listeners.Add(listenerId);
-      return answer;
-    } catch {
-      await DisconnectAsync(listenerId);
-      throw;
-    }
-  }
-
-  private async Task RemoveAsync(Guid listenerId) {
-    using var lease = await gate.AcquireAsync();
-    if (listeners.Remove(listenerId))
-      await DisconnectAsync(listenerId);
-  }
-
-  private async Task DisconnectAsync(Guid listenerId) {
-    if (relay is not { } live)
-      return;
-    if (listeners.Count > 0) {
+    cancellation.ThrowIfCancellationRequested();
+    if (source.IsClosed)
+      throw new InvalidOperationException("The source page is closed.");
+    if (relay is { IsClosed: true })
+      await CloseAsync();
+    if (relay is null) {
       try {
-        await live.EvaluateAsync("id => stop(id)", listenerId.ToString()).WaitAsync(Timeout);
-        return;
-      } catch (Exception error) when (error is PlaywrightException or TimeoutException) {
-        // Fail closed rather than leaving a peer transmitting without a viewer.
+        await OpenAsync(cancellation);
+      } catch {
+        await CloseAsync();
+        throw;
       }
     }
-    relay = null;
-    listeners.Clear();
-    await BrowserHost.CloseQuietlyAsync(live);
+    var subscription = new Subscription(this, receive);
+    subscriptions.Add(subscription);
+    return subscription;
   }
 
-  private static async Task<IPage> OpenAsync(IPage page, CancellationToken cancellation) {
-    // Chrome grants tabCapture on the active tab. Serialize only the activation and grant,
-    // not page input, streaming, or peer negotiation. The extension separately verifies the
-    // page target ID, so a popup or another chat stealing focus cannot redirect the capture.
-    var activation = activations.GetValue(page.Context, static _ => new());
+  private async Task OpenAsync(CancellationToken cancellation) {
+    // Chrome grants tabCapture on the foreground tab. Serialize grants, then verify
+    // the actual page ID in the extension: losing focus must never redirect capture.
+    var activation = activations.GetValue(source.Context, static _ => new());
     using var lease = await activation.AcquireAsync(cancellation);
-    IPage? output = null;
-    try {
-      output = await page.Context.NewPageAsync();
-      await output.GotoAsync(RelayUrl, new() { Timeout = (float)Timeout.TotalMilliseconds }).WaitAsync(cancellation);
-      if (output.Url != RelayUrl)
-        throw new InvalidOperationException("Browser audio extension unavailable.");
-      string pageId = await GrantAsync(page, cancellation);
-      await output.EvaluateAsync("pageId => capture(pageId)", pageId).WaitAsync(Timeout, cancellation);
-      return output;
-    } catch {
-      if (output is not null)
-        await BrowserHost.CloseQuietlyAsync(output);
-      throw;
+    // Always take ownership of a late page so cancellation can't orphan it.
+    IPage output = await source.Context.NewPageAsync();
+    relay = output;
+    cancellation.ThrowIfCancellationRequested();
+    closed = (_, _) => ObserveFailure(FailAsync(output));
+    source.Close += closed;
+    output.Close += closed;
+    const string binding = "publishTabAudio";
+    await output.ExposeBindingAsync(binding, (BindingSource caller, JsonElement payload) =>
+        ReceiveAsync(output, caller, payload)).WaitAsync(Timeout, cancellation);
+    await output.GotoAsync(RelayUrl, new() { Timeout = (float)Timeout.TotalMilliseconds }).WaitAsync(cancellation);
+    if (output.Url != RelayUrl)
+      throw new InvalidOperationException("Browser audio extension unavailable.");
+    string pageId = await GrantAsync(source, cancellation);
+    await output.EvaluateAsync("({pageId, binding}) => capture(pageId, binding)", new { pageId, binding })
+        .WaitAsync(Timeout, cancellation);
+    cancellation.ThrowIfCancellationRequested();
+    if (source.IsClosed || output.IsClosed)
+      throw new InvalidOperationException("Browser audio capture ended while starting.");
+  }
+
+  private async Task ReceiveAsync(IPage output, BindingSource caller, JsonElement payload) {
+    using var lease = await gate.AcquireAsync();
+    if (relay != output || caller.Page != output || caller.Frame != output.MainFrame
+        || caller.Frame.Url != RelayUrl)
+      return;
+    byte[] samples = new byte[BlockBytes];
+    if (payload.ValueKind != JsonValueKind.String || payload.GetString() is not { Length: EncodedBlockCharacters } encoded
+        || !Convert.TryFromBase64String(encoded, samples, out int length) || length != BlockBytes) {
+      await CloseAsync();
+      return;
     }
+    // All listeners see the same read-only block. Each viewer frames it for its own socket.
+    foreach (Subscription subscription in subscriptions)
+      subscription.Receive(samples);
+  }
+
+  private async Task RemoveAsync(Subscription subscription) {
+    using var lease = await gate.AcquireAsync();
+    if (subscriptions.Remove(subscription) && subscriptions.Count == 0)
+      await CloseAsync();
+  }
+
+  private async Task FailAsync(IPage output) {
+    using var lease = await gate.AcquireAsync();
+    if (relay == output)
+      await CloseAsync();
+  }
+
+  // Caller holds the gate. Any remaining subscribers lost their audio unexpectedly.
+  private async Task CloseAsync() {
+    if (relay is not { } output)
+      return;
+    relay = null;
+    source.Close -= closed;
+    output.Close -= closed;
+    closed = null;
+    foreach (Subscription subscription in subscriptions)
+      subscription.Receive(null);
+    subscriptions.Clear();
+    if (!output.IsClosed)
+      await BrowserHost.CloseQuietlyAsync(output);
   }
 
   private static async Task<string> GrantAsync(IPage page, CancellationToken cancellation) {
@@ -113,5 +144,13 @@ internal sealed class BrowserAudio {
     } finally {
       await session.DetachAsync().WaitAsync(Timeout, CancellationToken.None);
     }
+  }
+
+  private static void ObserveFailure(Task pending) => _ = pending.ContinueWith(task => { _ = task.Exception; }, CancellationToken.None,
+      TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+  private sealed class Subscription(BrowserAudio capture, Action<byte[]?> receive) : IAsyncDisposable {
+    public void Receive(byte[]? samples) => receive(samples);
+    public ValueTask DisposeAsync() => new(capture.RemoveAsync(this));
   }
 }

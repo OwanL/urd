@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { after, before, test, type TestContext } from "node:test";
-import type { BrowserPageControlReply } from "../../chat/browser/BrowserPage.ts";
+import type {
+  BrowserAudioPacket,
+  BrowserPageControlReply,
+} from "../../chat/browser/BrowserPage.ts";
 import { BrowserPageStream } from "../../chat/browser/BrowserPageStream.ts";
 import type { BrowserPageStreamState } from "../../chat/browser/BrowserPageStream.ts";
 
-// First-frame retry budget and backoff constants from the stream.
 const firstFrameTimeoutMs = 3000;
 const reconnectBackoffMs = 500;
 
@@ -42,18 +44,32 @@ class FakeSocket {
 interface Recording {
   states: Array<[BrowserPageStreamState, string | null]>;
   frames: Blob[];
+  packets: BrowserAudioPacket[];
   replies: BrowserPageControlReply[];
 }
 
 function openStream(): { stream: BrowserPageStream; recording: Recording; socket: FakeSocket } {
-  const recording: Recording = { states: [], frames: [], replies: [] };
+  const recording: Recording = { states: [], frames: [], packets: [], replies: [] };
   const stream = new BrowserPageStream("session", "page", {
     frame: (frame) => recording.frames.push(frame),
+    audio: (packet) => recording.packets.push(packet),
     control: (reply) => recording.replies.push(reply),
     stateChange: (state, failure) => recording.states.push([state, failure]),
   });
   stream.open();
   return { stream, recording, socket: FakeSocket.created[0]! };
+}
+
+function audioPacket(requestId: number): ArrayBuffer {
+  const packet = new ArrayBuffer(965);
+  const view = new DataView(packet);
+  view.setUint8(0, 0x41);
+  view.setInt32(1, requestId, true);
+  return packet;
+}
+
+function jpegPacket(): ArrayBuffer {
+  return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer;
 }
 
 before(() => {
@@ -72,62 +88,70 @@ function useFakeSockets(t: TestContext): void {
   });
 }
 
-void test("an open socket delivers binary frames and carries commands", (t) => {
+void test("arraybuffer socket separates JPEG frames from audio and control messages", async (t) => {
   useFakeSockets(t);
   FakeSocket.created = [];
   const { stream, recording, socket } = openStream();
   socket.onopen!();
+  assert.equal(socket.binaryType, "arraybuffer");
   assert.deepEqual(recording.states, [
     ["connecting", null],
     ["open", null],
   ]);
-  socket.onmessage!({ data: "unexpected" });
-  const frame = new Blob([new Uint8Array([1, 2])]);
-  socket.onmessage!({ data: frame });
-  assert.deepEqual(recording.frames, [frame]);
-  assert.equal(stream.send({ type: "click", x: 3, y: 4 }), true);
-  assert.equal(stream.send({ type: "audio", requestId: 41, offer: "raw offer" }), true);
-  assert.equal(stream.send({ type: "audio", requestId: 42, offer: null }), true);
-  // Oversized offers must not take down the frame and input socket.
-  const offer = "\r\n".repeat(4096);
-  assert.equal(stream.send({ type: "audio", requestId: 43, offer }), false);
-  assert.deepEqual(socket.sent, [
-    JSON.stringify({ type: "click", x: 3, y: 4 }),
-    JSON.stringify({ type: "audio", requestId: 41, offer: "raw offer" }),
-    JSON.stringify({ type: "audio", requestId: 42, offer: null }),
-  ]);
-  socket.readyState = FakeSocket.CONNECTING;
-  assert.equal(stream.send({ type: "click", x: 3, y: 4 }), false);
-});
 
-void test("copy and audio replies are validated control messages, not frames", (t) => {
-  useFakeSockets(t);
-  FakeSocket.created = [];
-  const { stream, recording, socket } = openStream();
-  socket.onopen!();
-  assert.equal(stream.send({ type: "copy", requestId: 42 }), true);
   const selected = { type: "copy", requestId: 42, text: "selected 🐱\ntext" } as const;
   const missing = { type: "copy", requestId: 43, text: null } as const;
-  const answer = { type: "audio", requestId: 52, answer: "raw answer" } as const;
-  const failure = { type: "audio", requestId: 53, answer: null } as const;
+  const failure = { type: "audio", requestId: 53, error: true } as const;
   for (const message of [
     selected,
     missing,
-    answer,
     failure,
     { ...selected, requestId: 0 },
     { ...selected, requestId: 0x80000000 },
     { ...selected, requestId: 1.5 },
     { ...selected, text: 2 },
-    { ...answer, answer: 2 },
+    { type: "audio", requestId: 53 },
+    { type: "audio", requestId: 54, error: false },
+    { type: "audio", requestId: 55, answer: "obsolete" },
     {},
   ])
     socket.onmessage!({ data: JSON.stringify(message) });
-  assert.deepEqual(recording.replies, [selected, missing, answer, failure]);
-  assert.deepEqual(recording.frames, []);
+  assert.deepEqual(recording.replies, [selected, missing, failure]);
+
+  const malformedAudio = new Uint8Array(4);
+  malformedAudio[0] = 0x41;
+  const unknownBinary = new Uint8Array([1, 2, 3]).buffer;
+  const audio = audioPacket(52);
+  const audioBytes = new Uint8Array(audio);
+  audioBytes.set([128, 129, 127], 5);
+  const jpeg = jpegPacket();
+  socket.onmessage!({ data: malformedAudio.buffer });
+  socket.onmessage!({ data: unknownBinary });
+  socket.onmessage!({ data: audio });
+  socket.onmessage!({ data: jpeg });
+  assert.equal(recording.packets.length, 1);
+  assert.equal(recording.packets[0]!.requestId, 52);
+  assert.deepEqual([...recording.packets[0]!.samples.slice(0, 3)], [128, 129, 127]);
+  assert.equal(recording.frames.length, 1);
+  assert.equal(recording.frames[0]!.type, "image/jpeg");
+  assert.deepEqual(
+    [...new Uint8Array(await recording.frames[0]!.arrayBuffer())],
+    [0xff, 0xd8, 0xff, 0xd9],
+  );
+
+  assert.equal(stream.send({ type: "click", x: 3, y: 4 }), true);
+  assert.equal(stream.send({ type: "audio", requestId: 41, enabled: true }), true);
+  assert.equal(stream.send({ type: "audio", requestId: 42, enabled: false }), true);
+  assert.deepEqual(socket.sent, [
+    JSON.stringify({ type: "click", x: 3, y: 4 }),
+    JSON.stringify({ type: "audio", requestId: 41, enabled: true }),
+    JSON.stringify({ type: "audio", requestId: 42, enabled: false }),
+  ]);
+  socket.readyState = FakeSocket.CONNECTING;
+  assert.equal(stream.send({ type: "click", x: 3, y: 4 }), false);
   stream.close();
   socket.onmessage!({ data: JSON.stringify(selected) });
-  assert.deepEqual(recording.replies, [selected, missing, answer, failure]);
+  assert.deepEqual(recording.replies, [selected, missing, failure]);
 });
 
 void test("socket backpressure drops drag samples but not releases", (t) => {
@@ -157,6 +181,7 @@ void test("silently opened streams get a bounded number of retries", (t) => {
   let socket = FakeSocket.created[0]!;
   socket.onopen!();
   socket.onmessage!({ data: "ignored text" });
+  socket.onmessage!({ data: audioPacket(10) });
   t.mock.timers.tick(firstFrameTimeoutMs);
   assert.equal(socket.closeCount, 1);
   socket.onclose!({ reason: "" });
@@ -182,7 +207,7 @@ void test("received frames restore the retry budget and stop the watchdog", (t) 
   openStream();
   const socket = FakeSocket.created[0]!;
   socket.onopen!();
-  socket.onmessage!({ data: new Blob([new Uint8Array([1])]) });
+  socket.onmessage!({ data: jpegPacket() });
   t.mock.timers.tick(firstFrameTimeoutMs * 10);
   assert.equal(socket.closeCount, 0);
   // The stream drops, and the next silent open retries again.

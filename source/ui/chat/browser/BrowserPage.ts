@@ -19,7 +19,7 @@ export type BrowserPageCommand =
   | { type: "key"; key: string }
   | { type: "text"; text: string }
   | { type: "copy"; requestId: number }
-  | { type: "audio"; requestId: number; offer: string | null };
+  | { type: "audio"; requestId: number; enabled: boolean };
 
 export interface BrowserCopyReply {
   type: "copy";
@@ -27,10 +27,15 @@ export interface BrowserCopyReply {
   text: string | null;
 }
 
+export interface BrowserAudioPacket {
+  requestId: number;
+  samples: Uint8Array;
+}
+
 export interface BrowserAudioReply {
   type: "audio";
   requestId: number;
-  answer: string | null;
+  error: true;
 }
 
 export type BrowserPageControlReply = BrowserCopyReply | BrowserAudioReply;

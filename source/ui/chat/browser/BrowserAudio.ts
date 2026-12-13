@@ -1,4 +1,8 @@
-import { maxBrowserRequestId, type BrowserAudioReply } from "./BrowserPage.ts";
+import {
+  maxBrowserRequestId,
+  type BrowserAudioPacket,
+  type BrowserAudioReply,
+} from "./BrowserPage.ts";
 import type { BrowserPageStream } from "./BrowserPageStream.ts";
 
 export interface BrowserAudioState {
@@ -15,17 +19,30 @@ export const initialAudioState: BrowserAudioState = {
   error: null,
 };
 
-// One viewer's listening intent survives tab changes and socket retries. The peer,
-// pending answer and media track belong to exactly one connection to one page.
+const sampleRate = 24_000;
+const scheduleLead = 0.05;
+const maxScheduledAhead = 0.16;
+const firstPacketTimeoutMs = 5000;
+const packetTimeoutMs = 1500;
+
+const muLawSamples = Float32Array.from({ length: 256 }, (_, byte) => {
+  const x = byte - 128;
+  return (Math.sign(x) * Math.expm1((Math.abs(x) * Math.log(256)) / 127)) / 255;
+});
+
+// One viewer's listening intent survives page changes and socket retries. Audio
+// sources and the active request always belong to the currently selected page.
 export class BrowserAudio {
   private readonly onChange: (state: BrowserAudioState) => void;
   private state = initialAudioState;
   private signal: Pick<BrowserPageStream, "send"> | null = null;
   private connected = false;
-  private output: HTMLAudioElement | null = null;
-  private peer: RTCPeerConnection | null = null;
   private requestId = 0;
-  private pending: number | null = null;
+  private activeRequestId: number | null = null;
+  private context: AudioContext | null = null;
+  private gain: GainNode | null = null;
+  private readonly sources = new Set<AudioBufferSourceNode>();
+  private nextPlaybackTime: number | null = null;
   private deadline: ReturnType<typeof setTimeout> | undefined;
 
   constructor(onChange: (state: BrowserAudioState) => void) {
@@ -37,7 +54,7 @@ export class BrowserAudio {
   }
 
   detach(): void {
-    this.closePeer();
+    this.stopRequest(true);
     this.connected = false;
     this.signal = null;
     if (this.state.enabled) this.update("waiting");
@@ -45,111 +62,153 @@ export class BrowserAudio {
 
   connectionOpened(): void {
     this.connected = true;
-    if (this.state.enabled && !this.peer) this.start();
+    if (this.state.enabled && this.activeRequestId === null) this.start();
   }
 
   connectionClosed(): void {
     this.connected = false;
-    if (!this.state.enabled) return;
-    this.closePeer();
-    this.update("waiting");
+    this.stopRequest(false);
+    if (this.state.enabled) this.update("waiting");
   }
 
   toggle(): void {
     if (this.state.enabled) {
-      this.closePeer();
+      this.stopRequest(true);
+      this.releaseAudioContext();
       this.update("off");
       return;
     }
+
     try {
-      // Prime the same element in the user gesture, before asynchronous signaling.
-      this.output ??= new Audio();
-      this.output.volume = this.state.volume;
-      this.output.srcObject = new MediaStream();
-      void this.output.play().catch(() => {});
-      if (this.connected) this.start();
-      else this.update("waiting");
+      this.resumeAudio();
     } catch {
       this.fail("Browser audio is unavailable.");
+      return;
     }
+    if (this.connected) this.start();
+    else this.update("waiting");
   }
 
   setVolume(volume: number): void {
     if (!Number.isFinite(volume)) return;
     volume = Math.min(1, Math.max(0, volume));
-    if (this.output) this.output.volume = volume;
+    if (this.gain) this.gain.gain.value = volume;
     this.state = { ...this.state, volume };
     this.onChange(this.state);
   }
 
   dispose(): void {
-    this.closePeer();
-    this.output = null;
+    this.stopRequest(true);
     this.signal = null;
+    this.connected = false;
+    this.releaseAudioContext();
     this.state = initialAudioState;
+  }
+
+  receive({ requestId, error }: BrowserAudioReply): void {
+    if (error !== true || requestId !== this.activeRequestId) return;
+    this.fail("Browser audio is unavailable.");
+  }
+
+  receivePacket(packet: BrowserAudioPacket): void {
+    if (
+      packet.requestId !== this.activeRequestId ||
+      this.context?.state !== "running" ||
+      !this.gain
+    )
+      return;
+
+    clearTimeout(this.deadline);
+    this.deadline = setTimeout(() => this.fail("Browser audio timed out."), packetTimeoutMs);
+    try {
+      this.schedule(this.context, this.gain, packet.samples);
+    } catch {
+      this.fail("Could not play browser audio.");
+      return;
+    }
+    if (this.state.status !== "playing") this.update("playing");
+  }
+
+  private resumeAudio(): void {
+    if (typeof AudioContext === "undefined") throw new Error("AudioContext is unavailable.");
+    if (!this.context || this.context.state === "closed") {
+      this.context = new AudioContext();
+      this.gain = this.context.createGain();
+      this.gain.gain.value = this.state.volume;
+      this.gain.connect(this.context.destination);
+    }
+    const context = this.context;
+    void context.resume().catch(() => {
+      if (this.context === context && this.state.enabled)
+        this.fail("Could not start browser audio.");
+    });
   }
 
   private start(): void {
     this.update("starting");
-    try {
-      const peer = new RTCPeerConnection({ iceServers: [] });
-      this.peer = peer;
-      this.deadline = setTimeout(() => this.fail("Browser audio did not connect."), 15000);
-      peer.addTransceiver("audio", { direction: "recvonly" });
-      // A media element can start before ICE has found a working network path.
-      let playbackStarted = false;
-      const confirmPlayback = () => {
-        if (!playbackStarted || peer.connectionState !== "connected") return;
-        clearTimeout(this.deadline);
-        this.update("playing");
-      };
-      peer.ontrack = ({ track }) => {
-        if (peer !== this.peer || !this.output) return;
-        this.output.srcObject = new MediaStream([track]);
-        void this.output.play().then(
-          () => {
-            if (peer !== this.peer) return;
-            playbackStarted = true;
-            confirmPlayback();
-          },
-          () => {
-            if (peer === this.peer) this.fail("Playback was blocked. Select audio to retry.");
-          },
-        );
-      };
-      peer.onconnectionstatechange = () => {
-        if (peer !== this.peer) return;
-        if (peer.connectionState === "failed") this.fail("Browser audio connection failed.");
-        if (peer.connectionState === "disconnected" && this.state.status === "playing") {
-          this.update("waiting");
-          this.deadline = setTimeout(() => this.fail("Browser audio connection lost."), 5000);
-        } else if (peer.connectionState === "connected") confirmPlayback();
-      };
-      // Non-trickle ICE: send one offer with all local candidates, never a partial SDP.
-      peer.onicegatheringstatechange = () => {
-        if (peer !== this.peer || peer.iceGatheringState !== "complete") return;
-        peer.onicegatheringstatechange = null;
-        const offer = peer.localDescription?.sdp;
-        this.pending = this.nextId();
-        if (!offer || !this.signal?.send({ type: "audio", requestId: this.pending, offer }))
-          this.fail("Could not send browser audio request.");
-      };
-      void peer.setLocalDescription().catch(() => {
-        if (peer === this.peer) this.fail("Could not start browser audio.");
-      });
-    } catch {
-      this.fail("Browser audio is unavailable.");
+    const requestId = this.nextId();
+    this.activeRequestId = requestId;
+    if (!this.signal?.send({ type: "audio", requestId, enabled: true })) {
+      this.activeRequestId = null;
+      this.fail("Could not start browser audio.");
+      return;
     }
+    this.deadline = setTimeout(
+      () => this.fail("Browser audio did not start."),
+      firstPacketTimeoutMs,
+    );
   }
 
-  receive({ requestId, answer }: BrowserAudioReply): void {
-    const peer = this.peer;
-    if (!peer || requestId !== this.pending) return;
-    this.pending = null;
-    if (!answer) return this.fail("Browser audio is unavailable.");
-    void peer.setRemoteDescription({ type: "answer", sdp: answer }).catch(() => {
-      if (peer === this.peer) this.fail("Could not start browser audio.");
-    });
+  private schedule(context: AudioContext, gain: GainNode, samples: Uint8Array): void {
+    const now = context.currentTime;
+    // Refill after an underrun, or jump to fresh audio if a slow socket released a burst.
+    if (
+      this.nextPlaybackTime === null ||
+      this.nextPlaybackTime < now ||
+      this.nextPlaybackTime > now + maxScheduledAhead
+    ) {
+      this.stopSources();
+      this.nextPlaybackTime = now + scheduleLead;
+    }
+
+    const buffer = context.createBuffer(1, samples.length, sampleRate);
+    const output = buffer.getChannelData(0);
+    for (let index = 0; index < output.length; index++)
+      output[index] = muLawSamples[samples[index]!]!;
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(gain);
+    source.onended = () => {
+      this.sources.delete(source);
+      source.disconnect();
+    };
+    source.start(this.nextPlaybackTime);
+    this.sources.add(source);
+    this.nextPlaybackTime += samples.length / sampleRate;
+  }
+
+  private stopRequest(sendDisable: boolean): void {
+    clearTimeout(this.deadline);
+    this.deadline = undefined;
+    const hadRequest = this.activeRequestId !== null;
+    this.activeRequestId = null;
+    this.stopSources();
+    this.nextPlaybackTime = null;
+    if (sendDisable && hadRequest && this.connected)
+      this.signal?.send({ type: "audio", requestId: this.nextId(), enabled: false });
+  }
+
+  private stopSources(): void {
+    for (const source of this.sources) {
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        // Already-ended scheduled sources need no further cleanup.
+      }
+      source.disconnect();
+    }
+    this.sources.clear();
   }
 
   private nextId(): number {
@@ -157,20 +216,17 @@ export class BrowserAudio {
     return this.requestId;
   }
 
-  private closePeer(): void {
-    clearTimeout(this.deadline);
-    this.pending = null;
-    if (this.peer && this.connected)
-      this.signal?.send({ type: "audio", requestId: this.nextId(), offer: null });
-    this.peer?.close();
-    this.peer = null;
-    this.output?.pause();
-    if (this.output) this.output.srcObject = null;
+  private fail(message: string): void {
+    this.stopRequest(true);
+    this.releaseAudioContext();
+    this.update("error", message);
   }
 
-  private fail(message: string): void {
-    this.closePeer();
-    this.update("error", message);
+  private releaseAudioContext(): void {
+    const context = this.context;
+    this.context = null;
+    this.gain = null;
+    if (context && context.state !== "closed") void context.close().catch(() => undefined);
   }
 
   private update(status: BrowserAudioState["status"], error: string | null = null): void {

@@ -145,6 +145,9 @@ export function BrowserPageView({
         if (painting) return;
         void paintQueuedFrames();
       },
+      audio: (packet) => {
+        if (live && connected) audioController.receivePacket(packet);
+      },
       control: (reply) => {
         if (!live || !connected) return;
         if (reply.type === "audio") audioController.receive(reply);

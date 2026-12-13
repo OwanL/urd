@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { before, beforeEach, test } from "node:test";
 import type { Page } from "playwright";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
-import type { BrowserPageCommand } from "../../chat/browser/BrowserPage.ts";
+import type { BrowserAudioPacket, BrowserPageCommand } from "../../chat/browser/BrowserPage.ts";
 
 const fixture = viteBrowserFixture("BrowserAudioFixture", { mobileViewport: true });
 let page: Page;
@@ -16,7 +16,7 @@ before(async () => {
 beforeEach(async () => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto(url);
-  await installPeerStub();
+  await installAudioContextStub();
 });
 
 interface AudioCommand {
@@ -24,104 +24,109 @@ interface AudioCommand {
   command: BrowserPageCommand;
 }
 
+interface AudioContextRecord {
+  currentTime: number;
+  state: string;
+  resumeCalls: number;
+  closeCalls: number;
+  gain: { value: number } | null;
+  buffers: Float32Array[];
+  sampleRates: number[];
+  starts: number[];
+  stops: number[];
+}
+
 interface AudioTestWindow {
   browserAudioCommands: AudioCommand[];
-  browserAudioPeers: Array<{
-    configuration: { iceServers?: unknown[] };
-    transceivers: Array<{ kind: string; direction: string }>;
-    localDescription: { type: string; sdp: string } | null;
-    remoteDescription: { type: string; sdp: string } | null;
-    closed: boolean;
-  }>;
+  browserAudioContexts: AudioContextRecord[];
   browserAudioStream: {
-    control(reply: { type: "audio"; requestId: number; answer: string | null }): void;
+    control(reply: { type: "audio"; requestId: number; error: true }): void;
+    audio(packet: BrowserAudioPacket): void;
     close(): void;
     reopen(): void;
   };
-  browserAudioGetUserMediaCalls: number;
 }
 
-async function installPeerStub() {
+async function installAudioContextStub() {
   await page.evaluate(() => {
-    const peers: AudioTestWindow["browserAudioPeers"] = [];
-    const contexts: AudioContext[] = [];
-    let getUserMediaCalls = 0;
+    const records: AudioContextRecord[] = [];
+    class FakeAudioContext {
+      currentTime = 0;
+      state = "suspended";
+      destination = {};
+      record: AudioContextRecord;
 
-    class FakePeer {
-      configuration: { iceServers?: unknown[] };
-      transceivers: Array<{ kind: string; direction: string }> = [];
-      localDescription: { type: string; sdp: string } | null = null;
-      remoteDescription: { type: string; sdp: string } | null = null;
-      connectionState = "new";
-      iceGatheringState = "new";
-      onicegatheringstatechange: (() => void) | null = null;
-      ontrack: ((event: { track: MediaStreamTrack }) => void) | null = null;
-      onconnectionstatechange: (() => void) | null = null;
-      closed = false;
-
-      constructor(configuration: { iceServers?: unknown[] }) {
-        this.configuration = configuration;
-        peers.push(this);
+      constructor() {
+        this.record = {
+          currentTime: 0,
+          state: this.state,
+          resumeCalls: 0,
+          closeCalls: 0,
+          gain: null,
+          buffers: [],
+          sampleRates: [],
+          starts: [],
+          stops: [],
+        };
+        records.push(this.record);
       }
 
-      addTransceiver(kind: string, init: { direction: string }) {
-        this.transceivers.push({ kind, direction: init.direction });
-        return {};
+      createGain() {
+        const gain = { value: 1 };
+        this.record.gain = gain;
+        return { gain, connect: () => {} };
       }
 
-      setLocalDescription() {
-        this.localDescription = { type: "offer", sdp: "raw local SDP" };
-        this.iceGatheringState = "complete";
-        this.onicegatheringstatechange?.();
-        return Promise.resolve();
+      createBuffer(_channels: number, length: number, sampleRate: number) {
+        const samples = new Float32Array(length);
+        this.record.buffers.push(samples);
+        this.record.sampleRates.push(sampleRate);
+        return { getChannelData: () => samples };
       }
 
-      setRemoteDescription(description: { type: string; sdp: string }) {
-        this.remoteDescription = description;
-        this.connectionState = "connected";
-        this.onconnectionstatechange?.();
-        const context = new AudioContext();
-        contexts.push(context);
-        const track = context.createMediaStreamDestination().stream.getAudioTracks()[0]!;
-        this.ontrack?.({ track });
+      createBufferSource() {
+        const context = this;
+        const source = {
+          buffer: null as { getChannelData: () => Float32Array } | null,
+          onended: null as (() => void) | null,
+          connect: () => {},
+          disconnect: () => {},
+          start: (time: number) => context.record.starts.push(time),
+          stop: () => context.record.stops.push(context.record.stops.length + 1),
+        };
+        return source;
+      }
+
+      resume() {
+        this.state = "running";
+        this.record.state = this.state;
+        this.record.resumeCalls += 1;
         return Promise.resolve();
       }
 
       close() {
-        this.closed = true;
-        this.connectionState = "closed";
-        this.onconnectionstatechange?.();
+        this.state = "closed";
+        this.record.state = this.state;
+        this.record.closeCalls += 1;
+        return Promise.resolve();
       }
     }
 
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      writable: true,
+      value: FakeAudioContext,
+    });
     Object.defineProperty(window, "RTCPeerConnection", {
       configurable: true,
       writable: true,
-      value: FakePeer,
+      value: undefined,
     });
-    HTMLMediaElement.prototype.play = function () {
-      return Promise.resolve();
-    };
-    if (navigator.mediaDevices)
-      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
-        configurable: true,
-        value: () => {
-          getUserMediaCalls += 1;
-          return Promise.reject(new Error("Unexpected microphone access."));
-        },
-      });
-    Object.assign(window, {
-      browserAudioPeers: peers,
-      browserAudioContexts: contexts,
-    });
-    Object.defineProperty(window, "browserAudioGetUserMediaCalls", {
-      configurable: true,
-      get: () => getUserMediaCalls,
-    });
+    Object.assign(window, { browserAudioContexts: records });
   });
 }
 
-async function audioCommands() {
+async function audioCommands(): Promise<AudioCommand[]> {
   return page.evaluate(() =>
     (window as unknown as AudioTestWindow).browserAudioCommands.filter(
       ({ command }) => command.type === "audio",
@@ -129,93 +134,91 @@ async function audioCommands() {
   );
 }
 
-async function waitForOffer(count: number) {
-  await page.waitForFunction((expected) => {
-    const commands = (window as unknown as AudioTestWindow).browserAudioCommands;
-    return (
-      commands.filter(({ command }) => command.type === "audio" && command.offer !== null).length >=
-      expected
-    );
-  }, count);
-}
-
-async function answerOffer(index: number, answer: string | null) {
-  const command = (await audioCommands()).filter(
-    ({ command }) => command.type === "audio" && command.offer !== null,
-  )[index]?.command;
-  assert.ok(command?.type === "audio" && command.offer !== null);
-  await page.evaluate(
-    ({ requestId, answer }) =>
-      (window as unknown as AudioTestWindow).browserAudioStream.control({
-        type: "audio",
-        requestId,
-        answer,
-      }),
-    { requestId: command.requestId, answer },
+async function requests(): Promise<AudioCommand[]> {
+  return (await audioCommands()).filter(
+    ({ command }) => command.type === "audio" && command.enabled,
   );
 }
 
-void test("audio stays off until asked, negotiates recvonly without a microphone, and stops on mute", async () => {
+async function deliverAudio(requestId: number, samples: number[] = []) {
+  await page.evaluate(
+    ({ requestId, values }) => {
+      const packet = new Uint8Array(960);
+      packet.fill(128);
+      values.forEach((value, index) => (packet[index] = value));
+      (window as unknown as AudioTestWindow).browserAudioStream.audio({
+        requestId,
+        samples: packet,
+      });
+    },
+    { requestId, values: samples },
+  );
+}
+
+async function currentRequest(pageId: string) {
+  const requestsForPage = (await requests()).filter((item) => item.pageId === pageId);
+  const request = requestsForPage.at(-1)?.command;
+  assert.ok(request?.type === "audio" && request.enabled);
+  return request;
+}
+
+void test("audio starts on the viewer socket and decodes bounded 24 kHz playback", async () => {
   await page.getByRole("button", { name: "Join browser" }).click();
   const toggle = page.getByRole("button", { name: "Enable browser audio" });
   assert.equal(await toggle.getAttribute("aria-pressed"), "false");
   assert.equal(await page.getByRole("button", { name: "Browser audio volume" }).count(), 1);
   await toggle.click();
-  await waitForOffer(1);
 
-  const first = await page.evaluate(() => {
-    const fake = (window as unknown as AudioTestWindow).browserAudioPeers[0]!;
-    return {
-      configuration: fake.configuration,
-      transceivers: fake.transceivers,
-      localDescription: fake.localDescription,
-      getUserMediaCalls: (window as unknown as AudioTestWindow).browserAudioGetUserMediaCalls,
-    };
-  });
-  assert.deepEqual(first.configuration.iceServers, []);
-  assert.deepEqual(first.transceivers, [{ kind: "audio", direction: "recvonly" }]);
-  assert.equal(first.localDescription?.sdp, "raw local SDP");
-  assert.equal(first.getUserMediaCalls, 0);
-
-  const offer = (await audioCommands()).find(
-    ({ command }) => command.type === "audio" && command.offer !== null,
-  )?.command;
-  assert.equal(offer?.type, "audio");
-  if (offer?.type !== "audio") throw new Error("Audio offer not sent.");
-  assert.equal(offer.offer, "raw local SDP");
-  await answerOffer(0, "raw remote SDP");
-  await page.getByText("Browser audio is on.").waitFor();
+  const request = await currentRequest("first");
+  assert.ok(request.requestId > 0);
+  assert.equal(await page.evaluate(() => typeof RTCPeerConnection), "undefined");
   assert.equal(
-    await page.getByRole("button", { name: "Mute browser audio" }).getAttribute("aria-pressed"),
+    await page.getByRole("button", { name: "Mute browser audio" }).getAttribute("aria-busy"),
     "true",
   );
-  const appliedAnswer = await page.evaluate(
-    () => (window as unknown as AudioTestWindow).browserAudioPeers[0]?.remoteDescription?.sdp,
-  );
-  assert.equal(appliedAnswer, "raw remote SDP");
 
-  await page.getByRole("button", { name: "Mute browser audio" }).click();
-  await page.waitForFunction(() =>
-    (window as unknown as AudioTestWindow).browserAudioCommands.some(
-      ({ command }) => command.type === "audio" && command.offer === null,
-    ),
-  );
-  const stop = (await audioCommands()).find(
-    ({ command }) => command.type === "audio" && command.offer === null,
-  )?.command;
-  assert.ok(stop?.type === "audio" && stop.requestId > 0);
+  // Unknown request IDs cannot start playback or change the waiting state.
+  await deliverAudio(request.requestId + 1, [128, 129, 127]);
   assert.equal(
-    await page.getByRole("button", { name: "Enable browser audio" }).getAttribute("aria-pressed"),
-    "false",
+    await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioContexts.length),
+    1,
   );
-});
+  assert.equal(
+    await page.getByRole("button", { name: "Mute browser audio" }).getAttribute("aria-busy"),
+    "true",
+  );
 
-void test("audio follows the selected tab and keeps volume/control state while open", async () => {
-  await page.getByRole("button", { name: "Join browser" }).click();
-  await page.getByRole("button", { name: "Enable browser audio" }).click();
-  await waitForOffer(1);
-  await answerOffer(0, "first answer");
+  await deliverAudio(request.requestId, [128, 255, 1, 129, 127]);
   await page.getByText("Browser audio is on.").waitFor();
+  const first = await page.evaluate(() => {
+    const context = (window as unknown as AudioTestWindow).browserAudioContexts[0]!;
+    return {
+      state: context.state,
+      resumeCalls: context.resumeCalls,
+      sampleRate: context.sampleRates[0],
+      samples: [...context.buffers[0]!.slice(0, 5)],
+      start: context.starts[0],
+    };
+  });
+  assert.equal(first.state, "running");
+  assert.equal(first.resumeCalls, 1);
+  assert.equal(first.sampleRate, 24_000);
+  assert.deepEqual(first.samples.slice(0, 3), [0, 1, -1]);
+  assert.ok(Math.abs(first.samples[3]! - 0.000175) < 0.000001);
+  assert.equal(first.samples[4], -first.samples[3]!);
+  assert.equal(first.start, 0.05);
+
+  // Bursty packets never build an unbounded scheduled queue: stale scheduled
+  // audio is dropped and playback catches up near the current time.
+  await deliverAudio(request.requestId);
+  await deliverAudio(request.requestId);
+  await deliverAudio(request.requestId);
+  const catchup = await page.evaluate(() => {
+    const context = (window as unknown as AudioTestWindow).browserAudioContexts[0]!;
+    return { starts: context.starts, stops: context.stops.length };
+  });
+  assert.deepEqual(catchup.starts, [0.05, 0.09, 0.13, 0.05]);
+  assert.equal(catchup.stops, 3);
 
   await page.getByRole("button", { name: "Browser audio volume" }).click();
   const slider = page.getByRole("slider", { name: "Browser audio volume" });
@@ -224,56 +227,108 @@ void test("audio follows the selected tab and keeps volume/control state while o
     element.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await page.getByText("37%", { exact: true }).waitFor();
+  assert.equal(
+    await page.evaluate(
+      () => (window as unknown as AudioTestWindow).browserAudioContexts[0]!.gain!.value,
+    ),
+    0.37,
+  );
 
-  await page.getByRole("tab", { name: "Second page" }).click();
-  await waitForOffer(2);
-  const currentToggle = page.getByRole("button", { name: "Mute browser audio" });
-  assert.equal(await currentToggle.getAttribute("aria-pressed"), "true");
+  await page.getByRole("button", { name: "Mute browser audio" }).click();
   const commands = await audioCommands();
-  assert.ok(
-    commands.some(
-      ({ pageId, command }) =>
-        pageId === "first" && command.type === "audio" && command.offer === null,
-    ),
-    "the previous page receives a stop message",
+  const stop = commands.at(-1)?.command;
+  assert.ok(stop?.type === "audio" && !stop.enabled && stop.requestId > request.requestId);
+  assert.equal(
+    await page.getByRole("button", { name: "Enable browser audio" }).getAttribute("aria-pressed"),
+    "false",
   );
-  assert.ok(
-    commands.some(
-      ({ pageId, command }) =>
-        pageId === "second" && command.type === "audio" && command.offer !== null,
-    ),
-    "the selected page renegotiates audio",
-  );
-
-  await page.getByRole("button", { name: "Browser audio volume" }).click();
-  assert.equal(await page.getByRole("slider", { name: "Browser audio volume" }).inputValue(), "37");
-  await page.getByRole("tab", { name: "Second page" }).click();
-  assert.equal(await page.getByRole("button", { name: "Mute browser audio" }).count(), 1);
-  assert.equal(await page.getByRole("button", { name: "Browser audio volume" }).count(), 1);
-
-  await answerOffer(1, "second answer");
-  await page.getByText("Browser audio is on.").waitFor();
-  await page.getByRole("button", { name: "Minimize viewer" }).click();
-  await page.locator(".browser-viewer-panel").waitFor({ state: "detached" });
-  assert.equal(await page.getByRole("button", { name: "Browser audio volume" }).count(), 0);
-  const peerStates = await page.evaluate(() =>
-    (window as unknown as AudioTestWindow).browserAudioPeers.map((peer) => peer.closed),
-  );
-  assert.deepEqual(peerStates, [true, true]);
+  const stopped = await page.evaluate(() => {
+    const context = (window as unknown as AudioTestWindow).browserAudioContexts[0]!;
+    return { state: context.state, stops: context.stops.length };
+  });
+  assert.equal(stopped.state, "closed");
+  assert.ok(stopped.stops >= 4);
 });
 
-void test("socket reconnect renegotiates enabled audio and server failure remains actionable", async () => {
+void test("tab changes and reconnects stop old playback and resume with a fresh request", async () => {
   await page.getByRole("button", { name: "Join browser" }).click();
   await page.getByRole("button", { name: "Enable browser audio" }).click();
-  await waitForOffer(1);
+  const first = await currentRequest("first");
+  await deliverAudio(first.requestId, [129]);
+  await page.getByText("Browser audio is on.").waitFor();
+
+  await page.getByRole("tab", { name: "Second page" }).click();
+  const second = await currentRequest("second");
+  assert.ok(second.requestId > first.requestId);
+  const commandsAfterSwitch = await audioCommands();
+  assert.ok(
+    commandsAfterSwitch.some(
+      ({ pageId, command }) => pageId === "first" && command.type === "audio" && !command.enabled,
+    ),
+  );
+  await deliverAudio(second.requestId, [130]);
+  await page.getByText("Browser audio is on.").waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Mute browser audio" }).getAttribute("aria-pressed"),
+    "true",
+  );
+
   await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.close());
   await page.getByText("Waiting for the browser connection.").waitFor();
+  const stopped = await page.evaluate(
+    () => (window as unknown as AudioTestWindow).browserAudioContexts[0]!.stops.length,
+  );
+  assert.ok(stopped >= 2);
   await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.reopen());
-  await waitForOffer(2);
-  await answerOffer(1, null);
+  const reconnected = await currentRequest("second");
+  assert.ok(reconnected.requestId > second.requestId);
+  await deliverAudio(reconnected.requestId, [131]);
+  await page.getByText("Browser audio is on.").waitFor();
+
+  await page.evaluate((requestId) => {
+    (window as unknown as AudioTestWindow).browserAudioStream.control({
+      type: "audio",
+      requestId,
+      error: true,
+    });
+  }, reconnected.requestId);
   await page.getByText("Browser audio is unavailable.").waitFor();
-  const retry = page.getByRole("button", { name: "Enable browser audio" });
-  assert.equal(await retry.getAttribute("aria-pressed"), "false");
-  await retry.click();
-  await waitForOffer(3);
+  assert.equal(
+    await page.getByRole("button", { name: "Enable browser audio" }).getAttribute("aria-pressed"),
+    "false",
+  );
+  assert.equal(
+    await page.evaluate(
+      () => (window as unknown as AudioTestWindow).browserAudioContexts[0]!.state,
+    ),
+    "closed",
+  );
+
+  await page.getByRole("button", { name: "Enable browser audio" }).click();
+  const retry = await currentRequest("second");
+  assert.ok(retry.requestId > reconnected.requestId);
+});
+
+void test("missing the first audio packet times out and stops the server request", async () => {
+  await page.clock.install();
+  await page.getByRole("button", { name: "Join browser" }).click();
+  await page.getByRole("button", { name: "Enable browser audio" }).click();
+  const request = await currentRequest("first");
+  await page.clock.fastForward(5000);
+  await page.getByText("Browser audio did not start.").waitFor();
+  const firstStop = (await audioCommands()).at(-1)?.command;
+  assert.ok(
+    firstStop?.type === "audio" && !firstStop.enabled && firstStop.requestId > request.requestId,
+  );
+
+  await page.getByRole("button", { name: "Enable browser audio" }).click();
+  const restarted = await currentRequest("first");
+  await deliverAudio(restarted.requestId, [129]);
+  await page.getByText("Browser audio is on.").waitFor();
+  await page.clock.fastForward(1500);
+  await page.getByText("Browser audio timed out.").waitFor();
+  const lastStop = (await audioCommands()).at(-1)?.command;
+  assert.ok(
+    lastStop?.type === "audio" && !lastStop.enabled && lastStop.requestId > restarted.requestId,
+  );
 });

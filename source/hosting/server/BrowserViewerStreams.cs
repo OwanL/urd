@@ -9,9 +9,8 @@ using InputKind = Urd.Server.BrowserViewerInputKind;
 
 namespace Urd.Server;
 
-// One Chromium screencast per viewed page. The server sends binary JPEGs; each viewer keeps
-// only its newest unsent frame. Input, audio signaling and copy replies share JSON text;
-// pointer coordinates are viewport CSS pixels.
+// One socket per viewer: binary JPEGs and audio, JSON controls and replies. Each viewer
+// keeps only its newest unsent frame. Pointer coordinates are viewport CSS pixels.
 internal sealed class BrowserViewerStreams {
   private const int MaxViewers = 16;
   private const int MaxViewersPerPage = 4;
@@ -33,20 +32,16 @@ internal sealed class BrowserViewerStreams {
   private static readonly CloseReason BrowserTimedOut = new(WebSocketCloseStatus.InternalServerError, "The browser did not respond.");
 
   private readonly TimeProvider clock;
-  private readonly Func<IPage, Guid, string, CancellationToken, Task<string>> startAudio;
-  private readonly Func<IPage, Guid, Task> stopAudio;
+  private readonly ListenForBrowserAudio listenForAudio;
   private readonly Lock gate = new();
   private readonly Dictionary<Guid, PageStream> streams = [];
   // An issued command keeps the input lane across screencast generations.
   private readonly ConditionalWeakTable<IPage, PageInput> pageInputs = new();
   private int viewerCount;
 
-  internal BrowserViewerStreams(TimeProvider? timeProvider = null,
-      Func<IPage, Guid, string, CancellationToken, Task<string>>? startAudio = null,
-      Func<IPage, Guid, Task>? stopAudio = null) {
+  internal BrowserViewerStreams(TimeProvider? timeProvider = null, ListenForBrowserAudio? listen = null) {
     clock = timeProvider ?? TimeProvider.System;
-    this.startAudio = startAudio ?? BrowserAudio.StartAsync;
-    this.stopAudio = stopAudio ?? BrowserAudio.StopAsync;
+    listenForAudio = listen ?? BrowserAudio.ListenAsync;
   }
 
   internal static BrowserViewerStreams Shared { get; } = new();
@@ -526,7 +521,7 @@ internal sealed class BrowserViewerStreams {
         viewer.End(stream.Page.Page.IsClosed ? PageClosed : new(WebSocketCloseStatus.InternalServerError, "The page could not be streamed."));
         return;
       }
-      viewer.Audio.Enable();
+      viewer.Audio.Admit();
       await foreach (QueuedBrowserViewerInput queued in inputs.ReadAllAsync(cancellation)) {
         string? selected = await ApplyInputAsync(stream, viewer, queued, cancellation);
         if (queued.Input.Kind == InputKind.Copy && !cancellation.IsCancellationRequested
@@ -875,17 +870,9 @@ internal sealed class BrowserViewerStreams {
     public TaskCompletionSource<CloseReason> Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource Departed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public BrowserViewerAudio Audio { get; }
-    private byte[]? audioReply;
 
     public Viewer(BrowserViewerStreams streams, IPage page) {
-      Audio = new(page, streams.startAudio, streams.stopAudio, ReplyToAudio);
-    }
-
-    // Only the most recent negotiation matters; never displace a clipboard reply.
-    private void ReplyToAudio(int requestId, string? answer) {
-      byte[] reply = JsonSerializer.SerializeToUtf8Bytes(new { type = "audio", requestId, answer });
-      Interlocked.Exchange(ref audioReply, reply);
-      outgoing.Writer.TryWrite(true);
+      Audio = new(page, streams.listenForAudio, () => outgoing.Writer.TryWrite(true));
     }
 
     public void PublishFrame(byte[] jpeg) {
@@ -907,8 +894,9 @@ internal sealed class BrowserViewerStreams {
       await foreach (bool ready in outgoing.Reader.ReadAllAsync(cancellation)) {
         if (replies.Reader.TryRead(out byte[]? reply))
           yield return (reply, WebSocketMessageType.Text);
-        if (Interlocked.Exchange(ref audioReply, null) is { } audio)
-          yield return (audio, WebSocketMessageType.Text);
+        // Drain a bounded burst after a slow frame, without starving the next picture.
+        for (int i = 0; i < BrowserViewerAudio.MaxPackets && Audio.TakePacket() is { } audio; i++)
+          yield return audio;
         if (frames.Reader.TryRead(out byte[]? frame))
           yield return (frame, WebSocketMessageType.Binary);
         if (replies.Reader.TryPeek(out _) || frames.Reader.TryPeek(out _))

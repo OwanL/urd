@@ -2,6 +2,7 @@ import { render } from "preact";
 import { BrowserViewer } from "../../chat/browser/BrowserViewer.tsx";
 import { BrowserPageStream } from "../../chat/browser/BrowserPageStream.ts";
 import type {
+  BrowserAudioPacket,
   BrowserPageCommand,
   BrowserPageControlReply,
 } from "../../chat/browser/BrowserPage.ts";
@@ -10,6 +11,7 @@ import "../../base.css";
 import "../../chat/browser/browser-viewer.css";
 
 const commands: Array<{ pageId: string; command: BrowserPageCommand }> = [];
+const connected = new WeakSet<BrowserPageStream>();
 Object.assign(window, { browserAudioCommands: commands });
 
 window.fetch = async (input) => {
@@ -36,19 +38,30 @@ window.fetch = async (input) => {
 };
 
 BrowserPageStream.prototype.send = function (command) {
+  if (!connected.has(this)) return false;
   commands.push({ pageId: (this as unknown as { pageId: string }).pageId, command });
   return true;
 };
-BrowserPageStream.prototype.close = () => {};
+BrowserPageStream.prototype.close = function () {
+  connected.delete(this);
+};
 BrowserPageStream.prototype.open = function () {
   const handlers = (this as unknown as { handlers: BrowserPageStreamHandlers }).handlers;
+  const open = () => {
+    connected.add(this);
+    handlers.stateChange("open", null);
+  };
   const stream = {
     control: (reply: BrowserPageControlReply) => handlers.control(reply),
-    close: () => handlers.stateChange("closed", "Connection lost."),
-    reopen: () => handlers.stateChange("open", null),
+    audio: (packet: BrowserAudioPacket) => handlers.audio(packet),
+    close: () => {
+      connected.delete(this);
+      handlers.stateChange("closed", "Connection lost.");
+    },
+    reopen: open,
   };
   Object.assign(window, { browserAudioStream: stream });
-  handlers.stateChange("open", null);
+  open();
 };
 
 function Fixture() {

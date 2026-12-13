@@ -110,11 +110,16 @@ stops playback; reopening starts muted. Each viewer chooses independently. The s
 mute, volume and playback controls still apply. This is one-way sound, not microphone access
 or recording.
 
-- The existing page WebSocket carries the WebRTC offer and answer. Sound goes directly from
-  headless Chromium to the viewing device. No external signaling, STUN or TURN servers are used.
-  As with other direct WebRTC connections, the peers can see each other's network addresses.
-  The devices need a direct network path; a proxy or tunnel that forwards only the Urd web port
-  may show the picture but not carry sound. An audio failure doesn't stop the image or input.
+- Urd relays audio on the same WebSocket as the picture and input. No extra port, direct
+  media connection or microphone permission is needed. A proxy only needs to forward the
+  viewer WebSocket. Plain HTTP leaves sound unencrypted, just like the picture. Use it only
+  on a trusted LAN or through an encrypted tunnel.
+- The extension downmixes tab audio to mono at 24 kHz and uses 8-bit μ-law compression
+  (about 24 KB/s per listener). Each binary audio message starts with `A`, a four-byte
+  little-endian request ID and 40 ms of samples. JPEGs retain their original format.
+  The server drops old audio beyond three queued packets and the viewer limits scheduled
+  playback. A slow connection can cause gaps rather than steadily increasing lag.
+  Audio failures don't stop the picture or input.
 - Only the persistent agent browser loads the bundled `browser-audio` extension. Chromium's
   normal headless mute silences capture too, so Urd disables host device output instead. Install
   paths containing a comma can't safely be passed to Chromium's extension list; in that case the

@@ -1,5 +1,6 @@
 import {
   maxBrowserRequestId,
+  type BrowserAudioPacket,
   type BrowserPageCommand,
   type BrowserPageControlReply,
 } from "./BrowserPage.ts";
@@ -8,6 +9,7 @@ export type BrowserPageStreamState = "connecting" | "open" | "closed";
 
 export interface BrowserPageStreamHandlers {
   frame(frame: Blob): void;
+  audio(packet: BrowserAudioPacket): void;
   control(reply: BrowserPageControlReply): void;
   stateChange(state: BrowserPageStreamState, failure: string | null): void;
 }
@@ -19,8 +21,9 @@ const firstFrameRetryLimit = 2;
 
 // A slow socket may drop intermediate drag samples, but never its boundaries.
 const moveBufferLimit = 16 * 1024;
-// BrowserViewerStreams closes the entire socket above this limit.
-const maxMessageBytes = 16 * 1024;
+const audioMarker = 0x41; // 'A', then a little-endian request ID and 40 ms of mono μ-law samples.
+const audioHeaderSize = 5;
+const audioPacketSize = audioHeaderSize + 960;
 
 function readControlReply(data: string): BrowserPageControlReply | null {
   try {
@@ -28,7 +31,7 @@ function readControlReply(data: string): BrowserPageControlReply | null {
       type?: unknown;
       requestId?: unknown;
       text?: unknown;
-      answer?: unknown;
+      error?: unknown;
     } | null;
     if (
       typeof reply?.requestId !== "number" ||
@@ -42,12 +45,8 @@ function readControlReply(data: string): BrowserPageControlReply | null {
       (typeof reply.text === "string" || reply.text === null)
     )
       return { type: "copy", requestId: reply.requestId, text: reply.text };
-    if (
-      reply.type === "audio" &&
-      reply.requestId <= maxBrowserRequestId &&
-      (typeof reply.answer === "string" || reply.answer === null)
-    )
-      return { type: "audio", requestId: reply.requestId, answer: reply.answer };
+    if (reply.type === "audio" && reply.requestId <= maxBrowserRequestId && reply.error === true)
+      return { type: "audio", requestId: reply.requestId, error: true };
   } catch {
     // Ignore malformed and unknown control messages without disrupting frames.
   }
@@ -97,10 +96,7 @@ export class BrowserPageStream {
       socket.bufferedAmount >= moveBufferLimit
     )
       return false;
-    const message = JSON.stringify(command);
-    if (command.type === "audio" && new TextEncoder().encode(message).length > maxMessageBytes)
-      return false;
-    socket.send(message);
+    socket.send(JSON.stringify(command));
     return true;
   }
 
@@ -109,7 +105,7 @@ export class BrowserPageStream {
       `ws${location.protocol === "https:" ? "s" : ""}://${location.host}/browser-view/` +
         `${encodeURIComponent(this.sessionId)}/${encodeURIComponent(this.pageId)}`,
     );
-    socket.binaryType = "blob";
+    socket.binaryType = "arraybuffer";
     this.socket = socket;
     this.framesSinceOpen = 0;
     this.handlers.stateChange("connecting", null);
@@ -126,10 +122,20 @@ export class BrowserPageStream {
         if (reply) this.handlers.control(reply);
         return;
       }
+      if (!(event.data instanceof ArrayBuffer)) return;
+      const packet = new Uint8Array(event.data);
+      if (packet[0] === audioMarker) {
+        if (packet.byteLength !== audioPacketSize) return;
+        const requestId = new DataView(event.data).getInt32(1, true);
+        if (requestId > 0)
+          this.handlers.audio({ requestId, samples: packet.subarray(audioHeaderSize) });
+        return;
+      }
+      if (packet[0] !== 0xff || packet[1] !== 0xd8) return;
       this.framesSinceOpen += 1;
       this.silentOpens = 0;
       this.clearFirstFrameTimer();
-      this.handlers.frame(event.data as Blob);
+      this.handlers.frame(new Blob([event.data], { type: "image/jpeg" }));
     };
     socket.onclose = (event) => {
       if (socket !== this.socket) return;

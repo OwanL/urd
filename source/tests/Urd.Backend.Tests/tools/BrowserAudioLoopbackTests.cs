@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Threading.Channels;
 using Microsoft.Playwright;
 using Urd.Core.Tools;
 using Xunit;
@@ -8,29 +10,50 @@ namespace Urd.Backend.Tests.Tools;
 [Collection(nameof(BrowserTestDriver.Pages))]
 public sealed class BrowserAudioLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
   [Fact]
-  public async Task ViewersHearOnlyTheirPageAndCanLeaveIndependently() {
-    // Identical URLs, different owners. Neither source is the foreground tab at first.
+  public async Task ViewersShareOnlyTheirOwnTabCaptureAndCanLeaveIndependently() {
     IPage first = await PlayToneAsync(440);
     IPage second = await PlayToneAsync(880);
-    IPage viewer = (await OpenPageAsync()).Page;
-    await viewer.GotoAsync(Site.Url("/click"));
-    await viewer.ClickAsync("button");
+    Assert.Equal(first.Url, second.Url);
+    Assert.Equal(await first.TitleAsync(), await second.TitleAsync());
+
+    var network = new ConcurrentQueue<string>();
+    first.Context.Page += (_, page) => {
+      page.Request += (_, request) => {
+        if (request.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+          network.Enqueue(request.Url);
+      };
+      page.WebSocket += (_, socket) => network.Enqueue(socket.Url);
+    };
+
     using var timeout = new CancellationTokenSource(StepTimeout);
-    Guid a = await ListenAsync(first, viewer, timeout.Token);
-    Guid b = await ListenAsync(second, viewer, timeout.Token);
-    Guid other = await ListenAsync(first, viewer, timeout.Token);
-    await AssertToneAsync(viewer, a, 440, 880);
-    await AssertToneAsync(viewer, b, 880, 440);
-    await BrowserAudio.StopAsync(first, a);
-    await first.EvaluateAsync("window.tone.frequency.value = 660");
-    await AssertToneAsync(viewer, other, 660, 440);
-    await BrowserAudio.StopAsync(first, other);
-    await BrowserAudio.StopAsync(second, b);
-    Guid rejoined = await ListenAsync(first, viewer, timeout.Token);
-    await AssertToneAsync(viewer, rejoined, 660, 880);
-    await BrowserAudio.StopAsync(first, rejoined);
-    Assert.DoesNotContain(viewer.Context.Pages, page => page.Url.StartsWith("chrome-extension:", StringComparison.Ordinal));
+    var a = new AudioProbe();
+    var b = new AudioProbe();
+    var other = new AudioProbe();
+    await using var firstListener = await BrowserAudio.ListenAsync(first, a.Receive, timeout.Token);
+    IPage relay = Assert.Single(first.Context.Pages, IsRelay);
+    await using var secondListener = await BrowserAudio.ListenAsync(second, b.Receive, timeout.Token);
+    await using var shared = await BrowserAudio.ListenAsync(first, other.Receive, timeout.Token);
+    Assert.Equal(2, first.Context.Pages.Count(IsRelay));
+    await a.ExpectToneAsync(440, 880, timeout.Token);
+    await other.ExpectToneAsync(440, 880, timeout.Token);
+    await b.ExpectToneAsync(880, 440, timeout.Token);
+
+    await firstListener.DisposeAsync();
+    int stoppedAt = a.BlockCount;
+    await other.ExpectToneAsync(440, 880, timeout.Token);
+    Assert.Equal(stoppedAt, a.BlockCount);
+    Assert.False(relay.IsClosed);
+    await shared.DisposeAsync();
+    Assert.True(relay.IsClosed);
+
+    var returning = new AudioProbe();
+    await using var rejoined = await BrowserAudio.ListenAsync(first, returning.Receive, timeout.Token);
+    await returning.ExpectToneAsync(440, 880, timeout.Token);
+    Assert.Equal(2, first.Context.Pages.Count(IsRelay));
+    Assert.Empty(network);
   }
+
+  private static bool IsRelay(IPage page) => page.Url.StartsWith("chrome-extension://", StringComparison.Ordinal);
 
   private async Task<IPage> PlayToneAsync(int frequency) {
     IPage source = (await OpenPageAsync(Guid.NewGuid())).Page;
@@ -40,7 +63,10 @@ public sealed class BrowserAudioLoopbackTests(BrowserTestHost browser) : Browser
         const audio = new AudioContext();
         const tone = audio.createOscillator();
         tone.frequency.value = frequency;
-        tone.connect(audio.destination);
+        // A right-only signal verifies that capture downmixes rather than picking channel zero.
+        const stereo = audio.createChannelMerger(2);
+        tone.connect(stereo, 0, 1);
+        stereo.connect(audio.destination);
         tone.start();
         window.tone = tone;
         return audio.resume();
@@ -49,44 +75,44 @@ public sealed class BrowserAudioLoopbackTests(BrowserTestHost browser) : Browser
     return source;
   }
 
-  private static async Task<Guid> ListenAsync(IPage source, IPage viewer, CancellationToken cancellation) {
-    Guid id = Guid.NewGuid();
-    string offer = await viewer.EvaluateAsync<string>("""
-      async id => {
-        const pc = new RTCPeerConnection();
-        pc.addTransceiver('audio', {direction: 'recvonly'});
-        const context = new AudioContext();
-        const analyser = context.createAnalyser();
-        // Chromium starts decoding incoming WebRTC audio when a media element plays it.
-        const output = new Audio();
-        pc.ontrack = ({track}) => {
-          output.srcObject = new MediaStream([track]);
-          context.createMediaStreamSource(output.srcObject).connect(analyser);
-          void output.play();
-        };
-        window[id] = {pc, analyser, output};
-        await pc.setLocalDescription(await pc.createOffer());
-        if (pc.iceGatheringState !== 'complete') await new Promise(resolve => {
-          pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') resolve(); };
-        });
-        return pc.localDescription.sdp;
-      }
-      """, id.ToString()).WaitAsync(cancellation);
-    string answer = await BrowserAudio.StartAsync(source, id, offer, cancellation);
-    await viewer.EvaluateAsync("([id,sdp]) => window[id].pc.setRemoteDescription({type:'answer',sdp})",
-        new[] { id.ToString(), answer });
-    return id;
-  }
+  private sealed class AudioProbe {
+    private readonly Channel<byte[]> blocks = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(1) {
+      FullMode = BoundedChannelFullMode.DropOldest
+    });
+    private int count;
+    public int BlockCount => Volatile.Read(ref count);
 
-  private static async Task AssertToneAsync(IPage viewer, Guid id, int expected, int excluded) {
-    await using IJSHandle match = await viewer.WaitForFunctionAsync("""
-        ([id, expected, excluded]) => {
-          const {analyser} = window[id];
-          const bins = new Float32Array(analyser.frequencyBinCount);
-          analyser.getFloatFrequencyData(bins);
-          const level = hz => bins[Math.round(hz * analyser.fftSize / analyser.context.sampleRate)];
-          return level(expected) > -50 && level(excluded) < level(expected) - 25;
-        }
-        """, new object[] { id.ToString(), expected, excluded }, new() { Timeout = 5000 });
+    public void Receive(byte[]? samples) {
+      if (samples is null) {
+        blocks.Writer.TryComplete(new InvalidOperationException("Audio capture failed."));
+        return;
+      }
+      Interlocked.Increment(ref count);
+      blocks.Writer.TryWrite(samples);
+    }
+
+    public async Task ExpectToneAsync(int expected, int excluded, CancellationToken cancellation) {
+      // Only consider fresh blocks, not one already buffered before a viewer left.
+      blocks.Reader.TryRead(out _);
+      while (true) {
+        byte[] samples = await blocks.Reader.ReadAsync(cancellation);
+        Assert.Equal(960, samples.Length);
+        Assert.DoesNotContain((byte)0, samples);
+        if (Power(samples, expected) > Math.Max(1000, Power(samples, excluded) * 10))
+          return;
+      }
+    }
+
+    private static double Power(byte[] samples, int frequency) {
+      double real = 0, imaginary = 0;
+      for (int i = 0; i < samples.Length; i++) {
+        int value = samples[i] - 128;
+        double decoded = Math.Sign(value) * (Math.Pow(256, Math.Abs(value) / 127.0) - 1) / 255;
+        double phase = 2 * Math.PI * frequency * i / 24000;
+        real += decoded * Math.Cos(phase);
+        imaginary += decoded * Math.Sin(phase);
+      }
+      return real * real + imaginary * imaginary;
+    }
   }
 }

@@ -188,7 +188,9 @@ Test the [dispatch design](../architecture/execution.md#tool-dispatch) independe
 
 ### Send marker — verify before moving request ownership
 
-At `2c2215f1`, [request preparation](../../source/backend/harness/execution/SessionExecution.cs#L464-L493) marks the attempt before awaiting delegation eligibility and projecting messages. This leaves a possible cancellation gap, not proof of provider contact or a reproduced loss. Extend `SendAttemptPlacementTests` to hold that check, Stop and reopen. Verify pending input before the marker and retained placement after it. Keep cancellable preparation ahead of the [guarded commit](../architecture/execution.md#send-attempt-and-result-recording); check question presentation and context activation before moving it. A failed commit must prevent provider contact.
+**Reproduced at `ae7d9efc`.** With delegation enabled, hold the client factory or the delegation eligibility check in [request preparation](../../source/backend/harness/execution/SessionExecution.cs), Stop, reopen the store and end the paused run. Neither case called the scripted main chat client. In the first case the input was pending on reopen and then reported as not sent. In the second, the attempt was already committed: input remained in history and was not offered as unsent. This demonstrates a difference in placement, not lost history or proof of delivery.
+
+**Approved separately from C3:** finish the eligibility check before the [guarded commit](../architecture/execution.md#send-attempt-and-result-recording) so both interruptions leave input pending. Verify question presentation, context activation and a failed commit with no provider call. Once the attempt commits, keep the input in history even if contact is uncertain. Do not replay it.
 
 ### Conversation history query — planned, not implemented
 

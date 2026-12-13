@@ -7,18 +7,18 @@ readable history stays available until [edit or final close](sessions.md#ownersh
 
 ## SessionContextManager
 
-**Decided design, not yet implemented.** Each [session type](sessions.md#session-core) uses
-`SessionContextManager` to assemble its own model input. Sharing the manager does not mean
-sharing the parent's conversation or enabling the same capabilities.
+A primary or subagent execution owns one `SessionContextManager`. When the current snapshot
+matches the compaction boundary, it needs no further snapshot read. Otherwise it restores
+the saved snapshot for that boundary, rebinding compatible tools, or plans a fresh snapshot.
+A cold resume without a saved snapshot rebuilds without rerunning title or pruning tools.
+SQLite owns durable history. Reconstruct messages from the records captured for each request;
+do not keep a second mutable copy of that history.
 
-- Primary and subagent sessions combine starting context with model-visible history. The manager
-  decides whether to reuse, restore or rebuild starting context and coordinates compaction.
-  SQLite remains the source of truth for durable history. Reconstruct messages from the records
-  captured for each request; do not maintain a second mutable copy of that history.
-- Title and pruning sessions start with focused prompts and limited tools. Each includes its
-  own conversation and tool results on subsequent requests, without launching nested prepasses.
-- Summary generation uses the supplied summary prompt outside `SessionLoop`. It has no tools, workspace
-  discovery, nested prepasses or ability to trigger another compaction.
+**Planned extension:** each [session type](sessions.md#session-core) uses `SessionContextManager`
+to assemble its own input, not to share the parent's conversation or capabilities. Title
+and pruning currently use `ConversationRunner` with focused prompts, limited tools and their
+own conversations. Neither launches nested prepasses. Summary generation is a separate
+one-shot operation without tools or workspace discovery.
 
 Keep the existing division of labour. `StartingContextBuilder` constructs a snapshot;
 `StartingContextStorage` reads and activates it. Activation stays in the transaction that starts
@@ -117,11 +117,11 @@ No standalone manual re-prune.
 
 ## First-message title
 
-**Decided design, not yet implemented.** The primary or subagent session selects the title
-prompt. Its `SessionExecution` starts `TitleSession` alongside initial context preparation;
-`SessionContextManager` never triggers it. The parent execution cancels and joins the work.
-`TitleSession` uses the [shared loop](sessions.md#session-loop) and handles title validation,
-correction and fallback. Rebuilding context cannot start another title attempt.
+The primary or subagent session selects the title prompt. `SessionExecution` claims the
+attempt and starts generation before pruning. It owns cancellation and joins the work.
+`SessionContextManager` never triggers a title. Rebuilding context cannot start another attempt.
+The planned `TitleSession` will handle title validation, correction and fallback through
+the [shared loop](sessions.md#session-loop).
 
 Preserve the current `TitleGenerator` behaviour. Run once alongside initial pruning, using only
 the first prompt/task and optional independent `read` / `bash` exploration. Choose the model
@@ -180,11 +180,13 @@ and [prompt-cache accounting](../features/usage.md).
 
 ## History compaction
 
-**Decided design, not yet implemented.** `SessionContextManager` coordinates compaction.
-`HistoryCompactor` chooses a safe cut, requests a summary and checks that the proposed
-replacement reduces context size. Keep summary generation a standalone, one-shot operation
-under the parent execution. It uses shared provider handling and diagnostics without entering
-`SessionLoop`, offering tools, pruning starting context or triggering another compaction.
+`SessionContextManager` prepares the compaction plan and rereads committed history to update
+the request's context stamp. Planning alone does not activate a snapshot. `SessionExecution`
+chooses the summary model and coordinates the guarded save. `HistoryCompactor` chooses a safe
+cut, requests a summary and checks that the proposed replacement reduces context size.
+Keep summary generation a standalone, one-shot operation under the parent execution. It uses
+shared provider handling and diagnostics without entering `SessionLoop`, offering tools,
+pruning starting context or triggering another compaction.
 The parent keeps its existing history until the replacement passes the checks and is committed.
 The following behaviour must be preserved.
 

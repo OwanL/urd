@@ -292,7 +292,6 @@ void test("pending vault observation pauses when hidden and stops on disposal", 
 for (const failure of ["repeated errors", "hanging focus read"]) {
   void test(`initializing vault recovers onboarding at expiry after ${failure}`, async (t) => {
     const page = await onboardingPage(t);
-    page.setDefaultTimeout(3000);
     await page.clock.install();
     const methods: string[] = [];
     let recovered = false;
@@ -307,6 +306,7 @@ for (const failure of ["repeated errors", "hanging focus read"]) {
     const initial = page.waitForResponse("**/api/profile-secrets");
     await open(page, "setup");
     await (await initial).finished();
+    page.setDefaultTimeout(3_000);
     const failPoll = async (ms: number) => {
       const failed = page.waitForResponse((response) => response.status() === 503);
       await page.clock.fastForward(ms);

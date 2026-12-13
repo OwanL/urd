@@ -136,6 +136,14 @@ Apply the [browser responsibilities](../architecture/transcript.md#browser-respo
 2. Consolidate history sizing in `TranscriptCoverage`. Check both directions at the selection limit, a change of direction during a pending read and a window that does not fill the viewport. Verify that dragging a selection into older history preserves the text and reading anchor.
 3. Assess the `useTranscriptStaging` interface before extracting it. Check that a superseded candidate cannot replace the live view. Reuse the viewport and streaming image browser cases for resize, focus, image reuse and fallback when the live rows do not fill the viewport.
 
+### UI reliability and performance — planned
+
+Keep the [workspace owners](ui.md#workspace-composition) and shared controls. Make three local changes:
+
+1. **Isolate damaged drafts.** If the workspace is valid, [WorkspacePersistence](../../source/ui/workspace/WorkspacePersistence.ts) should discard only the malformed draft record. Show that the affected chat reverted to its last saved snapshot. Corrupt one of two drafts and verify the other draft, selection and pending submission journal survive reload. Keep whole-workspace discard for invalid workspace shapes and explicit Retry for storage access failures.
+2. **Batch title saves.** In a cold Chromium fixture with 128 chats, [incoming titles](../../source/ui/workspace/useSessionEvents.ts) contributed to 129 full workspace writes and 16,512 draft reads. Display titles immediately but persist a burst together. Count writes and reads again. Verify typing still writes one draft and a command during the batch still saves the latest workspace synchronously before dispatch.
+3. **Handle lost MCP acknowledgements.** If Connect or Reconnect may have started, [McpSettingsController](../../source/ui/mcp/McpSettingsController.ts) should report an unknown outcome and refresh the server list. Absence from the list does not prove failure. Simulate acceptance followed by a lost response: verify one POST, a list read and no automatic retry. Keep specific errors for confirmed rejections.
+
 ### Preference updates across clients — keep as is
 
 Keep the existing refresh behaviour and collection writes. Two clients editing the same list can overwrite each other's changes, but there's no reported problem to justify new server events or per-item commands. Revisit if concurrent edits cause lost changes in practice.

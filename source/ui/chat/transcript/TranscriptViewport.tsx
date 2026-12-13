@@ -11,7 +11,11 @@ import {
 import { Icon } from "../../controls/Icon.tsx";
 import "../../controls/icon-button.css";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
-import type { TranscriptUnderfill } from "../../sessions/transcript/TranscriptSync.ts";
+import {
+  adjacentCoverage,
+  type AdjacentCoverage,
+  type TranscriptUnderfill,
+} from "../../sessions/transcript/TranscriptCoverage.ts";
 import type { ToolDraft } from "../../sessions/SessionEvents.ts";
 import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import {
@@ -21,7 +25,6 @@ import {
 } from "../../sessions/transcript/TranscriptTiming.ts";
 import { followLatest } from "../../sessions/transcript/TranscriptPosition.ts";
 import { samePosition } from "../../sessions/transcript/TranscriptBoardCoverage.ts";
-import { maximumViewportBlocks } from "../../sessions/transcript/TranscriptProtocol.ts";
 import type {
   TranscriptAnchor,
   TranscriptPosition,
@@ -80,9 +83,7 @@ export interface TranscriptViewportProps {
   onLoadAdjacent?: (
     window: TranscriptWindow,
     anchor: TranscriptAnchor,
-    mountedBlocks: number,
-    direction: Direction,
-    preserveMounted?: boolean,
+    coverage: AdjacentCoverage,
   ) => void;
   onApplied: (window: TranscriptWindow) => void;
   appliedWindow?: TranscriptWindow | null | undefined;
@@ -885,10 +886,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           blockedByInteraction.current = true;
           return;
         }
-        // Anchor the first mounted block so the bounded offer can retain the
-        // complete slice while reserving space on the requested side.
-        const retainedLimit = maximumViewportBlocks - (direction === "before" ? 16 : 8);
-        if (dragging && range.end - range.start >= retainedLimit) return;
+        const coverage = adjacentCoverage(range.end - range.start, direction, Boolean(dragging));
+        if (!coverage) return;
         const edgeIndex = range.start;
         const edgeRow = dragging && findRow(surface.viewport.node, edgeIndex);
         const edgeItem = items[edgeIndex];
@@ -896,8 +895,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           edgeRow && edgeItem
             ? captureReadingPoint(edgeRow, edgeItem, edgeRow.getBoundingClientRect().top).target
             : remember(node, surface)?.target;
-        if (anchor)
-          onLoadAdjacent(window, anchor, range.end - range.start, direction, Boolean(dragging));
+        if (anchor) onLoadAdjacent(window, anchor, coverage);
         return;
       }
       const trim = trimRange(node, surface.viewport.node, items, next, direction);

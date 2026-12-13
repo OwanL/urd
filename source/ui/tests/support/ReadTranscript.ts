@@ -28,7 +28,7 @@ export async function readTranscript(
     connected: () => {},
     registered: (stream, open) => {
       if (open.includes(root))
-        sync.select(session, stream, null, false, root === session ? undefined : root);
+        sync.select({ session, stream, root: root === session ? undefined : root });
     },
     status: () => {},
     transcript: (name, frame, characters) => sync.receive(name, frame, characters),
@@ -54,7 +54,7 @@ export async function readTranscript(
   } finally {
     removeAbort();
     unlisten();
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
     lifecycle.abort();
     events.stop();
   }

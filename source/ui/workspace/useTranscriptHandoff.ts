@@ -30,15 +30,15 @@ export function useTranscriptHandoff(
   const watch = useCallback(
     (conversation: Conversation | null) => {
       const root = conversation?.rootId;
-      sync.select(
-        conversationId(conversation),
+      sync.select({
+        session: conversationId(conversation),
         stream,
-        visibleId,
+        displayed: visibleId,
         paused,
-        conversation?.path.length ? root : undefined,
-        visible?.path.length ? visible.rootId : undefined,
-        root !== undefined && registered?.has(root) === true,
-      );
+        root: conversation?.path.length ? root : undefined,
+        displayedRoot: visible?.path.length ? visible.rootId : undefined,
+        registered: root !== undefined && registered?.has(root) === true,
+      });
     },
     [sync, stream, registered, visibleId, paused, visible],
   );
@@ -57,7 +57,7 @@ export function useTranscriptHandoff(
     [sync, visibleId, watch],
   );
   useLayoutEffect(() => watch(selected), [watch, selected]);
-  useLayoutEffect(() => () => sync.select(null, null), [sync]);
+  useLayoutEffect(() => () => sync.select({ session: null, stream: null }), [sync]);
   useLayoutEffect(() => {
     if (!visibleId) return;
     markTranscript("reveal");

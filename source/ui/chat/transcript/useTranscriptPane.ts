@@ -6,10 +6,11 @@ import type {
   TranscriptTarget,
   TranscriptWindow,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
+import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
 import type {
-  TranscriptSync,
+  AdjacentCoverage,
   TranscriptUnderfill,
-} from "../../sessions/transcript/TranscriptSync.ts";
+} from "../../sessions/transcript/TranscriptCoverage.ts";
 import { useTranscript } from "../../sessions/transcript/useTranscript.ts";
 
 // A pane reveals only after it has measured the board it will display.
@@ -67,13 +68,8 @@ export function useTranscriptPane(
     ),
     onSeek: useCallback((target: TranscriptTarget) => sync.seek(session, target), [sync, session]),
     onLoadAdjacent: useCallback(
-      (
-        window: TranscriptWindow,
-        anchor: TranscriptAnchor,
-        mountedBlocks: number,
-        direction: "before" | "after",
-        preserveMounted?: boolean,
-      ) => sync.loadAdjacent(session, window, anchor, mountedBlocks, direction, preserveMounted),
+      (window: TranscriptWindow, anchor: TranscriptAnchor, coverage: AdjacentCoverage) =>
+        sync.loadAdjacent(session, window, anchor, coverage),
       [sync, session],
     ),
     onToggleFold: useCallback(

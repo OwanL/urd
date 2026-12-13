@@ -11,6 +11,7 @@ import type {
   TranscriptClear,
   TranscriptWatch,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { adjacentCoverage } from "../../sessions/transcript/TranscriptCoverage.ts";
 import { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
 
 type Request = TranscriptWatch | TranscriptClear;
@@ -79,14 +80,14 @@ function fixture(register?: (request: Request) => Promise<void>) {
 void test("Send retains a confirmed live tail watch, not an unconfirmed reconnect", () => {
   const { sync, watch, frame, apply } = fixture();
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
     apply("chat");
     const active = watch();
     sync.seekTailForSend("chat");
     assert.equal(watch(), active);
 
-    sync.select("chat", "reconnected");
+    sync.select({ session: "chat", stream: "reconnected" });
     assert.ok(sync.read("chat").ready, "the old tail remains visible during reconnect");
     const reconnecting = watch();
     sync.seekTailForSend("chat");
@@ -94,7 +95,7 @@ void test("Send retains a confirmed live tail watch, not an unconfirmed reconnec
     assert.equal(watch().target.kind, "tail");
     assert.equal(sync.read("chat").seekingLatest, true);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -107,7 +108,7 @@ void test("detached scrolling saves exact reading points without publishing chat
       followsLatest: false,
     }) as const;
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.receive("transcriptSnapshot", board(frame(1), body(1), body(2)), 100);
     apply("chat");
     let notifications = 0;
@@ -133,17 +134,18 @@ void test("detached scrolling saves exact reading points without publishing chat
       assert.equal(posted.length, watchCount);
       const final = reading(2, 12);
       assert.deepEqual(sync.readingPosition("chat"), final);
-      sync.select("other", "stream");
+      sync.select({ session: "other", stream: "stream" });
       assert.deepEqual(
         saved.get("chat"),
         final,
         "switching flushes the exact latest anchor and offset",
       );
-      sync.select("chat", "stream");
+      sync.select({ session: "chat", stream: "stream" });
       assert.deepEqual(watch().target, final.target, "a warm reopen uses the exact latest anchor");
       assert.deepEqual(sync.readingPosition("chat"), final);
-      for (const session of ["one", "two", "three", "four"]) sync.select(session, "stream");
-      sync.select("chat", "stream");
+      for (const session of ["one", "two", "three", "four"])
+        sync.select({ session, stream: "stream" });
+      sync.select({ session: "chat", stream: "stream" });
       assert.deepEqual(
         sync.read("chat").position,
         final,
@@ -156,7 +158,7 @@ void test("detached scrolling saves exact reading points without publishing chat
       stopListening();
     }
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -170,11 +172,11 @@ void test("Transcript watches supersede held posts and clear with increasing com
     ++calls === 1 ? held : Promise.resolve(),
   );
   try {
-    sync.select("first", "stream");
+    sync.select({ session: "first", stream: "stream" });
     const first = watch();
     assert.equal(first.version, 4);
     assert.ok(Number.isSafeInteger(first.command) && first.command > 0);
-    sync.select("second", "stream");
+    sync.select({ session: "second", stream: "stream" });
     assert.equal(watch().session, "second", "a held POST must not block the newer watch");
     const second = watch();
     assert.ok(second.command > first.command);
@@ -186,13 +188,13 @@ void test("Transcript watches supersede held posts and clear with increasing com
     await settled();
     assert.equal(sync.read("second").error, null);
     assert.equal(sync.read("second").ready?.cursor.sequence, 1);
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
     const clear = posted.at(-1)!;
     assert.deepEqual(Object.keys(clear).sort(), ["command", "version"]);
     assert.equal(clear.version, 4);
     assert.ok(clear.command > second.command);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -201,10 +203,10 @@ void test("only the current pending navigation owns the explicit scroll destinat
   const home = { kind: "fraction", fraction: 0 } as const;
   const tail = { kind: "tail" } as const;
   try {
-    sync.select("chat", "stream", null, false, undefined, undefined, false);
+    sync.select({ session: "chat", stream: "stream", registered: false });
     sync.seek("chat", home);
     assert.equal(sync.pendingSeekTarget("chat"), home, "registration can still be pending");
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     const superseded = watch();
     assert.equal(sync.pendingSeekTarget("chat"), home);
 
@@ -213,13 +215,31 @@ void test("only the current pending navigation owns the explicit scroll destinat
     sync.receive("transcriptSnapshot", frame(1, superseded), 100);
     assert.equal(sync.read("chat").staging, null);
 
+    sync.seek("chat", home);
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    apply("chat");
+    const live = sync.read("chat").ready;
+    assert.ok(live);
+
     sync.seek("chat", tail);
     sync.receive("transcriptSnapshot", frame(1), 100);
     assert.equal(sync.pendingSeekTarget("chat"), tail, "receipt is not yet an applied position");
+    const candidate = sync.read("chat").staging?.window;
+    assert.ok(candidate);
+    sync.seek("chat", home);
+    sync.apply("chat", candidate);
+    assert.equal(sync.canApply("chat", candidate), false);
+    assert.equal(
+      sync.read("chat").ready,
+      live,
+      "a superseded candidate leaves the live board intact",
+    );
+    assert.equal(sync.pendingSeekTarget("chat"), home);
+    sync.receive("transcriptSnapshot", frame(1), 100);
     apply("chat");
     assert.equal(sync.pendingSeekTarget("chat"), null);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -227,7 +247,7 @@ void test("Transcript repeated fold changes supersede a pending watch of the sam
   const { sync, watch } = fixture();
   const entry = { entryId: "tool", executionId: "turn", kind: "tool", historyRevision: 0 } as const;
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.toggleFold("chat", entry, 32);
     const opening = watch();
     assert.deepEqual(opening.openWork, [entry.executionId]);
@@ -237,7 +257,7 @@ void test("Transcript repeated fold changes supersede a pending watch of the sam
     assert.deepEqual(watch().openWork, []);
     assert.equal(sync.read("chat").position.viewportOffset, 32);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -245,12 +265,13 @@ void test("fold state survives transcript eviction and is forgotten with the cha
   const { sync, watch } = fixture();
   const entry = { entryId: "tool", executionId: "turn", kind: "tool", historyRevision: 0 } as const;
   const evictAndReturn = () => {
-    for (const id of ["one", "two", "three", "four"]) sync.select(id, "stream");
+    for (const id of ["one", "two", "three", "four"])
+      sync.select({ session: id, stream: "stream" });
     assert.equal(sync.read("chat").foldGeneration, 0, "the chat view was evicted");
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
   };
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.toggleFold("chat", entry, 32);
     evictAndReturn();
     assert.deepEqual(watch().openWork, [entry.executionId]);
@@ -259,10 +280,10 @@ void test("fold state survives transcript eviction and is forgotten with the cha
 
     for (let index = 0; index < 129; index++) {
       const id = `neighbor-${index}`;
-      sync.select(id, "stream");
+      sync.select({ session: id, stream: "stream" });
       sync.toggleFold(id, entry, 32);
     }
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     assert.deepEqual(watch().openWork, [entry.executionId], "other tabs must not evict fold state");
 
     sync.toggleFold("chat", entry, 32);
@@ -272,11 +293,11 @@ void test("fold state survives transcript eviction and is forgotten with the cha
     assert.equal(sync.read("chat").openWork.size, 0);
 
     sync.forget("chat");
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     assert.equal(watch().openWork, undefined);
     assert.equal(watch().foldGeneration, undefined);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -284,15 +305,15 @@ void test("forgetting a root also forgets its child fold states", () => {
   const { sync, watch } = fixture();
   const entry = { entryId: "tool", executionId: "turn", kind: "tool", historyRevision: 0 } as const;
   try {
-    sync.select("child", "stream", null, false, "root");
+    sync.select({ session: "child", stream: "stream", root: "root" });
     sync.toggleFold("child", entry, 32);
-    sync.select("other", "stream");
+    sync.select({ session: "other", stream: "stream" });
     sync.forget("root");
-    sync.select("child", "stream", null, false, "root");
+    sync.select({ session: "child", stream: "stream", root: "root" });
     assert.equal(watch().openWork, undefined);
     assert.equal(sync.read("child").openWork.size, 0);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -300,7 +321,7 @@ void test("forgetting reading state leaves the displayed board in place for hand
   const { sync, watch, frame, apply } = fixture();
   const entry = { entryId: "tool", executionId: "turn", kind: "tool", historyRevision: 0 } as const;
   try {
-    sync.select("child", "stream", null, false, "root");
+    sync.select({ session: "child", stream: "stream", root: "root" });
     sync.receive("transcriptSnapshot", frame(1), 100);
     apply("child");
     sync.toggleFold("child", entry, 32);
@@ -308,11 +329,11 @@ void test("forgetting reading state leaves the displayed board in place for hand
     sync.forgetReadingState("root");
     assert.equal(sync.read("child").ready, board);
     assert.equal(sync.read("child").openWork.size, 0);
-    sync.select("other", "stream");
-    sync.select("child", "stream", null, false, "root");
+    sync.select({ session: "other", stream: "stream" });
+    sync.select({ session: "child", stream: "stream", root: "root" });
     assert.equal(watch().openWork, undefined);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -327,13 +348,13 @@ void test("folding below the reading point preserves the preceding anchor", () =
   } as const;
   const reading = { target, viewportOffset: -4, followsLatest: false };
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.toggleFold("chat", entry, 75, reading);
     assert.deepEqual(watch().target, target);
     assert.deepEqual(watch().openWork, [entry.executionId]);
     assert.deepEqual(sync.read("chat").position, reading);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -345,9 +366,9 @@ void test("Transcript preserves a detached reading point across revision changes
     utf8Offset: 0,
   } as const;
   try {
-    sync.select("chat", null);
+    sync.select({ session: "chat", stream: null });
     sync.setPosition("chat", { followsLatest: false, target: anchor, viewportOffset: 24 });
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     assert.deepEqual(watch().target, anchor);
     sync.receive(
       "transcriptReset",
@@ -369,14 +390,14 @@ void test("Transcript preserves a detached reading point across revision changes
     assert.deepEqual(watch().target, { kind: "fraction", fraction: 1 });
     assert.equal(sync.read("chat").position.followsLatest, false);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
 void test("Transcript multipart frames are atomic and duplicate batches cannot advance placement", () => {
   const { sync, frame, apply } = fixture();
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     const initial = frame(1);
     sync.receive("transcriptSnapshot", { ...initial, partIndex: 0, partCount: 2 }, 100);
     assert.equal(sync.read("chat").staging, null);
@@ -393,7 +414,7 @@ void test("Transcript multipart frames are atomic and duplicate batches cannot a
     sync.receive("transcriptDelta", next, 100);
     assert.equal(sync.read("chat").ready?.cursor.sequence, 2);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -404,7 +425,7 @@ void test("Transcript gap or wrong splice base repairs from a fresh watch withou
   ]) {
     const { sync, watch, frame, apply, settled } = fixture();
     try {
-      sync.select("chat", "stream");
+      sync.select({ session: "chat", stream: "stream" });
       sync.receive("transcriptSnapshot", frame(1), 100);
       apply("chat");
       const first = watch();
@@ -419,7 +440,7 @@ void test("Transcript gap or wrong splice base repairs from a fresh watch withou
       assert.equal(sync.read("chat").ready?.cursor.sequence, 1);
       assert.equal(sync.read("chat").staging, null);
     } finally {
-      sync.select(null, null);
+      sync.select({ session: null, stream: null });
     }
   }
 });
@@ -427,7 +448,7 @@ void test("Transcript gap or wrong splice base repairs from a fresh watch withou
 void test("Transcript heartbeat watermark mismatch retains rows but requires fresh facts", async () => {
   const { sync, watch, frame, apply, settled } = fixture();
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     const initial = frame(1);
     sync.receive("transcriptSnapshot", initial, 100);
     apply("chat");
@@ -446,7 +467,7 @@ void test("Transcript heartbeat watermark mismatch retains rows but requires fre
     apply("chat");
     assert.equal(sync.read("chat").sessionFacts, "confirmed");
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -455,7 +476,7 @@ void test("same-session watch replacement keeps applied facts, not viewport read
   const initial = snapshot({ sessionId: "chat", historyRevision: 0 });
   const metadata = { snapshotVersion: 4, questionsVersion: 2 };
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.receive("transcriptSnapshot", { ...frame(1), ...metadata, snapshot: initial }, 100);
     apply("chat");
     const { ready } = sync.read("chat");
@@ -503,14 +524,14 @@ void test("same-session watch replacement keeps applied facts, not viewport read
     assert.notEqual(sync.read("chat").ready?.snapshotNotice, ready.snapshotNotice);
     assert.equal(sync.read("chat").ready?.questionsNotice, ready.questionsNotice);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
 void test("a newer history fences the older applied snapshot until the new board applies", () => {
   const { sync, frame, apply } = fixture();
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.receive("transcriptSnapshot", frame(1), 100);
     apply("chat");
     const retained = sync.read("chat").ready;
@@ -535,7 +556,7 @@ void test("a newer history fences the older applied snapshot until the new board
     assert.equal(sync.read("chat").sessionFacts, "confirmed");
     assert.equal(sync.read("chat").ready?.cursor.historyRevision, 1);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -547,10 +568,10 @@ void test("retained invalidation and access failure fence applied facts", async 
       : Promise.resolve(),
   );
   try {
-    sync.select("first", "stream");
+    sync.select({ session: "first", stream: "stream" });
     sync.receive("transcriptSnapshot", frame(1), 100);
     apply("first");
-    sync.select("second", "stream", "first");
+    sync.select({ session: "second", stream: "stream", displayed: "first" });
     sync.receive("transcriptInvalidate", { ...frame(1), invalidatedSessions: ["first"] }, 100);
     assert.equal(sync.read("first").ready, null);
     assert.equal(sync.read("first").sessionFacts, "unconfirmed");
@@ -566,7 +587,7 @@ void test("retained invalidation and access failure fence applied facts", async 
     assert.equal(sync.read("second").sessionFacts, "unconfirmed");
     assert.match(sync.read("second").error ?? "", /403/);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -598,17 +619,17 @@ void test("Seeking a pane that no longer owns the watch leaves its reading posit
     viewportOffset: 12,
   };
   try {
-    sync.select("first", "stream");
+    sync.select({ session: "first", stream: "stream" });
     sync.setPosition("first", previous);
-    sync.select("second", "stream", "first");
+    sync.select({ session: "second", stream: "stream", displayed: "first" });
     const pending = watch();
     sync.seek("first", { kind: "tail" });
     assert.equal(watch(), pending);
-    sync.select("first", "stream", "second");
+    sync.select({ session: "first", stream: "stream", displayed: "second" });
     assert.deepEqual(watch().target, previous.target);
     assert.deepEqual(saved.get("first"), previous);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -616,33 +637,33 @@ void test("Transcript handoff holds only the displayed facts and confirms revisi
   const { sync, frame, watch, apply } = fixture();
   const block = body(1);
   try {
-    sync.select("first", "stream");
+    sync.select({ session: "first", stream: "stream" });
     const first = watch();
     sync.receive("transcriptSnapshot", board(frame(1), block), 100);
     apply("first");
     const retained = sync.read("first").ready?.window;
     assert.ok(retained);
-    sync.select("second", "stream", "first", false, undefined, undefined, false);
+    sync.select({ session: "second", stream: "stream", displayed: "first", registered: false });
     assert.equal(sync.read("first").sessionFacts, "held");
     assert.equal(sync.read("second").sessionFacts, "unconfirmed");
     sync.receive("transcriptSnapshot", frame(1, first), 100);
     assert.equal(sync.read("first").ready?.window, retained);
     assert.equal(sync.read("first").sessionFacts, "held");
-    sync.select("second", null, "first");
+    sync.select({ session: "second", stream: null, displayed: "first" });
     assert.equal(sync.read("first").sessionFacts, "unconfirmed", "disconnect ends the hold");
 
-    sync.select("second", "resumed", "first");
+    sync.select({ session: "second", stream: "resumed", displayed: "first" });
     assert.equal(watch().retainedBlocks, undefined, "different sessions cannot share client pins");
     sync.receive("transcriptSnapshot", frame(1), 100);
     apply("second");
-    sync.select("second", "resumed", "second");
-    sync.select("first", "resumed", "second");
+    sync.select({ session: "second", stream: "resumed", displayed: "second" });
+    sync.select({ session: "first", stream: "resumed", displayed: "second" });
     assert.equal(sync.read("second").sessionFacts, "held");
     assert.equal(sync.read("first").ready?.window, retained);
     assert.equal(sync.read("first").current, false);
     assert.equal(sync.canApply("first", retained), true);
     sync.apply("first", retained);
-    sync.select("first", "resumed", "first");
+    sync.select({ session: "first", stream: "resumed", displayed: "first" });
     assert.equal(sync.read("first").current, false, "local layout cannot confirm freshness");
     assert.equal(sync.read("first").sessionFacts, "unconfirmed");
     assert.equal(
@@ -673,7 +694,7 @@ void test("Transcript handoff holds only the displayed facts and confirms revisi
     assert.equal(sync.read("first").staging, null);
     assert.equal(sync.read("first").current, true);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -681,7 +702,7 @@ void test("an explicit jump to latest measures its position even with the same b
   const { sync, frame, watch, apply } = fixture();
   const block = body(1);
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.receive("transcriptSnapshot", board(frame(1), block), 100);
     apply("chat");
     const before = sync.read("chat").ready?.window;
@@ -709,7 +730,7 @@ void test("an explicit jump to latest measures its position even with the same b
     assert.equal(sync.read("chat").seekingLatest, false);
     assert.equal(sync.read("chat").position, followLatest);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -718,11 +739,11 @@ void test("Transcript stages fresh row facts and misses together, preserving exa
   const block = body(1);
   const miss = body(2, "new");
   try {
-    sync.select("chat", "one");
+    sync.select({ session: "chat", stream: "one" });
     sync.receive("transcriptSnapshot", board(frame(1), block, body(2)), 100);
     apply("chat");
     const retained = sync.read("chat").ready;
-    sync.select("chat", "two");
+    sync.select({ session: "chat", stream: "two" });
     const update = board(frame(1), version(block), miss);
     sync.receive("transcriptSnapshot", { ...update, rowStamp: nextStamp }, 100);
     assert.equal(sync.read("chat").ready, retained);
@@ -732,7 +753,7 @@ void test("Transcript stages fresh row facts and misses together, preserving exa
     apply("chat");
     assert.equal(sync.read("chat").current, true);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -741,10 +762,10 @@ void test("Transcript rejects missing, stale and unadvertised references and ret
     const { sync, watch, frame, apply } = fixture();
     const block = body(1);
     try {
-      sync.select("chat", "one");
+      sync.select({ session: "chat", stream: "one" });
       sync.receive("transcriptSnapshot", board(frame(1), block), 100);
       apply("chat");
-      sync.select("chat", "two");
+      sync.select({ session: "chat", stream: "two" });
       const request = watch();
       const hit = variant === "unknown" ? body(2) : variant === "stamp" ? body(1, "wrong") : block;
       const next = board(frame(1), version(hit));
@@ -773,7 +794,7 @@ void test("Transcript rejects missing, stale and unadvertised references and ret
       assert.equal(watch().requestId, repair.requestId, variant);
       assert.match(sync.read("chat").error ?? "", /exact transcript block body/, variant);
     } finally {
-      sync.select(null, null);
+      sync.select({ session: null, stream: null });
     }
   }
 });
@@ -782,12 +803,12 @@ void test("Transcript failed retained layout waits for and measures the authorit
   const { sync, frame, watch, apply } = fixture();
   const block = body(1);
   try {
-    sync.select("chat", "one");
+    sync.select({ session: "chat", stream: "one" });
     sync.receive("transcriptSnapshot", board(frame(1), block), 100);
     apply("chat");
     const retained = sync.read("chat").ready?.window;
     assert.ok(retained);
-    sync.select("chat", "two");
+    sync.select({ session: "chat", stream: "two" });
     const request = watch();
     sync.failLayout("chat", retained);
     assert.equal(sync.canApply("chat", retained), false);
@@ -798,7 +819,7 @@ void test("Transcript failed retained layout waits for and measures the authorit
     apply("chat");
     assert.equal(sync.read("chat").current, true);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -806,7 +827,7 @@ void test("Transcript hidden-budget eviction drops old bodies and stops the watc
   const { sync, posted, frame, watch, apply } = fixture();
   try {
     for (const id of ["old", "recent"]) {
-      sync.select(id, "stream");
+      sync.select({ session: id, stream: "stream" });
       const fresh = board(frame(1), body(1));
       for (let index = 0; index < 8; index++) {
         sync.receive(
@@ -823,15 +844,15 @@ void test("Transcript hidden-budget eviction drops old bodies and stops the watc
       apply(id);
     }
     assert.ok(sync.read("old").ready);
-    sync.select("recent", "stream", "recent", true);
+    sync.select({ session: "recent", stream: "stream", displayed: "recent", paused: true });
     assert.deepEqual(Object.keys(posted.at(-1)!).sort(), ["command", "version"]);
     assert.equal(sync.read("old").ready, null);
     assert.ok(sync.read("recent").ready);
     assert.equal(sync.read("recent").current, false);
-    sync.select("old", "resumed", "recent");
+    sync.select({ session: "old", stream: "resumed", displayed: "recent" });
     assert.equal(watch().retainedBlocks, undefined);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -839,7 +860,7 @@ void test("row splices replace mutable facts independently of blocks and reject 
   const { sync, frame, apply, watch } = fixture();
   try {
     sync.enableRowSplices("stream");
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     const first = board(frame(1), body(1), body(2), body(3));
     sync.receive("transcriptSnapshot", first, 100);
     apply("chat");
@@ -869,10 +890,10 @@ void test("row splices replace mutable facts independently of blocks and reject 
     sync.receive("transcriptDelta", { ...delta, sequence: 3, baseSequence: 2, window }, 100);
     assert.notEqual(watch(), request);
     assert.equal(sync.read("chat").ready?.window, updated);
-    sync.select("chat", "older-host");
+    sync.select({ session: "chat", stream: "older-host" });
     assert.ok(!("rowSplices" in watch()));
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -910,10 +931,10 @@ void test("Transcript admission counts shared warm and spliced bodies once but r
       );
   };
   try {
-    sync.select("chat", "one");
+    sync.select({ session: "chat", stream: "one" });
     receiveParts("transcriptSnapshot", board(frame(1), block));
     apply("chat");
-    sync.select("chat", "two");
+    sync.select({ session: "chat", stream: "two" });
     receiveParts("transcriptSnapshot", { ...board(frame(1), version(block)), rowStamp: nextStamp });
     assert.ok(sync.read("chat").staging);
     const request = watch();
@@ -928,7 +949,7 @@ void test("Transcript admission counts shared warm and spliced bodies once but r
     apply("chat");
     assert.ok((sync.read("chat").ready?.bytes ?? 0) > 2_600_000);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -938,7 +959,7 @@ void test("underfilled seek reprojects its measured edge without replacing the v
   const placement = { target, viewportOffset: 38, followsLatest: false };
   const fraction = { kind: "fraction", fraction: 0.5 } as const;
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
     apply("chat");
     const visible = sync.read("chat").ready;
@@ -976,7 +997,7 @@ void test("underfilled seek reprojects its measured edge without replacing the v
     apply("chat");
     assert.equal(sync.read("chat").current, true);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -985,7 +1006,7 @@ void test("a reconnect retries the destination, not the intermediate coverage an
   const destination = { kind: "fraction", fraction: 0.5 } as const;
   const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.seek("chat", destination);
     sync.receive("transcriptSnapshot", { ...board(frame(1), body(1)), anchor }, 100);
     const window = sync.read("chat").staging?.window;
@@ -998,12 +1019,12 @@ void test("a reconnect retries the destination, not the intermediate coverage an
     });
     assert.equal(watch().target, anchor);
     assert.equal(sync.pendingSeekTarget("chat"), destination);
-    sync.select("chat", null);
+    sync.select({ session: "chat", stream: null });
     assert.equal(sync.pendingSeekTarget("chat"), destination);
-    sync.select("chat", "new-stream");
+    sync.select({ session: "chat", stream: "new-stream" });
     assert.equal(watch().target, destination);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -1012,31 +1033,31 @@ void test("an overlapping history watch survives scrolling but not an explicit s
   const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
   const reading = { target: anchor, viewportOffset: 20, followsLatest: false };
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.setPosition("chat", reading, false);
     sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
     apply("chat");
     const displayed = sync.read("chat").ready?.window;
     assert.ok(displayed);
 
-    sync.loadAdjacent("chat", displayed, anchor, 20);
+    sync.loadAdjacent("chat", displayed, anchor, adjacentCoverage(20, "before")!);
     assert.equal(sync.read("chat").loadingAdjacent, "before");
     const adjacent = watch();
     assert.equal(adjacent.target, anchor);
     assert.deepEqual(adjacent.coverage, { maximumBlocks: 60, beforeBlocks: 20 });
     const moved = { ...anchor, utf8Offset: 1 };
     sync.recordPosition("chat", { ...reading, target: moved });
-    sync.loadAdjacent("chat", displayed, moved, 20);
+    sync.loadAdjacent("chat", displayed, moved, adjacentCoverage(20, "before")!);
     assert.equal(watch(), adjacent);
 
     const destination = { kind: "fraction", fraction: 0 } as const;
     sync.seek("chat", destination);
     assert.equal(sync.read("chat").loadingAdjacent, null);
-    sync.loadAdjacent("chat", displayed, moved, 20);
+    sync.loadAdjacent("chat", displayed, moved, adjacentCoverage(20, "before")!);
     assert.equal(watch().target, destination);
     assert.equal(sync.pendingSeekTarget("chat"), destination);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -1052,13 +1073,13 @@ void test("an adjacent offer cannot replace the reader's position outside its ov
     const edge = reading(2);
     const reversed = reading(1);
     try {
-      sync.select("chat", "stream");
+      sync.select({ session: "chat", stream: "stream" });
       sync.setPosition("chat", edge, false);
       sync.receive("transcriptSnapshot", board(frame(1), body(1), body(2)), 100);
       apply("chat");
       const displayed = sync.read("chat").ready?.window;
       assert.ok(displayed);
-      sync.loadAdjacent("chat", displayed, edge.target, 10, "after");
+      sync.loadAdjacent("chat", displayed, edge.target, adjacentCoverage(10, "after")!);
       const adjacent = watch();
       const projected = board(frame(1), body(2));
       const offer = {
@@ -1080,7 +1101,7 @@ void test("an adjacent offer cannot replace the reader's position outside its ov
       assert.deepEqual(watch().coverage, adjacent.coverage);
       assert.equal(sync.read("chat").loadingAdjacent, "after");
     } finally {
-      sync.select(null, null);
+      sync.select({ session: null, stream: null });
     }
   }
 });
@@ -1089,22 +1110,22 @@ void test("an opposite adjacent direction supersedes a pending read at the same 
   const { sync, frame, watch, apply } = fixture();
   const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.setPosition("chat", { target: anchor, viewportOffset: 0, followsLatest: false }, false);
     sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
     apply("chat");
     const displayed = sync.read("chat").ready?.window;
     assert.ok(displayed);
-    sync.loadAdjacent("chat", displayed, anchor, 10, "before");
+    sync.loadAdjacent("chat", displayed, anchor, adjacentCoverage(10, "before")!);
     const prior = frame(1);
-    sync.loadAdjacent("chat", displayed, anchor, 10, "after");
+    sync.loadAdjacent("chat", displayed, anchor, adjacentCoverage(10, "after")!);
     assert.notEqual(watch().requestId, prior.requestId);
     assert.equal(sync.read("chat").loadingAdjacent, "after");
     sync.receive("transcriptSnapshot", { ...board(prior, body(1)), anchor }, 100);
     assert.equal(sync.read("chat").staging, null);
     assert.equal(sync.read("chat").ready?.window, displayed);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -1113,45 +1134,37 @@ void test("selection coverage reserves bounded space around the mounted slice", 
     ["before", 20, 48, 10],
     ["before", 120, 188, 60],
     ["before", 175, 192, 9],
-    ["after", 190, 192, 0],
+    ["after", 183, 191, 0],
   ] as const) {
-    const { sync, frame, watch, apply } = fixture();
-    const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
-    try {
-      sync.select("chat", "stream");
-      sync.setPosition("chat", { target: anchor, viewportOffset: 0, followsLatest: false }, false);
-      sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
-      apply("chat");
-      const displayed = sync.read("chat").ready?.window;
-      assert.ok(displayed);
-      sync.loadAdjacent("chat", displayed, anchor, mountedBlocks, direction, true);
-      assert.deepEqual(watch().coverage, { maximumBlocks, beforeBlocks });
-    } finally {
-      sync.select(null, null);
-    }
+    assert.deepEqual(adjacentCoverage(mountedBlocks, direction, true)?.size, {
+      maximumBlocks,
+      beforeBlocks,
+    });
   }
+  assert.equal(adjacentCoverage(176, "before", true), null);
+  assert.equal(adjacentCoverage(184, "after", true), null);
 });
 
 void test("selection coverage upgrades an ordinary pending adjacent watch only once", () => {
   const { sync, frame, watch, apply } = fixture();
   const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.setPosition("chat", { target: anchor, viewportOffset: 0, followsLatest: false }, false);
     sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
     apply("chat");
     const displayed = sync.read("chat").ready?.window;
     assert.ok(displayed);
-    sync.loadAdjacent("chat", displayed, anchor, 20, "before");
+    sync.loadAdjacent("chat", displayed, anchor, adjacentCoverage(20, "before")!);
     const ordinary = watch().requestId;
-    sync.loadAdjacent("chat", displayed, anchor, 20, "before", true);
+    sync.loadAdjacent("chat", displayed, anchor, adjacentCoverage(20, "before", true)!);
     const selection = watch().requestId;
     assert.notEqual(selection, ordinary);
     assert.deepEqual(watch().coverage, { maximumBlocks: 48, beforeBlocks: 10 });
-    sync.loadAdjacent("chat", displayed, anchor, 20, "before", true);
+    sync.loadAdjacent("chat", displayed, anchor, adjacentCoverage(20, "before", true)!);
     assert.equal(watch().requestId, selection);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -1161,13 +1174,13 @@ void test("adjacent direction survives coverage repair and clears when applied o
     const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
     const placement = { target: anchor, viewportOffset: 0, followsLatest: false };
     try {
-      sync.select("chat", "stream");
+      sync.select({ session: "chat", stream: "stream" });
       sync.setPosition("chat", placement, false);
       sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
       apply("chat");
       const displayed = sync.read("chat").ready?.window;
       assert.ok(displayed);
-      sync.loadAdjacent("chat", displayed, anchor, 10, "after");
+      sync.loadAdjacent("chat", displayed, anchor, adjacentCoverage(10, "after")!);
       sync.receive("transcriptSnapshot", { ...board(frame(1), body(1)), anchor }, 100);
       const staged = sync.read("chat").staging?.window;
       assert.ok(staged);
@@ -1185,7 +1198,7 @@ void test("adjacent direction survives coverage repair and clears when applied o
       else sync.apply("chat", repaired);
       assert.equal(sync.read("chat").loadingAdjacent, null);
     } finally {
-      sync.select(null, null);
+      sync.select({ session: null, stream: null });
     }
   }
 });
@@ -1199,7 +1212,7 @@ void test("scrolling supersedes a pending background coverage repair", () => {
       followsLatest: false,
     }) as const;
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.receive("transcriptSnapshot", board(frame(1), body(1), body(2)), 100);
     apply("chat");
     const visible = sync.read("chat").ready;
@@ -1228,14 +1241,14 @@ void test("scrolling supersedes a pending background coverage repair", () => {
     assert.equal(sync.read("chat").staging, null);
     assert.equal(sync.read("chat").ready, visible);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 
 void test("coverage exhaustion preserves the ready board and is distinct from a missing anchor", () => {
   const { sync, frame, watch, apply } = fixture();
   try {
-    sync.select("chat", "stream");
+    sync.select({ session: "chat", stream: "stream" });
     sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
     apply("chat");
     const ready = sync.read("chat").ready;
@@ -1271,7 +1284,7 @@ void test("coverage exhaustion preserves the ready board and is distinct from a 
     sync.failLayout("chat", clipped());
     assert.match(sync.read("chat").error ?? "", /position was not reached/);
   } finally {
-    sync.select(null, null);
+    sync.select({ session: null, stream: null });
   }
 });
 

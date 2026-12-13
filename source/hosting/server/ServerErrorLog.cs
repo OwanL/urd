@@ -31,11 +31,13 @@ internal sealed class ServerErrorLog {
       closed = true;
   }
 
-  internal void Write<T>(string eventName, T details) {
+  internal void Write<T>(string eventName, T details) => Write(eventName, details, DateTimeOffset.UtcNow);
+
+  internal void Write<T>(string eventName, T details, DateTimeOffset timestamp) {
     byte[] line;
     try {
       byte[] jsonBytes = JsonSerializer.SerializeToUtf8Bytes(
-          new ErrorRecord<T>(DateTimeOffset.UtcNow, eventName, details), json);
+          new ErrorRecord<T>(timestamp, eventName, details), json);
       if (jsonBytes.LongLength >= maximumBytes)
         return;
 

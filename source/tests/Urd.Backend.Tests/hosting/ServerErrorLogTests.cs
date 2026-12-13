@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
+using Urd.Core.Providers;
 using Urd.Core.Sessions;
 using Urd.Server;
 using Xunit;
@@ -152,6 +153,79 @@ public sealed class ServerErrorLogTests {
 
     Assert.Equal("block directory creation", File.ReadAllText(blockedRoot));
   }
+
+  [Fact]
+  public async Task DirectRecoveryCanReachTheLogBeforeAnEarlierQueuedSizeFailure() {
+    using var dataRoot = new TemporaryDataRoot();
+    var log = new ServerErrorLog(dataRoot.Path, maximumBytes: 850);
+    bool writerTimedOut = false;
+    using var release = new ManualResetEventSlim();
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var diagnostics = new ResponseDiagnostics((name, diagnostic, timestamp) => {
+      if (diagnostic.CompletedOutputLimit is not null) {
+        entered.SetResult();
+        writerTimedOut = !release.Wait(TestAsync.TestTimeout);
+      }
+      log.Write(name, diagnostic, timestamp);
+    });
+    var failure = SizeFailure(1);
+    var recovery = failure with { CompletedOutputLimit = null, Recovery = ProviderRecovery.HttpsRetrySucceeded };
+    string path = Path.Combine(dataRoot.Path, "errors.jsonl");
+    try {
+      diagnostics.Report(failure);
+      await entered.Task.WaitAsync(TestAsync.TestTimeout);
+      diagnostics.Report(recovery);
+      Assert.Equal("provider-recovery", ReadEvent(path));
+    } finally {
+      release.Set();
+      await diagnostics.DrainAsync().WaitAsync(TestAsync.TestTimeout);
+    }
+    Assert.False(writerTimedOut);
+    Assert.Equal("provider-failure", ReadEvent(path));
+    Assert.Equal("provider-recovery", ReadEvent(Path.Combine(dataRoot.Path, "errors.previous.jsonl")));
+  }
+
+  [Fact]
+  public async Task FullAndClosedQueueSkipNewSizeRecordsWithoutBlockingOrRetrying() {
+    using var release = new ManualResetEventSlim();
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var writes = new List<int>();
+    var context = new AsyncLocal<string> { Value = "startup" };
+    string? observed = null;
+    bool writerTimedOut = false;
+    var diagnostics = new ResponseDiagnostics((_, diagnostic, _) => {
+      observed = context.Value;
+      int index = diagnostic.CompletedOutputLimit!.ItemIndex;
+      writes.Add(index);
+      if (index == 0) {
+        entered.SetResult();
+        writerTimedOut = !release.Wait(TestAsync.TestTimeout);
+        throw new InvalidOperationException();
+      }
+    });
+    context.Value = "producer";
+    try {
+      diagnostics.Report(SizeFailure(0));
+      await entered.Task.WaitAsync(TestAsync.TestTimeout);
+      for (int i = 1; i <= 100; i++)
+        diagnostics.Report(SizeFailure(i));
+      Task drain = diagnostics.DrainAsync();
+      Assert.False(drain.IsCompleted);
+    } finally {
+      release.Set();
+      await diagnostics.DrainAsync().WaitAsync(TestAsync.TestTimeout);
+    }
+    diagnostics.Report(SizeFailure(101));
+    await diagnostics.DrainAsync().WaitAsync(TestAsync.TestTimeout);
+    Assert.False(writerTimedOut);
+    Assert.Null(observed);
+    Assert.Equal(Enumerable.Range(0, 17), writes);
+  }
+
+  private static ProviderDiagnostic SizeFailure(int index) => new(ProviderRoute.Custom, Guid.Empty, null,
+      "https", "stream", ProviderFailure.InvalidProviderResponse, null, null, null, null, null, null) {
+    CompletedOutputLimit = new("output-item-done", "reasoning", index, 123, 456, 400)
+  };
 
   private static string? ReadEvent(string path) {
     using JsonDocument entry = JsonDocument.Parse(File.ReadAllText(path));

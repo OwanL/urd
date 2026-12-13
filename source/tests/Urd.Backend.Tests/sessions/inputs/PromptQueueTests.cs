@@ -506,19 +506,26 @@ public sealed class PromptQueueTests {
     var prompts = MakePrompts(2);
     var operation = new SessionOperation(SessionOperationKind.Prompt, prompts[1].SubmissionId);
     using (var store = TestStore.Open(database)) {
-      var record = store.Sessions.CreatePrimary(sessionId);
+      store.Sessions.CreatePrimary(sessionId);
       Assert.True(store.UserMessages.Submit(sessionId, 0, prompts[0], accepting: true, run).NewlyAccepted);
       var cause = new PauseCause(PauseReason.Quota, TestLlmSelection.Default.Connection.Id, "fixture", () => true);
       var wait = store.Pauses.Register(new(sessionId, run, 0), cause, "main");
-      var session = new PrimarySession(record, store, _ => client);
+      var reported = new TaskCompletionSource<PromptDispatchFailure>(TaskCreationOptions.RunContinuationsAsynchronously);
+      await using var live = new SessionManager(store, _ => client) {
+        DispatchFailed = failure => {
+          reported.SetResult(failure);
+          throw new IOException("observer failed");
+        }
+      };
+      var session = await live.GetPrimaryAsync(sessionId);
       database.Execute("""
           CREATE TRIGGER fail_dispatch AFTER DELETE ON execution_pauses
           BEGIN SELECT RAISE(ABORT, 'fixture'); END;
           """); // raw-sql: abort after queue admission and generation assignment
       var receipt = await session.QueuePromptAsync(prompts[1]);
-      using var deadline = new CancellationTokenSource(TestTimeout);
-      while (!(await session.ReadSnapshotAsync(deadline.Token)).RequiresRecovery)
-        await Task.Delay(10, deadline.Token);
+      var failure = await reported.Task.WaitAsync(TestTimeout);
+      Assert.Equal(DispatchDisposition.FenceSession, failure.Disposition);
+      Assert.True((await session.ReadSnapshotAsync()).RequiresRecovery);
       Assert.Equal(receipt, await session.ReadPromptQueueReceiptAsync(operation.Id));
       Assert.True(store.PromptQueue.HasWaiting(sessionId));
       Assert.Null(await session.ReadUserMessageReceiptAsync(operation.Id));
@@ -541,6 +548,52 @@ public sealed class PromptQueueTests {
     Assert.Equal(1, client.Calls);
     Assert.Equal(prompts.Select(prompt => prompt.Text),
         client.LastRequest.Where(message => message.Role == ChatRole.User).Select(message => message.Text));
+  }
+
+  [Fact]
+  public async Task BlockedDiagnosticsDoNotDelayFaultingARegisteredStart() {
+    using var database = new TemporaryDatabase();
+    using var store = TestStore.Open(database);
+    using var client = new ScriptedChatClient(Complete);
+    using var release = new ManualResetEventSlim();
+    var entered = new TaskCompletionSource<PromptDispatchFailure>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var manager = new SessionManager(store, _ => client) {
+      DispatchFailed = failure => {
+        entered.SetResult(failure);
+        exited.SetResult(release.Wait(TestTimeout));
+      }
+    };
+    Guid id = Guid.NewGuid(), run = Guid.NewGuid();
+    var prompts = MakePrompts(2);
+    store.Sessions.CreatePrimary(id);
+    store.UserMessages.Submit(id, 0, prompts[0], accepting: true, run);
+    var cause = new PauseCause(PauseReason.Quota, TestLlmSelection.Default.Connection.Id, "private-marker", () => true);
+    var wait = store.Pauses.Register(new(id, run, 0), cause, "main");
+    var session = await manager.GetPrimaryAsync(id);
+    database.Execute("""
+        CREATE TRIGGER fail_projection AFTER DELETE ON execution_pauses BEGIN
+          INSERT INTO execution_pauses (pause_id, primary_session_id, run_id, reason, provider_id, provider_name, purpose)
+          VALUES (OLD.pause_id, OLD.primary_session_id, OLD.run_id, OLD.reason, 'private-marker', OLD.provider_name, OLD.purpose);
+        END;
+        """); // raw-sql: fail pause projection after registration, not admission
+    try {
+      await session.QueuePromptAsync(prompts[1]);
+      var failure = await entered.Task.WaitAsync(TestTimeout);
+      Assert.Equal(DispatchDisposition.FaultRegisteredStart, failure.Disposition);
+      Assert.Equal(nameof(FormatException), failure.ExceptionType);
+      Assert.DoesNotContain("private-marker", System.Text.Json.JsonSerializer.Serialize(failure));
+      Assert.True(wait.Resume.Task.IsCompletedSuccessfully);
+      await Assert.ThrowsAsync<FormatException>(() => session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout));
+      Assert.False(exited.Task.IsCompleted);
+      Assert.Equal(0, client.Calls);
+    } finally {
+      release.Set();
+      database.Execute("DROP TRIGGER fail_projection; DELETE FROM execution_pauses WHERE provider_id = 'private-marker';");
+      Assert.True(await exited.Task.WaitAsync(TestTimeout));
+      var shutdown = await Assert.ThrowsAsync<AggregateException>(() => manager.DisposeAsync().AsTask().WaitAsync(TestTimeout));
+      Assert.IsType<FormatException>(shutdown.GetBaseException());
+    }
   }
 
   [Fact]

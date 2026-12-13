@@ -142,7 +142,9 @@ internal static class Program {
           ?? throw new InvalidOperationException("The server is not ready."), "/mcp/auth/callback"), options.DataRoot,
           mcpCredentialProtector, profileSecrets);
       manager = new SessionManager(store, client is { } supplied ? (_, _) => supplied : providers.CreateChatClient,
-          tools, preferences, new ModelSelector(providers), mcp);
+          tools, preferences, new ModelSelector(providers), mcp) {
+        DispatchFailed = failure => errorLog.Write("prompt-dispatch-uncertain", failure)
+      };
       IBrowserLoginStore? logins = OperatingSystem.IsWindows() ? new WindowsBrowserLoginStore(options.DataRoot) : null;
       manager.ConfigureBrowser(options.DataRoot, logins is null ? null : new BrowserLoginFill(logins), profileSecrets);
       sessionMetrics = new SessionMetricsPublisher(store.Snapshots.ReadMetricsBatch, store.Usage.ReadLifetimeTotals,
@@ -262,6 +264,7 @@ internal static class Program {
       try {
         store?.Dispose();
       } finally {
+        errorLog.Close();
         await directoryLock.DisposeAsync();
       }
     }

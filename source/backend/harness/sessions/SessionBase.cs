@@ -486,6 +486,14 @@ public abstract partial class SessionBase {
   }
 
   internal void NotifyCompletion() => manager?.NotifyAttention(AttentionKind.Completion);
+  internal void ReportDispatchFailure(DispatchDisposition disposition, Exception failure) {
+    try {
+      manager?.DispatchFailed?.Invoke(PromptDispatchFailure.Capture(Id, disposition, failure));
+    } catch (Exception) {
+      // Diagnostic capture and local storage are best effort, even when the observer fails.
+    }
+  }
+
   internal void NotifyDiscovery() => manager?.NotifyPrimaryPromoted(Id);
 
   private bool IsCurrentExecution(Guid executionId) => executionController.IsCurrent(executionId);

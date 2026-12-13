@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Urd.Core.Concurrency;
 using Urd.Core.Context;
 using Urd.Core.Execution;
@@ -143,21 +142,21 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
 
   private async Task DispatchPromptsAsync() {
     TaskCompletionSource? start = null;
-    Exception? startFailure = null;
+    Exception? dispatchFailure = null;
     bool promoted = false;
     try {
       using (await sessionLock.AcquireAsync()) {
+        PromptDispatchResult admission = default;
         try {
           if (!hasWaitingPrompts || !CanDispatchPrompts)
             return;
           SessionExecution? current = session.CurrentExecution;
-          var admission = session.WriteToStore(() => session.DecideInputAdmission(open =>
+          admission = session.WriteToStore(() => session.DecideInputAdmission(open =>
               store.SessionInputs.DispatchPrompts(session.Id, session.HistoryRevision, open,
                   current is null ? null : new(current.ExecutionId, current.ResumeOperationId))));
           hasWaitingPrompts = admission.More;
           if (admission.First is not { } first)
             return;
-          promoted = admission.Promoted;
           session.MarkAcceptedInput();
           if (admission.Recovery is { } recovery)
             start = session.RestoreExecutionAfterUnlock(recovery, admission.ResumeOperationId);
@@ -174,24 +173,30 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
             session.PublishChange();
         } catch (Exception failure) {
           // Do not guess whether an admission committed if storage or execution registration fails.
-          Trace.TraceError("Queued prompt dispatch failed for session {0}: {1}", session.Id, failure);
+          dispatchFailure = failure;
           if (start is null)
             session.MarkNeedsAttention();
-          else
-            startFailure = failure;
         } finally {
           promptDispatchScheduled = false;
         }
+        promoted = admission.Promoted;
       }
     } finally {
-      // The execution must release (or fence) the run even if publication failed after registration.
-      if (startFailure is null)
-        start?.SetResult();
-      else
-        start!.SetException(startFailure);
+      // Release the exact registration after unlock, before discovery or potentially slow diagnostics.
+      try {
+        if (dispatchFailure is null)
+          start?.SetResult();
+        else
+          start?.SetException(dispatchFailure);
+        if (promoted)
+          session.NotifyDiscovery();
+      } finally {
+        if (dispatchFailure is not null) {
+          var disposition = start is null ? DispatchDisposition.FenceSession : DispatchDisposition.FaultRegisteredStart;
+          session.ReportDispatchFailure(disposition, dispatchFailure);
+        }
+      }
     }
-    if (promoted)
-      session.NotifyDiscovery();
   }
 
   internal Task<UserMessageReceipt?> ReadUserMessageReceiptAsync(Guid submissionId, CancellationToken cancellation = default) =>

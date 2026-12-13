@@ -14,6 +14,7 @@ internal sealed class ServerErrorLog {
   private readonly string logPath;
   private readonly string previousLogPath;
   private readonly long maximumBytes;
+  private bool closed;
 
   internal ServerErrorLog(string dataRoot, long maximumBytes = 1024 * 1024) {
     ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
@@ -23,6 +24,11 @@ internal sealed class ServerErrorLog {
     logPath = Path.Combine(dataRoot, "errors.jsonl");
     previousLogPath = Path.Combine(dataRoot, "errors.previous.jsonl");
     this.maximumBytes = maximumBytes;
+  }
+
+  internal void Close() {
+    lock (gate)
+      closed = true;
   }
 
   internal void Write<T>(string eventName, T details) {
@@ -41,6 +47,9 @@ internal sealed class ServerErrorLog {
     }
 
     lock (gate) {
+      if (closed)
+        return;
+
       try {
         Directory.CreateDirectory(directory);
         long currentLength = File.Exists(logPath) ? new FileInfo(logPath).Length : 0;

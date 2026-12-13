@@ -1,11 +1,81 @@
 using System.Globalization;
 using System.Text.Json;
+using Urd.Backend.Tests.Support;
+using Urd.Core.Sessions;
 using Urd.Server;
 using Xunit;
 
 namespace Urd.Backend.Tests.Hosting;
 
 public sealed class ServerErrorLogTests {
+  [Fact]
+  public async Task StartupLogsOnlyRedactedFactsForUncertainDispatch() {
+    using var database = new TemporaryDatabase();
+    var options = RunningServer.OptionsForIsolatedWorkspace(database);
+    Guid sessionId = Guid.NewGuid();
+    using (var store = TestProfileSecrets.Open(database.Path)) {
+      store.Sessions.CreatePrimary(sessionId);
+      store.PromptQueue.Enqueue(sessionId, new(Guid.NewGuid(), 0, "private-prompt", TestLlmSelection.Default));
+    }
+    database.Execute("""
+        CREATE TRIGGER fail_dispatch BEFORE UPDATE OF admission ON prompt_queue
+        WHEN NEW.admission = 1 BEGIN SELECT RAISE(ABORT, 'private-message'); END;
+        """); // raw-sql: fail scheduled admission during startup
+    string path = Path.Combine(options.DataRoot, "errors.jsonl");
+    await using var server = new RunningServer(options);
+    await server.WaitForReadyAsync();
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    string? line = null;
+    while (line is null) {
+      try {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        long length = stream.Length;
+        Assert.InRange(length, 0L, 1024L * 1024);
+        using var reader = new StreamReader(stream);
+        string contents = await reader.ReadToEndAsync(deadline.Token);
+        if (contents.EndsWith('\n'))
+          line = contents;
+      } catch (FileNotFoundException) {
+        // The startup writer may not have created the log yet.
+      }
+      if (line is null)
+        await Task.Delay(10, deadline.Token);
+    }
+    Assert.DoesNotContain("private-", line);
+    Assert.DoesNotContain(options.DataRoot, line);
+    using var entry = JsonDocument.Parse(line);
+    Assert.Equal("prompt-dispatch-uncertain", entry.RootElement.GetProperty("event").GetString());
+    var details = entry.RootElement.GetProperty("details");
+    Assert.Equal(sessionId, details.GetProperty("sessionId").GetGuid());
+    Assert.Equal(typeof(SessionManager).Module.ModuleVersionId, details.GetProperty("build").GetGuid());
+    Assert.Equal("scheduled-dispatch", details.GetProperty("stage").GetString());
+    Assert.Equal("fenceSession", details.GetProperty("disposition").GetString());
+    Assert.Equal("SqliteException", details.GetProperty("exceptionType").GetString());
+    Assert.InRange(details.GetProperty("methods").GetArrayLength(), 0, 5);
+  }
+
+  [Fact]
+  public void CloseDuringRecordSerializationPreventsCreatingOrUpdatingTheLog() {
+    using var dataRoot = new TemporaryDataRoot();
+    var log = new ServerErrorLog(dataRoot.Path);
+
+    IEnumerable<string> Details() {
+      log.Close();
+      yield return "late";
+    }
+
+    log.Write("late", Details());
+
+    string path = Path.Combine(dataRoot.Path, "errors.jsonl");
+    Assert.False(File.Exists(path));
+
+    var nextLog = new ServerErrorLog(dataRoot.Path);
+    nextLog.Write("current", new { value = "current" });
+    log.Write("stale", new { value = "stale" });
+
+    Assert.Equal("current", ReadEvent(path));
+  }
+
   [Fact]
   public void WritesStructuredCamelCaseJsonLines() {
     using var dataRoot = new TemporaryDataRoot();

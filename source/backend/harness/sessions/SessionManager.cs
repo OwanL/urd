@@ -59,6 +59,8 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
 
   public Guid BootId { get; } = Guid.NewGuid();
 
+  internal Action<PromptDispatchFailure>? DispatchFailed { get; init; }
+
   public event Action<Guid>? SessionCreated;
   // SessionClosed reports each deleted identity for per-session resource cleanup.
   public event Action<Guid>? SessionClosed;

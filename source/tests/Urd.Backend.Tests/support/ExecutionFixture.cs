@@ -13,6 +13,7 @@ internal sealed class ExecutionFixture : IAsyncDisposable {
   private readonly UrdStore store;
   private readonly ScriptedChatClient client;
   private readonly ProviderManager? providers;
+  private readonly TemporaryDatabase? ownedDatabase;
 
   // Tool-free sessions don't need a project tree, watcher or instruction index.
   internal ExecutionFixture(ScriptedChatClient client, bool withWorkspace = false)
@@ -22,15 +23,18 @@ internal sealed class ExecutionFixture : IAsyncDisposable {
       : this(client, TestAgentTool.CreateToolCatalog(tools), providers: null, withWorkspace: true) { }
 
   // The optional provider factory supplies auxiliary model resolution over saved providers;
-  // the fixture owns the manager's shutdown and disposal.
+  // the fixture owns the manager's shutdown and disposal. Caller-owned storage survives fixture
+  // disposal for reopen and recovery tests.
   internal ExecutionFixture(ScriptedChatClient client, IReadOnlyList<AgentTool> tools,
-      Func<UrdStore, ProviderManager?>? providers = null)
-      : this(client, new ToolCatalog(tools), providers, withWorkspace: true) { }
+      Func<UrdStore, ProviderManager?>? providers = null, TemporaryDatabase? database = null)
+      : this(client, new ToolCatalog(tools), providers, withWorkspace: true, database: database) { }
 
   private ExecutionFixture(ScriptedChatClient client, ToolCatalog tools,
-      Func<UrdStore, ProviderManager?>? providers, bool withWorkspace) {
+      Func<UrdStore, ProviderManager?>? providers, bool withWorkspace, TemporaryDatabase? database = null) {
     this.client = client;
-    Database = new TemporaryDatabase();
+    Database = database ?? new TemporaryDatabase();
+    if (database is null)
+      ownedDatabase = Database;
     store = TestStore.Open(Database);
     this.providers = providers?.Invoke(store);
     IChatClient executionClient = PrepassTolerantChatClient.WrapIfNeeded(client, disposeInner: false);
@@ -77,6 +81,6 @@ internal sealed class ExecutionFixture : IAsyncDisposable {
 
     store.Dispose();
     client.Dispose();
-    Database.Dispose();
+    ownedDatabase?.Dispose();
   }
 }

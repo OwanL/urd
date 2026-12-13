@@ -773,6 +773,80 @@ public sealed class StartingPrepassTests {
     }
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task ColdResumeDoesNotRepeatPrepassesOrDuplicateUserInput(bool contextSaved) {
+    const string prompt = "cold recovery orbit task";
+    using var database = new TemporaryDatabase("urd-cold-resume");
+    var held = Signal();
+    var titleRequested = Signal();
+    ScriptedRequest? originalMain = null;
+    var initial = new ScriptedChatClient(Route);
+    var (sessionId, executionId, interruptId) = await InterruptAsync();
+
+    using var reopened = UrdStore.Open(database.Path);
+    reopened.RecoverInterruptedExecutions();
+    using var providers = CreateProviders(reopened);
+    using var client = new ScriptedChatClient((_, token) => TextUpdates(["recovered response"], token));
+    try {
+      await using var manager = new SessionManager(reopened, _ => client, [], Path.GetDirectoryName(database.Path)!,
+          new ModelSelector(providers));
+      PrimarySession session = await manager.GetPrimaryAsync(sessionId).WaitAsync(TestTimeout);
+      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, executionId, TestLlmSelection.Default,
+          ResumePaused: true, ExpectedInterruptId: interruptId);
+      var receipt = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume).WaitAsync(TestTimeout));
+      Assert.Equal(executionId, receipt.ExecutionId);
+      await AssertExecutionOutcomeAsync(session, executionId, ExecutionOutcome.Completed);
+    } finally {
+      await providers.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+
+    // A purpose-aware client sees auxiliary calls too, including any that subsequently fall back.
+    var recovered = new ScriptedRequest(Assert.Single(client.Requests), Assert.Single(client.Options));
+    Assert.Equal("conversation", recovered.Purpose);
+    Assert.Equal(prompt, recovered.LastUserText);
+    Assert.Single(recovered.Messages, message => message.Text == prompt);
+    if (contextSaved)
+      Assert.Equal(originalMain!.Messages.Select(message => (message.Role.Value, message.Text)),
+          recovered.Messages.Select(message => (message.Role.Value, message.Text)));
+    StartingContext context = Assert.IsType<StartingContext>(reopened.StartingContexts.Read(sessionId));
+    Assert.Equal(contextSaved, context.Instructions.Any(message => message.Text.Contains("fixture-skill", StringComparison.Ordinal)));
+
+    async Task<(Guid Session, Guid Execution, Guid Interrupt)> InterruptAsync() {
+      await using var fixture = new ExecutionFixture(initial, [], CreateProviders, database);
+      await ConfigureAuxiliaryModelAsync(fixture);
+      Guid execution = await fixture.StartExecutionAsync(prompt);
+      await Task.WhenAll(held.Task, titleRequested.Task).WaitAsync(TestTimeout);
+      PrimarySession session = fixture.Session;
+      Assert.Equal(contextSaved, fixture.Store.StartingContexts.Read(session.Id) is not null);
+      var settlement = session.WaitForExecutionFinishAsync(execution);
+      var stop = await session.RequestStopAsync(execution, StopAction.Interrupt).WaitAsync(TestTimeout);
+      Assert.Equal(StopStatus.Requested, stop.Status);
+      SessionSnapshot paused = await WaitForPauseAsync(session, execution, settlement);
+      return (session.Id, execution, Assert.IsType<Guid>(paused.InterruptId));
+    }
+
+    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
+      if (request.Purpose == "title") {
+        titleRequested.TrySetResult();
+        return TextUpdates([PublishedTitle], token);
+      }
+      if (request.Purpose == "pruning.skills" && contextSaved)
+        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+      Assert.Equal(contextSaved ? "conversation" : "pruning.skills", request.Purpose);
+      if (request.Purpose == "conversation")
+        originalMain = request;
+      return Hold(token);
+    }
+
+    async IAsyncEnumerable<ChatResponseUpdate> Hold([EnumeratorCancellation] CancellationToken token) {
+      held.TrySetResult();
+      await Task.Delay(Timeout.Infinite, token);
+      yield break;
+    }
+  }
+
   private static ExecutionOutcome? ReadTitleRequestOutcome(ExecutionFixture fixture) =>
       Assert.Single(fixture.Database.ReadRows<ExecutionOutcome?>("""
           SELECT r.outcome FROM auxiliary_requests r JOIN auxiliary_conversations c USING (conversation_id)

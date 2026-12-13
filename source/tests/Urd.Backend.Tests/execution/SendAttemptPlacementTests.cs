@@ -5,8 +5,10 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
+using Urd.Core.Providers;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
+using Urd.Core.Tools;
 using Xunit;
 using static Urd.Backend.Tests.Support.ScriptedResponses;
 using static Urd.Backend.Tests.Support.TestAsync;
@@ -14,6 +16,31 @@ using static Urd.Backend.Tests.Support.TestAsync;
 namespace Urd.Backend.Tests.Execution;
 
 public sealed class SendAttemptPlacementTests {
+  [Fact]
+  public async Task DelegationEligibilityFailureLeavesInputNotSent() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    using var client = new ScriptedChatClient(Complete);
+    using var providers = new ProviderManager(store, () => new Uri("http://localhost:54321/api/providers/callback"),
+        new ScriptedOpenAIHandler("{}", "application/json"));
+    await providers.ShutdownAsync().WaitAsync(TestTimeout);
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, _ => {
+      // Fail the real provider lookup after preparing the client.
+      providers.Dispose();
+      return client;
+    }, new ToolCatalog([new SubagentTool()]), modelSelector: new ModelSelector(providers));
+    var submission = NewSubmission("check delegation");
+    Guid executionId = Assert.IsType<Guid>((await AcceptAsync(session, submission)).ExecutionId);
+
+    await AssertExecutionOutcomeAsync(session, executionId, ExecutionOutcome.Failed);
+    Assert.Equal(0, client.Calls);
+    Assert.Equal(1L, ReadAttempt(database));
+    Assert.Null(store.StartingContexts.Read(session.Id));
+    Assert.Empty((await ReadHistoryAsync(session)).Entries);
+    Assert.Equal(new NotSentInput(submission.SubmissionId, executionId, submission.Text),
+        Assert.Single((await session.ReadNotSentInputsAsync()).Inputs));
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]

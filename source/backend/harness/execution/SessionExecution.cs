@@ -461,14 +461,16 @@ internal sealed class SessionExecution : IDisposable {
       await PrepareRemoteMcpToolsAsync();
       client = chatClient ??= createChatClient(selection.Connection, selection.ModelApi);
       StartingContext context = startingContext!;
-      await StartRequestAsync(request.RequestId, context);
-      (bool presented, ChatMessage? reminder) = session.Questions.ReadQuestionForRequest(request);
       // Delegation policy can change between requests without rebuilding the saved starting context.
       // Remote tools are a live execution snapshot, not part of the persisted starting context.
       offeredTools = remoteMcpDeclarations is { Count: > 0 } remote ? [.. context.Tools, .. remote] : context.Tools;
       if (offeredTools.Any(tool => tool.Name == SubagentTool.ToolName)
           && !await session.CanDelegateAsync(stop.Token))
         offeredTools = offeredTools.Where(tool => tool.Name != SubagentTool.ToolName).ToArray();
+
+      stop.Token.ThrowIfCancellationRequested();
+      await StartRequestAsync(request.RequestId, context);
+      (bool presented, ChatMessage? reminder) = session.Questions.ReadQuestionForRequest(request);
       if (presented && answerAgentDeclaration is { } answer && offeredTools.All(tool => tool.Name != answer.Name))
         offeredTools = [.. offeredTools, answer];
       if (request.Stamp is null)

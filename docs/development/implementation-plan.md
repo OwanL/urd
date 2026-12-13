@@ -2,6 +2,8 @@
 
 **Planning only.** This roadmap follows the [architecture audit](architecture-audit.md) and a source review at `0478da76`. The architecture guides own the target design. Proposals and experiments still need a decision before implementation.
 
+**Preserve observable behaviour by default.** Before implementation, describe and justify each intentional difference and obtain explicit owner approval. Approval of a refactor does not approve a change in behaviour. Treat any other difference as a potential regression and resolve it before merging.
+
 Start with **A1** (draft recovery). Investigate **F1** (CLI targeting) in parallel. The table gives the default order. The important dependencies are A1 before batching title saves, A2 before moving input storage, and proving who controls a running profile before adding lifecycle commands.
 
 | Order | Work | What should disappear |
@@ -85,6 +87,7 @@ Follow the [targeting and lifecycle decisions](architecture-audit.md#launchers-c
 ## Review and release
 
 - The plan review checked source paths, dependencies and existing tests, not the proposed implementations. For each approved change, reproduce the issue or pin the contract first. Use owned synthetic profiles, scripted providers and deterministic barriers.
+- For each substantial refactor, run the same scenarios before and after the change and give the reviewer the comparison. Passing the existing suite alone is not enough. Cover normal use, failure, interruption and recovery where relevant. Compare user-visible results and side effects, including ordering, model inputs, call and token counts, retries and tool execution. Flag any difference not covered by an approved decision.
 - Request an independent code review of each change. Check the caller, failure and recovery paths together. Keep fixes separate from moves and renames. Leave each commit usable and remove superseded implementations, not just their callers.
 - Run focused local checks, then the [local verification suite](testing.md#verification) for integrated changes. Respect the [test budget](testing.md#test-scope-and-budget) and native release gates. Compare identical workloads on the same runtime. Report negative results and untested platforms. No new CI.
 - Preserve wire, persisted and command contracts unless explicitly changed. Follow the [schema and preference rules](../../AGENTS.md). Never downgrade a profile to undo a code change. Leave cross-client preference sync, shared controls, [chat image rollback](architecture-audit.md#storage-review--decisions-and-follow-up) and automatic updates outside this plan.

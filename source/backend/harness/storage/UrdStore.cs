@@ -45,7 +45,7 @@ public sealed partial class UrdStore : IDisposable {
     MarkdownImageImports = new(MarkdownImageFiles);
     AuxiliaryConversations = new(database, toolResults);
     Pauses = new(database);
-    SessionInputs = new(UserMessages, Pauses);
+    SessionInputs = new(UserMessages, PromptQueue, Pauses);
     Executions = new(database, toolResults, AuxiliaryConversations, UserMessages, LlmResponses, UserImages, PublishHistoryRetraction);
     Tools = new(database, toolResults);
     Content = new(database);

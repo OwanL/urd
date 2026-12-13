@@ -494,6 +494,51 @@ public sealed class PromptQueueTests {
   }
 
   [Fact]
+  public async Task FailedDispatchKeepsThePromptQueuedAndTheRunPausedUntilRestart() {
+    using var database = new TemporaryDatabase();
+    using var client = new ScriptedChatClient(Complete);
+    Guid sessionId = Guid.NewGuid(), run = Guid.NewGuid();
+    var prompts = MakePrompts(2);
+    var operation = new SessionOperation(SessionOperationKind.Prompt, prompts[1].SubmissionId);
+    using (var store = TestStore.Open(database)) {
+      var record = store.Sessions.CreatePrimary(sessionId);
+      Assert.True(store.UserMessages.Submit(sessionId, 0, prompts[0], accepting: true, run).NewlyAccepted);
+      var cause = new PauseCause(PauseReason.Quota, TestLlmSelection.Default.Connection.Id, "fixture", () => true);
+      var wait = store.Pauses.Register(new(sessionId, run, 0), cause, "main");
+      var session = new PrimarySession(record, store, _ => client);
+      database.Execute("""
+          CREATE TRIGGER fail_dispatch AFTER DELETE ON execution_pauses
+          BEGIN SELECT RAISE(ABORT, 'fixture'); END;
+          """); // raw-sql: abort after queue admission and generation assignment
+      var receipt = await session.QueuePromptAsync(prompts[1]);
+      using var deadline = new CancellationTokenSource(TestTimeout);
+      while (!(await session.ReadSnapshotAsync(deadline.Token)).RequiresRecovery)
+        await Task.Delay(10, deadline.Token);
+      Assert.Equal(receipt, await session.ReadPromptQueueReceiptAsync(operation.Id));
+      Assert.True(store.PromptQueue.HasWaiting(sessionId));
+      Assert.Null(await session.ReadUserMessageReceiptAsync(operation.Id));
+      Assert.Null(store.UserMessages.Operations.ReadExecution(sessionId, operation));
+      Assert.Equal(PauseReason.Quota, Assert.Single(store.Pauses.ReadNotices(sessionId)).Reason);
+      Assert.False(wait.Resume.Task.IsCompleted);
+      Assert.Equal(0, client.Calls);
+      database.Execute("DROP TRIGGER fail_dispatch;"); // raw-sql: allow dispatch after reopen
+    }
+
+    using var reopened = UrdStore.Open(database.Path);
+    reopened.RecoverInterruptedExecutions();
+    await using var manager = new SessionManager(reopened, _ => client);
+    await manager.OpenPromptQueuesAsync(CancellationToken.None).WaitAsync(TestTimeout);
+    var restored = await manager.GetPrimaryAsync(sessionId);
+    Assert.Equal(run, await WaitForAdmissionAsync(restored, operation.Id));
+    await AssertExecutionOutcomeAsync(restored, run, ExecutionOutcome.Completed);
+    Assert.NotNull(reopened.UserMessages.Operations.ReadExecution(sessionId, operation)?.Generation);
+    Assert.Empty(reopened.Pauses.ReadNotices(sessionId));
+    Assert.Equal(1, client.Calls);
+    Assert.Equal(prompts.Select(prompt => prompt.Text),
+        client.LastRequest.Where(message => message.Role == ChatRole.User).Select(message => message.Text));
+  }
+
+  [Fact]
   public async Task StartupDispatchesAdmittedButUnclaimedPromptsInOrder() {
     using var database = new TemporaryDatabase();
     UserMessageSubmission[] prompts = MakePrompts(count: 2);

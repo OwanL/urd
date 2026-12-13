@@ -130,30 +130,24 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
           if (!hasWaitingPrompts || !CanDispatchPrompts)
             return;
           SessionExecutionDriver? current = session.CurrentExecution;
-          Guid? generation = current?.ResumeOperationId;
-          var (admission, _, resumed, recovery) = session.WriteToStore(() => session.DecideInputAdmission(open =>
-            store.Pauses.Admit(session.Id, current is not null, (transaction, cold, paused) => {
-              if (paused)
-                generation = Guid.NewGuid();
-              var result = open ? store.PromptQueue.Admit(transaction, session.Id, session.HistoryRevision,
-                  current?.ExecutionId ?? cold?.Id, generation) : (null, false, true);
-              return (result, result.First is not null);
-            })));
+          var admission = session.WriteToStore(() => session.DecideInputAdmission(open =>
+              store.SessionInputs.DispatchPrompts(session.Id, session.HistoryRevision, open,
+                  current is null ? null : new(current.ExecutionId, current.ResumeOperationId))));
           hasWaitingPrompts = admission.More;
           if (admission.First is not { } first)
             return;
           promoted = admission.Promoted;
           session.MarkAcceptedInput();
-          if (recovery is not null)
-            start = session.RestoreExecutionAfterUnlock(recovery, generation);
+          if (admission.Recovery is { } recovery)
+            start = session.RestoreExecutionAfterUnlock(recovery, admission.ResumeOperationId);
           else if (current is null)
             start = session.StartExecutionAfterUnlock(first.ExecutionId!.Value, first.Submission.LlmSelection!);
           else {
-            if (resumed)
-              current.ResumeOperationId = generation;
+            if (admission.Resumed)
+              current.ResumeOperationId = admission.ResumeOperationId;
             current.Wake();
           }
-          if (resumed)
+          if (admission.Resumed)
             session.RefreshPauses();
           else
             session.PublishChange();

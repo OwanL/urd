@@ -126,7 +126,7 @@ public abstract partial class SessionBase {
     cancellation.ThrowIfCancellationRequested();
     if (closed)
       return (SessionCloseStatus.NotFound, null);
-    Guid? drainedRun = CurrentExecution is { CanCloseAfterFailure: true } driver ? driver.ExecutionId : null;
+    Guid? drainedRun = CurrentExecution is { CanCloseAfterFailure: true } execution ? execution.ExecutionId : null;
     if (messageEditing.IsEditing || (drainedRun is null && (!CanStartWork || CurrentExecution is not null)))
       return (SessionCloseStatus.Busy, null);
 
@@ -136,7 +136,7 @@ public abstract partial class SessionBase {
         : snapshot.UnsettledExecutionId is { } unsettled && unsettled != drainedRun)
       return (SessionCloseStatus.Busy, null);
 
-    // The gate serializes deletion with admission. Only the specific run whose driver verified
+    // The gate serializes deletion with admission. Only the specific execution that verified
     // cleanup can be deleted without a saved outcome. The store checks the entire tree.
     IReadOnlyList<Guid>? deletedSessions = store.DeletePrimarySessionTree(Id, drainedRun, CancellationToken.None);
     if (deletedSessions is null)
@@ -185,10 +185,10 @@ public abstract partial class SessionBase {
   }
 
   // Caller holds the session lock.
-  internal SessionExecutionDriver? CurrentExecution => executionController.Current;
+  internal SessionExecution? CurrentExecution => executionController.Current;
 
-  // A cold pause or a faulted, fully drained driver is not live work.
-  internal SessionExecutionDriver? ReadActivityExecution() =>
+  // A cold pause or a faulted, fully drained execution is not live work.
+  internal SessionExecution? ReadActivityExecution() =>
       !closed && CurrentExecution is { Settlement.IsCompleted: false } execution ? execution : null;
   internal string? ActivityTitle { get; private set; }
   internal void SetActivityTitle(string title) => ActivityTitle = title;
@@ -346,7 +346,7 @@ public abstract partial class SessionBase {
 
   internal Task OpenPromptQueueAsync() => inputs.OpenPromptQueueAsync();
 
-  // Claim under the session lock. The driver prepares the captured history after unlocking.
+  // Claim under the session lock. The execution prepares the captured history after unlocking.
   internal ClaimedLlmRequest? CreateNextRequest(SessionExecution execution) {
     inputs.AdmitPromptsBeforeClaim();
     if (execution.IsManualCompaction)
@@ -427,7 +427,7 @@ public abstract partial class SessionBase {
   internal void PublishToolDraft(ToolDraftUpdate draft, Func<ToolDraftUpdate>? readLatest) =>
       notifications.PublishToolDraft(draft, readLatest);
 
-  // Caller holds the session lock. The driver starts only after admission releases it.
+  // Caller holds the session lock. The execution starts only after admission releases it.
   internal TaskCompletionSource StartExecutionAfterUnlock(Guid executionId, LlmSelection selection,
       ManualCompactionRequest? compaction = null, ClaimedLlmRequest? firstRequest = null, string? compactionSkipReason = null,
       bool recovering = false, Guid? resumeOperationId = null) {
@@ -449,12 +449,12 @@ public abstract partial class SessionBase {
   }
 
   // Caller holds the session lock. A completed run may admit a queued waking ask.
-  internal TaskCompletionSource? FinishExecution(SessionExecutionDriver execution, SessionExecutionResult saved,
+  internal TaskCompletionSource? FinishExecution(SessionExecution execution, SessionExecutionResult saved,
       QueuedInputStart? next, out bool notifyCompletion) {
     bool returning = IsPrimary && saved.Outcome == ExecutionOutcome.Completed && !HasPendingUserQuestion
         && status.ReadCurrent(IsAcceptingWork, needsAttention, CurrentExecution, pauses) is "running" or "waiting" or "compacting";
     Questions.FinishExecution(failedConversation: saved.Outcome == ExecutionOutcome.Failed && !execution.IsManualCompaction);
-    executionController.ReleaseDriver(execution);
+    executionController.ReleaseExecution(execution);
     notifications.ClearToolDrafts();
     status.Settled(saved);
     if (saved.Outcome != ExecutionOutcome.Completed)

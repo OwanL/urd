@@ -15,10 +15,10 @@ internal sealed class SessionStatus(long historyRevision) {
   internal void RecordResponseWarning(ProviderResponseWarning warning) => responseWarning ??= warning;
   internal void ClearResponseWarning() => responseWarning = null;
 
-  internal void Update(SessionSnapshot stored, SessionExecutionDriver? execution) =>
+  internal void Update(SessionSnapshot stored, SessionExecution? execution) =>
       Update(stored.HistoryRevision, stored.UnsettledExecutionId, stored.LastSettlement?.Outcome, execution);
 
-  private void Update(long revision, Guid? unsettled, ExecutionOutcome? outcome, SessionExecutionDriver? execution) {
+  private void Update(long revision, Guid? unsettled, ExecutionOutcome? outcome, SessionExecution? execution) {
     hasUnownedExecution = unsettled is { } executionId && execution?.ExecutionId != executionId;
     historyRevisionChanged = revision != historyRevision;
     lastOutcome = outcome;
@@ -37,7 +37,7 @@ internal sealed class SessionStatus(long historyRevision) {
     lastOutcome = saved.Outcome;
   }
 
-  internal SessionSnapshot WithLiveState(SessionSnapshot stored, bool acceptingUserMessages, SessionExecutionDriver? execution) {
+  internal SessionSnapshot WithLiveState(SessionSnapshot stored, bool acceptingUserMessages, SessionExecution? execution) {
     var (ownsExecution, fenced, stopping) = LiveState(stored.UnsettledExecutionId, stored.HistoryRevision,
         stored.StopRequested, acceptingUserMessages, execution, stored.Pauses?.Count > 0);
     bool waitingForBackgroundTools = ownsExecution && execution!.IsWaitingForBackgroundTools;
@@ -53,7 +53,7 @@ internal sealed class SessionStatus(long historyRevision) {
   }
 
   internal SessionMetrics WithLiveMetrics(StoredSessionMetrics stored, bool acceptingUserMessages,
-      SessionExecutionDriver? execution, bool paused) {
+      SessionExecution? execution, bool paused) {
     var (ownsExecution, fenced, stopping) = LiveState(stored.UnsettledExecutionId, stored.HistoryRevision,
         stored.StopRequested, acceptingUserMessages, execution, paused);
     SessionMetricsTime time = ownsExecution && execution!.WorkingTime is { } timing
@@ -65,14 +65,14 @@ internal sealed class SessionStatus(long historyRevision) {
   }
 
   private (bool OwnsExecution, bool Fenced, bool Stopping) LiveState(Guid? unsettledExecutionId, long revision,
-      bool stopRequested, bool acceptingUserMessages, SessionExecutionDriver? execution, bool paused) {
+      bool stopRequested, bool acceptingUserMessages, SessionExecution? execution, bool paused) {
     bool ownsExecution = unsettledExecutionId is { } executionId && execution?.ExecutionId == executionId;
     bool fenced = !acceptingUserMessages || revision != historyRevision
         || (unsettledExecutionId is not null && !ownsExecution && !paused);
     return (ownsExecution, fenced, stopRequested || (ownsExecution && execution!.IsStopping));
   }
 
-  private static SessionWorkingTime? ReadWorkingTime(SessionWorkingTime? stored, SessionExecutionDriver? owner) {
+  private static SessionWorkingTime? ReadWorkingTime(SessionWorkingTime? stored, SessionExecution? owner) {
     if (owner?.WorkingTime is { } timing)
       return timing.Overlay(stored);
     // The durable lifecycle anchor is not evidence of a live working interval.
@@ -80,18 +80,18 @@ internal sealed class SessionStatus(long historyRevision) {
   }
 
   internal string Subscribe(long revision, Guid? unsettled, ExecutionOutcome? outcome, bool acceptingUserMessages,
-      bool needsAttention, SessionExecutionDriver? execution, IReadOnlyList<SessionPause> pauses) {
+      bool needsAttention, SessionExecution? execution, IReadOnlyList<SessionPause> pauses) {
     Update(revision, unsettled, outcome, execution);
     bool fenced = !acceptingUserMessages || historyRevisionChanged || (hasUnownedExecution && pauses.Count == 0);
     return Read(needsAttention, fenced, execution, lastOutcome, pauses);
   }
 
-  internal string ReadCurrent(bool acceptingUserMessages, bool needsAttention, SessionExecutionDriver? execution,
+  internal string ReadCurrent(bool acceptingUserMessages, bool needsAttention, SessionExecution? execution,
       IReadOnlyList<SessionPause> pauses) =>
       Read(needsAttention, !acceptingUserMessages || (hasUnownedExecution && execution is null && pauses.Count == 0)
           || historyRevisionChanged, execution, lastOutcome, pauses);
 
-  private static string Read(bool needsAttention, bool admissionFenced, SessionExecutionDriver? execution, ExecutionOutcome? lastOutcome,
+  private static string Read(bool needsAttention, bool admissionFenced, SessionExecution? execution, ExecutionOutcome? lastOutcome,
       IReadOnlyList<SessionPause>? pauses) {
     if (needsAttention)
       return execution?.CanCloseAfterFailure == true ? "faulted-can-close" : "needs-attention";

@@ -8,7 +8,7 @@ public abstract partial class SessionBase {
   private SessionPause[] pauses;
   private IReadOnlyList<SessionPause>? PauseNotices => pauses.Length == 0 ? null : pauses;
 
-  // This does not settle the driver: tool ownership, including the parent's pending call,
+  // This does not settle the execution: tool ownership, including the parent's pending call,
   // stays in place while the drained provider request waits for an explicit user command.
   internal async Task WaitForResumeAsync(ExecutionIdentity identity, PauseCause cause, string purpose,
       CancellationToken cancellation) {
@@ -104,13 +104,13 @@ public abstract partial class SessionBase {
       executionController.InterruptTreeForShutdown(tree);
   }
 
-  // The driver's ownership join includes its tools, subagents and cancellation callbacks.
+  // The execution's ownership join includes its tools, subagents and cancellation callbacks.
   // Keep the session guard through checkpoint, release and handoff to avoid a new owner racing Stop.
-  internal (TaskCompletionSource? Start, Exception? StartFailure) FinishInterruptDrain(SessionExecutionDriver execution) {
+  internal (TaskCompletionSource? Start, Exception? StartFailure) FinishInterruptDrain(SessionExecution execution) {
     WorkingTimeCheckpoint? checkpoint = execution.WorkingTime?.Finish();
     var (removed, hasPendingResume) = WriteToStore(() => store.Executions.FinishInterrupt(execution.Identity, checkpoint));
     Questions.FinishExecution(failedConversation: false);
-    executionController.ReleaseDriver(execution, interrupted: true);
+    executionController.ReleaseExecution(execution, interrupted: true);
     notifications.ClearToolDrafts();
     completionPending = false;
     TaskCompletionSource? start = null;
@@ -128,7 +128,7 @@ public abstract partial class SessionBase {
       return (start, null);
     } catch (Exception failure) when (start is not null) {
       // Route the failure to the replacement after unlocking so it can fence
-      // without sending. The released driver must not handle it as its own fault.
+      // without sending. The released execution must not handle it as its own fault.
       return (start, failure);
     }
   }

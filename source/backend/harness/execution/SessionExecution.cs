@@ -1,6 +1,8 @@
 using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.AI;
+using Urd.Core.Concurrency;
 using Urd.Core.Context;
+using Urd.Core.Storage;
 using Urd.Core.Compaction;
 using Urd.Core.Harness.Mcp;
 using Urd.Core.Sessions;
@@ -12,9 +14,7 @@ using Urd.Core.Usage;
 namespace Urd.Core.Execution;
 
 // Prepares each LLM request and settles its response; LlmResponseRunner owns stream cleanup.
-// SessionExecution owns request cancellation; SessionToolExecution owns tool batches.
-// SessionExecutionDriver chooses the next request and waits for cleanup before settling the execution.
-internal sealed class SessionExecution : IDisposable {
+internal sealed partial class SessionExecution : IDisposable {
   private readonly SessionBase session;
   private readonly SessionExecutionRecorder recorder;
   private readonly Func<ProviderConnection, LlmApi?, IChatClient> createChatClient; // Returns borrowed clients.
@@ -33,8 +33,6 @@ internal sealed class SessionExecution : IDisposable {
   private Task? titleWork;
   private int titleFinished;
   private RequestContextEstimate? contextEstimate;
-  private readonly CancellationTokenSource stop = new();
-  private Task? stopCallbacks;
   private ToolDraftBuffer? activeDrafts; // Protected by the draft gate, including at Stop.
   private readonly ManualCompactionRequest? manualCompactionRequest;
   private readonly string? compactionSkipReason;
@@ -42,12 +40,14 @@ internal sealed class SessionExecution : IDisposable {
   private const string NoCompactionModel = "History compaction could not run: No permitted model is available. Check the Small bucket and this chat’s provider selection.";
   private const string UnexpectedCompactionError = "History compaction failed unexpectedly. Previous context kept.";
 
-  internal SessionExecution(SessionExecutionRecorder recorder, SessionBase session,
+  internal SessionExecution(SessionBase session, AsyncLock sessionLock, UrdStore store, ExecutionIdentity identity,
       Func<ProviderConnection, LlmApi?, IChatClient> createChatClient, LlmSelection selection,
       StartingContextBuilder startingContextBuilder, ToolCatalog toolCatalog,
       PendingToolCalls? pendingToolCalls = null, ManualCompactionRequest? compaction = null, string? compactionSkipReason = null,
       IRemoteMcpTools? remoteMcpTools = null, ChatGptSocketFallback? socketFallback = null) {
-    this.recorder = recorder;
+    this.sessionLock = sessionLock;
+    this.store = store;
+    recorder = new(session, store, sessionLock, identity);
     this.session = session;
     this.createChatClient = createChatClient;
     this.selection = selection;
@@ -86,46 +86,16 @@ internal sealed class SessionExecution : IDisposable {
   internal SessionExecutionRecorder Recorder => recorder;
   internal Guid ExecutionId => Identity.ExecutionId;
   internal bool IsStopping => stop.IsCancellationRequested;
-  internal CancellationToken StopToken => stop.Token;
   internal bool IsManualCompaction => manualCompactionRequest is not null;
   internal bool IsCompacting { get; set; }
   internal RequestContextEstimate? ContextEstimate => Volatile.Read(ref contextEstimate);
   internal void RetireContextEstimate() => Volatile.Write(ref contextEstimate, null);
-  internal Task RejoinSubagentsAsync() => toolExecution.RejoinSubagentsAsync();
   internal bool HasPendingTools => toolExecution.HasRunningBackgroundTools;
   internal BackgroundToolActivity? ReadBackgroundTools() => pending.ReadActivity(ExecutionId);
-  internal bool HasPendingAuxiliary => titleWork is not null && Volatile.Read(ref titleFinished) == 0;
-  internal Task JoinOwnedWorkAsync() => Task.WhenAll(toolExecution.JoinAsync(),
-      titleWork ?? Task.CompletedTask, recorder.JoinImageImportsAsync());
-
-  // Completes once every callback registered on the stop token has finished.
-  internal Task StopCallbacks => stopCallbacks ?? Task.CompletedTask;
-
-  // Called by the session while it holds its lock. Repeated calls share one task.
-  internal Task StopAsync() {
-    if (stopCallbacks is not null)
-      return stopCallbacks;
-    Activity.Stop();
-    lock (session.ToolDraftGate) {
-      stopCallbacks = stop.CancelAsync();
-      RetireDrafts();
-    }
-    toolExecution.CancelBackgroundTools();
-    return stopCallbacks;
-  }
-
-  // The driver disposes only after all owned work and Stop callbacks have finished.
-  public void Dispose() {
-    CloseSocket();
-    stop.Dispose();
-  }
-
-  internal void CloseSocket() => socketRun?.Dispose();
-  internal void RetireSocket() => socketRun?.RetireConnection();
 
   // Called sequentially outside the session lock. Foreground calls join here;
   // registered background calls remain owned until the session drains them.
-  internal async Task<ExecutionOutcome> RunRequestAsync(LlmRequest request, bool recovering = false) {
+  private async Task<ExecutionOutcome> RunRequestAsync(LlmRequest request, bool recovering) {
     Activity.SetPhase("Preparing request");
     ToolDraftBuffer? drafts = CreateDrafts(request.RequestId);
     LlmRequestResult result;
@@ -168,7 +138,7 @@ internal sealed class SessionExecution : IDisposable {
     return await toolExecution.RunBatchAsync(request.RequestId, result.ToolCalls ?? [], offeredTools, stamp);
   }
 
-  internal async Task<ExecutionOutcome> RunCompactionAsync() {
+  private async Task<ExecutionOutcome> RunCompactionAsync() {
     Activity.SetPhase("Preparing compaction");
     try {
       if (compactionSkipReason is not null)
@@ -423,7 +393,7 @@ internal sealed class SessionExecution : IDisposable {
     bool waitingOnTools = HasPendingTools;
     LlmResponseRunner.Result response = await ReadResponseAsync();
     // A rejected exchange never reaches RunBatchAsync. Replace only that provisional response,
-    // once, without offering new calls; the normal driver can then park or deliver queued results.
+    // once, without offering new calls; the execution can then park or deliver queued results.
     if (waitingOnTools && !IsStopping && response.Failure is ProviderOperationException { OutputLimit: not null }
         && response.Usage is null && await recorder.RetractResponseAsync(request.RequestId, drafts)) {
       RetireSocket();
@@ -517,7 +487,7 @@ internal sealed class SessionExecution : IDisposable {
       throw new OutputRejectedException();
   }
 
-#pragma warning disable S3871 // Private driver signals, not public exception contracts.
+#pragma warning disable S3871 // Private execution signals, not public exception contracts.
   // The session no longer accepts output from this execution.
   private sealed class OutputRejectedException : Exception;
 

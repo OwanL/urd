@@ -1,53 +1,62 @@
 using Urd.Core.Sessions;
 using Urd.Core.Concurrency;
 using Urd.Core.Storage;
-using Urd.Core.Tools;
 
 namespace Urd.Core.Execution;
 
 // Drives one execution through requests, background waits and saved settlement.
 // Live state uses the owning session's lock; provider work and cleanup joins run outside it.
-internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sessionLock, SessionExecution execution, UrdStore store) {
+internal sealed partial class SessionExecution {
+  private readonly AsyncLock sessionLock;
+  private readonly UrdStore store;
+  private readonly CancellationTokenSource stop = new();
+  private Task? stopCallbacks;
   private readonly TaskCompletionSource<SessionExecutionResult> settlement = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private TaskCompletionSource? executionWake;
   private Exception? workFailure;
   private bool savingSettlement;
 
-  internal ExecutionIdentity Identity => execution.Identity;
-  internal SessionExecutionRecorder Recorder => execution.Recorder;
-  internal SessionWorkingTimer? WorkingTime => execution.WorkingTime;
-  internal Guid ExecutionId => Identity.ExecutionId;
-  // A live provider pause can resume without replacing the driver. Change its generation under the session lock.
+  // A live provider pause can resume without replacing the execution. Change its generation under the session lock.
   internal Guid? ResumeOperationId { get; set; }
   internal bool IsDrainingInterrupt => HasInterruptIntent && !InterruptDrainFailed;
-  internal bool HasInterruptIntent => Recorder.IsInterrupted();
+  internal bool HasInterruptIntent => recorder.IsInterrupted();
   internal bool InterruptDrainFailed { get; private set; }
-  internal void BeginInterruptDrain() => Recorder.BeginInterruptDrain();
-  internal bool IsStopping => execution.IsStopping;
-  internal bool IsCompacting => execution.IsCompacting;
-  internal bool IsManualCompaction => execution.IsManualCompaction;
-  internal RequestContextEstimate? ContextEstimate => execution.ContextEstimate;
-  internal void RetireContextEstimate() => execution.RetireContextEstimate();
-  internal void SetCompacting(bool value) => execution.IsCompacting = value;
+  internal void BeginInterruptDrain() => recorder.BeginInterruptDrain();
   internal bool IsWaitingForBackgroundTools { get; private set; }
   // Caller holds the session lock. The published waiting state can outlast the parked wait.
-  internal bool IsParkedOnBackgroundTools => executionWake is not null && IsWaitingForBackgroundTools && execution.HasPendingTools;
-  internal SubagentActivityValue? ReadSubagentActivity() => execution.ReadSubagentActivity();
-  internal BackgroundToolActivity? ReadBackgroundTools() => execution.ReadBackgroundTools();
-  internal ActivityPhase? ReadActivityPhase() => execution.Activity.Read();
-  internal IReadOnlyList<ActiveToolCall> ReadActivityCalls(int limit, out int additionalCount) =>
-      execution.ReadActivityCalls(limit, out additionalCount);
-  internal bool HasActiveCall(Guid requestId, string callId) => execution.HasActiveCall(requestId, callId);
-  internal bool RequestCancelCall(Guid requestId, string callId) => execution.RequestCancelCall(requestId, callId);
+  internal bool IsParkedOnBackgroundTools => executionWake is not null && IsWaitingForBackgroundTools && HasPendingTools;
   internal DateTimeOffset? RateLimitRetryAt { get; set; }
   internal Task<SessionExecutionResult> Settlement => settlement.Task;
   internal bool CanCloseAfterFailure { get; private set; }
 
-  // Caller holds the session lock. The driver joins callbacks before settlement.
+  private bool HasPendingAuxiliary => titleWork is not null && Volatile.Read(ref titleFinished) == 0;
+  private Task JoinOwnedWorkAsync() => Task.WhenAll(toolExecution.JoinAsync(),
+      titleWork ?? Task.CompletedTask, recorder.JoinImageImportsAsync());
+
+  // Completes once every callback registered on the stop token has finished.
+  private Task StopCallbacks => stopCallbacks ?? Task.CompletedTask;
+
+  // Called by the session while it holds its lock. Repeated calls share one task.
   internal Task StopAsync() {
     Wake();
     session.Questions.FailPresentedQuestion();
-    return execution.StopAsync();
+    if (stopCallbacks is not null)
+      return stopCallbacks;
+    Activity.Stop();
+    lock (session.ToolDraftGate) {
+      stopCallbacks = stop.CancelAsync();
+      RetireDrafts();
+    }
+    toolExecution.CancelBackgroundTools();
+    return stopCallbacks;
+  }
+
+  private void RetireSocket() => socketRun?.RetireConnection();
+
+  // Dispose only after all owned work and Stop callbacks have finished.
+  public void Dispose() {
+    socketRun?.Dispose();
+    stop.Dispose();
   }
 
   // Caller holds the session lock. Never join the notifying task here.
@@ -68,7 +77,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
     if (executionWake is null)
       return;
     WorkingTime?.Wake();
-    execution.Activity.SetPhase(null);
+    Activity.SetPhase(null);
     session.Questions.UnparkBackgroundWait(ExecutionId);
     executionWake.TrySetResult();
     executionWake = null;
@@ -76,7 +85,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
 
   // Called under the session lock only after cleanup and successful settlement persistence.
   internal void Release() {
-    execution.Dispose();
+    Dispose();
     IsWaitingForBackgroundTools = false;
     Wake();
   }
@@ -86,17 +95,17 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
       await lockReleased;
       WorkingTime?.Start();
       if (recovering) {
-        execution.Activity.SetPhase(null);
-        await execution.RejoinSubagentsAsync();
+        Activity.SetPhase(null);
+        await toolExecution.RejoinSubagentsAsync();
       }
-      if (execution.IsManualCompaction) {
+      if (IsManualCompaction) {
         await AdvanceAsync(recovering && store.Compactions.HasSavedSummary(Identity.ExecutionId)
-            ? ExecutionOutcome.Completed : await execution.RunCompactionAsync());
+            ? ExecutionOutcome.Completed : await RunCompactionAsync());
         return;
       }
       ClaimedLlmRequest? claim;
       bool initialPromptRemoved;
-      using (await sessionLock.AcquireAsync()) {
+      using (await sessionLock.AcquireAsync(CancellationToken.None)) {
         claim = IsStopping ? null : firstRequest ?? ClaimInitialRequest(recovering);
         initialPromptRemoved = claim is null && !IsStopping && !recovering
             && store.PromptQueue.InitialPromptRemoved(Identity.SessionId, ExecutionId);
@@ -109,16 +118,16 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
 
       while (claim is not null) {
         LlmRequest? request = PrepareRequest(claim);
-        ExecutionOutcome outcome = request is null ? ExecutionOutcome.Cancelled : await execution.RunRequestAsync(request, recovering);
+        ExecutionOutcome outcome = request is null ? ExecutionOutcome.Cancelled : await RunRequestAsync(request, recovering);
         recovering = false;
         claim = await AdvanceAsync(outcome);
       }
     } catch (Exception failure) {
       // A save/cleanup fault fences immediately, but still owns every task and callback.
-      Task stopCallbacks;
+      Task callbacks;
       ExecutionIdentity? faultedPrimary = null;
-      using (await sessionLock.AcquireAsync()) {
-        // A restored driver can own the same run ID. Never fence that owner from a released driver.
+      using (await sessionLock.AcquireAsync(CancellationToken.None)) {
+        // A restored execution can own the same run ID. Never fence that owner from a released execution.
         if (session.CurrentExecution is { } owner && !ReferenceEquals(owner, this)) {
           settlement.TrySetException(failure);
           _ = settlement.Task.Exception;
@@ -133,7 +142,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
           }
         }
         session.MarkNeedsAttention();
-        stopCallbacks = StopAsync();
+        callbacks = StopAsync();
         session.Questions.FailUndeliveredNonWaking();
       }
       if (faultedPrimary is { } primary && primary.SessionId != session.Id) {
@@ -143,7 +152,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
           failure = new AggregateException(failure, publishFailure);
         }
       }
-      Task drained = Task.WhenAll(stopCallbacks, execution.JoinOwnedWorkAsync());
+      Task drained = Task.WhenAll(callbacks, JoinOwnedWorkAsync());
       bool safeToClose = savingSettlement;
       try {
         await drained;
@@ -153,14 +162,14 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
       }
       try {
         if (safeToClose)
-          execution.Dispose();
+          Dispose();
         else
-          execution.CloseSocket();
+          socketRun?.Dispose();
       } catch (Exception cleanupFailure) {
         safeToClose = false;
         failure = new AggregateException(failure, cleanupFailure);
       }
-      using (await sessionLock.AcquireAsync()) {
+      using (await sessionLock.AcquireAsync(CancellationToken.None)) {
         _ = WorkingTime?.Finish();
         CanCloseAfterFailure = safeToClose;
         settlement.TrySetException(failure);
@@ -186,20 +195,20 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
     Exception? wakeFailure = null;
     while (!settled) {
       Task? wake = null;
-      Task stopCallbacks;
-      using (await sessionLock.AcquireAsync()) {
+      Task callbacks;
+      using (await sessionLock.AcquireAsync(CancellationToken.None)) {
         ThrowIfExecutionFailed();
         if (outcome == ExecutionOutcome.Completed && !IsStopping) {
           ClaimedLlmRequest? next = ClaimContinuation();
           if (next is not null)
             return next;
-          bool hasPendingTools = execution.HasPendingTools;
-          if (hasPendingTools || execution.HasPendingAuxiliary) {
+          bool hasPendingTools = HasPendingTools;
+          if (hasPendingTools || HasPendingAuxiliary) {
             // Install the wait under the same lock as all input/completion/Stop signals.
             executionWake = new(TaskCreationOptions.RunContinuationsAsynchronously);
             wake = executionWake.Task;
             WorkingTime?.Park(hasPendingTools);
-            execution.Activity.SetPhase(hasPendingTools ? "Waiting for tools" : "Finishing title");
+            Activity.SetPhase(hasPendingTools ? "Waiting for tools" : "Finishing title");
             if (hasPendingTools)
               session.Questions.ParkBackgroundWait(ExecutionId);
             if (hasPendingTools && !IsWaitingForBackgroundTools) {
@@ -209,24 +218,24 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
           }
         }
         if (wake is null)
-          execution.Activity.SetPhase("Finishing up");
-        stopCallbacks = outcome != ExecutionOutcome.Completed || IsStopping
-            ? StopAsync() : execution.StopCallbacks;
+          Activity.SetPhase("Finishing up");
+        callbacks = outcome != ExecutionOutcome.Completed || IsStopping
+            ? StopAsync() : StopCallbacks;
       }
       // A parked execution can outlast the provider connection, even if it still looks open.
       if (wake is not null)
-        execution.RetireSocket();
-      await WaitOrJoinAsync(wake, stopCallbacks);
+        RetireSocket();
+      await (wake ?? Task.WhenAll(callbacks, JoinOwnedWorkAsync()));
       // Notifications are hints; always recheck durable request readiness.
       if (wake is null) {
-        using (await sessionLock.AcquireAsync()) {
+        using (await sessionLock.AcquireAsync(CancellationToken.None)) {
           ThrowIfExecutionFailed();
           // A late Stop must join its newly installed callback task too.
-          settled = execution.StopCallbacks.IsCompletedSuccessfully;
+          settled = StopCallbacks.IsCompletedSuccessfully;
           if (settled) {
             if (IsDrainingInterrupt) {
               (wakeStart, wakeFailure) = session.FinishInterruptDrain(this);
-              settlement.TrySetCanceled();
+              settlement.TrySetCanceled(CancellationToken.None);
               break;
             }
             if (outcome == ExecutionOutcome.Completed && !IsStopping) {
@@ -255,27 +264,22 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
     return null;
   }
 
-  // Terminal provider failure and Stop cancel first. Even successful completion joins
-  // remaining callback/notification ownership before the final guarded decision.
-  private Task WaitOrJoinAsync(Task? wake, Task stopCallbacks) =>
-      wake ?? Task.WhenAll(stopCallbacks, execution.JoinOwnedWorkAsync());
-
   private ClaimedLlmRequest? ClaimInitialRequest(bool recovering) =>
       (recovering ? store.Executions.CaptureInterruptedRequest(Identity) : null) ?? ClaimContinuation();
 
-  // The driver still owns the claim while preparing outside both locks. Stop may win before
+  // The execution still owns the claim while preparing outside both locks. Stop may win before
   // preparation ends; never offer a partial context or advance the send-attempt marker then.
   private LlmRequest? PrepareRequest(ClaimedLlmRequest claim) {
     try {
-      return claim.Prepare(execution.StopToken);
-    } catch (OperationCanceledException) when (execution.StopToken.IsCancellationRequested) {
+      return claim.Prepare(stop.Token);
+    } catch (OperationCanceledException) when (stop.Token.IsCancellationRequested) {
       return null;
     }
   }
 
   // Caller holds the session lock. Admission cannot slip between recheck and settlement.
   private ClaimedLlmRequest? ClaimContinuation() {
-    ClaimedLlmRequest? next = session.CreateNextRequest(execution);
+    ClaimedLlmRequest? next = session.CreateNextRequest(this);
     if (next is not null) {
       IsWaitingForBackgroundTools = false;
       session.InvalidatePromptQueueEntries();

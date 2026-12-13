@@ -28,11 +28,11 @@ public sealed partial class SessionManager {
       }, cancellation);
 
   private async Task<(ActivityNode Node, int Remaining)> ReadActivityNodeAsync(SessionBase session,
-      SessionExecutionDriver driver, int remaining, int depth, CancellationToken cancellation) {
+      SessionExecution execution, int remaining, int depth, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     remaining--;
-    ActivityPhase? phase = driver.ReadActivityPhase();
-    var activeCalls = driver.ReadActivityCalls(remaining, out int additionalCount);
+    ActivityPhase? phase = execution.Activity.Read();
+    var activeCalls = execution.ReadActivityCalls(remaining, out int additionalCount);
     var calls = new List<ActivityCall>(activeCalls.Count);
     for (int index = 0; index < activeCalls.Count; index++) {
       if (remaining == 0) {
@@ -47,7 +47,7 @@ public sealed partial class SessionManager {
       }
       remaining--;
       ActivityNode? agent = null;
-      if (await registry.FindActivityChildAsync(session.Id, driver.ExecutionId, call.RequestId, call.CallId, cancellation)
+      if (await registry.FindActivityChildAsync(session.Id, execution.ExecutionId, call.RequestId, call.CallId, cancellation)
           is { } child) {
         using var childLease = await child.LockAsync(cancellation);
         if (child.ReadActivityExecution() is { } childExecution) {
@@ -61,7 +61,7 @@ public sealed partial class SessionManager {
           call.IsBackground, call.Stopping, agent, call.CanCancel ? null : false));
     }
     string? title = session.ActivityTitle is { } value ? BoundDisplay(value) : null;
-    return (new(session.Id, driver.ExecutionId, phase, calls.AsReadOnly(), title,
+    return (new(session.Id, execution.ExecutionId, phase, calls.AsReadOnly(), title,
         additionalCount == 0 ? null : additionalCount), remaining);
   }
 
@@ -71,11 +71,11 @@ public sealed partial class SessionManager {
       Guid executionId, Guid requestId, string callId, CancellationToken cancellation = default) =>
       callId.Length > MaxActivityCallIdLength ? Task.FromResult(false)
           : registry.WithActivityRootAsync<bool>(rootId, readOnly: false, root =>
-              root.ReadActivityExecution() is { IsStopping: false } driver && driver.ExecutionId == rootExecutionId
-                  ? RequestCancelInTreeAsync(driver, rootId, sessionId, executionId, requestId, callId, cancellation)
+              root.ReadActivityExecution() is { IsStopping: false } execution && execution.ExecutionId == rootExecutionId
+                  ? RequestCancelInTreeAsync(execution, rootId, sessionId, executionId, requestId, callId, cancellation)
                   : Task.FromResult(false), cancellation);
 
-  private async Task<bool> RequestCancelInTreeAsync(SessionExecutionDriver driver, Guid rootId, Guid sessionId,
+  private async Task<bool> RequestCancelInTreeAsync(SessionExecution execution, Guid rootId, Guid sessionId,
       Guid executionId, Guid requestId, string callId, CancellationToken cancellation) {
     // Verify ancestry without taking unrelated session locks, then acquire the path root to leaf.
     List<SubagentSession>? lineage = await registry.FindActivityPathAsync(rootId, sessionId, MaxActivityDepth, cancellation);
@@ -87,18 +87,18 @@ public sealed partial class SessionManager {
     try {
       for (int i = lineage.Count - 1; i >= 0; i--) {
         SubagentSession child = lineage[i];
-        if (child.ParentExecutionId != driver.ExecutionId || child.OwningRequestId is not { } owningRequestId
-            || !driver.HasActiveCall(owningRequestId, child.OwningCallId))
+        if (child.ParentExecutionId != execution.ExecutionId || child.OwningRequestId is not { } owningRequestId
+            || !execution.HasActiveCall(owningRequestId, child.OwningCallId))
           return false;
         leases[acquired] = await child.LockAsync(cancellation);
         acquired++;
-        if (child.ReadActivityExecution() is not { IsStopping: false } childDriver)
+        if (child.ReadActivityExecution() is not { IsStopping: false } childExecution)
           return false;
-        driver = childDriver;
+        execution = childExecution;
       }
       cancellation.ThrowIfCancellationRequested();
-      return driver.ExecutionId == executionId && await registry.SignalActivityStopAsync(
-          () => driver.RequestCancelCall(requestId, callId), cancellation);
+      return execution.ExecutionId == executionId && await registry.SignalActivityStopAsync(
+          () => execution.RequestCancelCall(requestId, callId), cancellation);
     } finally {
       while (acquired > 0)
         leases[--acquired].Dispose();

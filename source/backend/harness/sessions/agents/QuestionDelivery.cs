@@ -21,7 +21,7 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
       if (!session.CanStartWork)
         return new(null, "The recipient agent is not accepting work.");
 
-      SessionExecutionDriver? active = session.CurrentExecution;
+      SessionExecution? active = session.CurrentExecution;
       if (active is { IsStopping: true })
         return new(null, "The recipient agent is stopping; try again after it stops.");
       if (session.IsInterrupted)
@@ -89,7 +89,7 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
     return (true, new(ChatRole.User, "[CURRENT QUESTION REMINDER]\n" + AgentQuestionContext.Describe(title, question.Prompt)));
   }
 
-  // The driver calls these under the session lock at the actual wait/wake transitions.
+  // The execution calls these under the session lock at the actual wait/wake transitions.
   internal void ParkBackgroundWait(Guid executionId) => agentQuestions?.Park(session.Id, executionId);
   internal void UnparkBackgroundWait(Guid executionId) => agentQuestions?.Unpark(session.Id, executionId);
 

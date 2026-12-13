@@ -150,7 +150,7 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
         try {
           if (!hasWaitingPrompts || !CanDispatchPrompts)
             return;
-          SessionExecutionDriver? current = session.CurrentExecution;
+          SessionExecution? current = session.CurrentExecution;
           var admission = session.WriteToStore(() => session.DecideInputAdmission(open =>
               store.SessionInputs.DispatchPrompts(session.Id, session.HistoryRevision, open,
                   current is null ? null : new(current.ExecutionId, current.ResumeOperationId))));
@@ -173,7 +173,7 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
           else
             session.PublishChange();
         } catch (Exception failure) {
-          // Do not guess whether an admission committed if storage or driver registration fails.
+          // Do not guess whether an admission committed if storage or execution registration fails.
           Trace.TraceError("Queued prompt dispatch failed for session {0}: {1}", session.Id, failure);
           if (start is null)
             session.MarkNeedsAttention();
@@ -184,7 +184,7 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
         }
       }
     } finally {
-      // The driver must release (or fence) the run even if publication failed after registration.
+      // The execution must release (or fence) the run even if publication failed after registration.
       if (startFailure is null)
         start?.SetResult();
       else
@@ -245,7 +245,7 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     try {
       using (await sessionLock.AcquireAsync()) {
         session.ThrowIfClosed();
-        SessionExecutionDriver? current = session.CurrentExecution;
+        SessionExecution? current = session.CurrentExecution;
         bool draining = current?.IsDrainingInterrupt == true;
         var result = session.WriteToStore(() => session.DecideInputAdmission(open =>
             store.SessionInputs.Continue(session.Id, session.HistoryRevision, submission,
@@ -288,7 +288,7 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     try {
       using (await sessionLock.AcquireAsync()) {
         session.ThrowIfClosed();
-        SessionExecutionDriver? current = session.CurrentExecution;
+        SessionExecution? current = session.CurrentExecution;
         result = session.WriteToStore(() => session.DecideInputAdmission(open => {
           bool enabled = open && !session.IsInterrupted && current?.IsDrainingInterrupt != true;
           return store.SessionInputs.SubmitUserMessage(session.Id, session.Kind, session.HistoryRevision, submission,
@@ -322,7 +322,7 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     }
 
     executionStart?.SetResult();
-    // Notify outside the guard after releasing the driver: a discovery subscriber can reenter Core.
+    // Notify outside the guard after releasing the execution: a discovery subscriber can reenter Core.
     if (result.Promoted)
       session.NotifyDiscovery();
     return result.Receipt;

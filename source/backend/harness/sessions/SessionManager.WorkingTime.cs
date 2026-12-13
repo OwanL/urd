@@ -13,7 +13,7 @@ public sealed partial class SessionManager {
         return store.Snapshots.ReadAgentTime(primary.Id, owners.Count == 0 ? null : Sample, cancellation);
 
         WorkingTimeCheckpoint? Sample(Guid session, Guid run) =>
-            owners.TryGetValue(session, out SessionExecutionDriver? owner) && owner.ExecutionId == run
+            owners.TryGetValue(session, out SessionExecution? owner) && owner.ExecutionId == run
                 ? owner.WorkingTime?.Sample() : null;
       });
 }

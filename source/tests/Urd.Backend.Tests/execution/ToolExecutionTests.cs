@@ -121,10 +121,10 @@ public sealed class ToolExecutionTests {
     string stoppedText;
     try {
       await Task.WhenAll(targetEntered.Task, siblingEntered.Task).WaitAsync(TestTimeout);
-      SessionExecutionDriver driver;
+      SessionExecution execution;
       using (await fixture.Session.LockAsync())
-        driver = fixture.Session.CurrentExecution!;
-      ActiveToolCall target = Assert.Single(driver.ReadActivityCalls(1, out int extra));
+        execution = fixture.Session.CurrentExecution!;
+      ActiveToolCall target = Assert.Single(execution.ReadActivityCalls(1, out int extra));
       Assert.Equal(1, extra);
       Assert.Equal("target", target.CallId);
       Assert.Equal("read", target.Name);
@@ -132,18 +132,18 @@ public sealed class ToolExecutionTests {
       Assert.Equal(basename[..119] + "…", target.Label);
       Assert.True(target.CanCancel);
       Assert.False(target.Stopping);
-      Assert.False(driver.RequestCancelCall(Guid.NewGuid(), target.CallId));
-      Assert.True(driver.RequestCancelCall(target.RequestId, target.CallId));
+      Assert.False(execution.RequestCancelCall(Guid.NewGuid(), target.CallId));
+      Assert.True(execution.RequestCancelCall(target.RequestId, target.CallId));
       await Task.WhenAll(callbackEntered.Task, invocationExited.Task).WaitAsync(TestTimeout);
-      Assert.True(Assert.Single(driver.ReadActivityCalls(1, out _)).Stopping);
+      Assert.True(Assert.Single(execution.ReadActivityCalls(1, out _)).Stopping);
       Assert.False(siblingToken.IsCancellationRequested);
       Assert.Null(Assert.Single(StoredTools.Read(fixture.Database), call => call.CallId == "target").ResultJson);
 
       callbackRelease.Set();
       using var deadline = new CancellationTokenSource(TestTimeout);
-      while (driver.HasActiveCall(target.RequestId, target.CallId))
+      while (execution.HasActiveCall(target.RequestId, target.CallId))
         await Task.Delay(10, deadline.Token);
-      Assert.False(driver.RequestCancelCall(target.RequestId, target.CallId));
+      Assert.False(execution.RequestCancelCall(target.RequestId, target.CallId));
       StoredTool saved = Assert.Single(StoredTools.Read(fixture.Database), call => call.CallId == "target");
       Assert.Equal(target.RequestId, saved.RequestId);
       Assert.Equal(ExecutionOutcome.Cancelled, saved.Outcome);
@@ -153,7 +153,7 @@ public sealed class ToolExecutionTests {
       Assert.True(json.RootElement.GetProperty("isError").GetBoolean());
 
       // An accepted stop does not overwrite an invocation that finishes without observing it.
-      Assert.True(driver.RequestCancelCall(target.RequestId, "sibling"));
+      Assert.True(execution.RequestCancelCall(target.RequestId, "sibling"));
       Assert.True(siblingToken.IsCancellationRequested);
     } finally {
       callbackRelease.Set();

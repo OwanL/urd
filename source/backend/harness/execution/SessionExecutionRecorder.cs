@@ -77,7 +77,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   internal async Task SetCompactingAsync(bool compacting) {
     using var _ = await sessionLock.AcquireAsync();
     if (OwnsExecution && session.CanRecordExecution(Identity.ExecutionId, allowStopping: true)) {
-      session.CurrentExecution!.SetCompacting(compacting);
+      session.CurrentExecution!.IsCompacting = compacting;
       session.PublishChange();
     }
   }
@@ -87,7 +87,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
     if (!CanRecord(allowStopping: retryAt is null))
       return;
 
-    SessionExecutionDriver execution = session.CurrentExecution!;
+    SessionExecution execution = session.CurrentExecution!;
     if (execution.RateLimitRetryAt == retryAt)
       return;
     execution.RateLimitRetryAt = retryAt;

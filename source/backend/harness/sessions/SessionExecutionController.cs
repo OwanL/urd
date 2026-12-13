@@ -9,7 +9,7 @@ using Urd.Core.Tools;
 
 namespace Urd.Core.Sessions;
 
-// Starts, stops and tracks a session's runs. The driver owns the work inside a run.
+// Starts, stops and tracks a session's runs. The execution owns the work inside a run.
 internal sealed partial class SessionExecutionController(SessionBase session, UrdStore store, AsyncLock sessionLock,
     Func<ProviderConnection, LlmApi?, IChatClient> createChatClient, ToolCatalog tools, PendingToolCalls pending,
     SessionManager? manager) {
@@ -17,7 +17,7 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
   private ChatGptSocketFallback? socketFallback;
   private Guid? interruptedExecutionId;
 
-  internal SessionExecutionDriver? Current { get; private set; }
+  internal SessionExecution? Current { get; private set; }
   internal Task? RetainedTask { get; private set; }
 
   // Caller holds the session lock; the start signal is released after admission unlocks.
@@ -26,13 +26,11 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
       bool recovering = false, Guid? resumeOperationId = null) {
     var executionStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var identity = new ExecutionIdentity(session.Id, executionId, session.HistoryRevision);
-    var recorder = new SessionExecutionRecorder(session, store, sessionLock, identity);
     var fallback = selection.Connection.Route == ProviderRoute.ChatGpt ? socketFallback ??= new() : null;
-    var work = new SessionExecution(recorder, session, createChatClient, selection,
+    Current = new SessionExecution(session, sessionLock, store, identity, createChatClient, selection,
         startingContextBuilder, tools, pending, compaction, compactionSkipReason,
-        manager?.RemoteMcpTools, fallback);
+        manager?.RemoteMcpTools, fallback) { ResumeOperationId = resumeOperationId };
     interruptedExecutionId = null;
-    Current = new SessionExecutionDriver(session, sessionLock, work, store) { ResumeOperationId = resumeOperationId };
     RetainedTask = Current.RunAsync(executionStart.Task, firstRequest, recovering);
     return executionStart;
   }
@@ -40,14 +38,14 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
   // Caller holds the session lock.
   internal bool IsCurrent(Guid executionId) => Current?.ExecutionId == executionId;
 
-  // Caller holds the session lock. Keep the task so shutdown can still join the driver.
-  internal void ReleaseDriver(SessionExecutionDriver driver, bool interrupted = false) {
-    if (!ReferenceEquals(Current, driver))
-      throw new InvalidOperationException("Only the current execution driver can be released.");
+  // Caller holds the session lock. Keep the task so shutdown can still join the execution.
+  internal void ReleaseExecution(SessionExecution execution, bool interrupted = false) {
+    if (!ReferenceEquals(Current, execution))
+      throw new InvalidOperationException("Only the current execution can be released.");
 
-    driver.Release();
+    execution.Release();
     if (interrupted)
-      interruptedExecutionId = driver.ExecutionId;
+      interruptedExecutionId = execution.ExecutionId;
     Current = null;
   }
 
@@ -83,7 +81,7 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
     }
   }
 
-  private StopReceipt AcknowledgeInterrupt(SessionExecutionDriver current, SessionBase[] tree,
+  private StopReceipt AcknowledgeInterrupt(SessionExecution current, SessionBase[] tree,
       bool addressed, Guid? expectedResumeOperationId, SessionOperation? operation) {
     if (store.Pauses.ReadInterrupt(current.Identity) is not { } interrupt
         || tree.Any(member => member.CurrentExecution?.InterruptDrainFailed == true)) {
@@ -100,7 +98,7 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
       return new(current.ExecutionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: interrupt.Id);
     }
 
-    // Stop targets a single accepted Resume, even when the old driver still owns cleanup.
+    // Stop targets a single accepted Resume, even when the old execution still owns cleanup.
     Guid replacement = Guid.NewGuid();
     if (!session.WriteToStore(() => store.Pauses.SupersedeResume(current.Identity, interrupt, replacement, operation)))
       return new(current.ExecutionId, StopStatus.Stale);
@@ -124,7 +122,7 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
       InterruptTree(current, tree);
   }
 
-  private Guid InterruptTree(SessionExecutionDriver current, SessionBase[] tree, SessionOperation? operation = null) {
+  private Guid InterruptTree(SessionExecution current, SessionBase[] tree, SessionOperation? operation = null) {
     var interruptId = Guid.NewGuid();
     HashSet<Guid> preserved;
     try {
@@ -139,11 +137,11 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
 
     // One owner's cancellation can wake another owner's tool. Close result selection
     // across the tree before signalling any of its callbacks.
-    SessionExecutionDriver[] owners = tree.Select(member => member.CurrentExecution)
-        .OfType<SessionExecutionDriver>().Where(owner => preserved.Contains(owner.ExecutionId)).ToArray();
-    foreach (SessionExecutionDriver owner in owners)
+    SessionExecution[] owners = tree.Select(member => member.CurrentExecution)
+        .OfType<SessionExecution>().Where(owner => preserved.Contains(owner.ExecutionId)).ToArray();
+    foreach (SessionExecution owner in owners)
       owner.BeginInterruptDrain();
-    foreach (SessionExecutionDriver owner in owners)
+    foreach (SessionExecution owner in owners)
       _ = owner.StopAsync();
     foreach (SessionBase member in tree)
       member.RefreshPauses();
@@ -181,7 +179,7 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
     }
   }
 
-  // Callers hold the session lock for signalling and release it before joining the driver.
+  // Callers hold the session lock for signalling and release it before joining the execution.
   private Task BeginStop() {
     Task pendingExecution = RetainedTask ?? Task.CompletedTask;
     if (Current is not { } current)
@@ -206,7 +204,7 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
     try {
       await settled;
     } catch (OperationCanceledException) when (settled.IsCanceled) {
-      // A drained interruption releases the driver without a terminal settlement.
+      // A drained interruption releases the execution without a terminal settlement.
     }
   }
 

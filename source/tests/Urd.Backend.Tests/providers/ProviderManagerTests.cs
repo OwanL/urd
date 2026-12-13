@@ -93,11 +93,8 @@ public sealed class ProviderManagerTests {
       "/prefix/api/tags" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""
         {"models":[{"name":"{{alias}}","remote_model":"{{remote}}","remote_host":"{{remoteHost}}"}]}
         """) },
-      "/prefix/v1/chat/completions" => new HttpResponseMessage(HttpStatusCode.OK) {
-        RequestMessage = request,
-        Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(ProviderModelStreams.ChatText("Hi", reported,
-            new { prompt_tokens = 20, completion_tokens = 2, total_tokens = 22 })))) { Headers = { ContentType = new("text/event-stream") } }
-      },
+      "/prefix/v1/chat/completions" => StreamResponse(request, ProviderModelStreams.ChatText("Hi", reported,
+          new { prompt_tokens = 20, completion_tokens = 2, total_tokens = 22 })),
       _ => throw new Xunit.Sdk.XunitException($"Unexpected provider request: {request.RequestUri.AbsolutePath}")
     }));
     await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
@@ -134,7 +131,63 @@ public sealed class ProviderManagerTests {
   }
 
   [Fact]
-  public async Task CredentialChangeJoinsCatalogCleanupAndLateResponseCannotRepopulateIt() {
+  public async Task CopilotRetryRejectsProtocolDriftUntilTheModelIsReselected() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
+    var entered = Signal();
+    var release = Signal();
+    var handler = new ControlledProviderHandler(async (request, token) => {
+      string path = request.RequestUri!.AbsolutePath;
+      if (path == "/models") {
+        string api = entered.Task.IsCompleted ? "/chat/completions" : "/responses";
+        return new(HttpStatusCode.OK) { Content = new StringContent($$"""
+            {"data":[{"id":"fixture","model_picker_enabled":true,"supported_endpoints":["{{api}}"]}]}
+            """, Encoding.UTF8, "application/json") };
+      }
+      if (path == "/responses") {
+        Assert.True(entered.TrySetResult());
+        await release.Task.WaitAsync(token);
+        return new(HttpStatusCode.ServiceUnavailable) { RequestMessage = request };
+      }
+      Assert.Equal("/chat/completions", path);
+      return StreamResponse(request, ProviderModelStreams.ChatText("hello", "fixture"));
+    });
+    var manager = new ProviderManager(store, () => new Uri("http://localhost/callback"), handler,
+        copilotClientId: "fixture-client", retryClock: new ImmediateRetryClock());
+    Task<ChatResponse>? pending = null;
+    try {
+      ProviderConnection connection = await manager.AddGitHubCopilotAsync("Copilot");
+      store.Providers.SetCredentials(connection.Id, 0, new("fixture-client", "42", "octocat"),
+          new(null, "synthetic-access", "synthetic-github", null, DateTimeOffset.UtcNow.AddHours(1), []));
+      ProviderModel original = Assert.Single((await manager.RefreshModelCatalogAsync(connection.Id)).Models);
+      Assert.Equal(LlmApi.OpenAIResponses, original.Api);
+      using var client = manager.CreateChatClient(connection, original.Api);
+      pending = client.GetResponseAsync([new(ChatRole.User, "Hi")], new() { ModelId = original.Id });
+      await entered.Task.WaitAsync(TestTimeout);
+
+      ProviderModel refreshed = Assert.Single((await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout)).Models);
+      Assert.Equal(original.Id, refreshed.Id);
+      Assert.Equal(LlmApi.OpenAIChatCompletions, refreshed.Api);
+      release.TrySetResult();
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => pending.WaitAsync(TestTimeout));
+      Assert.Equal(ProviderFailure.ConnectionChanged, failure.Failure);
+      Assert.Equal(3, handler.Requests.Count);
+
+      using var reselected = manager.CreateChatClient(connection, refreshed.Api);
+      ChatResponse reply = await reselected.GetResponseAsync([new(ChatRole.User, "Hi")],
+          new() { ModelId = refreshed.Id }).WaitAsync(TestTimeout);
+      Assert.Equal("hello", reply.Text);
+      Assert.Equal(4, handler.Requests.Count);
+    } finally {
+      release.TrySetResult();
+      await CloseAsync(manager, pending);
+    }
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task InvalidationJoinsCatalogCleanupAndRejectsLateResults(bool remove) {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestProfileSecrets.Open(database.Path);
     var entered = Signal();
@@ -159,19 +212,26 @@ public sealed class ProviderManagerTests {
 
       pending = manager.RefreshModelCatalogAsync(connection.Id);
       await entered.Task.WaitAsync(TestTimeout);
-      change = manager.SetApiKeyAsync(connection, "synthetic-replacement-key");
+      change = remove ? manager.RemoveAsync(connection.Id) : manager.SetApiKeyAsync(connection, "synthetic-replacement-key");
       await cancelled.Task.WaitAsync(TestTimeout);
       Assert.False(change.IsCompleted);
-      Assert.Empty((await manager.GetModelCatalogAsync(connection.Id)).Models);
+      if (remove)
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => manager.GetAsync(connection.Id));
+      else
+        Assert.Empty((await manager.GetModelCatalogAsync(connection.Id)).Models);
 
       release.TrySetResult();
       await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TestTimeout));
       await change.WaitAsync(TestTimeout);
+      Assert.Equal(2, handler.Requests.Count);
+      if (remove) {
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => manager.GetModelCatalogAsync(connection.Id));
+        return;
+      }
       ProviderModelCatalog cleared = await manager.GetModelCatalogAsync(connection.Id);
       Assert.Null(cleared.RefreshedAt);
       Assert.Empty(cleared.Models);
       Assert.True((await manager.GetCredentialStatusAsync(connection.Id)).HasCredentials);
-      Assert.Equal(2, handler.Requests.Count);
     } finally {
       release.TrySetResult();
       await CloseAsync(manager, pending, change);
@@ -231,20 +291,27 @@ public sealed class ProviderManagerTests {
     var entered = Signal();
     var bothEntered = Signal();
     var release = Signal();
-    int calls = 0;
-    var handler = new ControlledProviderHandler(async (_, _) => {
-      if (Interlocked.Increment(ref calls) == 1)
+    var handler = new ControlledProviderHandler(async (request, token) => {
+      Uri uri = request.RequestUri!;
+      if (uri.AbsolutePath == "/api/tags")
+        return new(HttpStatusCode.OK) { Content = new StringContent($$"""
+            {"models":[{"name":"fixture","remote_model":"{{uri.Host}}","remote_host":"https://ollama.com"}]}
+            """) };
+      Assert.Equal("/v1/models", uri.AbsolutePath);
+      if (uri.Host == "first.invalid")
         entered.TrySetResult();
       else
         bothEntered.TrySetResult();
-      await release.Task;
-      return CatalogResponse("fixture-model");
+      await release.Task.WaitAsync(token);
+      return CatalogResponse("fixture");
     });
     var manager = Manager(store, handler);
     Task<ProviderModelCatalog>? first = null, duplicate = null, second = null;
     try {
-      ProviderConnection one = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
-      ProviderConnection two = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
+      ProviderConnection one = await manager.AddCustomAsync(new("First", LlmApi.OpenAIChatCompletions,
+          new Uri("https://first.invalid:11434/v1"), AuthenticationMethod.None));
+      ProviderConnection two = await manager.AddCustomAsync(new("Second", LlmApi.OpenAIChatCompletions,
+          new Uri("https://second.invalid:11434/v1"), AuthenticationMethod.None));
       first = manager.RefreshModelCatalogAsync(one.Id);
       await entered.Task.WaitAsync(TestTimeout);
       duplicate = manager.RefreshModelCatalogAsync(one.Id);
@@ -257,6 +324,8 @@ public sealed class ProviderManagerTests {
       Assert.Equal(2, handler.Requests.Count);
       release.TrySetResult();
       await Task.WhenAll(first, second).WaitAsync(TestTimeout);
+      Assert.Equal("first.invalid", Assert.Single((await manager.GetModelCatalogAsync(one.Id)).Models).OllamaRemoteModel);
+      Assert.Equal("second.invalid", Assert.Single((await manager.GetModelCatalogAsync(two.Id)).Models).OllamaRemoteModel);
     } finally {
       release.TrySetResult();
       await CloseAsync(manager, first, duplicate, second);
@@ -324,6 +393,11 @@ public sealed class ProviderManagerTests {
   private static string CatalogBody(string id = "fixture-model") => $$"""
       {"object":"list","data":[{"id":"{{id}}","object":"model","created":1700000000,"owned_by":"fixture"}]}
       """;
+
+  private static HttpResponseMessage StreamResponse(HttpRequestMessage request, string body) => new(HttpStatusCode.OK) {
+    RequestMessage = request,
+    Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(body))) { Headers = { ContentType = new("text/event-stream") } }
+  };
 
   private static HttpResponseMessage CatalogResponse(string id) => new(HttpStatusCode.OK) {
     Content = new StringContent(CatalogBody(id), Encoding.UTF8, "application/json")

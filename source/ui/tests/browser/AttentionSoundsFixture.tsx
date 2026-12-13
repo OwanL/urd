@@ -5,17 +5,9 @@ import { usePreferences } from "../../preferences/usePreferences.ts";
 import { UiPreferenceCheckbox } from "../../settings/UiPreferenceCheckbox.tsx";
 import { useAttentionSounds } from "../../workspace/useAttentionSounds.ts";
 import { useSessionEvents } from "../../workspace/useSessionEvents.ts";
-import { emptyWorkspace } from "../../workspace/WorkspaceState.ts";
-import type { WorkspaceCommandAccess } from "../../workspace/WorkspaceCommands.ts";
 
 const tab = "chat";
 const open = [tab];
-const access: WorkspaceCommandAccess = {
-  read: emptyWorkspace,
-  save: () => true,
-  updateChat: () => true,
-  canPersist: () => true,
-};
 const noop = () => {};
 const isClosed = () => false;
 const frequencies: number[] = [];
@@ -62,7 +54,7 @@ function Fixture() {
   const state = usePreferences(preferences);
   useMotionPreference(state.ui.alwaysAnimate);
   const playSound = useAttentionSounds(state.ui.attentionSounds);
-  const events = useSessionEvents(access, noop, isClosed, true, open, tab, noop, playSound);
+  const events = useSessionEvents(noop, noop, isClosed, true, open, tab, noop, playSound);
   return (
     <>
       <button type="button">Use Urd</button>

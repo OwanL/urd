@@ -2,9 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { SessionEvents, type AttentionKind } from "../sessions/SessionEvents.ts";
 import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import { WorkingSessionMetricsStore } from "./WorkingSessionMetricsStore.ts";
-import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
 import type { WorkspaceTabSync } from "./WorkspaceTabSync.ts";
-import { applySessionTitle } from "./WorkspaceState.ts";
 import {
   emptySessionActivity,
   isBusySessionStatus,
@@ -20,7 +18,7 @@ type SessionConnectionState = "connecting" | "connected" | "disconnected" | "pau
 
 // Page lifetime owns the stream; mounted conversations only consume handshakes.
 export function useSessionEvents(
-  access: WorkspaceCommandAccess,
+  updateTitle: (id: string, title: string | null) => void,
   forget: (ids: Iterable<string>) => void,
   isClosed: (id: string) => boolean,
   ready: boolean,
@@ -117,9 +115,7 @@ export function useSessionEvents(
             questionsNotice,
           ),
         );
-        const state = access.read();
-        const titled = applySessionTitle(state, session, title);
-        if (titled !== state) access.save(titled);
+        updateTitle(session, title);
       },
       metrics(session, value) {
         if (visible && !isClosed(session)) metricsStore.set(session, value);
@@ -236,7 +232,7 @@ export function useSessionEvents(
       window.removeEventListener("online", recover);
     };
   }, [
-    access,
+    updateTitle,
     forget,
     isClosed,
     membership,

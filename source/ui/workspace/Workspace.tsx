@@ -206,7 +206,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     [layout, tabView?.readFailed, openTabs, activeId, pinnedTabs],
   );
   const events = useSessionEvents(
-    workspace.access,
+    workspace.updateTitle,
     navigation.forget,
     isClosed,
     loaded !== null,

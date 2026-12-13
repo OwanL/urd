@@ -51,47 +51,48 @@ export function useProfileSecrets(
       else pendingUntil = 0;
       publish(status);
     };
+    const deadline = () =>
+      repairUntil || ("pending" in current && current.pending ? pendingUntil : 0);
     const schedule = () => {
       if (!visible()) return;
-      const deadline = repairUntil || ("pending" in current && current.pending ? pendingUntil : 0);
-      if (!deadline && current.state !== "initializing") return;
-      if (deadline && performance.now() + pollInterval >= deadline) return;
-      timer = setTimeout(() => void read(deadline), pollInterval);
+      const until = deadline();
+      const remaining = until - performance.now();
+      if (remaining <= pollInterval && current.state !== "initializing") return;
+      const delay = until ? Math.min(remaining, pollInterval) : pollInterval;
+      timer = setTimeout(() => void read(true), Math.ceil(delay));
     };
-    const read = async (deadline = 0) => {
-      clearTimeout(timer);
+    const read = async (scheduled = false) => {
       if (disposed || !visible() || retrying || abort) return;
-      const now = performance.now();
-      if (deadline && now >= deadline) return;
-      if (now >= repairUntil) repairUntil = 0;
-      const remaining = (deadline || repairUntil) - now;
+      clearTimeout(timer);
+      const until = deadline();
+      const remaining = until - performance.now();
+      if (until && remaining <= 0) {
+        if (current.state === "initializing") publish({ state: "error" });
+        if (scheduled) return;
+        repairUntil = 0;
+      }
       const request = new AbortController();
       abort = request;
-      const signal =
-        remaining > 0
-          ? AbortSignal.any([
-              request.signal,
-              AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(remaining, 5000)))),
-            ])
-          : request.signal;
+      if (remaining > 0)
+        timer = setTimeout(() => request.abort(), Math.ceil(Math.min(remaining, 5000)));
       try {
-        const status = await client.get(signal);
-        if (request.signal.aborted || disposed) return;
+        const status = await client.get(request.signal);
+        if (request.signal.aborted) return;
         if (repairUntil && status.state === "initializing" && performance.now() < repairUntil)
           return;
         if (!status.setupCommand) repairUntil = 0;
         publishStatus(status);
       } catch (error) {
-        if (request.signal.aborted || disposed) return;
-        if (deadline && !repairUntil && signal.aborted) return;
+        if (abort !== request) return;
         const failure = readFailure(error);
         // Preserve the warning and keep watching through transient read failures.
-        if (failure.state === "error" && performance.now() < Math.max(repairUntil, pendingUntil))
+        if (failure.state === "error" && (repairUntil ? performance.now() < until : remaining > 0))
           return;
         repairUntil = 0;
         publish(failure);
       } finally {
         if (abort === request) {
+          clearTimeout(timer);
           abort = null;
           schedule();
         }

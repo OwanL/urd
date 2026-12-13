@@ -62,7 +62,7 @@ void test("ordinary vault issues show the server message and retry refreshes Set
   await page.getByText("Credential storage: systemd service credential.").waitFor();
 });
 
-void test("onboarding can continue without secure storage only to credential-free options", async (t) => {
+async function onboardingPage(t: TestContext) {
   const page = await fixturePage(t);
   await page.route("**/api/setup", (route) =>
     route.fulfill({
@@ -77,6 +77,11 @@ void test("onboarding can continue without secure storage only to credential-fre
   await page.route("**/api/preferences", (route) =>
     route.fulfill({ json: { workingDirectory: "/work" } }),
   );
+  return page;
+}
+
+void test("onboarding can continue without secure storage only to credential-free options", async (t) => {
+  const page = await onboardingPage(t);
   await page.route("**/api/profile-secrets**", (route) => route.fulfill({ json: repairable }));
   await open(page, "setup");
   const dialog = page.getByRole("dialog", { name: "Set up a provider" });
@@ -283,3 +288,51 @@ void test("pending vault observation pauses when hidden and stops on disposal", 
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   assert.deepEqual(methods, ["GET", "GET"]);
 });
+
+for (const failure of ["repeated errors", "hanging focus read"]) {
+  void test(`initializing vault recovers onboarding at expiry after ${failure}`, async (t) => {
+    const page = await onboardingPage(t);
+    page.setDefaultTimeout(3000);
+    await page.clock.install();
+    const methods: string[] = [];
+    let recovered = false;
+    await page.route("**/api/profile-secrets**", (route) => {
+      methods.push(route.request().method());
+      if (methods.length === 1)
+        return route.fulfill({ json: { state: "initializing", pending: true } });
+      if (recovered) return route.fulfill({ json: available });
+      if (failure === "hanging focus read" && methods.length === 3) return;
+      return route.fulfill({ status: 503 });
+    });
+    const initial = page.waitForResponse("**/api/profile-secrets");
+    await open(page, "setup");
+    await (await initial).finished();
+    const failPoll = async (ms: number) => {
+      const failed = page.waitForResponse((response) => response.status() === 503);
+      await page.clock.fastForward(ms);
+      await (await failed).finished();
+      await page.getByText("Checking credential storage…").waitFor();
+    };
+    await failPoll(57_000);
+    if (failure === "hanging focus read") {
+      const started = page.waitForRequest("**/api/profile-secrets");
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await started;
+    } else await failPoll(2_000);
+    await page.clock.fastForward(4_000);
+    await page.getByText("Could not check credential storage.").waitFor();
+    assert.ok(await button(page, "Retry").isEnabled());
+    assert.ok(await button(page, noAuthLabel).isEnabled());
+    await page.clock.fastForward(3_000);
+    assert.deepEqual(methods, ["GET", "GET", "GET"]);
+    let refreshes = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/providers/available") refreshes++;
+    });
+    recovered = true;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await choice(page, keyProvider).waitFor();
+    assert.equal(refreshes, 1);
+    assert.deepEqual(methods, ["GET", "GET", "GET", "GET"]);
+  });
+}

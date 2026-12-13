@@ -645,6 +645,45 @@ public sealed class OperationInterruptTests {
     }
   }
 
+  [Fact]
+  public async Task FailedSendRollsBackMessageGenerationAndPauseBeforeRetryAfterRestart() {
+    using var database = new TemporaryDatabase();
+    using var client = new ScriptedChatClient(Complete);
+    Guid sessionId = Guid.NewGuid(), run = Guid.NewGuid();
+    var initial = Message("paused");
+    var submission = Message("resume");
+    var operation = new SessionOperation(SessionOperationKind.Message, submission.SubmissionId);
+    using (UrdStore store = TestStore.Open(database)) {
+      var record = store.Sessions.CreatePrimary(sessionId);
+      Assert.True(store.UserMessages.Submit(sessionId, 0, initial, accepting: true, run).NewlyAccepted);
+      var cause = new PauseCause(PauseReason.Quota, TestLlmSelection.Default.Connection.Id, "fixture", () => true);
+      var wait = store.Pauses.Register(new(sessionId, run, 0), cause, "main");
+      var session = new PrimarySession(record, store, _ => client);
+      database.Execute("""
+          CREATE TRIGGER fail_resume AFTER DELETE ON execution_pauses
+          BEGIN SELECT RAISE(ABORT, 'fixture'); END;
+          """); // raw-sql: fail after writing the message, receipt and generation
+      await Assert.ThrowsAsync<SqliteException>(() => session.SubmitUserMessageAsync(submission));
+      Assert.Null(await session.ReadUserMessageReceiptAsync(operation.Id));
+      Assert.Null(store.UserMessages.Operations.ReadExecution(sessionId, operation));
+      Assert.Equal(initial.SubmissionId, Assert.Single(store.Snapshots.ReadPersisted(sessionId).PendingInputs).SubmissionId);
+      Assert.Equal(PauseReason.Quota, Assert.Single(store.Pauses.ReadNotices(sessionId)).Reason);
+      Assert.False(wait.Resume.Task.IsCompleted);
+      Assert.Equal(0, client.Calls);
+      database.Execute("DROP TRIGGER fail_resume;"); // raw-sql: remove the fixture's pause failure
+    }
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    reopened.RecoverInterruptedExecutions();
+    await using var manager = new SessionManager(reopened, _ => client);
+    PrimarySession restored = await manager.GetPrimaryAsync(sessionId);
+    Assert.Equal(run, (await restored.SubmitUserMessageAsync(submission)).ExecutionId);
+    await AssertExecutionOutcomeAsync(restored, run, ExecutionOutcome.Completed);
+    Assert.NotNull(reopened.UserMessages.Operations.ReadExecution(sessionId, operation)?.Generation);
+    Assert.Empty(reopened.Pauses.ReadNotices(sessionId));
+    Assert.Equal(1, client.Calls);
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
@@ -670,6 +709,8 @@ public sealed class OperationInterruptTests {
       Guid run = Assert.IsType<Guid>(receipt?.ExecutionId);
       finish = session.WaitForExecutionFinishAsync(run);
       await Assert.ThrowsAsync<FormatException>(() => finish.WaitAsync(TestTimeout));
+      if (!queued)
+        Assert.Equal(receipt, await session.SendAsync(submission));
       Assert.Equal(0, client.Calls);
       Assert.True((await session.ReadSnapshotAsync()).RequiresRecovery);
     } finally {

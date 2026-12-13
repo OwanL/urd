@@ -276,48 +276,33 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
         ? Array.AsReadOnly(ids.ToArray()) : null };
     // A new execution starts only after the lock is released.
     TaskCompletionSource? executionStart = null;
-    UserMessageReceipt receipt;
-    bool promoted;
+    UserMessageResult result;
     try {
       using (await sessionLock.AcquireAsync()) {
         session.ThrowIfClosed();
         SessionExecutionDriver? current = session.CurrentExecution;
-        Guid? generation = null;
-        ((receipt, promoted), bool newlyAccepted, bool resumed, var recovery) = session.WriteToStore(() =>
-            session.DecideInputAdmission(open => store.Pauses.Admit(session.Id,
-                current is not null, (transaction, cold, paused) => {
-                  var operation = new SessionOperation(SessionOperationKind.Message, submission.SubmissionId);
-                  SessionOperationStorage operations = store.UserMessages.Operations;
-                  bool prevented = operations.IsPrevented(transaction, session.Id, operation);
-                  var decision = store.UserMessages.Submit(transaction, session.Id, session.HistoryRevision, submission,
-                      open && !prevented && session.IsAcceptingWork && !session.IsInterrupted
-                          && current?.IsDrainingInterrupt != true,
-                      Guid.NewGuid(), current?.ExecutionId ?? cold?.Id);
-                  if (decision.NewlyAccepted && session.Kind == SessionKind.Primary) {
-                    Guid run = decision.Receipt.ExecutionId!.Value;
-                    if (paused && (cold?.Id == run || current?.ExecutionId == run))
-                      generation = Guid.NewGuid();
-                    else if (current?.ExecutionId == run)
-                      generation = current.ResumeOperationId;
-                    operations.RecordInput(transaction, session.Id, operation, run, generation);
-                  }
-                  return ((decision.Receipt, decision.Promoted), decision.NewlyAccepted);
-                })));
+        result = session.WriteToStore(() => session.DecideInputAdmission(open => {
+          bool enabled = open && !session.IsInterrupted && current?.IsDrainingInterrupt != true;
+          return store.SessionInputs.SubmitUserMessage(session.Id, session.Kind, session.HistoryRevision, submission,
+              enabled ? session.WorkAvailability : default,
+              current is null ? null : new(current.ExecutionId, current.ResumeOperationId));
+        }));
+        UserMessageReceipt receipt = result.Receipt;
         if (receipt.Acceptance == MessageAcceptance.Accepted)
           session.MarkAcceptedInput();
 
         // Steering wakes the owned execution; a prompt queued behind compaction waits for settlement.
-        if (newlyAccepted) {
-          if (recovery is not null)
-            executionStart = session.RestoreExecutionAfterUnlock(recovery, generation);
+        if (result.NewlyAccepted) {
+          if (result.Recovery is { } recovery)
+            executionStart = session.RestoreExecutionAfterUnlock(recovery, result.ResumeOperationId);
           else if (current is null)
             executionStart = session.StartExecutionAfterUnlock(receipt.ExecutionId!.Value, receipt.Submission.LlmSelection!);
           else if (current.ExecutionId == receipt.ExecutionId) {
-            if (resumed)
-              current.ResumeOperationId = generation;
+            if (result.Resumed)
+              current.ResumeOperationId = result.ResumeOperationId;
             current.Wake();
           }
-          if (resumed)
+          if (result.Resumed)
             session.RefreshPauses();
           else
             session.PublishChange();
@@ -330,9 +315,9 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
 
     executionStart?.SetResult();
     // Notify outside the guard after releasing the driver: a discovery subscriber can reenter Core.
-    if (promoted)
+    if (result.Promoted)
       session.NotifyDiscovery();
-    return receipt;
+    return result.Receipt;
   }
 
   // Give the quote and the task one admission, so they share the child's first request.

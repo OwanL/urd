@@ -5,7 +5,7 @@ public abstract partial class SessionBase {
   private Task? snoozeCleanup;
 
   // Caller holds the session lock. An expired deadline never fences work, including after restart.
-  private bool IsSnoozed => snoozedUntil > DateTimeOffset.UtcNow;
+  private bool IsSnoozed => WorkAvailability.IsSnoozed(snoozedUntil);
 
   internal async Task<SessionSnoozeStatus> SetSnoozeAsync(DateTimeOffset? until, DateTimeOffset? expectedUntil,
       Action ensureManagerOpen, Func<Guid, Task> closeBrowserOwner, CancellationToken cancellation) {

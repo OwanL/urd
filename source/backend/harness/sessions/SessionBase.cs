@@ -12,6 +12,12 @@ using Urd.Core.Usage;
 
 namespace Urd.Core.Sessions;
 
+// A snooze can expire while the caller waits for the database writer.
+internal readonly record struct WorkAvailability(bool Enabled, DateTimeOffset? SnoozedUntil) {
+  internal bool IsAvailable => Enabled && !IsSnoozed(SnoozedUntil);
+  internal static bool IsSnoozed(DateTimeOffset? until) => until > DateTimeOffset.UtcNow;
+}
+
 // Owns session identity and admission. Collaborators share its session lock;
 // transcript source assembly, LLM work and cleanup joins run outside it.
 public abstract partial class SessionBase {
@@ -92,8 +98,9 @@ public abstract partial class SessionBase {
   internal long HistoryRevision { get; private set; }
 
   // Caller holds the session lock.
-  internal bool IsAcceptingWork => !closed && acceptingUserMessages && !messageEditing.IsEditing && !IsSnoozed
-      && snoozeCleanup is null;
+  internal WorkAvailability WorkAvailability => new(
+      !closed && acceptingUserMessages && !messageEditing.IsEditing && snoozeCleanup is null, snoozedUntil);
+  internal bool IsAcceptingWork => WorkAvailability.IsAvailable;
   // Caller holds the session lock.
   internal bool CanStartWork => IsAcceptingWork && !needsAttention;
 

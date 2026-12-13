@@ -292,13 +292,16 @@ void test("pending vault observation pauses when hidden and stops on disposal", 
 for (const failure of ["repeated errors", "hanging focus read"]) {
   void test(`initializing vault recovers onboarding at expiry after ${failure}`, async (t) => {
     const page = await onboardingPage(t);
-    await page.clock.install();
+    await page.clock.install({ time: new Date(0) });
     const methods: string[] = [];
     let recovered = false;
-    await page.route("**/api/profile-secrets**", (route) => {
+    await page.route("**/api/profile-secrets**", async (route) => {
       methods.push(route.request().method());
-      if (methods.length === 1)
+      if (methods.length === 1) {
+        // Let setup mount, then stop real time before the pending deadline starts.
+        await page.clock.pauseAt(new Date(60_000));
         return route.fulfill({ json: { state: "initializing", pending: true } });
+      }
       if (recovered) return route.fulfill({ json: available });
       if (failure === "hanging focus read" && methods.length === 3) return;
       return route.fulfill({ status: 503 });
@@ -319,7 +322,7 @@ for (const failure of ["repeated errors", "hanging focus read"]) {
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await started;
     } else await failPoll(2_000);
-    await page.clock.fastForward(4_000);
+    await page.clock.runFor(4_000);
     await page.getByText("Could not check credential storage.").waitFor();
     assert.ok(await button(page, "Retry").isEnabled());
     assert.ok(await button(page, noAuthLabel).isEnabled());

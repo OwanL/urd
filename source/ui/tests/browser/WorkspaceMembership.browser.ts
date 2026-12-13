@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import { decodeWorkspace } from "../../workspace/WorkspaceState.ts";
 import { deferred } from "../support/Deferred.ts";
 import { chatId, startMembershipHost } from "./WorkspaceMembershipHost.ts";
@@ -128,7 +129,7 @@ void test("reload identifies the damaged draft and keeps the selected chat edita
   assert.equal(await composer.inputValue(), "Saved snapshot");
 });
 
-void test("generated titles render before persistence and fold intervening typing into page exit", async (t) => {
+async function pendingTitle(t: TestContext) {
   const id = chatId(2);
   const host = await startMembershipHost(t, [id]);
   const { page, url } = await host.view(id);
@@ -138,8 +139,7 @@ void test("generated titles render before persistence and fold intervening typin
   await page.locator(`#chat-view[aria-labelledby="tab-${id}"]`).waitFor();
   const saved = async () => {
     const raw = await page.evaluate(() => sessionStorage.getItem("urd.workspace.v1"));
-    const { title, draft } = decodeWorkspace(raw!).chats[id]!;
-    return { title, draft };
+    return decodeWorkspace(raw!).chats[id]!;
   };
   await page.waitForFunction((id) => {
     const raw = sessionStorage.getItem("urd.workspace.v1");
@@ -148,11 +148,52 @@ void test("generated titles render before persistence and fold intervening typin
   await page.clock.pauseAt(new Date(60_000));
   host.retitle(id, "Generated title");
   await page.locator(`#tab-${id}`).getByText("Generated title").waitFor({ state: "attached" });
+  return { id, page, composer, saved };
+}
+
+void test("generated titles render before persistence and fold intervening typing into page exit", async (t) => {
+  const { page, composer, saved } = await pendingTitle(t);
   await composer.evaluate((input: HTMLTextAreaElement) => {
     input.value = "Typed after the title";
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   assert.equal((await saved()).title, "Chat 2");
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
-  assert.deepEqual(await saved(), { title: "Generated title", draft: "Typed after the title" });
+  const chat = await saved();
+  assert.equal(chat.title, "Generated title");
+  assert.equal(chat.draft, "Typed after the title");
+});
+
+void test("queue journal contains the latest title before dispatch", async (t) => {
+  const { id, page, composer, saved } = await pendingTitle(t);
+  const release = deferred<void>();
+  t.after(() => release.resolve());
+  await page.route(`**/api/sessions/${id}/prompt-queue`, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await release.promise;
+    await route.fulfill({ status: 503 });
+  });
+  assert.equal((await saved()).title, "Chat 2");
+  await composer.fill("Queued after the title");
+
+  const dispatched = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && request.url().endsWith(`/api/sessions/${id}/prompt-queue`),
+  );
+  await composer.press("Enter");
+  const request = await dispatched;
+  const submission = request.postDataJSON() as UserMessageSubmission;
+  assert.equal(submission.text, "Queued after the title");
+  const assertJournaled = async () => {
+    const chat = await saved();
+    assert.equal(chat.title, "Generated title");
+    assert.deepEqual(chat.pendingPrompt?.original, submission);
+  };
+  await assertJournaled();
+  await page.clock.runFor(500);
+  await assertJournaled();
+
+  const response = page.waitForResponse((candidate) => candidate.request() === request);
+  release.resolve();
+  await response;
 });

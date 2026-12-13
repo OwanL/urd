@@ -40,10 +40,19 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         if (!await stream.MoveNextAsync().ConfigureAwait(false))
           break;
       } catch (ProviderOperationException failure) when (!cancellationToken.IsCancellationRequested) {
+        if (failure.OutputLimit is { } limit) {
+          try {
+            diagnose?.Invoke(CreateDiagnostic(state.Connection, sessionId, progress.Transport, progress.Stage,
+                failure.Failure, failure.DiagnosticCause, progress) with {
+              CompletedOutputLimit = limit, RecoveryId = failure.OutputRecoveryId
+            });
+          } catch (Exception) {
+            // Recovery depends on the original typed failure, not delivery of its diagnostic.
+          }
+          throw;
+        }
         ProviderDiagnostic? diagnostic = diagnose is null ? null : CreateDiagnostic(state.Connection, sessionId,
-            progress.Transport, progress.Stage, failure.Failure, failure.DiagnosticCause, progress) with {
-              CompletedOutputLimit = failure.OutputLimit
-            };
+            progress.Transport, progress.Stage, failure.Failure, failure.DiagnosticCause, progress);
         if (failure.IsSocketConnectionLost && socketRun is not null && reportSocketLoss is not null)
           reportSocketLoss(new(state, socketRun, progress.StreamStarted, diagnostic));
         else if (diagnostic is not null)

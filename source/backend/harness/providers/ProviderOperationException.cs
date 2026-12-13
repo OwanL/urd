@@ -25,7 +25,20 @@ public sealed class ProviderOperationException : Exception {
 
   public ProviderFailure Failure { get; }
   public string? Reason { get; }
-  internal CompletedOutputLimit? OutputLimit { get; init; }
+  internal Guid? OutputRecoveryId { get; private init; }
+  internal CompletedOutputLimit? OutputLimit {
+    get;
+    init {
+      field = value;
+      if (value is not null) {
+        try {
+          OutputRecoveryId = Guid.NewGuid();
+        } catch (Exception) {
+          // A missing diagnostic link must not replace the provider error.
+        }
+      }
+    }
+  }
   internal ProviderFailureKind FailureKind { get; private init; }
   internal TimeSpan? RetryAfter { get; private init; }
   internal bool IsRetryableRateLimit { get; private init; }

@@ -1,20 +1,21 @@
 using System.Threading.Channels;
+using Urd.Core.Execution;
 using Urd.Core.Providers;
 
 namespace Urd.Server;
 
 internal sealed class ResponseDiagnostics {
-  private readonly Action<string, ProviderDiagnostic, DateTimeOffset> write;
-  private readonly Channel<(DateTimeOffset Timestamp, ProviderDiagnostic Failure)> sizes =
-      Channel.CreateBounded<(DateTimeOffset, ProviderDiagnostic)>(new BoundedChannelOptions(16) {
+  private readonly Action<string, object, DateTimeOffset> write;
+  private readonly Channel<(DateTimeOffset Timestamp, string Event, object Details)> pending =
+      Channel.CreateBounded<(DateTimeOffset, string, object)>(new BoundedChannelOptions(16) {
         SingleReader = true, AllowSynchronousContinuations = false
       });
   private readonly Task reader;
 
-  internal ResponseDiagnostics(Action<string, ProviderDiagnostic, DateTimeOffset> write) {
+  internal ResponseDiagnostics(Action<string, object, DateTimeOffset> write) {
     this.write = write;
     using (ExecutionContext.SuppressFlow())
-      reader = WriteSizesAsync();
+      reader = WritePendingAsync();
   }
 
   internal void Report(ProviderDiagnostic diagnostic) {
@@ -25,23 +26,30 @@ internal sealed class ResponseDiagnostics {
       return;
     }
 
+    Enqueue("provider-failure", diagnostic);
+  }
+
+  internal void Report(OutputRecovery recovery) =>
+      Enqueue(recovery.Retraction is null ? "replacement-outcome" : "output-retraction", recovery);
+
+  private void Enqueue(string eventName, object details) {
     // Never wait for disk or queue space during output recovery. Full or closed means lost evidence.
     try {
-      sizes.Writer.TryWrite((DateTimeOffset.UtcNow, diagnostic));
+      pending.Writer.TryWrite((DateTimeOffset.UtcNow, eventName, details));
     } catch (Exception) {
       // Preserve the provider failure.
     }
   }
 
   internal Task DrainAsync() {
-    sizes.Writer.TryComplete();
+    pending.Writer.TryComplete();
     return reader;
   }
 
-  private async Task WriteSizesAsync() {
-    await foreach (var (timestamp, failure) in sizes.Reader.ReadAllAsync().ConfigureAwait(false)) {
+  private async Task WritePendingAsync() {
+    await foreach (var (timestamp, eventName, details) in pending.Reader.ReadAllAsync().ConfigureAwait(false)) {
       try {
-        write("provider-failure", failure, timestamp);
+        write(eventName, details, timestamp);
       } catch (Exception) {
         // A failed record must not stop delivery of later records.
       }

@@ -101,8 +101,9 @@ internal sealed partial class SessionExecution : IDisposable {
     LlmRequestResult result;
     IReadOnlyList<AIFunctionDeclaration> offeredTools;
     ContextStamp? stamp;
+    OutputRecovery? replacement;
     try {
-      (result, offeredTools, stamp) = await SendLlmRequestAsync(request, drafts, recovering: recovering);
+      (result, offeredTools, stamp, replacement) = await SendLlmRequestAsync(request, drafts, recovering: recovering);
       if (result.Outcome != ExecutionOutcome.Completed)
         RetireDrafts();
 
@@ -118,7 +119,7 @@ internal sealed partial class SessionExecution : IDisposable {
             result = result with { Error = $"{NoCompactionCut} Shorten the input or use a larger-context model. ({result.Error})" };
           } else {
             drafts = CreateDrafts(request.RequestId);
-            (result, offeredTools, stamp) = await SendLlmRequestAsync(reducedRequest, drafts, allowAutomaticCompaction: false, recovering: recovering);
+            (result, offeredTools, stamp, replacement) = await SendLlmRequestAsync(reducedRequest, drafts, allowAutomaticCompaction: false, recovering: recovering);
           }
         } catch (Exception failure) {
           result = CreateRequestResult(request.RequestId, failure);
@@ -126,7 +127,20 @@ internal sealed partial class SessionExecution : IDisposable {
       }
 
       Activity.SetPhase("Finishing response");
-      if (!await recorder.CompleteRequestAsync(result, drafts))
+      bool accepted;
+      try {
+        accepted = await recorder.CompleteRequestAsync(result, drafts);
+      } catch (Exception failure) {
+        replacement?.ReportReplacement(session, Replacement.Completed, ResponseSave.Uncertain, failure);
+        throw;
+      }
+      // Interruption can short-circuit the write or race a real save. Neither proves acceptance.
+      replacement?.ReportReplacement(session, Replacement.Completed, accepted switch {
+        false => ResponseSave.Refused,
+        true when recorder.IsInterrupted() => ResponseSave.UncertainAfterInterrupt,
+        _ => ResponseSave.Accepted
+      });
+      if (!accepted)
         return ExecutionOutcome.Cancelled;
       if (result.Outcome != ExecutionOutcome.Completed)
         return result.Outcome;
@@ -327,7 +341,8 @@ internal sealed partial class SessionExecution : IDisposable {
       toolExecution.AddRemoteTools(tools);
   }
 
-  private async Task<(LlmRequestResult Result, IReadOnlyList<AIFunctionDeclaration> OfferedTools, ContextStamp? Stamp)> SendLlmRequestAsync(
+  private async Task<(LlmRequestResult Result, IReadOnlyList<AIFunctionDeclaration> OfferedTools, ContextStamp? Stamp,
+      OutputRecovery? Replacement)> SendLlmRequestAsync(
       LlmRequest request, ToolDraftBuffer? drafts, bool allowAutomaticCompaction = true, bool recovering = false) {
     IChatClient client;
     IReadOnlyList<ChatMessage> messages;
@@ -376,7 +391,7 @@ internal sealed partial class SessionExecution : IDisposable {
       messages = LlmMessageProjection.AdaptForModel(input, selection.SupportsImages);
     } catch (Exception failure) {
       session.PromptCache.Reset();
-      return (CreateRequestResult(request.RequestId, failure), [], null);
+      return (CreateRequestResult(request.RequestId, failure), [], null, null);
     }
 
     // The sent request's stamp: the storage claim, rebased when compaction re-read the context.
@@ -392,29 +407,56 @@ internal sealed partial class SessionExecution : IDisposable {
       options.AdditionalProperties[ToolDraftBuffer.PropertyName] = drafts;
     bool waitingOnTools = HasPendingTools;
     LlmResponseRunner.Result response = await ReadResponseAsync();
-    // A rejected exchange never reaches RunBatchAsync. Replace only that provisional response,
-    // once, without offering new calls; the execution can then park or deliver queued results.
-    if (waitingOnTools && !IsStopping && response.Failure is ProviderOperationException { OutputLimit: not null }
-        && response.Usage is null && await recorder.RetractResponseAsync(request.RequestId, drafts)) {
-      RetireSocket();
-      session.PromptCache.Reset();
-      subagentActivity?.RetractResponse();
-      if (estimate is not null)
-        await estimate.ResetOutputAsync();
-      offeredTools = [];
-      options.Tools = null;
-      response = await ReadResponseAsync();
+    bool stopping = waitingOnTools && IsStopping;
+    OutputRecovery? replacement = null;
+    if (response.Failure is ProviderOperationException { OutputLimit: not null } limit) {
+      var decision = await RetractOversizedResponseAsync(request.RequestId, drafts, waitingOnTools, stopping,
+          response.Usage is not null, limit.OutputRecoveryId);
+      if (decision.Retracted) {
+        replacement = decision.Observation;
+        // A rejected exchange never reaches RunBatchAsync. Replace only that provisional response,
+        // once, without offering new calls; the execution can then park or deliver queued results.
+        var stage = Replacement.PreparationFailed;
+        try {
+          RetireSocket();
+          session.PromptCache.Reset();
+          subagentActivity?.RetractResponse();
+          if (estimate is not null)
+            await estimate.ResetOutputAsync();
+          offeredTools = [];
+          options.Tools = null;
+          stage = Replacement.ReadThrew;
+          response = await ReadResponseAsync();
+        } catch (Exception failure) {
+          replacement?.ReportReplacement(session, stage, failure: failure);
+          throw;
+        }
+      }
     }
-    LlmRequestResult result = CreateRequestResult(request.RequestId, response.Failure);
-    if (result.Outcome != ExecutionOutcome.Completed)
+    LlmRequestResult result;
+    try {
+      result = CreateRequestResult(request.RequestId, response.Failure);
+    } catch (Exception failure) when (replacement is not null) {
+      replacement.ReportReplacement(session, Replacement.Failed, failure: failure);
+      throw;
+    }
+    if (result.Outcome != ExecutionOutcome.Completed) {
       session.PromptCache.Reset();
+      // A failed exchange can lead to compaction and another send under the same request ID.
+      replacement?.ReportReplacement(session, result.Outcome switch {
+        ExecutionOutcome.Failed => Replacement.Failed,
+        _ when response.Failure is null => Replacement.CompletedThenStopped,
+        _ => Replacement.Cancelled
+      }, failure: result.Outcome == ExecutionOutcome.Failed ? response.Failure : null);
+      replacement = null;
+    }
     return (result with {
       ToolCalls = result.Outcome == ExecutionOutcome.Completed ? response.ToolCalls : null,
       ProviderResponse = result.Outcome == ExecutionOutcome.Completed ? response.ProviderResponse : null,
       Usage = response.Usage,
       OutputObserved = response.OutputObserved,
       ResponseWarning = result.Outcome == ExecutionOutcome.Completed ? response.ResponseWarning : null
-    }, offeredTools, stamp);
+    }, offeredTools, stamp, replacement);
 
     Task<LlmResponseRunner.Result> ReadResponseAsync() {
       subagentActivity?.BeginResponse();
@@ -424,6 +466,26 @@ internal sealed partial class SessionExecution : IDisposable {
               static failure => new OutputSaveException(failure)),
           stop.Token, contextEstimate: estimate, timing: WorkingTime, activity: Activity, subagentActivity: subagentActivity);
     }
+  }
+
+  private async Task<(bool Retracted, OutputRecovery? Observation)> RetractOversizedResponseAsync(
+      Guid requestId, ToolDraftBuffer? drafts, bool waitingOnTools, bool stopping, bool hasUsage, Guid? recoveryId) {
+    Retraction decision;
+    if (!waitingOnTools)
+      decision = Retraction.NoPendingTools;
+    else if (stopping)
+      decision = Retraction.Stopping;
+    else if (hasUsage)
+      decision = Retraction.UsagePresent;
+    else {
+      try {
+        decision = await recorder.RetractResponseAsync(requestId, drafts) ? Retraction.Retracted : Retraction.Refused;
+      } catch (Exception failure) {
+        OutputRecovery.ReportRetraction(session, requestId, recoveryId, Retraction.Uncertain, failure);
+        throw;
+      }
+    }
+    return (decision == Retraction.Retracted, OutputRecovery.ReportRetraction(session, requestId, recoveryId, decision));
   }
 
   private LlmRequestResult CreateRequestResult(Guid requestId, Exception? failure) {

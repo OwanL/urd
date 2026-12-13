@@ -142,6 +142,7 @@ internal static class Program {
           mcpCredentialProtector, profileSecrets);
       manager = new SessionManager(store, client is { } supplied ? (_, _) => supplied : providers.CreateChatClient,
           tools, preferences, new ModelSelector(providers), mcp) {
+        ReportOutputRecovery = diagnostics.Report,
         DispatchFailed = failure => errorLog.Write("prompt-dispatch-uncertain", failure)
       };
       IBrowserLoginStore? logins = OperatingSystem.IsWindows() ? new WindowsBrowserLoginStore(options.DataRoot) : null;

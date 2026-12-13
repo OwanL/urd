@@ -39,6 +39,9 @@ public sealed class CompletedOutputLimitDiagnosticTests {
     Assert.Equal(ProviderFailure.InvalidProviderResponse, error.Failure);
     var limit = Assert.IsType<CompletedOutputLimit>(diagnostic.CompletedOutputLimit);
     Assert.Equal(error.OutputLimit, limit);
+    Assert.NotNull(error.OutputRecoveryId);
+    Assert.Equal(error.OutputRecoveryId, diagnostic.RecoveryId);
+    Assert.Null(diagnostic.Recovery);
     Assert.Equal(stage, limit.Stage);
     Assert.Equal("reasoning", limit.ItemKind);
     Assert.Equal(1, limit.ItemIndex);
@@ -59,7 +62,10 @@ public sealed class CompletedOutputLimitDiagnosticTests {
     using var handler = new ScriptedOpenAIHandler(stream);
     using var http = new HttpClient(handler);
     List<ProviderDiagnostic> diagnostics = [];
-    var inference = new OpenAIInferenceClient(http, diagnose: diagnostics.Add);
+    var inference = new OpenAIInferenceClient(http, diagnose: diagnostic => {
+      diagnostics.Add(diagnostic);
+      throw new InvalidOperationException("broken observer");
+    });
 
     var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
       await foreach (var _ in inference.GetStreamingResponseAsync(State(), History(), Options(), default)) { /* Drain the provider stream. */ }

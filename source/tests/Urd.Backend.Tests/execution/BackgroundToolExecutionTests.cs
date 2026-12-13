@@ -285,15 +285,44 @@ public sealed class BackgroundToolExecutionTests {
       4 when replacement == "tool" => ReleaseWork(token),
       _ => Complete(token)
     });
-    await using var fixture = new ExecutionFixture(client, tools: [tool]);
-    Guid run = await fixture.StartExecutionAsync("start");
-    var result = await fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout);
+    using var database = new TemporaryDatabase();
+    using var store = TestStore.Open(database);
+    using var wrapped = new PrepassTolerantChatClient(client);
+    List<OutputRecovery> observations = [];
+    await using var manager = new SessionManager(store, _ => wrapped, [tool], Path.GetDirectoryName(database.Path)!) {
+      ReportOutputRecovery = entry => {
+        observations.Add(entry);
+        if (replacement == "tool")
+          throw new InvalidOperationException("broken observer");
+      }
+    };
+    var session = await manager.CreatePrimaryAsync();
+    var receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "start", TestLlmSelection.Default));
+    var result = await session.WaitForExecutionFinishAsync(Assert.IsType<Guid>(receipt.ExecutionId)).WaitAsync(TestTimeout);
+    Assert.Equal(2, observations.Count);
+    var decision = observations[0];
+    var outcome = observations[1];
+    Assert.Equal(Retraction.Retracted, decision.Retraction);
+    Assert.NotNull(decision.RecoveryId);
+    Assert.Equal(decision.RecoveryId, outcome.RecoveryId);
+    Assert.Equal(decision.RequestId, outcome.RequestId);
+    if (replacement == "oversized") {
+      Assert.Equal(Replacement.Failed, outcome.Replacement);
+      Assert.NotNull(outcome.RepeatedRecoveryId);
+      Assert.NotEqual(decision.RecoveryId, outcome.RepeatedRecoveryId);
+      Assert.Null(outcome.Save);
+    } else {
+      Assert.Equal(Replacement.Completed, outcome.Replacement);
+      Assert.Equal(ResponseSave.Accepted, outcome.Save);
+    }
     Assert.Equal(replacement == "oversized" ? ExecutionOutcome.Failed : ExecutionOutcome.Completed, result.Outcome);
     Assert.Equal(expectedRequests, client.Calls);
-    Assert.Equal("work", Assert.Single(client.Options[1]!.Tools!).Name);
+    var offered = client.Options[1]!.Tools!;
+    Assert.Single(offered, tool => tool.Name == "work");
+    Assert.Equal(client.Options[0]!.Tools!.Select(tool => tool.Name), offered.Select(tool => tool.Name));
     Assert.Null(client.Options[2]!.Tools);
     Assert.Equal(1, invocations);
-    var tools = StoredTools.Read(fixture.Database);
+    var tools = StoredTools.Read(database);
     Assert.Equal(replacement == "tool" ? 2 : 1, tools.Count);
     if (replacement == "tool") {
       var rejected = Assert.Single(tools, call => call.CallId == "replacement");

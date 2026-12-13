@@ -162,7 +162,7 @@ public sealed class ServerErrorLogTests {
     using var release = new ManualResetEventSlim();
     var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var diagnostics = new ResponseDiagnostics((name, diagnostic, timestamp) => {
-      if (diagnostic.CompletedOutputLimit is not null) {
+      if (diagnostic is ProviderDiagnostic { CompletedOutputLimit: not null }) {
         entered.SetResult();
         writerTimedOut = !release.Wait(TestAsync.TestTimeout);
       }
@@ -195,7 +195,7 @@ public sealed class ServerErrorLogTests {
     bool writerTimedOut = false;
     var diagnostics = new ResponseDiagnostics((_, diagnostic, _) => {
       observed = context.Value;
-      int index = diagnostic.CompletedOutputLimit!.ItemIndex;
+      int index = ((ProviderDiagnostic)diagnostic).CompletedOutputLimit!.ItemIndex;
       writes.Add(index);
       if (index == 0) {
         entered.SetResult();

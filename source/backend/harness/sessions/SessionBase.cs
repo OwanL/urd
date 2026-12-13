@@ -494,6 +494,8 @@ public abstract partial class SessionBase {
     }
   }
 
+  internal Action<OutputRecovery>? ReportOutputRecovery => manager?.ReportOutputRecovery;
+
   internal void NotifyDiscovery() => manager?.NotifyPrimaryPromoted(Id);
 
   private bool IsCurrentExecution(Guid executionId) => executionController.IsCurrent(executionId);

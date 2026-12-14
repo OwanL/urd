@@ -103,7 +103,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
         connectSocket: (_, _, _) => { connections++; return Task.FromResult<WebSocket>(socket); }, diagnose: diagnostics.Add);
     var options = Options();
     options.AdditionalProperties = new() {
-      [OpenAIInferenceClient.SessionIdProperty] = Guid.NewGuid(),
+      [ModelConversation.SessionIdProperty] = Guid.NewGuid(),
       [ChatGptSocketRun.PropertyName] = run
     };
     ProviderState state = CreateState(ProviderRoute.ChatGpt);
@@ -138,7 +138,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     var inference = new OpenAIInferenceClient(http, connectSocket: (_, _, _) => Task.FromResult<WebSocket>(socket), diagnose: diagnostics.Add);
     var options = Options();
     options.AdditionalProperties = new() {
-      [OpenAIInferenceClient.SessionIdProperty] = Guid.NewGuid(),
+      [ModelConversation.SessionIdProperty] = Guid.NewGuid(),
       [ChatGptSocketRun.PropertyName] = run
     };
 
@@ -265,7 +265,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     if (tool is not null)
       options.Tools = [AgentToolDeclaration.Create(tool)];
     options.AdditionalProperties = new() {
-      [OpenAIInferenceClient.SessionIdProperty] = Guid.NewGuid(),
+      [ModelConversation.SessionIdProperty] = Guid.NewGuid(),
       [ChatGptSocketRun.PropertyName] = run
     };
     var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {

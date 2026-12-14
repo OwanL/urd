@@ -20,7 +20,6 @@ namespace Urd.Core.Providers;
 internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? readTimeout = null,
     Func<string, Guid, CancellationToken, Task<WebSocket>>? connectSocket = null,
     Action<ProviderDiagnostic>? diagnose = null, TimeProvider? readClock = null) {
-  internal const string SessionIdProperty = "urd.conversation.session-id";
   private static readonly TimeSpan defaultReadTimeout = TimeSpan.FromMinutes(2);
   private static readonly Uri openAIEndpoint = new("https://api.openai.com/v1/");
 
@@ -229,12 +228,12 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       }, ProviderTokenUsage.IsFinal(update.RawRepresentation, chatFinished));
 
   private static Guid? TakeSessionId(ref ChatOptions options) {
-    if (options.AdditionalProperties?.TryGetValue(SessionIdProperty, out object? value) != true)
+    if (options.AdditionalProperties?.TryGetValue(ModelConversation.SessionIdProperty, out object? value) != true)
       return null;
 
     options = options.Clone();
     options.AdditionalProperties = new(options.AdditionalProperties!);
-    options.AdditionalProperties.Remove(SessionIdProperty);
+    options.AdditionalProperties.Remove(ModelConversation.SessionIdProperty);
     return value is Guid id ? id : null;
   }
 

@@ -156,7 +156,7 @@ public sealed class OpenAIInferenceClientTests {
   public async Task OpenAIApiKeyRouteDoesNotSendSessionIdentity() {
     Guid sessionId = Guid.NewGuid();
     var options = Options();
-    options.AdditionalProperties = new() { [OpenAIInferenceClient.SessionIdProperty] = sessionId };
+    options.AdditionalProperties = new() { [ModelConversation.SessionIdProperty] = sessionId };
     var state = new ProviderState(
         new(Guid.NewGuid(), "OpenAI", ProviderRoute.OpenAI, LlmApi.OpenAIResponses,
             new Uri("https://api.openai.com/v1/"), AuthenticationMethod.ApiKey),
@@ -171,7 +171,7 @@ public sealed class OpenAIInferenceClientTests {
     Assert.Equal("Bearer synthetic-key", request.Authorization);
     Assert.Empty(request.SessionIds!);
     using var document = JsonDocument.Parse(request.Body);
-    Assert.DoesNotContain(OpenAIInferenceClient.SessionIdProperty, document.RootElement.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    Assert.DoesNotContain(ModelConversation.SessionIdProperty, document.RootElement.GetRawText(), StringComparison.OrdinalIgnoreCase);
     Assert.DoesNotContain("session-id", request.Body, StringComparison.OrdinalIgnoreCase);
     Assert.DoesNotContain(sessionId.ToString(), request.Body, StringComparison.OrdinalIgnoreCase);
   }
@@ -505,7 +505,7 @@ public sealed class OpenAIInferenceClientTests {
     var options = Options();
     Guid session = Guid.NewGuid();
     options.AdditionalProperties = new() {
-      [OpenAIInferenceClient.SessionIdProperty] = session,
+      [ModelConversation.SessionIdProperty] = session,
       [ChatGptSocketRun.PropertyName] = run
     };
     using var handler = new ScriptedOpenAIHandler("{}", "application/json", HttpStatusCode.ServiceUnavailable);

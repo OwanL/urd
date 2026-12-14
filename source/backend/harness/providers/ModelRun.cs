@@ -14,7 +14,7 @@ internal sealed class ModelRun(LlmSelection selection, Func<LlmSelection, LlmMod
 
   internal void AttachMainRequest(ChatOptions options, Guid sessionId, Func<DateTimeOffset?, Task> publishRetry) {
     var properties = options.AdditionalProperties ??= new();
-    properties[OpenAIInferenceClient.SessionIdProperty] = sessionId;
+    properties[ModelConversation.SessionIdProperty] = sessionId;
     properties[ProviderRequests.RateLimitStatusProperty] = publishRetry;
     if (socket is not null)
       properties[ChatGptSocketRun.PropertyName] = socket;

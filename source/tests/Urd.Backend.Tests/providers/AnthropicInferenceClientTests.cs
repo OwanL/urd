@@ -81,7 +81,7 @@ public sealed class AnthropicInferenceClientTests {
     ChatOptions options = Options();
     options.Instructions = "top-level instruction";
     options.Tools!.Insert(0, AIFunctionFactory.Create(() => "pong", "ping"));
-    options.AdditionalProperties = new() { [OpenAIInferenceClient.SessionIdProperty] = Guid.NewGuid() };
+    options.AdditionalProperties = new() { [ModelConversation.SessionIdProperty] = Guid.NewGuid() };
     ChatMessage[] input = [new(ChatRole.System, "system input"), new(ChatRole.User, [
       new TextContent("look it up"), new DataContent(png, "image/png")
     ])];
@@ -129,7 +129,7 @@ public sealed class AnthropicInferenceClientTests {
     Assert.Equal(7200, root.GetProperty("max_tokens").GetInt32());
     Assert.True(root.GetProperty("stream").GetBoolean());
     Assert.False(root.TryGetProperty("thinking", out _));
-    Assert.False(root.TryGetProperty(OpenAIInferenceClient.SessionIdProperty, out _));
+    Assert.False(root.TryGetProperty(ModelConversation.SessionIdProperty, out _));
     Assert.Equal(["top-level instruction", "system input"], root.GetProperty("system").EnumerateArray()
         .Select(block => block.GetProperty("text").GetString()));
     JsonElement system = root.GetProperty("system");
@@ -255,7 +255,7 @@ public sealed class AnthropicInferenceClientTests {
     using var transport = new HttpClient(handler);
     ChatOptions options = Options();
     if (conversation)
-      options.AdditionalProperties = new() { [OpenAIInferenceClient.SessionIdProperty] = Guid.NewGuid() };
+      options.AdditionalProperties = new() { [ModelConversation.SessionIdProperty] = Guid.NewGuid() };
     if (system) options.Instructions = "stable instruction";
     if (!tools) options.ToolMode = ChatToolMode.None;
 
@@ -283,7 +283,7 @@ public sealed class AnthropicInferenceClientTests {
     ProviderState state = State();
     ChatOptions options = Options();
     options.Instructions = "stable instruction";
-    options.AdditionalProperties = new() { [OpenAIInferenceClient.SessionIdProperty] = Guid.NewGuid() };
+    options.AdditionalProperties = new() { [ModelConversation.SessionIdProperty] = Guid.NewGuid() };
     ChatMessage[] first = [new(ChatRole.User, "first question")];
     // The first write falls outside the newest breakpoint's 20-block lookback.
     ChatMessage[] second = [.. first, new(ChatRole.Assistant, "first answer"),

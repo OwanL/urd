@@ -26,7 +26,7 @@ internal static class AnthropicRequest {
     string? effort = ModelReasoning.AnthropicEffort(model, options);
     int maxTokens = options.MaxOutputTokens ?? (modelLimit is > 0 ? modelLimit.Value : FallbackMaxOutputTokens);
     // Opt in for conversation requests, without sending the local session ID to Copilot.
-    bool cacheConversation = options.AdditionalProperties?.TryGetValue(OpenAIInferenceClient.SessionIdProperty,
+    bool cacheConversation = options.AdditionalProperties?.TryGetValue(ModelConversation.SessionIdProperty,
         out object? sessionId) == true && sessionId is Guid id && id != Guid.Empty;
 
     using var body = new MemoryStream();
@@ -71,7 +71,7 @@ internal static class AnthropicRequest {
         options.AllowBackgroundResponses is not null || options.ResponseFormat is not null || options.Reasoning?.Output is not null ||
         options.FrequencyPenalty is not null || options.PresencePenalty is not null || options.Seed is not null ||
         options.MaxOutputTokens is <= 0 || options.Reasoning?.Effort is { } effort && !Enum.IsDefined(effort) ||
-        options.AdditionalProperties?.Keys.Any(key => key is not (OpenAIInferenceClient.SessionIdProperty or
+        options.AdditionalProperties?.Keys.Any(key => key is not (ModelConversation.SessionIdProperty or
             ToolDraftBuffer.PropertyName or RequestContextEstimate.PropertyName or ChatGptSocketRun.PropertyName or
             UsageContext.PropertyName or ProviderRequests.RateLimitStatusProperty or
             ProviderRequests.RetractPartialResponseProperty or ModelReasoning.NativeEffortProperty)) == true)

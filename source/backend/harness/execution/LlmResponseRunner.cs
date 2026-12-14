@@ -59,6 +59,10 @@ internal static class LlmResponseRunner {
     bool outputObserved = false;
     try {
       cancellation.ThrowIfCancellationRequested();
+      // Compaction or context preparation can outlast the entire grace period.
+      // Do not start a stale provider request just to cancel it on the first read.
+      if (backgroundReady?.IsCompletedSuccessfully == true)
+        throw new BackgroundResultReadyException();
       SetModelPhase(ModelWorkingPhase.WaitingForResponse);
       updates = model.StreamAsync(messages, options, requestStop.Token)
           .GetAsyncEnumerator(requestStop.Token);

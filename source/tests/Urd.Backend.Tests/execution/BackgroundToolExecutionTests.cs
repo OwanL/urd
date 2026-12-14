@@ -16,6 +16,39 @@ namespace Urd.Backend.Tests.Execution;
 
 public sealed class BackgroundToolExecutionTests {
   [Fact]
+  public async Task ResultReadyDuringPreparationSkipsStaleSend() {
+    var client = new ScriptedChatClient(Complete);
+    var response = await LlmResponseRunner.RunAsync(new(TestLlmSelection.Default, client),
+        [new(ChatRole.User, "start")], new ChatOptions(), Guid.NewGuid(),
+        _ => Task.CompletedTask, (_, _) => Task.CompletedTask, () => Task.CompletedTask,
+        CancellationToken.None, activity: new("Preparing"), backgroundReady: Task.CompletedTask);
+    Assert.IsType<LlmResponseRunner.BackgroundResultReadyException>(response.Failure);
+    Assert.Equal(0, client.Calls);
+    Assert.False(response.OutputObserved);
+  }
+
+  [Fact]
+  public async Task ResultReadyAfterVisibleTextLeavesResponseIntact() {
+    var entered = Signal();
+    var release = Signal();
+    var ready = Signal();
+    var client = new ScriptedChatClient(token => Paused(entered, release, token));
+    List<string> output = [];
+    var read = LlmResponseRunner.RunAsync(new(TestLlmSelection.Default, client),
+        [new(ChatRole.User, "start")], new ChatOptions(), Guid.NewGuid(),
+        chunk => { output.Add(chunk.Text); return Task.CompletedTask; },
+        (_, _) => Task.CompletedTask, () => Task.CompletedTask,
+        CancellationToken.None, activity: new("Preparing"), backgroundReady: ready.Task);
+    await entered.Task.WaitAsync(TestTimeout);
+    ready.SetResult();
+    release.SetResult();
+    var response = await read.WaitAsync(TestTimeout);
+    Assert.Null(response.Failure);
+    Assert.True(response.OutputObserved);
+    Assert.Equal("visible", string.Concat(output));
+  }
+
+  [Fact]
   public async Task SilentChatGptRequestClosesBeforeDeliveringLateResultExactlyOnce() {
     var entered = Signal();
     var closed = Signal();

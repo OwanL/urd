@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "preact/hooks";
+import { useDocumentVisible } from "../useDocumentVisible.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import "../../controls/icon-button.css";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
@@ -194,7 +195,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     markTranscript("stage-start");
     return newSurface(++id.current, segment, target, destination, preferCanonical);
   });
-  const [visible, setVisible] = useState(() => typeof document === "undefined" || !document.hidden);
+  const visible = useDocumentVisible();
   const [layoutVersion, resize] = useState(0);
   const [readingChanged, setReadingChanged] = useState(0);
   const [pinnedWork, setPinnedWork] = useState<TranscriptItem | null>(null);
@@ -253,14 +254,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     observer.observe(tray);
     return () => observer.disconnect();
   }, [scroll, interactive, hasQuestion]);
-
-  useEffect(() => {
-    const update = () => setVisible(!document.hidden);
-    document.addEventListener("visibilitychange", update);
-    return () => {
-      document.removeEventListener("visibilitychange", update);
-    };
-  }, []);
 
   useEffect(() => {
     if (!interactive || !scroll) return;

@@ -244,7 +244,8 @@ export class TranscriptSync {
         switching && session !== null && displayed === this.session && connectionContinues;
       this.stopWatch(handoff ? "held" : "unconfirmed");
       this.flushPosition();
-      if (priorStream && this.registered && !registered)
+      // Disconnect disposes the page; hiding it drops all subscriptions in one update.
+      if (priorStream && connectionContinues && this.registered && !registered)
         this.post(priorStream, { version: 4, command: ++this.command });
       this.session = session;
       this.root = root;

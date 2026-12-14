@@ -309,6 +309,30 @@ void test("tab changes and reconnects stop old playback and resume with a fresh 
   assert.ok(retry.requestId > reconnected.requestId);
 });
 
+void test("hiding the viewer tab closes its stream and returning resumes the selected page", async () => {
+  await page.getByRole("button", { name: "Join browser" }).click();
+  await page.getByRole("tab", { name: "Second page" }).click();
+  await page.getByRole("button", { name: "Enable browser audio" }).click();
+  const before = await currentRequest("second");
+  const input = page.getByRole("textbox", { name: "Input for Second page" });
+  const hide = (hidden: boolean) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "hidden", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await hide(true);
+  await page.getByText("Waiting for the browser connection.").waitFor({ timeout: 2_000 });
+  assert.equal(await input.isEditable(), false);
+  assert.equal(
+    await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream),
+    undefined,
+  );
+  await hide(false);
+  await page.waitForFunction(() => !!(window as unknown as AudioTestWindow).browserAudioStream);
+  assert.ok((await currentRequest("second")).requestId > before.requestId);
+  assert.equal(await input.isEditable(), true);
+});
+
 void test("missing the first audio packet times out and stops the server request", async () => {
   await page.clock.install();
   await page.getByRole("button", { name: "Join browser" }).click();

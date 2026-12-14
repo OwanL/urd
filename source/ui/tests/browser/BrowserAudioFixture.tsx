@@ -43,6 +43,7 @@ BrowserPageStream.prototype.send = function (command) {
   return true;
 };
 BrowserPageStream.prototype.close = function () {
+  Object.assign(window, { browserAudioStream: undefined });
   connected.delete(this);
 };
 BrowserPageStream.prototype.open = function () {

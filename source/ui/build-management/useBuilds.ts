@@ -90,8 +90,8 @@ class BuildsTracker {
 
   mount(notify: () => void): () => void {
     this.notify = notify;
-    void this.refresh();
-    window.addEventListener("focus", this.refreshOnFocus);
+    this.refreshWhenVisible();
+    window.addEventListener("focus", this.refreshWhenVisible);
     document.addEventListener("visibilitychange", this.refreshWhenVisible);
     return () => {
       this.lifetime++;
@@ -99,7 +99,7 @@ class BuildsTracker {
       this.cancelRead();
       clearTimeout(this.pollTimer);
       clearTimeout(this.countdownTimer);
-      window.removeEventListener("focus", this.refreshOnFocus);
+      window.removeEventListener("focus", this.refreshWhenVisible);
       document.removeEventListener("visibilitychange", this.refreshWhenVisible);
     };
   }
@@ -165,8 +165,6 @@ class BuildsTracker {
   dismissReadyBuild = (id: string): void => {
     if (readyBuildId(this.snapshot.status) === id) this.patch({ dismissedReadyBuildId: id });
   };
-
-  private refreshOnFocus = () => void this.refresh();
 
   private refreshWhenVisible = () => {
     if (document.visibilityState === "visible") void this.refresh();
@@ -296,7 +294,7 @@ class BuildsTracker {
         : this.snapshot.status?.buildJob.state === "running"
           ? buildPollDelay
           : null;
-    if (delay !== null) this.pollTimer = setTimeout(this.refreshOnFocus, delay);
+    if (delay !== null) this.pollTimer = setTimeout(this.refreshWhenVisible, delay);
   }
 
   private patch(update: Partial<BuildsSnapshot>): void {

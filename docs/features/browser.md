@@ -105,10 +105,11 @@ Its tab strip lists the chat's and its helpers' pages.
 ## Viewer audio
 
 Select the speaker in the viewer header to listen, or the adjacent arrow to adjust volume.
-Sound follows the displayed tab while the viewer is open. Minimizing it or switching chats
-stops playback; reopening starts muted. Each viewer chooses independently. The site's own
-mute, volume and playback controls still apply. This is one-way sound, not microphone access
-or recording.
+Sound follows the displayed tab while the viewer is open. Hiding the Urd tab pauses picture
+and audio traffic. Returning reconnects to the selected page with the same audio choice.
+Minimizing the viewer or switching chats stops playback; reopening starts muted. Each
+viewer chooses independently. The site's own mute, volume and playback controls still
+apply. This is one-way sound, not microphone access or recording.
 
 - Urd relays audio on the same WebSocket as the picture and input. No extra port, direct
   media connection or microphone permission is needed. A proxy only needs to forward the

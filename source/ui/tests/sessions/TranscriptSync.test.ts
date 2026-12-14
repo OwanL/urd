@@ -188,11 +188,15 @@ void test("Transcript watches supersede held posts and clear with increasing com
     await settled();
     assert.equal(sync.read("second").error, null);
     assert.equal(sync.read("second").ready?.cursor.sequence, 1);
-    sync.select({ session: null, stream: null });
+    sync.select({ session: null, stream: "stream" });
     const clear = posted.at(-1)!;
     assert.deepEqual(Object.keys(clear).sort(), ["command", "version"]);
     assert.equal(clear.version, 4);
     assert.ok(clear.command > second.command);
+    sync.select({ session: "second", stream: "stream" });
+    const current = watch();
+    sync.select({ session: "second", stream: null });
+    assert.equal(posted.at(-1), current, "a dropped stream needs no clear request");
   } finally {
     sync.select({ session: null, stream: null });
   }
@@ -844,8 +848,9 @@ void test("Transcript hidden-budget eviction drops old bodies and stops the watc
       apply(id);
     }
     assert.ok(sync.read("old").ready);
+    const current = watch();
     sync.select({ session: "recent", stream: "stream", displayed: "recent", paused: true });
-    assert.deepEqual(Object.keys(posted.at(-1)!).sort(), ["command", "version"]);
+    assert.equal(posted.at(-1), current, "hiding already unregisters the entire chat");
     assert.equal(sync.read("old").ready, null);
     assert.ok(sync.read("recent").ready);
     assert.equal(sync.read("recent").current, false);

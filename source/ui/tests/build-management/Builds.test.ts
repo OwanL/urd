@@ -408,10 +408,22 @@ void test("build management UI", { timeout: 10_000 }, async (t) => {
       assert.equal(builds?.status?.currentBuildId, current.buildId);
       await click(/^switch$/i);
       assert.match(root.textContent, /waiting for Urd to reconnect/i);
+      await act(async () => {
+        testDocument.visibilityState = "hidden";
+        try {
+          testDocument.dispatchEvent(new Event("visibilitychange"));
+          t.mock.timers.tick(5_000);
+          await Promise.resolve();
+          assert.equal(getStatus.mock.callCount(), 1, "no hidden polling");
+        } finally {
+          testDocument.visibilityState = "visible";
+        }
+      });
       for (let i = 0; i < 3; i++) {
         assert.equal(reload.mock.callCount(), 0);
         await act(async () => {
-          t.mock.timers.tick(1_000);
+          if (i === 0) testDocument.dispatchEvent(new Event("visibilitychange"));
+          else t.mock.timers.tick(1_000);
           await Promise.resolve();
           assert.equal(getStatus.mock.callCount(), i + 2);
           await builds!.refresh(); // Join the scheduled read once it is in flight.

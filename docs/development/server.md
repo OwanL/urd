@@ -126,12 +126,11 @@ The server writes HTTP, model streaming, tool option and scheduled prompt dispat
 `errors.jsonl` in its data directory. It keeps one previous file, `errors.previous.jsonl`.
 Each file is capped at 1 MiB. Provider entries distinguish HTTP from WebSocket, include
 the request stage, and record an HTTP status only if one was received. If available, they include
-safe exception categories such as DNS failure or connection reset. ChatGPT WebSocket
-failures record whether the socket was reused and the numeric peer close code when
-available, not the close reason. A dropped socket records whether Urd will retry on HTTPS.
-After partial output, that requires a consumer that can retract the failed attempt. A
-`provider-recovery` entry with the same recovery ID records whether the HTTPS recovery
-succeeded, failed or was cancelled.
+safe exception categories such as DNS failure or connection reset. For ChatGPT over HTTPS,
+`stream-transport-timeout` means no response bytes arrived during a pending read for 45 seconds
+once streaming had started. Urd may retry that request once. `stream-idle-timeout` means
+no model progress for ten minutes of provider reads, even if heartbeats arrived. Urd pauses
+that request without an automatic retry.
 
 For oversized Responses output, `completedOutputLimit` describes the item that crossed
 16 MiB. These are bytes of re-encoded output items, not network traffic. Only main

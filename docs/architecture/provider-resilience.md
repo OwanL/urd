@@ -143,11 +143,17 @@ the one-off tool-free replacement for oversized output with pending work.
   connection. A new request can still probe when eligible; after an idle, exhausted outage,
   its first transient failure starts a fresh window. `ReadHealth` observes but never authorizes
   expiry.
-- ChatGPT can send a response start and then buffer the entire answer. Keep the two-minute
-  limit for headers and the first SDK update. After that, each read gets ten minutes on either
-  WebSocket or HTTPS. A full ten minutes of silence pauses that request without an automatic
-  replay or a connection-wide health penalty. Other sessions cannot extend this read deadline.
-  Continue retries the saved request. Other routes retain their existing read timeouts.
+- ChatGPT uses HTTPS with full input replay by default; only tests that explicitly inject a
+  WebSocket use that transport. Keep the two-minute limit for headers and the first decoded
+  update. After that, each HTTP read times out after 45 seconds without bytes. SSE comments
+  count as transport activity and reset this read timeout, but do not count as model progress
+  or extend the separate ten-minute no-model-progress deadline. A first missing-byte timeout
+  after streaming starts is retried once, only after cleanup and retraction of provisional
+  output. If the retried stream also goes silent, pause the request without a shared
+  provider-health penalty. Ten minutes without model progress pauses the request without
+  replay. Exclude local processing time. Repeated status updates and activity in other sessions
+  cannot renew the model wait. Continue retries the saved request. Other routes retain their
+  existing read timeouts.
 - Quota or billing pause comes from the classified inference failure, after retracting provisional
   output and draining the attempt. Neither passage of time nor recovered provider health resumes a
   paused request. Resuming uses the saved model and normal provider admission; it can pause again.

@@ -2,10 +2,13 @@ using System.ClientModel.Primitives;
 
 namespace Urd.Core.Providers;
 
-// Scoped to one SDK stream. Response headers and native updates count as progress,
-// even if neither produces visible assistant text.
+// Scoped to one SDK stream. Transport activity and model output have separate deadlines.
 internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpan timeout, Guid? sessionId = null,
-    bool allowBufferedResponse = false) : PipelinePolicy {
+    ProviderCancellation? transportStop = null, TimeProvider? readClock = null) : PipelinePolicy {
+  private static readonly TimeSpan transportTimeout = TimeSpan.FromSeconds(45);
+  private readonly TimeProvider clock = readClock ?? TimeProvider.System;
+  private TimeSpan remaining = ProviderHealth.OutageWindow;
+  private long readStarted;
   private int? httpStatus;
   private bool receivedUpdate;
 
@@ -23,14 +26,47 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   };
 
   // ChatGPT may announce the response and then hold all output until generation finishes.
-  private bool WaitingForBufferedOutput => allowBufferedResponse && receivedUpdate;
+  private bool WaitingForBufferedOutput => transportStop is not null && receivedUpdate;
 
-  internal void BeginRead() => stop.SetDeadline(WaitingForBufferedOutput ? ProviderHealth.OutageWindow : timeout);
-  internal void EndRead() => stop.SetDeadline(Timeout.InfiniteTimeSpan);
-  internal void RecordUpdate() => receivedUpdate = true;
+  internal void BeginBodyRead() {
+    if (receivedUpdate) transportStop?.SetDeadline(transportTimeout);
+  }
+
+  internal void EndBodyRead() => transportStop?.SetDeadline(Timeout.InfiniteTimeSpan);
+
+  internal void BeginRead() {
+    if (WaitingForBufferedOutput) readStarted = clock.GetTimestamp();
+    stop.SetDeadline(WaitingForBufferedOutput ? remaining : timeout);
+  }
+
+  internal void EndRead() {
+    stop.SetDeadline(Timeout.InfiniteTimeSpan);
+    if (!WaitingForBufferedOutput) return;
+    // Charge only time inside the SDK read, never time spent saving the last update.
+    remaining -= clock.GetElapsedTime(readStarted);
+    if (remaining <= TimeSpan.Zero) {
+      remaining = TimeSpan.Zero;
+      _ = stop.CancelAsync();
+    }
+  }
+
+  internal void RecordUpdate(bool modelProgress = true) {
+    receivedUpdate = true;
+    if (modelProgress) remaining = ProviderHealth.OutageWindow;
+  }
+
+  internal async Task DrainAsync() {
+    if (transportStop?.IsCancellationRequested == true)
+      await transportStop.CancelAsync().ConfigureAwait(false);
+    await stop.CancelAsync().ConfigureAwait(false);
+  }
 
   internal ProviderOperationException TimeoutFailure(bool cleanupFailed = false) {
+    // A lost heartbeat at the model deadline must not buy a second inference window.
+    if (!cleanupFailed && remaining > TimeSpan.Zero && transportStop?.IsCancellationRequested == true)
+      return ProviderOperationException.TransportStalled();
     string stage = (httpStatus is not null, receivedUpdate) switch {
+      (_, true) when WaitingForBufferedOutput => "model output",
       (_, true) => "the next provider stream event",
       (true, false) => "the first provider stream event",
       _ => "provider response headers"
@@ -62,6 +98,8 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
 
   private void RecordHeaders(PipelineResponse? response) {
     httpStatus = response?.Status;
+    if (transportStop is not null && Transport == "https" && response is { Status: >= 200 and < 300, ContentStream: { } body })
+      response.ContentStream = new ChatGptResponseStream(body, this);
     BeginRead();
   }
 }

@@ -173,6 +173,11 @@ public sealed class ProviderOperationException : Exception {
   internal static ProviderOperationException StreamInterrupted(string reason = "The provider stream ended before completion.") =>
       new(ProviderFailure.IncompleteResponse, reason) { FailureKind = ProviderFailureKind.Transient };
 
+  internal static ProviderOperationException TransportStalled() =>
+      new(ProviderFailure.ProviderUnavailable, "Timed out waiting for data on the ChatGPT response stream.") {
+        FailureKind = ProviderFailureKind.TransportStalled
+      };
+
   internal static ProviderOperationException StreamStalled(string reason) =>
       new(ProviderFailure.ProviderUnavailable, reason) { FailureKind = ProviderFailureKind.Stalled };
 
@@ -323,4 +328,4 @@ public enum ProviderFailure {
   CredentialsUnavailable
 }
 
-internal enum ProviderFailureKind { Permanent, Transient, Quota, Stalled }
+internal enum ProviderFailureKind { Permanent, Transient, Quota, Stalled, TransportStalled }

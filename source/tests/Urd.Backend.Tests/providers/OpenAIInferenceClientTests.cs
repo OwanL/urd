@@ -186,7 +186,7 @@ public sealed class OpenAIInferenceClientTests {
   [InlineData(ProviderRoute.ChatGpt, false, 2)]
   [InlineData(ProviderRoute.ChatGpt, true, 10)]
   [InlineData(ProviderRoute.Custom, true, 2)]
-  public async Task OnlyStartedChatGptStreamsGetTheLongerReadDeadline(ProviderRoute route, bool started, int minutes) {
+  public async Task OnlyStartedChatGptStreamsGetTheLongerModelDeadline(ProviderRoute route, bool started, int minutes) {
     var clock = new ManualProviderClock();
     string wire = started ? Responses(terminal: null, itemDone: false) : "";
     using var handler = new ScriptedOpenAIHandler(wire) { HoldAtEnd = true };
@@ -196,14 +196,60 @@ public sealed class OpenAIInferenceClientTests {
     Task request = ReadAsync();
     await handler.ReachedEnd.Task.WaitAsync(TestTimeout);
     Assert.Equal(TimeSpan.FromMinutes(minutes), await clock.NextDelayAsync());
-    clock.Advance(TimeSpan.FromMinutes(minutes));
+    bool watchHeartbeat = route == ProviderRoute.ChatGpt && started;
+    clock.Advance(watchHeartbeat ? TimeSpan.FromSeconds(45) : TimeSpan.FromMinutes(minutes));
     var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => request.WaitAsync(TestTimeout));
     Assert.Equal(ProviderFailure.ProviderUnavailable, failure.Failure);
+    Assert.Equal(watchHeartbeat ? ProviderFailureKind.TransportStalled : ProviderFailureKind.Transient, failure.FailureKind);
     Assert.Equal(1, handler.StreamDisposals);
 
     async Task ReadAsync() {
       await foreach (var update in client.GetStreamingResponseAsync(State(route: route), History(), Options(), stop.Token))
         Assert.Null(update.FinishReason);
+    }
+  }
+
+  [Theory]
+  [InlineData(54, true, false)]
+  [InlineData(121, false, false)]
+  [InlineData(121, false, true)]
+  [InlineData(111, false, false, 45)] // Both deadlines expire together; do not replay.
+  public async Task ChatGptHeartbeatsKeepTransportAliveButCannotExtendModelWait(int beats, bool completes, bool status,
+      int finalSilenceSeconds = 0) {
+    var clock = new ManualProviderClock();
+    string response = Responses();
+    int split = response.IndexOf("event: response.output_text.delta", StringComparison.Ordinal);
+    string beat = status ? response[..split].Replace("response.created", "response.in_progress") : ": keep-alive\n\n";
+    string heartbeats = string.Concat(Enumerable.Repeat(beat, beats));
+    using var handler = new ScriptedOpenAIHandler(response.Insert(split, heartbeats)) {
+      BeforeRead = offset => {
+        if (offset < split) return split;
+        if (offset >= split + heartbeats.Length) {
+          if (finalSilenceSeconds > 0) clock.Advance(TimeSpan.FromSeconds(finalSilenceSeconds));
+          return int.MaxValue;
+        }
+        clock.Advance(TimeSpan.FromSeconds(5));
+        return beat.Length;
+      }
+    };
+    using var http = new HttpClient(handler);
+    using var stop = new CancellationTokenSource(TestTimeout);
+    var client = new OpenAIInferenceClient(http, readClock: clock);
+    var output = new List<string>();
+    if (completes) {
+      await ReadAsync();
+      Assert.Equal("hello", string.Concat(output));
+    } else {
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(ReadAsync);
+      Assert.Equal(ProviderFailureKind.Stalled, failure.FailureKind);
+      Assert.Empty(output);
+    }
+    Assert.Equal(1, handler.StreamDisposals);
+    Assert.Equal(0, clock.PendingTimers);
+
+    async Task ReadAsync() {
+      await foreach (var update in client.GetStreamingResponseAsync(State(route: ProviderRoute.ChatGpt), History(), Options(), stop.Token))
+        if (update.Text.Length > 0) output.Add(update.Text);
     }
   }
 

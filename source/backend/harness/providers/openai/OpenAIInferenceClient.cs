@@ -27,12 +27,14 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       IEnumerable<ChatMessage> messages, ChatOptions options,
       [EnumeratorCancellation] CancellationToken cancellationToken, PromptCacheCapture? promptCache = null,
       TimeProvider? clock = null, Action<SocketLoss>? reportSocketLoss = null) {
-    using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, readClock, cancellationToken);
+    bool chatGpt = state.Connection.Route == ProviderRoute.ChatGpt;
+    using var transportStop = chatGpt && readTimeout is null
+        ? new ProviderCancellation(Timeout.InfiniteTimeSpan, readClock, cancellationToken) : null;
+    using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, readClock, transportStop?.Token ?? cancellationToken);
     Guid? sessionId = TakeSessionId(ref options);
     ChatGptSocketRun? socketRun = TakeSocketRun(ref options);
-    bool chatGpt = state.Connection.Route == ProviderRoute.ChatGpt;
     var progress = new InferenceStreamProgress(readStop, readTimeout ?? defaultReadTimeout, chatGpt ? sessionId : null,
-        allowBufferedResponse: chatGpt && readTimeout is null) { Transport = state.Connection.Endpoint.Scheme };
+        transportStop, readClock) { Transport = state.Connection.Endpoint.Scheme };
     await using var stream = ReadExchangeAsync(state, messages, options, readStop, progress, sessionId, socketRun,
         promptCache, clock, cancellationToken).GetAsyncEnumerator(cancellationToken);
     while (true) {
@@ -52,7 +54,11 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
           }
           throw;
         }
-        string stage = failure.FailureKind == ProviderFailureKind.Stalled ? "stream-idle-timeout" : progress.Stage;
+        string stage = failure.FailureKind switch {
+          ProviderFailureKind.TransportStalled => "stream-transport-timeout",
+          ProviderFailureKind.Stalled => "stream-idle-timeout",
+          _ => progress.Stage
+        };
         ProviderDiagnostic? diagnostic = diagnose is null ? null : CreateDiagnostic(state.Connection, sessionId,
             progress.Transport, stage, failure.Failure, failure.DiagnosticCause, progress);
         if (failure.IsSocketConnectionLost && socketRun is not null && reportSocketLoss is not null)
@@ -155,7 +161,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
               if (terminal is not null) progress.SdkTerminal = terminal;
             }
             if (nativeUpdate.RawRepresentation is not null)
-              progress.RecordUpdate();
+              progress.RecordUpdate(IsModelProgress(nativeUpdate.RawRepresentation));
             chatFinished |= nativeUpdate.RawRepresentation is StreamingChatCompletionUpdate { FinishReason: not null };
             UsageDetails? usage = ProviderTokenUsage.Read(nativeUpdate.RawRepresentation);
             if (usage is not null) {
@@ -193,7 +199,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
             await DisposeAsync(stream, progress, state.Credentials, cancellationToken).ConfigureAwait(false);
           } finally {
             // A timeout starts its own cancellation callbacks; join them before releasing the stream.
-            await readStop.CancelAsync().ConfigureAwait(false);
+            await progress.DrainAsync().ConfigureAwait(false);
           }
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -220,6 +226,14 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       }
     }
   }
+
+  // Repeated status, queue and keep-alive events do not prove inference is moving.
+  private static bool IsModelProgress(object update) => update is StreamingResponseOutputItemAddedUpdate
+      or StreamingResponseOutputItemDoneUpdate or StreamingResponseOutputTextDeltaUpdate
+      or StreamingResponseReasoningTextDeltaUpdate or StreamingResponseReasoningSummaryTextDeltaUpdate
+      or StreamingResponseFunctionCallArgumentsDeltaUpdate or StreamingResponseRefusalDeltaUpdate
+      or StreamingResponseCompletedUpdate or StreamingResponseIncompleteUpdate or StreamingResponseFailedUpdate
+      or StreamingResponseErrorUpdate;
 
   private static ChatResponseUpdate UsageUpdate(ChatResponseUpdate update, UsageDetails usage, bool chatFinished) =>
       UsageReport.Snapshot(new(update.Role, [new UsageContent(usage)]) {

@@ -33,11 +33,11 @@ public sealed class ProviderManager : IDisposable {
   private Task? shutdown;
   private bool stopping, disposed;
 
+  // Production ChatGPT inference uses HTTPS; socket transport remains injectable for tests.
   public ProviderManager(UrdStore store, Func<Uri> callbackUri, ModelPriceCatalog? prices = null,
       Action<ProviderDiagnostic>? diagnose = null, string? copilotClientId = null)
       : this(store, callbackUri, new SocketsHttpHandler { AllowAutoRedirect = false }, prices: prices,
-          connectSocket: ChatGptSocketRun.ConnectAsync, diagnose: diagnose,
-          copilotClientId: ResolveCopilotClientId(copilotClientId)) { }
+          diagnose: diagnose, copilotClientId: ResolveCopilotClientId(copilotClientId)) { }
 
   // The manager owns this handler; test transports cannot fall back to real network access.
   internal ProviderManager(UrdStore store, Func<Uri> callbackUri, HttpMessageHandler handler, Uri? issuer = null,

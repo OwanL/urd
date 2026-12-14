@@ -8,6 +8,7 @@ internal sealed class ScriptedOpenAIHandler(string response, string contentType 
     HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler {
   private int streamDisposals;
   internal List<ScriptedOpenAIRequest> Requests { get; } = [];
+  internal Func<int, int>? BeforeRead { get; init; }
   internal bool HoldAtEnd { get; init; }
   internal bool FailAtEnd { get; init; }
   internal (int Offset, Task Release)? ReadGate { get; init; }
@@ -34,6 +35,8 @@ internal sealed class ScriptedOpenAIHandler(string response, string contentType 
         ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
+      if (owner.BeforeRead is { } nextReadSize)
+        buffer = buffer[..Math.Min(buffer.Length, nextReadSize((int)Position))];
       if (owner.ReadGate is { } gate) {
         if (Position == gate.Offset) await gate.Release.WaitAsync(cancellationToken);
         else if (Position < gate.Offset) buffer = buffer[..Math.Min(buffer.Length, gate.Offset - (int)Position)];

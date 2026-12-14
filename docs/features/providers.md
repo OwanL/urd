@@ -219,14 +219,20 @@ request validation and transport without inheriting each other's session state. 
 a client view does not dispose the manager or another consumer's transport.
 
 Both Responses and compatible Chat Completions stream through the official SDK/MEAI
-adapter. Ordinary inference has no total wall-clock cutoff. While reading from the
-provider, Urd allows two minutes for headers and the first decoded event. Each subsequent
-read, including the end of the stream, has the same limit except on ChatGPT, which can
-buffer long answers. There, ten minutes without another event pauses the affected request
-without automatically retrying it or counting against connection health. Non-text events
-count as progress; time spent processing updates locally does not. A timeout cancels and drains
-the read, then reports the phase that stalled. It does not prove the provider never
-received the request. Stop, disconnect and shutdown still cancel and drain owned work.
+adapter. Ordinary inference has no total wall-clock cutoff. Urd allows two minutes for
+headers and the first decoded update. Subsequent reads have the same limit except on ChatGPT.
+
+ChatGPT uses HTTPS because the service can buffer an entire answer while sending heartbeat
+comments. After the first update, Urd watches two independent signals:
+
+- **Transport:** 45 seconds without bytes while reading triggers at most one retry, after
+  cleanup and retraction of provisional output. A second silence pauses the affected request.
+- **Model:** ten minutes without output pauses the affected request without replay. Heartbeats
+  and repeated status events do not reset this deadline. Time spent saving updates is excluded.
+
+Neither timeout penalizes shared connection health. A timeout cancels and drains the read,
+then reports the phase that stalled. It does not prove the provider never received the request.
+Stop, disconnect and shutdown still cancel and drain owned work.
 Diagnostics retain their separate two-minute total limit. `GetResponseAsync` consumes the same
 guarded streaming path, not a second unvalidated implementation.
 
@@ -237,10 +243,10 @@ retry. Authentication, invalid requests and content-policy rejections fail witho
 the existing compaction path. Unrecognized provider errors are not assumed transient, and an
 attempt whose stream cannot be cleaned up is not retried.
 
-Retries use a shared per-connection cooldown, even before the provider is marked down; this
-cooldown delays retries, not new calls. Healthy cooldown jitter is 0.5–1 second. Three transient
-inference failures in a rolling 30-second window mark the provider down; a success does not erase
-failures still in that window. A 429 with a positive `Retry-After` marks it down immediately.
+Retries use a shared per-connection cooldown for classified transient failures, even before the
+provider is marked down; this cooldown delays retries, not new calls. Healthy cooldown jitter is
+0.5–1 second. Three transient inference failures in a rolling 30-second window mark the provider
+down; a success does not erase failures still in that window. A 429 with a positive `Retry-After` marks it down immediately.
 
 While down, live inference requests queue by connection ID and only one newly admitted probe may
 run at a time. Diagnostics and model discovery bypass this queue and health tracking. Outage probe
@@ -266,11 +272,7 @@ Each retry reuses the logical request and exact input, including saved tool resu
 provisional text, reasoning previews and tool drafts from the failed attempt before sending again.
 The attempt contributes no tool effects or model history, but retries can duplicate billed work;
 usage accounting tracks provider exchanges separately. Compaction uses only the completed attempt's
-summary. Before opening a ChatGPT turn, Urd replaces a retained WebSocket if it has been idle for
-at least 55 seconds or open for at least 55 minutes. The new connection sends full input without
-`previous_response_id`. These client reuse limits do not interrupt active turns. If the replacement
-handshake fails, the run falls back to HTTPS. If an active connection is lost, any HTTPS retry
-sends full input rather than trying to continue the lost response.
+summary. ChatGPT sends full input without `previous_response_id`.
 
 Model-test diagnostics keep their separate two-minute deadline and existing one short retry for
 an explicit HTTP 503 before stream output where supported. Catalog reads and credential lifecycle

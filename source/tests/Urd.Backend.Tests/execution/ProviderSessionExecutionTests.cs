@@ -397,6 +397,61 @@ public sealed class ProviderSessionExecutionTests {
     }
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task SilentChatGptHttpsStreamRetriesOnceThenPausesOnlyThatRequest(bool silentAgain) {
+    using var database = new TemporaryDatabase();
+    using var identity = new FakeOpenAIIdentity();
+    using var store = TestProfileSecrets.Open(database.Path);
+    string partial = ProviderModelStreams.Responses(terminal: null, text: "discard", itemDone: false);
+    using var first = new ScriptedOpenAIHandler(partial) { HoldAtEnd = true };
+    using var second = new ScriptedOpenAIHandler(silentAgain ? partial : ProviderModelStreams.Responses()) { HoldAtEnd = silentAgain };
+    using var transport = new ChatGptLoopTransport(identity, first, second);
+    var clock = new ManualProviderClock();
+    List<ProviderDiagnostic> diagnostics = [];
+    using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
+        diagnose: diagnostics.Add, readClock: clock);
+    ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
+    ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
+    Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
+    await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
+        store, manager.GetModel, new ToolCatalog([]));
+    try {
+      var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
+      UserMessageReceipt receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
+      Guid execution = Assert.IsType<Guid>(receipt.ExecutionId);
+      await first.ReachedEnd.Task.WaitAsync(TestTimeout);
+      clock.Advance(TimeSpan.FromSeconds(45));
+      if (silentAgain) {
+        await second.ReachedEnd.Task.WaitAsync(TestTimeout);
+        var paused = Signal();
+        using var subscription = await session.SubscribeAsync(change => {
+          if (change.Status == "paused") paused.TrySetResult();
+        }, watched: true);
+        clock.Advance(TimeSpan.FromSeconds(45));
+        await paused.Task.WaitAsync(TestTimeout);
+        Assert.Equal(PauseReason.Outage, Assert.Single((await session.ReadSnapshotAsync()).Pauses!).Reason);
+        Assert.Empty(StoredLlmResponses.Read(database));
+      } else {
+        await AssertExecutionOutcomeAsync(session, execution, ExecutionOutcome.Completed);
+        await AssertPublicTextAsync(session, "hello");
+      }
+      Assert.Equal(2, transport.Requests.Count);
+      Assert.Equal(transport.Requests[0].Body, transport.Requests[1].Body);
+      Assert.Equal(1, first.StreamDisposals);
+      Assert.Equal(1, second.StreamDisposals);
+      Assert.Equal(silentAgain ? 2 : 1, diagnostics.Count);
+      Assert.All(diagnostics, item => Assert.Equal("stream-transport-timeout", item.Stage));
+      Assert.Equal(ProviderHealthState.Healthy, manager.ReadHealth(connection.Id).State);
+    } finally {
+      await session.StopAcceptingUserMessagesAsync();
+      await session.StopExecutionAsync().WaitAsync(TestTimeout);
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
   public enum ChatGptSocketScenario { Healthy, PartialStream, Recovered, HttpsFailed, HttpsCancelled }
 
   [Theory]

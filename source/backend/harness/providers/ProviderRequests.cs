@@ -101,6 +101,7 @@ internal sealed class ProviderRequests(
           && retract is true;
       ProviderOperationException? previousFailure = null;
       bool immediateFallback = false;
+      bool retriedSilentTransport = false;
       Action<OpenAIInferenceClient.SocketLoss>? reportSocketLoss = expectedBinding.Route == ProviderRoute.ChatGpt
           ? PlanSocketFallback : null;
       int attemptNumber = 0;
@@ -167,8 +168,13 @@ internal sealed class ProviderRequests(
           completion = null;
           yield return responseRetraction;
         }
-        // A stalled read already spent the full wait window. Other sessions cannot renew it.
-        if (rejected.FailureKind is ProviderFailureKind.Quota or ProviderFailureKind.Stalled) {
+        // A lost heartbeat gets one replacement after cleanup and retraction. A model
+        // that used the full inference wait must not be replayed automatically.
+        if (rejected.FailureKind == ProviderFailureKind.TransportStalled && !retriedSilentTransport) {
+          retriedSilentTransport = true;
+          continue;
+        }
+        if (rejected.FailureKind != ProviderFailureKind.Transient) {
           using var held = await gate.AcquireAsync(token);
           token.ThrowIfCancellationRequested();
           requireCurrentGrant(state);
@@ -284,7 +290,7 @@ internal sealed class ProviderRequests(
     try {
       return (await stream.MoveNextAsync(), null);
     } catch (ProviderOperationException failure) when (failure.FailureKind is
-        ProviderFailureKind.Transient or ProviderFailureKind.Quota or ProviderFailureKind.Stalled) {
+        ProviderFailureKind.Transient or ProviderFailureKind.Quota or ProviderFailureKind.Stalled or ProviderFailureKind.TransportStalled) {
       return (false, failure);
     } catch (ProviderOperationException failure) when (imageModel is not null && failure.Failure == ProviderFailure.ImageInputUnsupported) {
       using var held = await gate.AcquireAsync(cancellationToken);

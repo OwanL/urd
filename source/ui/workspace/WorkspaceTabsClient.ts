@@ -10,8 +10,7 @@ export class WorkspaceTabsClient {
   }
 
   async read(signal: AbortSignal): Promise<WorkspaceTabLayout> {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
-    return parseLayout(await requestJson(this.url, "GET", undefined, deadline));
+    return parseLayout(await requestJson(this.url, "GET", undefined, signal));
   }
 
   async change(revision: number, change: WorkspaceTabChange) {

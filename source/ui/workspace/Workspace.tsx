@@ -523,7 +523,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
         <div class="workspace-error" role="alert">
           {tabView.error}{" "}
           {tabView.readFailed && (
-            <button type="button" onClick={tabSync.retry}>
+            <button type="button" onClick={tabSync.refresh}>
               Retry tab layout
             </button>
           )}

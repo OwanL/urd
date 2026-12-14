@@ -81,13 +81,6 @@ export class WorkspaceTabSync {
     this.confirmed = layout;
   }
 
-  retry = (): void => {
-    // A reconnect may already have queued another read on the broken connection.
-    this.reading?.abort();
-    this.reading = null;
-    this.refresh();
-  };
-
   refresh = (): void => {
     if (this.closed) return;
     if (this.writing || this.reading) {

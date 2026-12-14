@@ -392,8 +392,18 @@ public sealed class TranscriptProjectionTests {
     await using var query = connection.CreateCommand();
     query.CommandText = "SELECT 1 FROM sources WHERE entry=$reply AND complete=1";
     query.Parameters.AddWithValue("$reply", reply.ToString("D"));
-    while ((await query.ExecuteScalarAsync(deadline.Token) is not null) != present)
+    while (await IsCachedAsync() != present)
       await Task.Delay(TimeSpan.FromMilliseconds(15), deadline.Token);
+
+    async Task<bool?> IsCachedAsync() {
+      const int sqliteBusy = 5;
+      try {
+        return await query.ExecuteScalarAsync(deadline.Token) is not null;
+      } catch (SqliteException error) when (error.SqliteErrorCode == sqliteBusy) {
+        // A writer can hold the lock through one poll. Busy proves neither presence nor removal.
+        return null;
+      }
+    }
   }
 
   private static (Guid Session, Guid Reply) AddReply(UrdStore store, string source) {

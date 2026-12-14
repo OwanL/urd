@@ -2,6 +2,8 @@
 
 Static review of `3f83415d` · 15 December 2026 · **No implementation changes.** This document is the only output. Recheck changed files against the current branch before implementing a finding.
 
+**Coverage correction.** The first pass missed [drift between the main and subagent composers](#duplication-and-drift). MA13 identified unused CSS after the discrepancy was reported, but deleting those rules alone would leave the two designs different. The line estimates below describe specific proposals, not how much of the codebase is clean.
+
 ## Recommended order
 
 1. **Delete obsolete code first.** Start with the old transcript layout selectors (MA2), disconnected socket opener (PR2) and unused helpers (MA5). For the old tool-label map (MA4), move the assertions to the actual projection path before removing the test-only implementation.
@@ -32,6 +34,40 @@ Parallel reviews covered the harness, providers, tools, storage, transcript proj
 
 Duplicate reports were merged. Estimates include replacement code and caller changes; IDs identify findings, not priority. Prefer removing an unnecessary concept to compressing syntax. Treat a change as a win only if it makes the code easier to maintain without losing supported behaviour or meaningful coverage. Keep intentional differences: for example, schema migrations describe historical shapes, shared tool cancellation is not time tracking, and a test-only entry point is not automatically dead. Paths are repository-relative or share the nearest stated directory.
 
+## Duplication and drift
+
+Compare what two surfaces do with the same input, not just whether their source looks alike. The first pass leaned too heavily on unused symbols, similar blocks and line savings. This follow-up checks selected parallel implementations, their history and tests. It is not a repository-wide parity check. These items do not contribute to the LOC totals: some require a behaviour decision, and some may be worth doing even if they add code.
+
+### D1 · Give both composers one visual definition · confirmed drift
+
+Before `8e6160ab`, both composers rendered `IconButton` with `icon="send"` and `class="composer-send"`. That change introduced the main play/stop control but left the child on the paper plane. `f3a4cfcf` then refined model and effort styling for the interactive pickers. At `3f83415d`, the same effort `high` renders as lowercase 11px text after a dot in the main composer, but as `High` at 12px without the separator in the child.
+
+- Main: `source/ui/chat/composer/Composer.tsx:218–267`, `ComposerAction.tsx:67–68,188–195`, `composer.css:86–109,285–324`. Child: `source/ui/chat/subagents/SubagentComposer.tsx:31–70`, `subagent-view.css:14–30`. Both already use `ComposerControls` for overflow and focus transfer.
+- Share the idle action glyph, disabled appearance and model/effort presentation. Keep native disabled controls, static labels, panel focus fallback and child-specific metrics in the child; only the main form should submit, stop work or open pickers. The child’s read-only role is deliberate (`docs/development/ui.md:391–394`), not the reason to maintain a separate icon.
+- Compare both with identical model and effort at wide and narrow widths, and with effort absent. `source/ui/tests/browser/SubagentView.cases.ts:73–104` checks disabled controls, child metrics and overflow focus, not parity with `ChromeControls.browser.ts:163–179`. Keep those checks and add a paired presentation check. If unifying the buttons, retire `.composer-send` instead of also counting MA13.
+
+### D2 · Compare the child’s context warning before and after opening it · policy divergence
+
+Under `source/ui/chat`, `transcript/SubagentRow.tsx:386–409` and `composer/SessionIndicators.tsx:58–65,100–108,158` independently derive the token label, usage qualifier and warning level. At a fixed **72%** the parent’s child row is neutral but the opened child composer warns. At **90%** the row warns while the composer is critical. The row uses one 75% cutoff; the composer uses 70% and 85%. See `transcript/tool-calls/subagent-row.css:199–201`, `composer/composer.css:160–165` and `subagents/SubagentComposer.tsx:58–69`.
+
+Share the calculation from usage and capacity, not the popovers or polling. Decide whether the row intentionally has fewer levels. If so, map a shared severity to that compact display explicitly. Compare the same snapshot at each boundary, including estimated, last-measured and missing data. This is a presentation discrepancy, not evidence that either token count is wrong.
+
+### D3 · Keep text composition guards consistent across editors · input guard divergence
+
+Under `source/ui/chat`, `composer/Composer.tsx:172–183,211–216` and `ask-user/QuestionPrompt.tsx:118–134` both track composition start/end and also check `isComposing` and key code 229. `message-editing/EditableMessage.tsx:196–201,224–230` uses only the event checks for Enter and only `isComposing` for Escape. With a valid edit, an Enter between composition start and end that lacks both event markers can reach `save()` where the other fields would ignore it. `source/ui/tests/browser/ChromeControls.browser.ts:227–233` already models that sequence for the main composer. This is a testable difference, not a reproduced IME failure.
+
+Use the same composition guard in all three fields, keeping each field’s send, answer, save and cancel actions local. Check Enter, Shift+Enter, Escape and post-composition submission; preserve draft text and avoid submitting twice.
+
+### D4 · Resolve composer model and reasoning choices once · duplicated policy
+
+`source/ui/workspace/NewChat.tsx:82–92,160–178` and `source/ui/chat/Chat.tsx:590–603,906–917,990–995` both build the model key, search the catalog, check API identity, select reasoning options, apply the Copilot fallback and wire model changes. They differ when there is no selection: New chat supplies no efforts; an existing chat with no selection and no unavailable-provider flag falls back to the legacy effort list. With providers present, `chat/composer/Composer.tsx:248–259` can then show a disabled effort picker without a model.
+
+Extract one pure presentation function taking the effective selection, catalog and whether to offer reasoning. Decide the no-selection display once. Keep saved, queued, paused and unavailable selection rules in their owners: a paused run can still show its original model. Check a missing model, an empty advertised list, a changed API on the same connection, and the paused-provider case. Do not fold the read-only child into selection logic.
+
+### D5 · Give composer image paste one listener lifecycle · duplicated handling
+
+`source/ui/workspace/NewChat.tsx:61–80` and `source/ui/chat/Chat.tsx:224–251` each keep a ref to the latest callback, install and remove a window paste listener, filter the target and files, prevent default and focus the composer. `chat/user-images/ImagePaste.ts:1–26` already shares the two filters, not the event handling. Use a small `useImagePaste` hook for the listener and accepted-image path. Let callers decide eligibility before consuming the event. Only a live chat can route to its own active message editor, and it must not refocus the composer in that case. Check plain text, other inputs, inactive panels, settings and the first-send handoff. No double upload has been established.
+
 ## Remove unreachable or obsolete code
 
 ### MA2 · Delete selectors for the former transcript row wrappers · 55–62 LOC saved
@@ -56,9 +92,7 @@ Under `source/backend/harness`, `sessions/transcript/Messages.cs:12–17` declar
 
 ### MA13 · Trim the subagent composer’s separate Send styling · 9 LOC saved
 
-Under `source/ui/chat`, `composer/Composer.tsx:185–222,265–299` and `subagents/SubagentComposer.tsx:31–72` already share input styles, `ComposerControls` and `SessionIndicators` (via `Chat.tsx:842` for main chats). The main form uses `composer/ComposerAction.tsx:67–68,188–195` for its changing Send/Stop icon. The child shows static model and effort labels and a disabled paper-plane `IconButton`. The main composer’s `readOnly` prop only affects the textarea; it would not disable the pickers or submission logic.
-
-Only `SubagentComposer.tsx:56` uses `.composer-send`, always disabled. In `composer/composer.css:325–340`, the enabled hover rule cannot match and the disabled rule overrides every base declaration except `border-radius`. Move that radius into the disabled rule (16 lines become 7). If visual parity is wanted, share the idle glyph and disabled styling separately, not the action logic. Keep native disabling, child metrics and overflow focus (`source/ui/tests/browser/SubagentView.cases.ts:73–104`). Only the CSS cleanup is counted.
+Only `source/ui/chat/subagents/SubagentComposer.tsx:56` uses `.composer-send`, always disabled. In `source/ui/chat/composer/composer.css:325–340`, the enabled hover rule cannot match and the disabled rule overrides every base declaration except `border-radius`. Move that radius into the disabled rule (16 lines become 7). This standalone cleanup preserves the current appearance. D1 addresses the underlying drift and supersedes this change if chosen. The main `Composer.tsx:208` `readOnly` prop only affects the textarea, not the pickers or submission logic.
 
 ### SE1 · Require the execution timer for tool tracking · 6–8 LOC saved
 

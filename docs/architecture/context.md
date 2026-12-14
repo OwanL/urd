@@ -16,7 +16,7 @@ do not keep a second mutable copy of that history.
 
 **Planned extension:** each [session type](sessions.md#session-core) uses `SessionContextManager`
 to assemble its own input, not to share the parent's conversation or capabilities. Title
-and pruning currently use `ConversationRunner` with focused prompts, limited tools and their
+and pruning use `SessionLoop` with focused prompts, limited tools and their
 own conversations. Neither launches nested prepasses. Summary generation is a separate
 one-shot operation without tools or workspace discovery.
 
@@ -120,11 +120,10 @@ No standalone manual re-prune.
 The primary or subagent session selects the title prompt. `SessionExecution` claims the
 attempt and starts generation before pruning. It owns cancellation and joins the work.
 `SessionContextManager` never triggers a title. Rebuilding context cannot start another attempt.
-The planned `TitleSession` will handle title validation, correction and fallback through
-the [shared loop](sessions.md#session-loop).
+`TitleGenerator` supplies validation, correction and fallback rules. The
+[shared loop](sessions.md#session-loop) applies validation to final answers, not tool turns.
 
-Preserve the current `TitleGenerator` behaviour. Run once alongside initial pruning, using only
-the first prompt/task and optional independent `read` / `bash` exploration. Choose the model
+Run once alongside initial pruning, using only the first prompt/task and optional independent `read` / `bash` exploration. Choose the model
 separately using the prepass rules. Commit
 the attempt before contact; no re-generation on subsequent messages, compaction or reopen, and no
 manual naming. Once pruning settles, title work does not delay main requests/output; it publishes

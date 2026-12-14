@@ -2,12 +2,11 @@
 
 ## Model loop
 
-Today, shared model I/O uses `Microsoft.Extensions.AI.Abstractions` and request-only `IChatClient`.
-The [provider design](provider-resilience.md#provider-architecture) gives the harness a typed
-`LlmModel.StreamAsync` entry point over that same pipeline. Keep native request/response data
+The harness uses `LlmModel.StreamAsync` with `Microsoft.Extensions.AI.Abstractions` messages.
+The public `IChatClient` adapter shares its [request pipeline](provider-resilience.md#provider-architecture). Keep native request/response data
 where needed. The common interface is not a durable
-format; default serialization can drop native items. Both loops in Core must validate and
-record a model response before dispatching its tools, then record results and continue.
+format; default serialization can drop native items. All tool-capable turns must validate and record a model response before
+dispatching its tools, then record results and continue.
 No parallel inference pipeline, global serial executor, provider-specific session engines or full
 MEAI function-loop dependency. The disposable comparison saved only 20 owned probe lines with
 the optional loop; that is not a production cost estimate. Revisit only if real integration
@@ -19,7 +18,7 @@ The [session](sessions.md) owns admission. Its `SessionExecutionController` star
 current execution and decides how to stop the tree, even for a saved pause with no live owner.
 `SessionExecution` owns request order, background waits, cancellation and settlement. Compaction uses
 request-only model I/O. Tool-capable title/pruning reuse turn mechanics through
-`ConversationRunner`, with isolated durable snapshots, histories and usage, the
+`SessionLoop`, with isolated durable snapshots, histories and usage, the
 parent's execution guard and only their supplied exploration capabilities. They do not claim main
 input or deliver completions to main history. Join all owned branches before settlement; a late
 title does not block main requests. Title and tool completions ask the recorder to recheck
@@ -29,10 +28,11 @@ See [providers](../features/providers.md) for route/auth and request retry polic
 
 ### Session execution
 
-`SessionExecution` now owns the live run. [Turn ordering](sessions.md#session-loop) is still
-separate in `SessionExecution` and `ConversationRunner`. A shared `SessionLoop` must pair the
-winning response with its effective offers and context stamp, and require an accepted save
-before dispatch. Stream cleanup alone does not establish that boundary.
+`SessionExecution` owns the live run. `SessionLoop` enforces [turn ordering](sessions.md#session-loop)
+for main and auxiliary requests. Each exchange returns the whole attempt, including the winning
+response, tool offers and any context stamp. The loop requires an accepted save and a successful
+response before dispatch. Main calls use the execution's scheduler; auxiliary calls run in order
+with their own recorder. Stream cleanup alone does not establish that boundary.
 
 Target owners are below. Only `SessionExecution` has its final name; keep the other current
 names until their responsibilities change.
@@ -67,7 +67,7 @@ Stop can interrupt preparation without sending a partial request. Compaction use
 capture when reading history; it rechecks the execution before using the result or saving a summary.
 
 Accepted input stays pending through model, client and context preparation, including the
-live delegation eligibility check. Before `IChatClient.GetStreamingResponseAsync`, the
+live delegation eligibility check. Before `LlmModel.StreamAsync`, the
 guarded main-request transaction records the attempt, places assigned inputs and activates
 any new [context snapshot](context.md). If that commit fails, do not contact the provider;
 fence continuation. After a committed attempt, keep
@@ -125,8 +125,9 @@ changes coalesce into watched-state hints, not durable writes or elapsed-time ti
 
 ## Tool dispatch
 
-**Today:** `ToolCatalog` holds reusable tools. `ToolInvoker` passes arguments and one of two
-contexts to `RunAsync`. The [migration checks](../development/architecture-audit.md#tool-migration)
+**Today:** `ToolCatalog` holds reusable bindings. `ToolInvoker` checks the offer, strips
+supported scheduling options and passes the remaining arguments and the effective context
+to the binding. The [migration checks](../development/architecture-audit.md#tool-migration)
 cover the changes below.
 
 **Decided design:** keep definitions shared and create **one `AgentTool` instance per call**.
@@ -134,10 +135,10 @@ The tool does the work. Urd handles scheduling, cancellation, diagnostics, resul
 pruning, recording and delivery.
 
 **Read pilot:** `ReadDefinition` uses the same field names and limits to build the three
-schemas and parse each call. `ReadTool` binds a definition to the existing file queue. It
-passes the validated input straight to the reader, without a JSON translation step. The
-catalogue still shares each bound tool; only the input is per call. This is not the target
-per-call `AgentTool` lifecycle or a general schema framework.
+schemas and parse each call. `ReadTool` binds a definition to the shared file queue.
+After validation it creates a `ReadCall` (`AgentTool<ReadInput>`) with that invocation’s
+arguments, context and cancellation token. `RunAsync()` queues the read with an instance
+callback. No second JSON representation or catalogue-wide migration is needed.
 
 ### Before a call
 

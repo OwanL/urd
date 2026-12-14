@@ -45,9 +45,15 @@ On Windows with stable desktop VS Code, tray **Open in VS Code** installs the bu
 
 Run `./Package.sh`, extract the tarball in a writable folder, and run `./Start.sh --isolated-profile` from the extraction. Keep the terminal open; Ctrl+C stops the backend. For headless use `./Start.sh --no-open --isolated-profile` and open the printed loopback address on that host. Use `--data-root <absolute-path>` instead of `--isolated-profile` to reuse a test profile. Launch requires no SDK, Node, npm, Git or `sudo`.
 
+**Linux x64 command setup.** The first normal `Start.sh` launch of a new Linux x64 package
+tries to register `~/.local/bin/urd`. If needed, it adds a marked PATH block to a supported
+shell startup file. `--no-open` does not suppress setup. Use `URD_SKIP_CLI_SETUP=1 ./Start.sh`
+to skip it on that launch. Isolated and explicit-profile launches skip it automatically.
+Use `urd remove` before moving or removing a registered package. See [CLI setup and repair](../development/server.md#command-setup).
+
 Edit extracted `source/` and run `./Build.sh`; start `Start.sh` in the newly printed folder with an isolated profile. To share the edits run `./Package.sh` in the copy containing them. Normal launches share the per-user profile and require stopping the previous host first. Linux uses a foreground launcher, with no desktop registration.
 
-To manage trial builds from Urd, run `./Build.sh` once, then run `./Host.sh` from the same source root. The host listens on port `8765` by default and uses the normal profile unless you pass `--data-root <absolute-path>`. Stop any other server using that profile first. A switch shuts down the current server and backs up SQLite before starting the candidate. Choose **Keep** before the trial expires, or the host restores the previous database and build. Rollback does not undo changes outside the SQLite database, such as files modified by tools.
+To manage trial builds from Urd, run `./Build.sh` once, then run `./Host.sh` from the same source root. The host listens on port `8765` by default and uses the normal profile unless you pass `--data-root <absolute-path>`. Stop any other server using that profile first. A switch shuts down the current server and backs up SQLite before starting the candidate. Choose **Keep** before the trial expires, or the host restores the previous database and build. Rollback also restores the browser cookie snapshot, not deleted chat images or files modified by tools.
 
 In **Settings → Builds**, use the X next to an unused build to permanently remove its folder. The running build and the build running the supervisor are protected, and deletion is unavailable during a build or switch trial. If profiles share the builds folder, delete only builds that none of your other profiles use.
 

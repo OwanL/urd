@@ -105,6 +105,12 @@ build `source/tools/portable-archive/PortableArchive.csproj` in Release and run
 `scripts/release-repository.test.sh` via `sh`, with the built `ReleaseRepository.dll` path,
 for the editable Git baseline and cross-target executable modes. These fixture checks don't
 replace packaging from an actual clean commit and inspecting the resulting archives.
+
+The Linux x64 suite includes command setup. To rerun it separately after the build, use
+`bash scripts/command-setup.test.sh source/hosting/server/bin/LocalTests/Release/net10.0`.
+This copies the test apphost to a temporary package and uses a disposable home for registration,
+repair and removal. Never test setup against your own shell files.
+
 On Windows, run `node --test scripts/windows-entrypoints.test.mjs scripts/windows-staged-replacement.test.mjs`
 for the command wrappers and staged promotion. The promotion fixture uses a temporary local NTFS tree
 and disposable processes; it never runs Build against the working copy or uses a Urd profile.
@@ -160,7 +166,7 @@ the fixture and preparation guards only; it does not launch Urd or Chromium.
 
 On Linux x64, run `bash scripts/test.sh` for local end-to-end verification. It checks
 and builds the UI, builds the Release backend, and runs the backend, Chromium,
-UI/server integration, VS Code and release fixture suites. The backend and UI
+UI/server integration, VS Code, command setup and release fixture suites. The backend and UI
 builds overlap. The real-server suites use this run's UI bundle without replacing
 `source/ui/dist`. The runner reports each stage's time, total wall time, and a
 directory with all logs. Only the local test build omits the Git revision from

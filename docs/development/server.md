@@ -180,6 +180,83 @@ shutdown as Ctrl+C. The icon is removed after shutdown finishes. Tray failures g
 and never stop the server. On Windows 11 the icon is shown on the taskbar rather than in the
 hidden-icons overflow, unless it has been hidden in Settings → Personalization → Taskbar.
 
+## Local CLI
+
+Use a CLI-capable `Urd.Server --cli` followed by a command. This enters the command handler
+before server initialisation. It doesn't use the browser API or start a second server for lookup.
+
+- `test` and `build` use the nearest enclosing Urd checkout. `--source <directory>` selects
+  an exact checkout root. Only use a trusted checkout: these commands run its scripts and
+  return their exit code. Tests require Linux x64. Building doesn't activate the result.
+- For the commands below, append `--data-root <absolute directory>` to select a profile.
+  Without it the command uses the OS user profile, not a directory in the checkout.
+
+Running-profile commands currently require Linux x64 with `SO_PEERPIDFD`, accessible procfs
+and a server supporting the same discovery protocol. A local socket connects the command to
+the selected profile. The client checks peer credentials and the live peer's exclusive lock
+against the device and inode of `urd.lock`. Missing proof means **unknown**, not stopped.
+A PID, HTTP response or matching port is not sufficient. Never start a replacement on that basis.
+
+| Command | Result |
+| --- | --- |
+| `status` / `open` | Print the verified loopback origin. `open` also requests the default browser. |
+| `builds` | Supervision, current build, schema, trial build, `AttemptId` and at most 100 catalogue entries. No raw build output. |
+| `logs` | Up to 50 timestamped event names from the final 64 KiB of each structured log rotation. `Omitted` covers truncation, partial lines and unsupported events. No details or `server.log`. |
+| `doctor` | Origin, protocol, supervision, structured log availability and omissions. |
+| `settings` | Read the supported settings through the running profile's preference manager. |
+| `settings set <name> <value>` | Set `alwaysAnimate` or `attentionSounds` to a boolean, `compactionTriggerTokenCount` to a positive integer, or `workingDirectory` to an existing absolute directory. Use `default` to reset the latter two. |
+
+A lost reply to a write does not imply failure to save. Read back the setting before retrying.
+Log limits bound bytes and rows, not the time a stalled filesystem can take to read a regular file.
+
+### Command setup
+
+On Linux x64, a normal launch of a marked package through `Start.sh` attempts setup after
+the server starts listening. Successful registration is remembered across launches.
+`--no-open` still counts. To skip a launch, set `URD_SKIP_CLI_SETUP=1`. An explicit
+`--data-root` (even the default path), `--isolated-profile`, build, trial, direct server or
+host launch does not trigger registration. Windows and macOS do not have this setup path.
+
+- `./app/Urd.Server --cli setup` registers the portable master. For a checkout, explicitly
+  choose a CLI-capable build: `./builds/<id>/app/Urd.Server --cli setup --master "$PWD"`
+  from the checkout root. This selects the command runtime, **not** the profile's current build.
+  Keep that build available. This is an explicit choice, not a check that the build was confirmed.
+  Switching the running build never retargets the command.
+- Setup creates a per-user shim in `~/.local/bin`. If the directory isn't on PATH, it needs
+  a writable, user-owned `.bashrc`, `.zshrc` or `.config/fish/config.fish` at the standard
+  location. It won't replace an unrelated command. Open a fresh shell after a PATH edit.
+  For other shells and custom locations, add the directory yourself and run setup explicitly.
+  Removing the marked block stops Urd adding that directory to new agent shells. It does
+  not remove the shim or strip a directory already on the inherited PATH.
+- `urd remove` removes the unchanged shim and exact marked PATH block. A small receipt
+  (`~/.local/bin/.urd-setup`) prevents automatic reinstallation. To change masters, remove
+  the old command first. If the shim is missing, use a CLI-capable `Urd.Server --cli remove`.
+  Resolve conflicting edits before retrying. Re-run the original setup command for repair.
+  Avoid concurrent edits: setup checks the shell file again before replacing it, but cannot
+  lock out an unrelated editor.
+
+### Host control
+
+Only a cooperating `Host.sh --standalone` accepts lifecycle commands. This is a foreground
+Linux x64 launch directly from an interactive Bash session leader in a user session scope.
+A direct server, ordinary host, wrapper, managed service or unrecognised launch cannot opt in
+through discovery. The host and the selected build must both support the protocol.
+
+- `switch <build-id>` starts an eligible trial through the host. Use the returned `Id` or
+  `builds` → `AttemptId` with `keep <attempt-id>` or `rollback <attempt-id>`. An expired
+  or superseded attempt cannot be confirmed. A lost reply is not a reason to switch again.
+- `stop` and `restart` interrupt sessions without confirmation and wait for cleanup.
+  An unconfirmed trial rolls back first. Restoration covers the database and browser cookie
+  snapshot, **not deleted chat images**. Restart requires a verified fresh child on the
+  confirmed build. Stop checks release of both original leases, not just loss of discovery.
+
+A timeout, disconnect or error can mean the result is unknown. Check `status` and `builds`
+before taking another action. An accepted shutdown can outlive the shell that requested it.
+An unsuccessful drain or restore may require recovery with the original host and state file.
+Do not substitute a newer build or bypass the service manager. There is no automatic stopped-profile
+start: only if you independently know the profile is stopped and unmanaged, choose the appropriate
+existing launcher explicitly. No CLI command controls managed services.
+
 ## HTTP and local access
 
 - Public `GET /health` or `HEAD /health` returns **204**, without a body or private state.
@@ -708,8 +785,9 @@ Do not automatically create another chat to hide that uncertainty.
 `Program.RunServerAsync(ServerOptions, Action<Uri>, CancellationToken)` owns one run.
 `ServerOptions` validates paths/ports without I/O. The run creates the explicit directory,
 opens `urd.lock` with exclusive sharing, then opens `urd.sqlite` and composes one store,
-session manager and provider manager. Production sessions borrow
-`ProviderManager.CreateChatClient(expectedBinding)` clients, without disposing them.
+session manager and provider manager. Production sessions bind the frozen selection through
+`ProviderManager.GetModel`. Execution-specific [transport](../architecture/provider-resilience.md#connection-and-request-lifetimes)
+ends with the run. The manager owns the shared clients.
 Constructors and health/read requests do not start LLM work. An internal overload
 accepts an owned client factory only for controlled composition tests; it is not a
 CLI fake-provider mode. Those clients are disposed only after successful drain.

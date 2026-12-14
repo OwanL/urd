@@ -8,25 +8,17 @@ one machine, not distributed coordination.
 
 ## Provider architecture
 
-**Decided design, not yet implemented.** A `Provider` represents one configured connection.
-Two Ollama endpoints are two `CustomProvider` instances. Sessions use a model without knowing
-how it authenticates, connects or translates messages.
+A `Provider` is a lightweight view of one configured connection. Two Ollama endpoints
+remain distinct even when they serve the same model ID. The view uses the existing route,
+authentication and protocol implementations rather than a second class hierarchy.
 
-```text
-Provider
-├── OpenAIApiProvider      API key
-├── ChatGptProvider        subscription
-├── GitHubCopilotProvider  protocol selected per model
-└── CustomProvider         compatible endpoints, including Ollama
-```
-
-`ModelSelector` chooses a model and settings. `Provider.GetModel` binds that frozen,
-secret-free `LlmSelection` to a lightweight `LlmModel`. It does not select again, capture
+`ModelSelector` chooses a model and settings. `ProviderManager.GetModel` validates that frozen,
+secret-free `LlmSelection` and asks its provider to bind an `LlmModel`. It does not select again, capture
 credentials or take ownership of shared resources. The harness streams a prepared request:
 
 ```csharp
-var model = provider.GetModel(selection);
-await foreach (var update in model.StreamAsync(request, cancellation)) {
+var model = providers.GetModel(selection);
+await foreach (var update in model.StreamAsync(messages, options, cancellation)) {
   // Process the update through the shared response runner.
 }
 ```
@@ -36,9 +28,9 @@ await foreach (var update in model.StreamAsync(request, cancellation)) {
 - `ProviderManager` owns configured providers, persistence, shared transport pools and shutdown.
   Keep one place to admit work, coordinate simultaneous refreshes and reject stale results.
   Edits, replacement, disconnection, removal and shutdown must invalidate obsolete bindings.
-- `Provider` exposes a `Models` snapshot, catalogue refresh and `GetModel`. Share the refresh
-  algorithm and its safeguards. Implementations supply authentication, model discovery,
-  transport choices and protocol selection. A refresh cannot change a running selection.
+- `Provider` supplies catalogue enrichment, model discovery and binding, route-specific
+  authentication decisions and inference options. Keep refresh coordination and its
+  safeguards shared. A refresh cannot change a running selection.
 - `ProviderRequests` runs the **same** inference pipeline for `LlmModel.StreamAsync` and the
   public `IChatClient` adapter. It coordinates health, retries, fallback, pause and cancellation.
   Each attempt checks current credentials and authority. For Copilot, resolve the endpoint
@@ -56,7 +48,11 @@ await foreach (var update in model.StreamAsync(request, cancellation)) {
 | Execution | Reusable transport and continuation for main requests. Release on execution end; invalidate continuity on parking, compaction or response replacement. The harness signals these events without naming a socket or provider. |
 | Provider attempt | One usage observation, including on retry. No provisional response authorises tool calls. |
 
-Keep `UsageAttribution` (session, execution and purpose) separate from permission to use
+[ModelConversation](../../source/backend/harness/providers/ModelConversation.cs) carries fallback across executions.
+[ModelRun](../../source/backend/harness/providers/ModelRun.cs) binds the model lazily, attaches the session
+identifier and transport to main requests only, and disposes the transport at the end of the run.
+
+Keep `UsageContext` (session, execution and purpose) separate from permission to use
 conversation caching or send an identifier. Title, pruning and summary calls may charge the
 parent without consuming its continuation or fallback. Pass pause/resume, wait reporting and
 cache observation separately from accounting. Strip internal metadata before transport.

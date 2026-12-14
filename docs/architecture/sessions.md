@@ -2,9 +2,9 @@
 
 ## Session core
 
-**Decided design.** Keep the existing hierarchy. Share the model algorithm through
-`SessionLoop` rather than adding another base class. The loop and the
-[execution changes](execution.md#session-execution) are planned, not yet implemented.
+Keep the existing hierarchy. Main and auxiliary requests share [turn ordering](#session-loop)
+through `SessionLoop` rather than another base class. The [execution](execution.md#session-execution)
+owns the lifetime.
 
 ```text
 SessionBase
@@ -28,19 +28,17 @@ Keep differences on the session that understands them. For example, `SelectTitle
 `PrimarySession` selects the first user prompt; on `SubagentSession` it selects the assignment,
 not the quoted parent context. `SessionExecution` should not branch on session kind to decide.
 
-`TitleSession` and `PruningSession<T>` use `SessionLoop` without inheriting `SessionBase`.
+`TitleGenerator` and `StartingResourcePruner` use `SessionLoop` without inheriting `SessionBase`.
 They keep their own records, limited tools and usage attribution under the parent's execution
 guard. They have no registry entry, external input queue, independent Stop or resume. The parent
-execution starts and joins title work without blocking main requests. `TitleSession` handles
+execution starts and joins title work without blocking main requests. `TitleGenerator` supplies rules for
 the prompt, validation, one correction and fallback. Tool turns do not consume the correction.
 
 Prepass describes when a session runs, not a separate inheritance layer. `StartingContextBuilder`
-discovers resources, excludes protected items and creates the relevant pruning sessions with
-typed candidates. Use `PruningSession.CreateForTools`, `PruningSession.CreateForSkills` and
-`PruningSession.CreateForInstructions`. These factories construct sessions without starting
-work or making network calls. The builder calls `RunAsync` separately, running independent
-selections concurrently and waiting for them to finish. The parent retains cancellation
-authority. All three share one generic algorithm with [category-specific pruning rules](context.md#pruning).
+discovers resources, excludes protected items and passes typed candidates to the pruner.
+The builder runs independent selections concurrently and waits for them to finish. The parent
+retains cancellation authority. Tools, skills and instructions share one generic algorithm
+with [category-specific pruning rules](context.md#pruning).
 
 Keep [history compaction](context.md#history-compaction) separate. Its one-shot summary
 forbids tools. Do not fabricate a request identity or a second history to use the loop.

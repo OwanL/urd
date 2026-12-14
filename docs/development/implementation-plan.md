@@ -1,6 +1,10 @@
 # Urd implementation plan
 
-**Linux x64 implementation and verification.** See the [delivered CLI scope](server.md#command-setup) for the limits on launch authority, setup and host control. Windows and macOS have not been qualified for those features.
+**Open.** The Linux x64 suite passed at `5a4a0b72`. That verifies the [implemented commands](server.md#local-cli), not every acceptance criterion. The following work remains:
+
+- **F4 — start and service control.** There is no `urd start`. Stop and restart require an opted-in foreground host. Rejecting an unverified service is necessary, but does not demonstrate manager-controlled start, stop or restart. Verify the owner of the profile separately from the choice of build.
+- **F1/F2 — native discovery and setup.** Windows and macOS lack the running-profile discovery and registration paths. Implement and test them on their native platforms, including the Windows package versus stage distinction.
+- **A/F — native verification.** Check Windows spill-file permissions at creation, macOS behaviour, native vault recovery and fresh Zsh and fish sessions. Bash tests and startup-file inspection do not cover those cases.
 
 This roadmap follows the [architecture audit](architecture-audit.md) and a source review at `0478da76`. The architecture guides own the target design. The clean, pushed starting point is `00e9eea2`. The owner approved the roadmap as a programme of work, not a blanket approval of proposals or changes in behaviour.
 

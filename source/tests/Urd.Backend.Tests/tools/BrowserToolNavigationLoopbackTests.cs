@@ -87,11 +87,16 @@ public sealed class BrowserToolNavigationLoopbackTests(BrowserTestHost browser) 
     await page.GetByRole(AriaRole.Textbox, new() { Name = "Depart" }).FocusAsync();
     Task<ToolOutput> press = CallAsync("press", ("key", "Enter"));
     try {
-      await firstRequested.Task.WaitAsync(StepTimeout);
+      using var startDeadline = new CancellationTokenSource(StepTimeout);
+      await firstRequested.Task.WaitAsync(startDeadline.Token);
+      // The server can receive the POST before Chromium reports its navigation to the tracker.
+      while (navigation.Version == version)
+        await Task.Delay(10, startDeadline.Token);
+
       // Check the navigation wait itself: Playwright's snapshot can independently wait for commit.
       Task<NavigationWait> loading = navigation.WaitAfterAsync(version, allowGrace: false, CancellationToken.None);
       replace.SetResult();
-      await replacementRequested.Task.WaitAsync(StepTimeout);
+      await Task.WhenAll(firstAborted.Task, replacementRequested.Task).WaitAsync(StepTimeout);
       await Assert.ThrowsAsync<TimeoutException>(() => loading.WaitAsync(TimeSpan.FromMilliseconds(500)));
     } finally {
       replace.TrySetResult();

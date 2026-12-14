@@ -13,16 +13,16 @@ Static review of `3f83415d` · 15 December 2026 · **No implementation changes.*
 
 | Scope | Physical lines saved | Accounting |
 | --- | ---: | --- |
-| Production: obsolete code | 169–183 | Includes only the production line of MA9 |
+| Production: obsolete code | 178–192 | Includes only the production line of MA9 |
 | Production: consolidation | 216–266 | After replacement logic and caller changes |
 | Production: readability | −5 to 0 | Allows five added lines in MA12 |
-| **Production subtotal** | **380–449** | Excludes tests, mockups and tooling |
+| **Production subtotal** | **389–458** | Excludes tests, mockups and tooling |
 | Tests | 224–272 | Includes three MA9 assertions, excludes the MA6 mockup |
 | Mockups | 52 | MA6, an unimported helper |
 | Tooling | 0 | No credited deletion |
-| **All counted code** | **656–773** | Net reduction, not gross deleted lines |
+| **All counted code** | **665–782** | Net reduction, not gross deleted lines |
 
-These estimates treat Urd as the application, not its assemblies as a supported public SDK. If external assembly compatibility is required, set aside MA4 and MA7 in full: the estimate still comes to **340–407 production lines** and **616–731 lines overall**.
+These estimates treat Urd as the application, not its assemblies as a supported public SDK. If external assembly compatibility is required, set aside MA4 and MA7 in full: the estimate still comes to **349–416 production lines** and **625–740 lines overall**.
 
 The baseline contains approximately 114k production lines, 93k test lines, 7.6k mockup lines and 2.5k tooling lines. Counts use physical lines including comments and whitespace in tracked source, styles, markup, SQL, scripts and build definitions, not vendored code, output, package metadata or prose. This is a modest reduction, not a rewrite. Estimates are not measured diffs; do not claim success until implementation reduces total authored code with coverage intact.
 
@@ -53,6 +53,12 @@ Under `source/ui`, neither `chat/TranscriptWarmth.ts:59` (`adjustTranscriptWarmt
 ### MA7 · Retire a snapshot record and an exception helper with no consumers · 10–11 LOC saved
 
 Under `source/backend/harness`, `sessions/transcript/Messages.cs:12–17` declares `MessagePreview` but `sessions/state/SessionState.cs:21` has a first-user string and pending inputs, not a `MessagePreview`. No baseline construction, reference, serializer registration or lookup uses the record. Remove it and its execution import, not the cursor/page used by `SessionTranscriptRoutes.cs:85`. Separately, `providers/ProviderOperationException.cs:224` has an uncalled `IsContextWindowExceeded(ClientResultException)` wrapper. `FromProviderError` already reads details once and checks `IsContextWindowExceededCode` at 61. Keep that predicate (also used at 134 and 159) private to its type. Check snapshot/content contracts and overflow classification. This assumes Urd’s application boundary, not external consumers of the assembly.
+
+### MA13 · Trim the subagent composer’s separate Send styling · 9 LOC saved
+
+Under `source/ui/chat`, `composer/Composer.tsx:185–222,265–299` and `subagents/SubagentComposer.tsx:31–72` already share input styles, `ComposerControls` and `SessionIndicators` (via `Chat.tsx:842` for main chats). The main form uses `composer/ComposerAction.tsx:67–68,188–195` for its changing Send/Stop icon. The child shows static model and effort labels and a disabled paper-plane `IconButton`. The main composer’s `readOnly` prop only affects the textarea; it would not disable the pickers or submission logic.
+
+Only `SubagentComposer.tsx:56` uses `.composer-send`, always disabled. In `composer/composer.css:325–340`, the enabled hover rule cannot match and the disabled rule overrides every base declaration except `border-radius`. Move that radius into the disabled rule (16 lines become 7). If visual parity is wanted, share the idle glyph and disabled styling separately, not the action logic. Keep native disabling, child metrics and overflow focus (`source/ui/tests/browser/SubagentView.cases.ts:73–104`). Only the CSS cleanup is counted.
 
 ### SE1 · Require the execution timer for tool tracking · 6–8 LOC saved
 

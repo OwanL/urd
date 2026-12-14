@@ -13,7 +13,7 @@ internal sealed record ProfileLog(bool Available, bool Omitted, IReadOnlyList<Lo
     foreach (string name in new[] { "errors.previous.jsonl", "errors.jsonl" }) {
       string path = Path.Combine(root, name);
       try {
-        using var stream = LinuxProfileLease.OpenLog(path);
+        using var stream = LinuxProfileLease.OpenRegularFile(path);
         long length = stream.Length;
         int size = (int)Math.Min(length, MaximumBytes);
         stream.Position = length - size;

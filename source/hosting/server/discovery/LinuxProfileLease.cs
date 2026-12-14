@@ -20,22 +20,22 @@ internal static class LinuxProfileLease {
 
   internal static bool SameUser(Socket connection) => Peer(connection) > 0;
 
-  private static int Peer(Socket connection) {
+  internal static int Peer(Socket connection) {
     Span<byte> credentials = stackalloc byte[12]; // Linux ucred: pid, uid, gid
     return connection.GetRawSocketOption(SocketLevel, PeerCredentials, credentials) == credentials.Length &&
         BitConverter.ToUInt32(credentials[4..]) == geteuid() ? BitConverter.ToInt32(credentials) : 0;
   }
 
-  internal static bool Verify(Socket connection, string root, int leaseFd) {
+  internal static bool Verify(Socket connection, string root, int leaseFd, bool hostLease = false) {
     try {
-      return VerifyPeer(connection, root, leaseFd);
+      return VerifyPeer(connection, root, leaseFd, hostLease);
     } catch (Exception error) when (error is SocketException or IOException or UnauthorizedAccessException) {
       // Missing SO_PEERPIDFD, inaccessible procfs or a disappearing peer is not proof.
       return false;
     }
   }
 
-  private static bool VerifyPeer(Socket connection, string root, int leaseFd) {
+  private static bool VerifyPeer(Socket connection, string root, int leaseFd, bool hostLease) {
     int pid = Peer(connection);
     if (pid <= 0 || leaseFd < 0)
       return false;
@@ -46,7 +46,7 @@ internal static class LinuxProfileLease {
       return false;
     int fd = BitConverter.ToInt32(bytes);
     using var peer = new SafeFileHandle(fd, ownsHandle: true);
-    string path = Path.Combine(root, "urd.lock");
+    string path = Path.Combine(root, hostLease ? "urd-host.lock" : "urd.lock");
     if (peer.IsInvalid || !Owned(root, DirectoryMode, out _) || !Owned(path, RegularFileMode, out var lease))
       return false;
 
@@ -56,8 +56,22 @@ internal static class LinuxProfileLease {
         current.Inode == lease.Inode && poll(ref watch, 1, 0) == 0;
   }
 
+  internal static bool TakeReleasedLease(FileStream file, string path) {
+    const int exclusiveNonBlocking = 2 | 4, emptyPath = 0x1000;
+    if (flock(file.SafeFileHandle, exclusiveNonBlocking) != 0 || !Owned(path, RegularFileMode, out var current))
+      return false;
+#pragma warning disable S3869 // FileStream owns the open handle throughout the verification.
+    int descriptor = (int)file.SafeFileHandle.DangerousGetHandle();
+#pragma warning restore S3869
+    return StatPath(descriptor, "", emptyPath, IdentityFields, out var held) == 0 &&
+        current.DeviceMajor == held.DeviceMajor && current.DeviceMinor == held.DeviceMinor && current.Inode == held.Inode;
+  }
+
+  [DllImport("libc")]
+  private static extern int flock(SafeFileHandle file, int operation);
+
   // Open without following a swapped symlink or waiting on a FIFO. Check the handle, not the pathname.
-  internal static FileStream OpenLog(string path) {
+  internal static FileStream OpenRegularFile(string path) {
     const int nonBlocking = 0x800, noFollow = 0x20000, closeOnExec = 0x80000, emptyPath = 0x1000;
     int fd = Open(path, nonBlocking | noFollow | closeOnExec);
     if (fd < 0) {

@@ -19,6 +19,7 @@ internal sealed class BuildManagement : IAsyncDisposable {
   private readonly BuildHostStateStore? stateStore;
   private readonly BuildRunner? runner;
   private BuildTrialState? pending;
+  private int requestedExit;
   private bool stopping;
   private bool rollingBack;
 
@@ -146,7 +147,45 @@ internal sealed class BuildManagement : IAsyncDisposable {
     return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
   }
 
-  internal async Task<IResult> ConfirmAsync() {
+  internal async Task<string?> ApplyAsync(string[] args) {
+    if (args is ["keep", var keep]) {
+      IResult result = await ConfirmAsync(keep);
+      return result is IStatusCodeHttpResult { StatusCode: 200 } ? keep : null;
+    }
+    lock (gate) {
+      if (stateStore is null || stopping || runner?.IsRunning() == true)
+        return null;
+      if (args is ["switch", var target]) {
+        Switch(target);
+        return pending?.AttemptId;
+      }
+      BuildHostState state = stateStore.Read();
+      if (args is ["rollback", var attempt] && attempt == attemptId) {
+        Rollback();
+        return rollingBack ? attempt : null;
+      }
+      if (args is not ["stop" or "restart"])
+        return null;
+      if (state.ActiveTrial is { } trial) {
+        if (!CanDecide(trial) || state.CurrentBuildId != trial.PreviousBuildId)
+          return null;
+        Rollback();
+        if (!rollingBack)
+          return null;
+      } else {
+        if (state.CurrentBuildId != buildId)
+          return null;
+        stopping = true;
+        requestShutdown();
+      }
+      requestedExit = args[0] == "stop" ? BuildHostProtocol.StopRequestedExitCode : BuildHostProtocol.RestartRequestedExitCode;
+      return args[0] == "restart" ? state.CurrentBuildId : buildId;
+    }
+  }
+
+  internal Task<IResult> ConfirmAsync() => ConfirmAsync(null);
+
+  private async Task<IResult> ConfirmAsync(string? expectedAttempt) {
     string? backup = null;
     BuildCookieBackup? cookieBackup = null;
     IResult? error = null;
@@ -157,7 +196,7 @@ internal sealed class BuildManagement : IAsyncDisposable {
         return Error(409, "Shutdown is already in progress.");
       stateStore.Update(state => {
         BuildTrialState? trial = state.ActiveTrial;
-        if (trial is null || !CanDecide(trial)) {
+        if (trial is null || !CanDecide(trial) || (expectedAttempt is not null && trial.AttemptId != expectedAttempt)) {
           error = Error(409, "There is no confirmable trial for this server.");
           return state;
         }
@@ -204,6 +243,8 @@ internal sealed class BuildManagement : IAsyncDisposable {
   // Called only after sessions and listeners have drained, while the store is still open.
   internal int FinishShutdown(UrdStore store) {
     lock (gate) {
+      if (requestedExit != 0)
+        return requestedExit;
       if (rollingBack)
         return BuildHostProtocol.RollbackRequestedExitCode;
       if (pending is null || stateStore is null)

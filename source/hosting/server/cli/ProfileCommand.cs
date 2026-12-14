@@ -11,7 +11,8 @@ internal static class ProfileCommand {
       root = path;
     }
     bool write = args is ["settings", "set", _, _];
-    if ((!write && args is not ["open" or "status" or "builds" or "logs" or "doctor" or "settings"]) ||
+    bool lifecycle = HostRoute.Valid(args);
+    if ((!write && !lifecycle && args is not ["open" or "status" or "builds" or "logs" or "doctor" or "settings"]) ||
         root is null || !Path.IsPathFullyQualified(root)) {
       await error.WriteLineAsync(CommandLine.Usage);
       return 2;
@@ -20,6 +21,8 @@ internal static class ProfileCommand {
       await error.WriteLineAsync("Profile commands require Linux x64.");
       return 1;
     }
+    if (lifecycle)
+      return await HostRoute.RunAsync(root, args, output, error);
     if (await ProfileDiscovery.QueryAsync(root, args) is not { } response) {
       await error.WriteLineAsync(write ? "Could not confirm the update. Read settings before retrying."
           : "Could not verify a response from the running profile.");

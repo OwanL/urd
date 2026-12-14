@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo 'Usage: Host.sh [--data-root <absolute directory>] [--port <port>] [--builds-root <absolute directory>] [--source-root <absolute directory>] [--state-file <absolute path>] [--no-tray] [--startup-timeout-seconds <seconds>] [--trial-timeout-seconds <seconds>] [--git-bash <absolute path>]' >&2
+  echo 'Usage: Host.sh [--standalone] [--data-root <absolute directory>] [--port <port>] [--builds-root <absolute directory>] [--source-root <absolute directory>] [--state-file <absolute path>] [--no-tray] [--startup-timeout-seconds <seconds>] [--trial-timeout-seconds <seconds>] [--git-bash <absolute path>]' >&2
   exit 2
 }
 
@@ -21,7 +21,7 @@ seen=' '
 while (($#)); do
   option=$1
   case "$option" in
-    --no-tray)
+    --no-tray|--standalone)
       [[ $seen != *" $option "* ]] || usage
       seen+="$option "
       args+=("$option")
@@ -73,4 +73,8 @@ if [[ -z $node ]]; then
 fi
 boot_build=$("$node" "$root/scripts/host-bootstrap.cjs" "$builds_root" "$state_file")
 args+=(--data-root "$data_root" --port "$port" --builds-root "$builds_root" --source-root "$source_root" --state-file "$state_file")
+# Preserve the ordinary exec and signal path. Opt-in also passes the open launch script.
+if [[ $seen == *' --standalone '* ]]; then
+  exec 9<"$root/Host.sh"
+fi
 exec "$boot_build/app/Urd.Server" --host "${args[@]}"

@@ -49,6 +49,7 @@ internal static class BuildHost {
     using var stateLease = new FileStream(options.StatePath + ".host.lock",
         FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     var store = new BuildHostStateStore(options.StatePath);
+    using var control = options.Standalone ? new HostControl(options.DataRoot, hostLease, store) : null;
     string? hostId = HostBuildId(options.BuildsRoot);
     IReadOnlyList<BuildEntry> builds = BuildCatalog.ListBuilds(options.BuildsRoot);
     string? fallbackBuildId = hostId ?? (builds.Count > 0 ? builds[0].BuildId : null);
@@ -66,11 +67,14 @@ internal static class BuildHost {
         RollBack(options, store, reconciled.ActiveTrial, RestartReason, null);
     }
 
+    string? launchedAttempt = null;
     while (!stopping.IsCancellationRequested) {
       BuildHostState state = store.Read();
       BuildTrialState? trial = state.ActiveTrial;
       if (trial is not null && trial.Phase != BuildHostProtocol.Pending)
         throw new InvalidOperationException("Unexpected active build trial.");
+      if (control is not null && launchedAttempt != trial?.AttemptId && trial is not null)
+        throw new InvalidOperationException("Trial did not originate from this host.");
       string id = trial?.CandidateBuildId ?? state.CurrentBuildId
           ?? throw new InvalidOperationException("No current build is selected.");
       string? directory = BuildCatalog.ResolveBuildDirectory(options.BuildsRoot, id);
@@ -104,6 +108,8 @@ internal static class BuildHost {
         }
       }
       using var child = new Process { StartInfo = StartInfo(options, executable, id, hostId, trial) };
+      control?.Prepare(child, id, trial?.AttemptId);
+      launchedAttempt = null;
       var log = new BuildLog(64, 8192);
       var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
       try {
@@ -119,6 +125,13 @@ internal static class BuildHost {
         Task error = DrainAsync(child.StandardError, Console.Error, log, ready, false);
         Task exited = child.WaitForExitAsync(CancellationToken.None);
         string? rollbackReason = null;
+        if (control?.Draining == true && trial is null) {
+          Task launch = await Task.WhenAny(ready.Task, exited, Task.Delay(options.StartupTimeout, stopping));
+          if (launch == ready.Task)
+            await control.ReadyAsync(child, stopping);
+          else
+            control.Reset();
+        }
         if (trial is not null) {
           Task started = await Task.WhenAny(ready.Task, exited, Task.Delay(options.StartupTimeout, stopping));
           if (!stopping.IsCancellationRequested && started == ready.Task) {
@@ -128,11 +141,21 @@ internal static class BuildHost {
                 ? current with { ActiveTrial = current.ActiveTrial with { Phase = BuildHostProtocol.AwaitingConfirmation,
                     ReadyAtUtc = now, DeadlineUtc = now + options.TrialTimeout } } : current);
             var elapsed = Stopwatch.StartNew();
+            if (control is not null)
+              await control.ReadyAsync(child, stopping);
             while (!stopping.IsCancellationRequested && !child.HasExited && elapsed.Elapsed < options.TrialTimeout) {
               BuildTrialState? current = store.Read().ActiveTrial;
-              if (current is null || current.AttemptId != attempt || current.Phase == BuildHostProtocol.Confirmed)
+              if (current is null || current.AttemptId != attempt || current.Phase == BuildHostProtocol.Confirmed ||
+                  (control is not null && current.Phase == BuildHostProtocol.RollingBack))
                 break;
-              await Task.WhenAny(exited, Task.Delay(TimeSpan.FromMilliseconds(250), stopping));
+              Task tick = Task.Delay(TimeSpan.FromMilliseconds(250), stopping);
+              if (control is null)
+                await Task.WhenAny(exited, tick);
+              else {
+                await control.WaitAsync(child, exited, tick, stopping);
+                if (control.Draining)
+                  break;
+              }
             }
             BuildTrialState? latest = store.Read().ActiveTrial;
             if (latest?.AttemptId == attempt && latest.Phase == BuildHostProtocol.Confirmed) {
@@ -140,7 +163,8 @@ internal static class BuildHost {
               trial = null;
             } else if (latest is null || latest.AttemptId != attempt) {
               trial = null;
-            } else if (!stopping.IsCancellationRequested && !child.HasExited && elapsed.Elapsed >= options.TrialTimeout) {
+            } else if (!stopping.IsCancellationRequested && !child.HasExited && control?.Draining != true &&
+                (control is null || latest.Phase != BuildHostProtocol.RollingBack) && elapsed.Elapsed >= options.TrialTimeout) {
               rollbackReason = "Confirmation timed out (dead-man's-switch)";
             }
           } else if (!stopping.IsCancellationRequested && started != exited) {
@@ -165,14 +189,21 @@ internal static class BuildHost {
         }
         if (rollbackReason is not null)
           await StopAsync(child);
-        else
-          await Task.WhenAny(exited, Task.Delay(Timeout.InfiniteTimeSpan, stopping));
+        else {
+          Task signal = Task.Delay(Timeout.InfiniteTimeSpan, stopping);
+          if (control is not null && !control.Draining)
+            await control.WaitAsync(child, exited, signal, stopping);
+          await Task.WhenAny(exited, signal);
+        }
         if (stopping.IsCancellationRequested)
           await StopAsync(child);
         await Task.WhenAll(output, error);
         if (stopping.IsCancellationRequested)
           return 0;
         int code = child.ExitCode;
+        // A failed drain is not permission to restore over the profile or launch another child.
+        if (control?.ObserveExit(code) == false)
+          return 1;
         if (trial is not null) {
           BuildTrialState? latest = store.Read().ActiveTrial;
           if (latest?.AttemptId == trial.AttemptId && latest.Phase == BuildHostProtocol.Confirmed) {
@@ -182,18 +213,33 @@ internal static class BuildHost {
             state = store.Update(current => current.ActiveTrial?.AttemptId == attempt && current.ActiveTrial.Phase != BuildHostProtocol.Confirmed
                 ? current with { ActiveTrial = current.ActiveTrial with { Phase = BuildHostProtocol.RollingBack } } : current);
             if (state.ActiveTrial?.AttemptId == attempt && state.ActiveTrial.Phase == BuildHostProtocol.RollingBack) {
-              rollbackReason ??= code == BuildHostProtocol.RollbackRequestedExitCode ? "Rolled back by user" : $"Candidate exited with code {code} during trial";
+              rollbackReason ??= (code == BuildHostProtocol.RollbackRequestedExitCode || control?.Stopping == true || control?.Restarting == true) ? "Rolled back by user" : $"Candidate exited with code {code} during trial";
               RollBack(options, store, state.ActiveTrial, rollbackReason, log.Snapshot());
-              continue;
+              if (control?.Restarting == true && !control.Restored(trial))
+                return 1;
+              if (control?.Stopping != true)
+                continue;
             }
             if (state.ActiveTrial?.AttemptId == attempt && state.ActiveTrial.Phase == BuildHostProtocol.Confirmed)
               FinishConfirmed(store, state.ActiveTrial);
           }
         }
+        if (control?.Stopping == true) {
+          if (trial is not null && !control.Restored(trial))
+            return 1;
+          await stateLease.DisposeAsync();
+          await hostLease.DisposeAsync();
+          await control.StoppedAsync();
+          return 0;
+        }
+        if (control?.Restarting == true)
+          continue;
         if (code == BuildHostProtocol.SwitchRequestedExitCode) {
           var pending = store.Read().ActiveTrial;
-          if (pending?.Phase == BuildHostProtocol.Pending)
+          if (pending?.Phase == BuildHostProtocol.Pending) {
+            launchedAttempt = pending.AttemptId;
             continue;
+          }
           await Console.Error.WriteLineAsync("Build host: switch requested without a valid pending trial.");
           return 1;
         }
@@ -221,6 +267,7 @@ internal static class BuildHost {
     start.ArgumentList.Add("--port"); start.ArgumentList.Add(options.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
     if (options.NoTray) start.ArgumentList.Add("--no-tray");
     if (options.GitBash is not null) { start.ArgumentList.Add("--git-bash"); start.ArgumentList.Add(options.GitBash); }
+    start.Environment.Remove(BuildHostProtocol.Generation);
     start.Environment[BuildHostProtocol.State] = options.StatePath;
     start.Environment[BuildHostProtocol.BuildsRoot] = options.BuildsRoot;
     start.Environment[BuildHostProtocol.SourceRoot] = options.SourceRoot;

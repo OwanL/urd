@@ -3,6 +3,7 @@ namespace Urd.Server;
 internal sealed record BuildHostOptions(
     string DataRoot, int Port, string BuildsRoot, string? SourceRoot, string StatePath,
     TimeSpan StartupTimeout, TimeSpan TrialTimeout, bool NoTray, string? GitBash) {
+  internal bool Standalone { get; init; }
   internal TimeSpan ProfileLeaseTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
   public static BuildHostOptions Parse(string[] args) {
@@ -16,6 +17,11 @@ internal sealed record BuildHostOptions(
       string name = args[i++];
       if (!seen.Add(name))
         throw new ArgumentException($"Duplicate option '{name}'.");
+      if (name == "--standalone") {
+        if (!StandaloneLaunch.IsInteractive())
+          throw new ArgumentException("Standalone control requires a Linux x64 foreground user session.");
+        continue;
+      }
       if (name == "--no-tray") {
         noTray = true;
         continue;
@@ -42,7 +48,7 @@ internal sealed record BuildHostOptions(
     if (dataRoot is null || buildsRoot is null || port is null)
       throw new ArgumentException("--data-root, --port and --builds-root are required.");
     return new(dataRoot, port.Value, buildsRoot, sourceRoot, statePath ?? Path.Combine(dataRoot, "host-state.json"),
-        TimeSpan.FromSeconds(startupSeconds), TimeSpan.FromSeconds(trialSeconds), noTray, gitBash);
+        TimeSpan.FromSeconds(startupSeconds), TimeSpan.FromSeconds(trialSeconds), noTray, gitBash) { Standalone = seen.Contains("--standalone") };
   }
 
   private static string AbsolutePath(string value, string option) {

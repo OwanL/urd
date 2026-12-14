@@ -68,6 +68,13 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
               continue;
             deadline.Token.ThrowIfCancellationRequested();
             deadline.CancelAfter(TimeSpan.FromSeconds(2));
+            if (args is ["host", ..]) {
+              // An accepted action may withdraw discovery before its admission reply.
+              using var admission = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+              byte[] decision = await operations.HostAsync(client, args);
+              await WriteAsync(stream, decision, admission.Token);
+              continue;
+            }
             byte[] result = await operations.RunAsync(args);
             if (result.Length <= MaximumResponse)
               await WriteAsync(stream, result, deadline.Token);
@@ -89,7 +96,10 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
       (await QueryAsync(root, [], cancellation))?.Origin;
 
   internal static async Task<(Uri Origin, string? Result)?> QueryAsync(string root, string[] args,
-      CancellationToken cancellation = default) {
+      CancellationToken cancellation = default) => await QueryAsync(root, args, null, cancellation);
+
+  internal static async Task<(Uri Origin, string? Result)?> QueryAsync(string root, string[] args,
+      int? expectedChild, CancellationToken cancellation) {
     if (!Supported)
       return null;
     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -102,6 +112,8 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
       await stream.ReadExactlyAsync(reply, deadline.Token);
       int port = BinaryPrimitives.ReadUInt16LittleEndian(reply.AsSpan(1));
       int fd = BinaryPrimitives.ReadInt32LittleEndian(reply.AsSpan(3));
+      if (expectedChild is not null && LinuxProfileLease.Peer(client) != expectedChild)
+        return null;
       if (reply[0] != Version || port == 0 || fd < 0 || !LinuxProfileLease.Verify(client, root, fd) || deadline.IsCancellationRequested)
         return null;
       var origin = new Uri($"http://127.0.0.1:{port}");
@@ -115,7 +127,7 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
       await WriteAsync(stream, request, deadline.Token);
       byte[] result = await ReadAsync(stream, MaximumResponse, deadline.Token);
       using var document = JsonDocument.Parse(result);
-      if (!LinuxProfileLease.Verify(client, root, fd) || deadline.IsCancellationRequested)
+      if ((!LinuxProfileLease.Verify(client, root, fd) && args is not ["host", ..]) || deadline.IsCancellationRequested)
         return null;
       return (origin, JsonSerializer.Serialize(document.RootElement));
     } catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) {
@@ -125,14 +137,14 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
     }
   }
 
-  private static async Task WriteAsync(NetworkStream stream, byte[] payload, CancellationToken cancellation) {
+  internal static async Task WriteAsync(NetworkStream stream, byte[] payload, CancellationToken cancellation) {
     byte[] length = new byte[sizeof(int)];
     BinaryPrimitives.WriteInt32LittleEndian(length, payload.Length);
     await stream.WriteAsync(length, cancellation);
     await stream.WriteAsync(payload, cancellation);
   }
 
-  private static async Task<byte[]> ReadAsync(NetworkStream stream, int limit, CancellationToken cancellation) {
+  internal static async Task<byte[]> ReadAsync(NetworkStream stream, int limit, CancellationToken cancellation) {
     byte[] length = new byte[sizeof(int)];
     await stream.ReadExactlyAsync(length, cancellation);
     int size = BinaryPrimitives.ReadInt32LittleEndian(length);

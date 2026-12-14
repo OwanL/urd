@@ -1,4 +1,3 @@
-using Microsoft.Extensions.AI;
 using Urd.Core.Compaction;
 using Urd.Core.Concurrency;
 using Urd.Core.Context;
@@ -11,10 +10,10 @@ namespace Urd.Core.Sessions;
 
 // Starts, stops and tracks a session's runs. The execution owns the work inside a run.
 internal sealed partial class SessionExecutionController(SessionBase session, UrdStore store, AsyncLock sessionLock,
-    Func<ProviderConnection, LlmApi?, IChatClient> createChatClient, ToolCatalog tools, PendingToolCalls pending,
+    Func<LlmSelection, LlmModel> getModel, ToolCatalog tools, PendingToolCalls pending,
     SessionManager? manager) {
   private readonly StartingContextBuilder startingContextBuilder = new(tools, instructionDiscovery: store.InstructionDiscovery);
-  private ChatGptSocketFallback? socketFallback;
+  private readonly ModelConversation conversation = new();
   private Guid? interruptedExecutionId;
 
   internal SessionExecution? Current { get; private set; }
@@ -26,10 +25,9 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
       bool recovering = false, Guid? resumeOperationId = null) {
     var executionStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var identity = new ExecutionIdentity(session.Id, executionId, session.HistoryRevision);
-    var fallback = selection.Connection.Route == ProviderRoute.ChatGpt ? socketFallback ??= new() : null;
-    Current = new SessionExecution(session, sessionLock, store, identity, createChatClient, selection,
-        startingContextBuilder, tools, pending, compaction, compactionSkipReason,
-        manager?.RemoteMcpTools, fallback) { ResumeOperationId = resumeOperationId };
+    Current = new SessionExecution(session, sessionLock, store, identity, getModel, selection,
+        startingContextBuilder, tools, conversation, pending, compaction, compactionSkipReason,
+        manager?.RemoteMcpTools) { ResumeOperationId = resumeOperationId };
     interruptedExecutionId = null;
     RetainedTask = Current.RunAsync(executionStart.Task, firstRequest, recovering);
     return executionStart;

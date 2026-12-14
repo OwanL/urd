@@ -90,13 +90,12 @@ public sealed class LlmSelectionTests {
     LlmSelection selection = (copilot ? CopilotSelection : TestLlmSelection.Default) with {
       ModelId = "chosen-model", ReasoningEffort = reasoningEffort
     };
-    var manager = new SessionManager(store, (binding, api) => {
+    var manager = new SessionManager(frozen => {
       Interlocked.Increment(ref factories);
-      Assert.Equal(selection.Connection, binding);
-      Assert.Equal(selection.ModelApi, api);
+      Assert.Equal(selection, frozen);
       Assert.Equal(selection, session!.ReadSnapshotAsync().WaitAsync(TestTimeout).GetAwaiter().GetResult().LatestLlmSelection);
-      return client;
-    }, [new TestAgentTool(AIFunctionFactory.Create((int number) => number, name: "step"))], Path.GetDirectoryName(database.Path)!);
+      return new(frozen, client);
+    }, store, [new TestAgentTool(AIFunctionFactory.Create((int number) => number, name: "step"))], Path.GetDirectoryName(database.Path)!);
     try {
       session = await manager.CreatePrimaryAsync();
       Assert.Equal(0, factories);
@@ -122,10 +121,10 @@ public sealed class LlmSelectionTests {
     var transport = new ScriptedOpenAIHandler(ProviderModelStreams.Responses([ProviderModelStreams.Message]));
     using var providers = new ProviderManager(store, () => new Uri("http://127.0.0.1:1234/auth/callback"), transport);
     int factories = 0;
-    var manager = new SessionManager(store, (binding, api) => {
+    var manager = new SessionManager(frozen => {
       Interlocked.Increment(ref factories);
-      return providers.CreateChatClient(binding, api);
-    });
+      return providers.GetModel(frozen);
+    }, store);
     Guid sessionId;
     UserMessageReceipt accepted, failed;
     try {

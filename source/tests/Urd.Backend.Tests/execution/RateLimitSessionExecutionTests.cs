@@ -620,19 +620,17 @@ public sealed class RateLimitSessionExecutionTests {
   private sealed class Fixture : IAsyncDisposable {
     private readonly UrdStore store;
     private readonly ProviderManager manager;
-    private readonly IChatClient client;
     private readonly ProviderConnection connection;
 
     internal TemporaryDatabase Database { get; }
     internal PrimarySession Session { get; }
     internal UrdStore Store => store;
 
-    private Fixture(TemporaryDatabase database, UrdStore store, ProviderManager manager, IChatClient client,
+    private Fixture(TemporaryDatabase database, UrdStore store, ProviderManager manager,
         ProviderConnection connection, PrimarySession session) {
       Database = database;
       this.store = store;
       this.manager = manager;
-      this.client = client;
       this.connection = connection;
       Session = session;
     }
@@ -644,14 +642,13 @@ public sealed class RateLimitSessionExecutionTests {
           retryClock: retryClock);
       ProviderConnection connection = await manager.AddCustomAsync(new("rate limit fixture", LlmApi.OpenAIResponses,
           new Uri("http://fixture.invalid/v1/"), AuthenticationMethod.None));
-      IChatClient client = manager.CreateChatClient(connection);
       var tool = new TestAgentTool("lookup", (_, _, _) => {
         effect();
         return Task.FromResult(new ToolOutput("lookup result", []));
       });
       SessionRecord record = store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!);
-      var session = new PrimarySession(record, store, _ => client, new ToolCatalog([tool]));
-      return new(database, store, manager, client, connection, session);
+      var session = new PrimarySession(record, store, manager.GetModel, new ToolCatalog([tool]));
+      return new(database, store, manager, connection, session);
     }
 
     internal Task<ProviderConnection> ChangeEndpointAsync() => manager.UpdateCustomAsync(connection.Id,
@@ -675,7 +672,6 @@ public sealed class RateLimitSessionExecutionTests {
         await Session.StopExecutionAsync().WaitAsync(TestTimeout);
         await manager.ShutdownAsync().WaitAsync(TestTimeout);
       } finally {
-        client.Dispose();
         manager.Dispose();
         store.Dispose();
         Database.Dispose();

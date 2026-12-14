@@ -70,7 +70,7 @@ public sealed class AuxiliaryRecordingTests {
           [UsageContext.PropertyName] = new UsageContext(fixture.Session.Id, execution, purpose)
         }
       };
-      LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(client, input, options, request,
+      LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(new(TestLlmSelection.Default, client), input, options, request,
           async chunk => Assert.True(await recorder.RecordOutputAsync(chunk)),
           async (id, name) => Assert.True(await recorder.RecordToolCallAsync(request, id, name)),
           async () => Assert.True(await recorder.RetractResponseAsync(request)), CancellationToken.None);

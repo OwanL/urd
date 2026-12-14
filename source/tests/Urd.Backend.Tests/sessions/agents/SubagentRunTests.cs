@@ -266,7 +266,7 @@ public sealed class SubagentRunTests {
 
     SubagentSession CreateChild(SessionRecord record, int depth, ModelBucket bucket) {
       chat.StartBash("exec sleep 60", fixture.DatabaseDirectory, new Dictionary<string, string>(), _ => { });
-      return new SubagentSession(record, fixture.Store, (_, _) => client, bucket, processes: chat, depth: depth);
+      return new SubagentSession(record, fixture.Store, selection => new(selection, client), bucket, processes: chat, depth: depth);
     }
 
     async Task KillJobAsync(SafeFileHandle job) {

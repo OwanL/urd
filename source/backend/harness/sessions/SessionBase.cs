@@ -42,7 +42,7 @@ public abstract partial class SessionBase {
   private bool? hasAcceptedInput;
   private int workingTimeHintQueued;
 
-  private protected SessionBase(SessionRecord record, SessionKind kind, UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
+  private protected SessionBase(SessionRecord record, SessionKind kind, UrdStore store, Func<LlmSelection, LlmModel> getModel,
       ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
       PreferenceManager? preferences = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null,
       int subagentDepth = 0, ModelBucket? subagentBucket = null) {
@@ -65,7 +65,7 @@ public abstract partial class SessionBase {
     inputs = new SessionInputs(this, store, sessionLock, manager?.Questions);
     manualCompaction = new ManualCompaction(this, store, sessionLock);
     Questions = new QuestionDelivery(this, store, sessionLock, manager?.Questions);
-    executionController = new SessionExecutionController(this, store, sessionLock, createChatClient,
+    executionController = new SessionExecutionController(this, store, sessionLock, getModel,
         tools ?? new ToolCatalog([]), pending ?? new PendingToolCalls(), manager);
     messageEditing = new MessageEditing(this, store, sessionLock, executionController);
     this.processes = processes;

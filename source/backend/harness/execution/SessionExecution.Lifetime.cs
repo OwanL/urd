@@ -51,11 +51,9 @@ internal sealed partial class SessionExecution {
     return stopCallbacks;
   }
 
-  private void RetireSocket() => socketRun?.RetireConnection();
-
   // Dispose only after all owned work and Stop callbacks have finished.
   public void Dispose() {
-    socketRun?.Dispose();
+    modelRun.Dispose();
     stop.Dispose();
   }
 
@@ -164,7 +162,7 @@ internal sealed partial class SessionExecution {
         if (safeToClose)
           Dispose();
         else
-          socketRun?.Dispose();
+          modelRun.Dispose();
       } catch (Exception cleanupFailure) {
         safeToClose = false;
         failure = new AggregateException(failure, cleanupFailure);
@@ -224,7 +222,7 @@ internal sealed partial class SessionExecution {
       }
       // A parked execution can outlast the provider connection, even if it still looks open.
       if (wake is not null)
-        RetireSocket();
+        modelRun.ResetContinuity();
       await (wake ?? Task.WhenAll(callbacks, JoinOwnedWorkAsync()));
       // Notifications are hints; always recheck durable request readiness.
       if (wake is null) {

@@ -17,14 +17,12 @@ namespace Urd.Core.Execution;
 internal sealed partial class SessionExecution : IDisposable {
   private readonly SessionBase session;
   private readonly SessionExecutionRecorder recorder;
-  private readonly Func<ProviderConnection, LlmApi?, IChatClient> createChatClient; // Returns borrowed clients.
   private readonly LlmSelection selection;
   private readonly SessionContextManager contexts;
   private readonly IRemoteMcpTools? remoteMcpTools;
   private readonly int maxRemoteToolCount;
   private IReadOnlyList<AIFunctionDeclaration>? remoteMcpDeclarations;
-  private IChatClient? chatClient;
-  private readonly ChatGptSocketRun? socketRun;
+  private readonly ModelRun modelRun;
   private readonly SessionToolExecution toolExecution;
   private readonly SubagentActivity? subagentActivity;
   private readonly AIFunctionDeclaration? answerAgentDeclaration;
@@ -41,17 +39,16 @@ internal sealed partial class SessionExecution : IDisposable {
   private const string UnexpectedCompactionError = "History compaction failed unexpectedly. Previous context kept.";
 
   internal SessionExecution(SessionBase session, AsyncLock sessionLock, UrdStore store, ExecutionIdentity identity,
-      Func<ProviderConnection, LlmApi?, IChatClient> createChatClient, LlmSelection selection,
-      StartingContextBuilder startingContextBuilder, ToolCatalog toolCatalog,
+      Func<LlmSelection, LlmModel> getModel, LlmSelection selection,
+      StartingContextBuilder startingContextBuilder, ToolCatalog toolCatalog, ModelConversation conversation,
       PendingToolCalls? pendingToolCalls = null, ManualCompactionRequest? compaction = null, string? compactionSkipReason = null,
-      IRemoteMcpTools? remoteMcpTools = null, ChatGptSocketFallback? socketFallback = null) {
+      IRemoteMcpTools? remoteMcpTools = null) {
     this.sessionLock = sessionLock;
     this.store = store;
     recorder = new(session, store, sessionLock, identity);
     this.session = session;
-    this.createChatClient = createChatClient;
     this.selection = selection;
-    socketRun = selection.Connection.Route == ProviderRoute.ChatGpt ? new ChatGptSocketRun(fallback: socketFallback) : null;
+    modelRun = new(selection, getModel, conversation);
     IReadOnlyList<AgentTool> tools = toolCatalog.ForFamily(selection.Family);
     this.remoteMcpTools = remoteMcpTools;
     maxRemoteToolCount = Math.Max(0, 128 - tools.Count);
@@ -62,7 +59,7 @@ internal sealed partial class SessionExecution : IDisposable {
         toolCatalog, WorkingTime, stop.Token, subagentActivity);
     if (tools.OfType<AnswerAgentTool>().SingleOrDefault() is { } answerTool)
       answerAgentDeclaration = AgentToolDeclaration.Create(answerTool);
-    loop = new(recorder, createChatClient, toolCatalog.Tools, session.WorkingDirectory);
+    loop = new(recorder, getModel, toolCatalog.Tools, session.WorkingDirectory);
     manualCompactionRequest = compaction;
     this.compactionSkipReason = compactionSkipReason;
     IsCompacting = compaction is not null;
@@ -184,7 +181,7 @@ internal sealed partial class SessionExecution : IDisposable {
       }
       if (!saved)
         throw new OperationCanceledException("The compaction boundary was rejected.");
-      RetireSocket();
+      modelRun.ResetContinuity();
       return await contexts.ReadCompactedRequestAsync(requestId, reason, stamp);
     } finally {
       await recorder.SetCompactingAsync(IsManualCompaction);
@@ -206,10 +203,7 @@ internal sealed partial class SessionExecution : IDisposable {
         if (session.ReadSubagentProviders()?.Contains(candidate.Connection.Id) == false)
           continue;
         try {
-          IChatClient client = candidate == selection
-              ? chatClient ??= createChatClient(selection.Connection, selection.ModelApi)
-              : createChatClient(candidate.Connection, candidate.ModelApi);
-          return await HistoryCompactor.GenerateSummaryAsync(client, candidate, plan, stop.Token, usage, WorkingTime);
+          return await HistoryCompactor.GenerateSummaryAsync(modelRun.Resolve(candidate), plan, stop.Token, usage, WorkingTime);
         } catch (ProviderOperationException failure) when (failure.ModelUnavailableBeforeOutput) {
           unavailable = failure;
         }
@@ -332,7 +326,7 @@ internal sealed partial class SessionExecution : IDisposable {
 
   private async Task<SessionLoop.Attempt> SendLlmRequestAsync(
       LlmRequest request, ToolDraftBuffer? drafts, bool allowAutomaticCompaction = true, bool recovering = false) {
-    IChatClient client;
+    LlmModel model;
     IReadOnlyList<ChatMessage> messages;
     IReadOnlyList<AIFunctionDeclaration> offeredTools;
     ChatOptions options;
@@ -344,7 +338,7 @@ internal sealed partial class SessionExecution : IDisposable {
             currentHistory: request.Context, stamp: request.Stamp) ?? request;
       StartingContext context = contexts.ReuseOrRestore(request) ?? await BuildStartingContextAsync(request, recovering);
       await PrepareRemoteMcpToolsAsync();
-      client = chatClient ??= createChatClient(selection.Connection, selection.ModelApi);
+      model = modelRun.Model;
       // Delegation policy can change between requests without rebuilding the saved starting context.
       // Remote tools are a live execution snapshot, not part of the persisted starting context.
       offeredTools = remoteMcpDeclarations is { Count: > 0 } remote ? [.. context.Tools, .. remote] : context.Tools;
@@ -367,10 +361,7 @@ internal sealed partial class SessionExecution : IDisposable {
             ObserveProviderWait = ObserveProviderWait,
             PromptCache = request.Stamp is { } sentStamp ? (session.PromptCache, sentStamp) : null
           };
-      options.AdditionalProperties[OpenAIInferenceClient.SessionIdProperty] = session.Id;
-      options.AdditionalProperties[ProviderRequests.RateLimitStatusProperty] = (Func<DateTimeOffset?, Task>)recorder.PublishRateLimitRetryAsync;
-      if (socketRun is not null)
-        options.AdditionalProperties[ChatGptSocketRun.PropertyName] = socketRun;
+      modelRun.AttachMainRequest(options, session.Id, recorder.PublishRateLimitRetryAsync);
       List<ChatMessage> input = [.. context.Instructions, .. request.Messages];
       if (reminder is not null)
         input.Add(reminder);
@@ -406,7 +397,7 @@ internal sealed partial class SessionExecution : IDisposable {
         // once, without offering new calls; the execution can then park or deliver queued results.
         var stage = Replacement.PreparationFailed;
         try {
-          RetireSocket();
+          modelRun.ResetContinuity();
           session.PromptCache.Reset();
           subagentActivity?.RetractResponse();
           if (estimate is not null)
@@ -448,7 +439,7 @@ internal sealed partial class SessionExecution : IDisposable {
 
     Task<LlmResponseRunner.Result> ReadResponseAsync() {
       subagentActivity?.BeginResponse();
-      return LlmResponseRunner.RunAsync(client, messages, options, request.RequestId, SaveChunkAsync,
+      return LlmResponseRunner.RunAsync(model, messages, options, request.RequestId, SaveChunkAsync,
           (callId, name) => RecordToolCallAsync(request.RequestId, callId, name, drafts),
           () => RequireSavedAsync(recorder.RetractResponseAsync(request.RequestId, drafts),
               static failure => new OutputSaveException(failure)),

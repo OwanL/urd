@@ -66,9 +66,8 @@ public sealed class Model503RetryTests {
     ProviderConnection connection = await ConnectAsync(providers);
     await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
     new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [new(connection.Id, "aux-model")]);
-    using IChatClient client = providers.CreateChatClient(connection);
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)),
-        store, _ => client, new ToolCatalog([]), modelSelector: new ModelSelector(providers));
+        store, providers.GetModel, new ToolCatalog([]), modelSelector: new ModelSelector(providers));
     TaskCompletionSource titlePublished = Signal();
     using IDisposable subscription = await session.SubscribeAsync(_ => {
       if (store.Snapshots.ReadPersisted(session.Id).Title is not null)

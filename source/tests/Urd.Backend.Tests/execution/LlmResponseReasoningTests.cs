@@ -21,7 +21,7 @@ public sealed class LlmResponseReasoningTests {
     var output = new ConcurrentQueue<LlmResponseChunk>();
     var reasoning = new ConcurrentQueue<LlmResponseChunk>();
 
-    LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(client,
+    LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(new(TestLlmSelection.Default, client),
         [new(ChatRole.User, "go")], new ChatOptions(), requestId,
         chunk => CaptureAsync(output, chunk), (_, _) => Task.CompletedTask, () => Task.CompletedTask,
         CancellationToken.None, chunk => CaptureAsync(reasoning, chunk)).WaitAsync(TestTimeout);
@@ -46,7 +46,7 @@ public sealed class LlmResponseReasoningTests {
     var timer = new SessionWorkingTimer(clock);
     using var client = new ScriptedChatClient(Stream);
     timer.Start();
-    LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(client,
+    LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(new(TestLlmSelection.Default, client),
         [new(ChatRole.User, "go")], new ChatOptions(), Guid.NewGuid(), _ => Task.CompletedTask,
         (_, _) => Task.CompletedTask, () => Task.CompletedTask, CancellationToken.None, timing: timer).WaitAsync(TestTimeout);
     Assert.Null(response.Failure);
@@ -78,7 +78,7 @@ public sealed class LlmResponseReasoningTests {
     var output = new ConcurrentQueue<LlmResponseChunk>();
     var reasoning = new ConcurrentQueue<LlmResponseChunk>();
 
-    Task<LlmResponseRunner.Result> run = LlmResponseRunner.RunAsync(client,
+    Task<LlmResponseRunner.Result> run = LlmResponseRunner.RunAsync(new(TestLlmSelection.Default, client),
         [new(ChatRole.User, "go")], new ChatOptions(), Guid.NewGuid(),
         chunk => CaptureAsync(output, chunk), (_, _) => Task.CompletedTask, () => Task.CompletedTask,
         CancellationToken.None, chunk => CaptureAsync(reasoning, chunk));
@@ -106,7 +106,7 @@ public sealed class LlmResponseReasoningTests {
     var client = new ScriptedChatClient(token => Script(token));
     var output = new ConcurrentQueue<LlmResponseChunk>();
 
-    LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(client,
+    LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(new(TestLlmSelection.Default, client),
         [new(ChatRole.User, "go")], new ChatOptions(), requestId,
         chunk => CaptureAsync(output, chunk), (_, _) => Task.CompletedTask, () => Task.CompletedTask,
         CancellationToken.None).WaitAsync(TestTimeout);

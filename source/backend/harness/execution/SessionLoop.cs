@@ -11,11 +11,11 @@ namespace Urd.Core.Execution;
 // The run owns all tasks. Auxiliary histories are local to each invocation, so title
 // and pruning can run concurrently with the main exchange and each other.
 internal sealed class SessionLoop(SessionExecutionRecorder parent,
-    Func<ProviderConnection, LlmApi?, IChatClient> createChatClient, IReadOnlyList<AgentTool> tools,
+    Func<LlmSelection, LlmModel> getModel, IReadOnlyList<AgentTool> tools,
     string? workingDirectory) {
   internal SessionLoop(SessionExecutionRecorder parent, Func<ProviderConnection, IChatClient> createChatClient,
       IReadOnlyList<AgentTool> tools, string? workingDirectory)
-      : this(parent, (connection, _) => createChatClient(connection), tools, workingDirectory) { }
+      : this(parent, LlmModel.Borrow(createChatClient), tools, workingDirectory) { }
 
   // Replacement and overflow retries return the whole winning attempt, never just a new response.
   internal readonly record struct Attempt(LlmRequestResult Result, IReadOnlyList<AIFunctionDeclaration> Offered,
@@ -81,13 +81,13 @@ internal sealed class SessionLoop(SessionExecutionRecorder parent,
     AIFunctionDeclaration[] offered = [.. allowed.Select(AgentToolDeclaration.Create)];
     List<ChatMessage> messages = [.. input]; // Isolated copy; the caller's history is never mutated.
     AuxiliaryConversationRecorder recorder = await CreateConversationAsync(purpose, model, messages, offered, cancellation);
-    IChatClient client = createChatClient(selection.Connection, selection.ModelApi); // Borrowed; disposal stays with its owner.
+    LlmModel bound = getModel(selection);
     int answers = 0;
     string? answer = null;
     while (answer is null) {
       cancellation.ThrowIfCancellationRequested();
       var turn = new AuxiliaryTurn(recorder, messages, allowed, selection, cancellation);
-      await RunTurnAsync(ExchangeAsync(turn, client, purpose, offered), null, turn);
+      await RunTurnAsync(ExchangeAsync(turn, bound, purpose, offered), null, turn);
       if (turn.Failure is { } failure) {
         if (failure is not OperationCanceledException)
           cancellation.ThrowIfCancellationRequested();
@@ -145,7 +145,7 @@ internal sealed class SessionLoop(SessionExecutionRecorder parent,
     throw new AuxiliaryExecutionException("The auxiliary conversation could not be created.");
   }
 
-  private async Task<Attempt> ExchangeAsync(AuxiliaryTurn turn, IChatClient client, string purpose,
+  private async Task<Attempt> ExchangeAsync(AuxiliaryTurn turn, LlmModel bound, string purpose,
       IReadOnlyList<AIFunctionDeclaration> offered) {
     var (recorder, messages, _, selection, cancellation) = turn;
     Guid requestId = Guid.NewGuid();
@@ -159,7 +159,7 @@ internal sealed class SessionLoop(SessionExecutionRecorder parent,
     IReadOnlyList<ChatMessage> adapted = LlmMessageProjection.AdaptForModel(messages, selection.SupportsImages);
     LlmResponseRunner.Result response;
     try {
-      response = await LlmResponseRunner.RunAsync(client, adapted, options, requestId,
+      response = await LlmResponseRunner.RunAsync(bound, adapted, options, requestId,
           async chunk => {
             turn.Text.Append(chunk.Text);
             await RequireAcceptedAsync(recorder.RecordOutputAsync(chunk), cancellation);

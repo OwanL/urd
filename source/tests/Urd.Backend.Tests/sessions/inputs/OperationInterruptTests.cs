@@ -723,7 +723,7 @@ public sealed class OperationInterruptTests {
   // The production PrimarySession calls these same admission methods. Throw once at the
   // status projection used by PublishChange, but only after the first driver is registered.
   private sealed class HandoffPublicationFaultSession(SessionRecord record, UrdStore store, ScriptedChatClient client)
-      : SessionBase(record, SessionKind.Primary, store, (_, _) => client) {
+      : SessionBase(record, SessionKind.Primary, store, selection => new(selection, client)) {
     private bool fail = true;
 
     protected override bool HasPendingUserQuestion {

@@ -17,13 +17,13 @@ public sealed class SubagentSession : SessionBase {
   internal ModelBucket Bucket { get; }
 
   internal SubagentSession(SessionRecord record, UrdStore store, Func<ProviderConnection, IChatClient> createChatClient)
-      : this(record, store, (connection, _) => createChatClient(connection), ModelBucket.Small) { }
+      : this(record, store, LlmModel.Borrow(createChatClient), ModelBucket.Small) { }
 
-  internal SubagentSession(SessionRecord record, UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
+  internal SubagentSession(SessionRecord record, UrdStore store, Func<LlmSelection, LlmModel> getModel,
       ModelBucket bucket, ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
       PreferenceManager? preferences = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null,
       int depth = 1)
-      : base(record, SessionKind.Subagent, store, createChatClient, tools, processes, pending, preferences,
+      : base(record, SessionKind.Subagent, store, getModel, tools, processes, pending, preferences,
           modelSelector, subagents, depth, bucket) {
     if (record.Kind != SessionKind.Subagent || record.ParentSessionId is null || record.OwningCallId is null)
       throw new ArgumentException("Subagent records require a parent session and an owning call.", nameof(record));

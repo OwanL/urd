@@ -4,7 +4,7 @@ using Urd.Core.Usage;
 
 namespace Urd.Core.Execution;
 
-// Runs and closes one borrowed client's streamed response; request preparation stays with its owner.
+// Runs and closes one model's streamed response; request preparation stays with its owner.
 internal static class LlmResponseRunner {
   internal sealed record Result(
       Exception? Failure,
@@ -14,7 +14,7 @@ internal static class LlmResponseRunner {
       UsageDetails? Usage,
       ProviderResponseWarning? ResponseWarning);
 
-  internal static async Task<Result> RunAsync(IChatClient borrowedClient,
+  internal static async Task<Result> RunAsync(LlmModel model,
       IReadOnlyList<ChatMessage> messages, ChatOptions options, Guid requestId,
       Func<LlmResponseChunk, Task> saveChunkAsync,
       Func<string, string?, Task> recordToolCallAsync, Func<Task> retractPartialResponseAsync,
@@ -31,7 +31,7 @@ internal static class LlmResponseRunner {
     options.AdditionalProperties ??= new();
     options.AdditionalProperties[ProviderRequests.RetractPartialResponseProperty] = true;
     (Exception? failure, bool outputObserved) = await StreamAsync(
-        borrowedClient, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, timing, activity, subagentActivity, cancellation);
+        model, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, timing, activity, subagentActivity, cancellation);
     if (failure is ProviderOperationException && !cancellation.IsCancellationRequested) {
       try {
         await writer.FlushAsync();
@@ -44,7 +44,7 @@ internal static class LlmResponseRunner {
         failure is null ? response.ResponseWarning : null);
   }
 
-  private static async Task<(Exception? Failure, bool OutputObserved)> StreamAsync(IChatClient borrowedClient,
+  private static async Task<(Exception? Failure, bool OutputObserved)> StreamAsync(LlmModel model,
       IReadOnlyList<ChatMessage> messages, ChatOptions options, CancellationTokenSource requestStop,
       LlmResponseWriter writer, LlmResponseWriter? reasoningWriter, LlmResponseAccumulator response,
       RequestContextEstimate? contextEstimate, SessionWorkingTimer? timing, SessionActivityPhase? activity,
@@ -56,7 +56,7 @@ internal static class LlmResponseRunner {
     try {
       cancellation.ThrowIfCancellationRequested();
       SetModelPhase(ModelWorkingPhase.WaitingForResponse);
-      updates = borrowedClient.GetStreamingResponseAsync(messages, options, requestStop.Token)
+      updates = model.StreamAsync(messages, options, requestStop.Token)
           .GetAsyncEnumerator(requestStop.Token);
 
       while (await WaitForUpdateAndFlushAsync(writer, reasoningWriter,

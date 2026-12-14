@@ -15,13 +15,13 @@ public sealed partial class PrimarySession : SessionBase {
   internal PrimarySession(SessionRecord record, UrdStore store, Func<ProviderConnection, IChatClient> createChatClient,
       ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
       PreferenceManager? preferences = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null)
-      : this(record, store, (connection, _) => createChatClient(connection), tools, processes, pending,
+      : this(record, store, LlmModel.Borrow(createChatClient), tools, processes, pending,
           preferences, modelSelector, subagents) { }
 
-  internal PrimarySession(SessionRecord record, UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
-      ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
+  internal PrimarySession(SessionRecord record, UrdStore store, Func<LlmSelection, LlmModel> getModel,
+      ToolCatalog? tools, IChatProcesses? processes = null, PendingToolCalls? pending = null,
       PreferenceManager? preferences = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null)
-      : base(record, SessionKind.Primary, store, createChatClient, tools, processes, pending, preferences,
+      : base(record, SessionKind.Primary, store, getModel, tools, processes, pending, preferences,
           modelSelector, subagents) {
   }
 

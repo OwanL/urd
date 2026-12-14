@@ -178,7 +178,7 @@ public sealed class HistoryCompactorTests {
     plan = plan with { BackgroundToolCalls = [new(Guid.NewGuid(), "call", "search", "{\"query\":\"x\"}")] };
     using var client = CreateClient("Goal: keep context.\nFiles read: src/old.cs");
 
-    GeneratedCompactionSummary result = await HistoryCompactor.GenerateSummaryAsync(client, TestLlmSelection.Default, plan, default);
+    GeneratedCompactionSummary result = await HistoryCompactor.GenerateSummaryAsync(new(TestLlmSelection.Default, client), plan, default);
 
     Assert.True(result.EstimatedContextTokensAfter < plan.EstimatedContextTokensBefore);
     Assert.Equal("Goal: keep context.\nFiles read: src/old.cs", result.Summary);
@@ -207,9 +207,9 @@ public sealed class HistoryCompactorTests {
     HistoryCompactionPlan plan = HistoryCompactor.CreatePlan(history, TestLlmSelection.Default, emptyStartingContext, CompactionReason.Manual)!;
 
     await Assert.ThrowsAsync<CompactionSummaryException>(() => HistoryCompactor.GenerateSummaryAsync(
-        CreateClient(new string('s', 4_000)), TestLlmSelection.Default, plan, default));
+        new(TestLlmSelection.Default, CreateClient(new string('s', 4_000))), plan, default));
     await Assert.ThrowsAsync<CompactionSummaryException>(() => HistoryCompactor.GenerateSummaryAsync(
-        CreateClient("summary", includeToolCall: true), TestLlmSelection.Default, plan, default));
+        new(TestLlmSelection.Default, CreateClient("summary", includeToolCall: true)), plan, default));
   }
 
   [Fact]
@@ -225,7 +225,7 @@ public sealed class HistoryCompactorTests {
     var timing = new SessionWorkingTimer(clock);
     timing.Start();
     Task<GeneratedCompactionSummary> pending = HistoryCompactor.GenerateSummaryAsync(
-        client, TestLlmSelection.Default, plan, cancellation.Token, timing: timing);
+        new(TestLlmSelection.Default, client), plan, cancellation.Token, timing: timing);
     clock.Advance(TimeSpan.FromMilliseconds(75));
     timing.SetProviderWait(ProviderWaitReason.RetryDelay);
     clock.Advance(TimeSpan.FromMilliseconds(25));

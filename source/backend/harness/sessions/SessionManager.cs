@@ -17,7 +17,7 @@ namespace Urd.Core.Sessions;
 public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, IAgentQuestions, IUserQuestions {
   public ValueTask DisposeAsync() => new(ShutdownSessionsAsync());
   private readonly UrdStore store;
-  private readonly Func<ProviderConnection, LlmApi?, IChatClient> createChatClient;
+  private readonly Func<LlmSelection, LlmModel> getModel;
   private readonly PreferenceManager preferences;
   private readonly ModelSelector? modelSelector;
   private readonly string? fallbackWorkingDirectory;
@@ -77,38 +77,33 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   public SessionManager(UrdStore store, Func<ProviderConnection, IChatClient> createChatClient,
       AgentToolSettings? toolSettings = null, PreferenceManager? preferences = null, ModelSelector? modelSelector = null,
       IRemoteMcpTools? remoteMcpTools = null)
-      : this(store, IgnoreModelApi(createChatClient), toolSettings, preferences, modelSelector, remoteMcpTools) { }
+      : this(LlmModel.Borrow(createChatClient), store, toolSettings, preferences, modelSelector, remoteMcpTools) { }
 
-  internal SessionManager(UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
+  internal SessionManager(Func<LlmSelection, LlmModel> getModel, UrdStore store,
       AgentToolSettings? toolSettings = null, PreferenceManager? preferences = null, ModelSelector? modelSelector = null,
       IRemoteMcpTools? remoteMcpTools = null)
-      : this(store, createChatClient, toolSettings, preferences, modelSelector, remoteMcpTools, [],
+      : this(store, getModel, toolSettings, preferences, modelSelector, remoteMcpTools, [],
           Path.GetPathRoot(Environment.CurrentDirectory)) { }
 
   // Focused execution tests supply Urd-owned tools without composing shell processes.
   internal SessionManager(UrdStore store, Func<ProviderConnection, IChatClient> createChatClient,
       IReadOnlyList<AgentTool> tools, string workingDirectory, ModelSelector? modelSelector = null,
       Func<Guid, CancellationToken, Task>? beforeChildStart = null)
-      : this(store, IgnoreModelApi(createChatClient), tools, workingDirectory, modelSelector, beforeChildStart) { }
+      : this(LlmModel.Borrow(createChatClient), store, tools, workingDirectory, modelSelector, beforeChildStart) { }
 
-  internal SessionManager(UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
+  internal SessionManager(Func<LlmSelection, LlmModel> getModel, UrdStore store,
       IReadOnlyList<AgentTool> tools, string workingDirectory, ModelSelector? modelSelector = null,
       Func<Guid, CancellationToken, Task>? beforeChildStart = null)
-      : this(store, createChatClient, null, null, modelSelector, null, tools, Path.GetFullPath(workingDirectory), beforeChildStart) { }
+      : this(store, getModel, null, null, modelSelector, null, tools, Path.GetFullPath(workingDirectory), beforeChildStart) { }
 
-  private static Func<ProviderConnection, LlmApi?, IChatClient> IgnoreModelApi(Func<ProviderConnection, IChatClient> createChatClient) {
-    ArgumentNullException.ThrowIfNull(createChatClient);
-    return (connection, _) => createChatClient(connection);
-  }
-
-  private SessionManager(UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
+  private SessionManager(UrdStore store, Func<LlmSelection, LlmModel> getModel,
       AgentToolSettings? toolSettings, PreferenceManager? preferences, ModelSelector? modelSelector,
       IRemoteMcpTools? remoteMcpTools, IReadOnlyList<AgentTool> injectedTools, string? fallbackWorkingDirectory,
       Func<Guid, CancellationToken, Task>? beforeChildStart = null) {
     ArgumentNullException.ThrowIfNull(store);
-    ArgumentNullException.ThrowIfNull(createChatClient);
+    ArgumentNullException.ThrowIfNull(getModel);
     this.store = store;
-    this.createChatClient = createChatClient;
+    this.getModel = getModel;
     BrowserProgress = new BrowserSetupProgress(() => BrowserProvisioningChanged);
     browser = new WebBrowser(progress: BrowserProgress);
     this.preferences = preferences ?? new PreferenceManager(store);
@@ -286,13 +281,13 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   private PrimarySession CreateSession(SessionRecord record) {
     var pending = new PendingToolCalls();
     ToolCatalog catalog = toolCatalog.Create(SessionKind.Primary, pending, record.WorkingDirectory is not null, out IChatProcesses? processes);
-    return new PrimarySession(record, store, createChatClient, catalog, processes, pending, preferences, modelSelector, this);
+    return new PrimarySession(record, store, getModel, catalog, processes, pending, preferences, modelSelector, this);
   }
 
   private SubagentSession CreateChild(SessionRecord record, int depth, ModelBucket bucket) {
     var pending = new PendingToolCalls();
     ToolCatalog catalog = toolCatalog.Create(SessionKind.Subagent, pending, record.WorkingDirectory is not null, out IChatProcesses? processes);
-    return new SubagentSession(record, store, createChatClient, bucket, catalog, processes, pending, preferences, modelSelector, this, depth);
+    return new SubagentSession(record, store, getModel, bucket, catalog, processes, pending, preferences, modelSelector, this, depth);
   }
 
   Task<SubagentRunResult> ISubagentRunner.RunSubagentAsync(HarnessToolContext caller, SubagentRunRequest request,

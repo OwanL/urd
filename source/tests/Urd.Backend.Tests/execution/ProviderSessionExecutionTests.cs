@@ -219,15 +219,12 @@ public sealed class ProviderSessionExecutionTests {
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer);
     PrimarySession? session = null;
     SubagentSession? child = null;
-    IChatClient? client = null;
     try {
       ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
       ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
       Assert.Equal(ProviderSignInStatus.Pending, signIn.Status);
       Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
       await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
-      IChatClient activeClient = manager.CreateChatClient(connection);
-      client = activeClient;
       int effects = 0;
       var lookup = new TestAgentTool("lookup", (arguments, context, cancellation) => {
         Assert.Equal("abc", arguments.GetProperty("key").GetString());
@@ -237,11 +234,11 @@ public sealed class ProviderSessionExecutionTests {
       var tools = new ToolCatalog([lookup]);
       SessionRecord record = store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!);
       var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
-      session = new(record, store, _ => activeClient, tools);
+      session = new(record, store, manager.GetModel, tools);
       await Send(session, "go", selection);
       await session.StopAcceptingUserMessagesAsync();
       await session.StopExecutionAsync().WaitAsync(TestTimeout);
-      session = new(Assert.IsType<SessionRecord>(store.Sessions.Read(record.Id)), store, _ => activeClient, tools);
+      session = new(Assert.IsType<SessionRecord>(store.Sessions.Read(record.Id)), store, manager.GetModel, tools);
       await Send(session, "followup", selection);
       Assert.Equal(1, effects);
       Assert.Equal(3, transport.Requests.Count);
@@ -291,7 +288,7 @@ public sealed class ProviderSessionExecutionTests {
       await session.StopExecutionAsync().WaitAsync(TestTimeout);
       SessionRecord otherRecord = store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!);
       Assert.NotEqual(record.Id, otherRecord.Id);
-      session = new(otherRecord, store, _ => activeClient, tools);
+      session = new(otherRecord, store, manager.GetModel, tools);
       await Send(session, "other", selection);
       Assert.Equal(4, transport.Requests.Count);
       AssertSessionHeader(done.Requests[^1], otherRecord.Id);
@@ -301,7 +298,7 @@ public sealed class ProviderSessionExecutionTests {
       session = null;
       SessionRecord childRecord = store.Sessions.CreateSubagent(Guid.NewGuid(), record.Id, "owning-call");
       Assert.NotEqual(record.Id, childRecord.Id);
-      child = new(Assert.IsType<SessionRecord>(store.Sessions.Read(childRecord.Id)), store, (_, _) => activeClient,
+      child = new(Assert.IsType<SessionRecord>(store.Sessions.Read(childRecord.Id)), store, manager.GetModel,
           ModelBucket.Small, tools);
       Guid childExecution = await child.StartAssignmentAsync("child task", null, selection).WaitAsync(TestTimeout);
       Assert.Equal(ExecutionOutcome.Completed,
@@ -320,11 +317,7 @@ public sealed class ProviderSessionExecutionTests {
           await session.StopExecutionAsync().WaitAsync(TestTimeout);
         }
       } finally {
-        try {
-          await manager.ShutdownAsync().WaitAsync(TestTimeout);
-        } finally {
-          client?.Dispose();
-        }
+        await manager.ShutdownAsync().WaitAsync(TestTimeout);
       }
     }
 
@@ -381,14 +374,12 @@ public sealed class ProviderSessionExecutionTests {
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
         connectSocket: Connect, diagnose: diagnostics.Add);
     PrimarySession? session = null;
-    IChatClient? client = null;
     LlmSelection selection = null!;
     try {
       ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
       ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
       Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
       await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
-      client = manager.CreateChatClient(connection);
       int effects = 0;
       var tools = new ToolCatalog([new TestAgentTool("lookup", (arguments, _, _) => {
         Assert.Equal("abc", arguments.GetProperty("key").GetString());
@@ -397,7 +388,7 @@ public sealed class ProviderSessionExecutionTests {
       })]);
       SessionRecord record = store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!);
       selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
-      session = new(record, store, _ => client, tools);
+      session = new(record, store, manager.GetModel, tools);
       Task<SessionExecutionResult> run = Send(session, "go");
       if (httpsCancelled) {
         await https.ReachedEnd.Task.WaitAsync(TestTimeout);
@@ -489,7 +480,7 @@ public sealed class ProviderSessionExecutionTests {
       await session.StopAcceptingUserMessagesAsync();
       await session.StopExecutionAsync().WaitAsync(TestTimeout);
       Assert.True(sockets[0].Disposed);
-      session = new(Assert.IsType<SessionRecord>(store.Sessions.Read(record.Id)), store, _ => client, tools);
+      session = new(Assert.IsType<SessionRecord>(store.Sessions.Read(record.Id)), store, manager.GetModel, tools);
       Assert.Equal(ExecutionOutcome.Completed, (await Send(session, "followup")).Outcome);
       Assert.Equal(2, sockets.Count);
       Assert.Equal(("synthetic-access-1", record.Id), handshakes[1]);
@@ -505,7 +496,6 @@ public sealed class ProviderSessionExecutionTests {
         await session.StopExecutionAsync().WaitAsync(TestTimeout);
       }
       await manager.ShutdownAsync().WaitAsync(TestTimeout);
-      client?.Dispose();
     }
 
     async Task<SessionExecutionResult> Send(PrimarySession target, string text) {
@@ -551,7 +541,6 @@ public sealed class ProviderSessionExecutionTests {
     ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
     Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
     await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
-    using IChatClient client = manager.CreateChatClient(connection);
     TaskCompletionSource releaseTool = Signal();
     TaskCompletionSource waiting = Signal();
     int effects = 0;
@@ -561,7 +550,7 @@ public sealed class ProviderSessionExecutionTests {
       return new ToolOutput(ToolOutputText, []);
     })]);
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
-        store, _ => client, tools);
+        store, manager.GetModel, tools);
     using IDisposable subscription = await session.SubscribeAsync(change => {
       if (change.Status == "waiting")
         waiting.TrySetResult();
@@ -633,7 +622,6 @@ public sealed class ProviderSessionExecutionTests {
     ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
     Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
     await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
-    using IChatClient client = manager.CreateChatClient(connection);
     int effects = 0;
     var tools = new ToolCatalog([new TestAgentTool("lookup", (_, _, _) => {
       Interlocked.Increment(ref effects);
@@ -641,7 +629,7 @@ public sealed class ProviderSessionExecutionTests {
       return Task.FromResult(new ToolOutput(ToolOutputText, []));
     })]);
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
-        store, _ => client, tools);
+        store, manager.GetModel, tools);
     try {
       var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
       string removedText = new('x', 50_000);
@@ -657,7 +645,10 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Single(oldSocket.Requests);
       Assert.Equal(1, effects);
       Assert.Single(StoredTools.Read(database));
-      Assert.Contains("Summarize the removed conversation history", transport.Requests[0].Body, StringComparison.Ordinal);
+      ScriptedOpenAIRequest summaryRequest = Assert.Single(summaryHandler.Requests);
+      Assert.Empty(summaryRequest.SessionIds!);
+      Assert.DoesNotContain("max_output_tokens", summaryRequest.Body, StringComparison.Ordinal);
+      Assert.Contains("Summarize the removed conversation history", summaryRequest.Body, StringComparison.Ordinal);
       JsonObject compacted;
       if (handshakeFails) {
         Assert.Empty(freshSocket.Requests);
@@ -1240,7 +1231,6 @@ public sealed class ProviderSessionExecutionTests {
     private readonly UrdStore store;
     private readonly ProviderManager manager;
     private readonly string workingDirectory;
-    private IChatClient? client;
     private PrimarySession? session;
     private LlmApi? modelApi;
 
@@ -1271,11 +1261,10 @@ public sealed class ProviderSessionExecutionTests {
         Connection = await manager.AddCustomAsync(new("managed execution", api, new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));
       }
       modelApi = Connection.Route == ProviderRoute.GitHubCopilot ? api : null;
-      client = manager.CreateChatClient(Connection, modelApi);
       SessionRecord record = sessionId is { } savedSession
           ? Assert.IsType<SessionRecord>(store.Sessions.Read(savedSession))
           : store.Sessions.CreatePrimary(Guid.NewGuid(), workingDirectory);
-      session = new(record, store, _ => client, tools);
+      session = new(record, store, manager.GetModel, tools);
     }
 
     internal ToolOutput? ReadOutput(Guid requestId, string callId) =>
@@ -1296,7 +1285,6 @@ public sealed class ProviderSessionExecutionTests {
         await session.StopExecutionAsync().WaitAsync(TestTimeout);
       }
       await manager.ShutdownAsync().WaitAsync(TestTimeout);
-      client?.Dispose();
       manager.Dispose();
       store.Dispose();
     }

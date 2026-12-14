@@ -14,16 +14,8 @@ internal sealed class ProviderChatClient(Provider provider, LlmApi? modelApi) : 
     prepared.AdditionalProperties[ProviderRequests.RetractPartialResponseProperty] = true;
     return CollectAsync();
 
-    async Task<ChatResponse> CollectAsync() {
-      var updates = new List<ChatResponseUpdate>();
-      await foreach (ChatResponseUpdate update in GetStreamingResponseAsync(messages, prepared, cancellationToken)) {
-        if (ProviderRequests.IsResponseRetraction(update))
-          updates.Clear();
-        else
-          updates.Add(update);
-      }
-      return await updates.ToAsyncEnumerable().ToChatResponseAsync(cancellationToken);
-    }
+    async Task<ChatResponse> CollectAsync() =>
+        await LlmModel.CollectAsync(GetStreamingResponseAsync(messages, prepared, cancellationToken), cancellationToken);
   }
 
   public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,

@@ -30,27 +30,22 @@ internal static class HistoryCompactor {
     return firstRetainedMessageIndex is { } index ? new(history, index, estimatedContextTokens, reason, focus) : null;
   }
 
-  internal static async Task<GeneratedCompactionSummary> GenerateSummaryAsync(IChatClient client, LlmSelection selection,
+  internal static async Task<GeneratedCompactionSummary> GenerateSummaryAsync(LlmModel model,
       HistoryCompactionPlan plan, CancellationToken cancellationToken, UsageContext? usageContext = null,
       SessionWorkingTimer? timing = null) {
-    ArgumentNullException.ThrowIfNull(client);
-    ArgumentNullException.ThrowIfNull(selection);
+    ArgumentNullException.ThrowIfNull(model);
     ArgumentNullException.ThrowIfNull(plan);
     ValidatePlan(plan);
     cancellationToken.ThrowIfCancellationRequested();
 
-    ChatOptions options = selection.CreateChatOptions();
-    // ChatGPT's subscription endpoint rejects max_output_tokens; its summaries rely on the model's default ceiling.
-    if (selection.Connection.Route != ProviderRoute.ChatGpt)
-      options.MaxOutputTokens = ContextTokenBudget.SummaryOutputLimit(selection.ContextWindow);
-    options.Tools = [];
+    ChatOptions options = model.CreateSummaryOptions(ContextTokenBudget.SummaryOutputLimit(model.Selection.ContextWindow));
     if (usageContext is not null)
       (options.AdditionalProperties ??= new())[UsageContext.PropertyName] = usageContext;
     var prompt = new ChatMessage(ChatRole.User, CompactionPrompt.Build(plan));
     ChatResponse response;
     timing?.SetModelPhase(ModelWorkingPhase.Compaction);
     try {
-      response = await client.GetResponseAsync([prompt], options, cancellationToken).ConfigureAwait(false);
+      response = await model.GetResponseAsync([prompt], options, cancellationToken).ConfigureAwait(false);
     } finally {
       timing?.SetModelPhase(null);
     }

@@ -142,7 +142,7 @@ internal static class Program {
       mcp = new McpConnections(store, () => new Uri(Volatile.Read(ref servedOrigin)
           ?? throw new InvalidOperationException("The server is not ready."), "/mcp/auth/callback"), options.DataRoot,
           mcpCredentialProtector, profileSecrets);
-      manager = new SessionManager(store, client is { } supplied ? (_, _) => supplied : providers.CreateChatClient,
+      manager = new SessionManager(client is { } supplied ? selection => new(selection, supplied) : providers.GetModel, store,
           tools, preferences, new ModelSelector(providers), mcp) {
         ReportOutputRecovery = diagnostics.Report,
         ReportToolRejection = diagnostics.Report,

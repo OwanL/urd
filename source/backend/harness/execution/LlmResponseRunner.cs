@@ -6,6 +6,8 @@ namespace Urd.Core.Execution;
 
 // Runs and closes one model's streamed response; request preparation stays with its owner.
 internal static class LlmResponseRunner {
+  internal sealed class BackgroundResultReadyException : OperationCanceledException;
+
   internal sealed record Result(
       Exception? Failure,
       bool OutputObserved,
@@ -20,7 +22,8 @@ internal static class LlmResponseRunner {
       Func<string, string?, Task> recordToolCallAsync, Func<Task> retractPartialResponseAsync,
       CancellationToken cancellation, Func<LlmResponseChunk, Task>? saveReasoningAsync = null,
       RequestContextEstimate? contextEstimate = null, SessionWorkingTimer? timing = null,
-      SessionActivityPhase? activity = null, SubagentActivity? subagentActivity = null) {
+      SessionActivityPhase? activity = null, SubagentActivity? subagentActivity = null,
+      Task? backgroundReady = null) {
     using var requestStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     var writer = new LlmResponseWriter(requestId, saveChunkAsync, recordToolCallAsync);
     // Reasoning preview reuses the same bounded writer; its text runs are never tool-call
@@ -31,7 +34,8 @@ internal static class LlmResponseRunner {
     options.AdditionalProperties ??= new();
     options.AdditionalProperties[ProviderRequests.RetractPartialResponseProperty] = true;
     (Exception? failure, bool outputObserved) = await StreamAsync(
-        model, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, timing, activity, subagentActivity, cancellation);
+        model, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, timing, activity, subagentActivity,
+        backgroundReady, cancellation);
     if (failure is ProviderOperationException && !cancellation.IsCancellationRequested) {
       try {
         await writer.FlushAsync();
@@ -48,7 +52,7 @@ internal static class LlmResponseRunner {
       IReadOnlyList<ChatMessage> messages, ChatOptions options, CancellationTokenSource requestStop,
       LlmResponseWriter writer, LlmResponseWriter? reasoningWriter, LlmResponseAccumulator response,
       RequestContextEstimate? contextEstimate, SessionWorkingTimer? timing, SessionActivityPhase? activity,
-      SubagentActivity? subagentActivity, CancellationToken cancellation) {
+      SubagentActivity? subagentActivity, Task? backgroundReady, CancellationToken cancellation) {
     IAsyncEnumerator<ChatResponseUpdate>? updates = null;
     Task<bool>? pendingRead = null;
     Exception? failure = null;
@@ -59,8 +63,18 @@ internal static class LlmResponseRunner {
       updates = model.StreamAsync(messages, options, requestStop.Token)
           .GetAsyncEnumerator(requestStop.Token);
 
-      while (await WaitForUpdateAndFlushAsync(writer, reasoningWriter,
-          pendingRead ??= updates.MoveNextAsync().AsTask(), contextEstimate, cancellation)) {
+      // Only race the first read. Once any response is observed, even a draft,
+      // the original stream owns this turn. Always join cleanup before a refresh.
+      while (true) {
+        pendingRead = updates.MoveNextAsync().AsTask();
+        if (backgroundReady is not null && !pendingRead.IsCompleted &&
+            await Task.WhenAny(pendingRead, backgroundReady) == backgroundReady &&
+            backgroundReady.IsCompletedSuccessfully && activity?.WaitingForResponse == true &&
+            !cancellation.IsCancellationRequested && !pendingRead.IsCompleted)
+          throw new BackgroundResultReadyException();
+        backgroundReady = null;
+        if (!await WaitForUpdateAndFlushAsync(writer, reasoningWriter, pendingRead, contextEstimate, cancellation))
+          break;
         pendingRead = null;
         cancellation.ThrowIfCancellationRequested();
         ChatResponseUpdate update = updates.Current;

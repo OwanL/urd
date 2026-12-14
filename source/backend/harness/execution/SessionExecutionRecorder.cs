@@ -180,9 +180,13 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
     RecordChangeAsync(() => store.Tools.TryStart(Identity, requestId, callId, runInBackground),
         afterSave: session.PublishRowFactsDirty);
 
-  internal Task<bool> CompleteToolAsync(Guid requestId, LlmToolResult result) =>
+  internal Task<bool> CompleteToolAsync(Guid requestId, LlmToolResult result, bool background = false) =>
     RecordChangeAsync(() => store.Tools.Complete(Identity, requestId, result), allowStopping: true,
-        afterSave: session.PublishRowFactsDirty);
+        afterSave: () => {
+          if (background)
+            session.CurrentExecution!.NotifyBackgroundResult();
+          session.PublishRowFactsDirty();
+        });
 
   internal void ReportToolProgress(Guid requestId, string callId, ToolOutput output) =>
       session.PublishToolProgress(new(Identity.ExecutionId, requestId, callId, output.Text));

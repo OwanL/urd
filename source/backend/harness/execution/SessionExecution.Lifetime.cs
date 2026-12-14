@@ -1,4 +1,5 @@
 using Urd.Core.Sessions;
+using Urd.Core.Providers;
 using Urd.Core.Concurrency;
 using Urd.Core.Storage;
 
@@ -13,6 +14,14 @@ internal sealed partial class SessionExecution {
   private Task? stopCallbacks;
   private readonly TaskCompletionSource<SessionExecutionResult> settlement = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private TaskCompletionSource? executionWake;
+  private TaskCompletionSource<Task>? backgroundResult;
+
+  // Both the claim and the save notification run under the session lock. Give a
+  // concurrent answer time to arrive before retiring an otherwise silent stream.
+  internal void NotifyBackgroundResult() {
+    if (backgroundResult is { Task.IsCompleted: false } signal)
+      signal.SetResult(Task.Delay(TimeSpan.FromSeconds(30), stop.Token));
+  }
   private Exception? workFailure;
   private bool savingSettlement;
 
@@ -262,8 +271,20 @@ internal sealed partial class SessionExecution {
     return null;
   }
 
-  private ClaimedLlmRequest? ClaimInitialRequest(bool recovering) =>
-      (recovering ? store.SessionExecutions.CaptureInterruptedRequest(Identity) : null) ?? ClaimContinuation();
+  private ClaimedLlmRequest? ClaimInitialRequest(bool recovering) {
+    if (!recovering || store.SessionExecutions.CaptureInterruptedRequest(Identity) is not { } claim)
+      return ClaimContinuation();
+    return selection.Connection.Route == ProviderRoute.ChatGpt ? RefreshUnanswered(claim.RequestId) ?? claim : claim;
+  }
+
+  private ClaimedLlmRequest? RefreshUnanswered(Guid requestId) {
+    if (IsStopping || !ReferenceEquals(session.CurrentExecution, this) || !session.CanRecordExecution(ExecutionId))
+      return null;
+    var updated = session.WriteToStore(() => store.SessionExecutions.RefreshUnansweredRequest(Identity, requestId));
+    if (updated is not null)
+      session.PublishChange();
+    return updated;
+  }
 
   // The execution still owns the claim while preparing outside both locks. Stop may win before
   // preparation ends; never offer a partial context or advance the send-attempt marker then.
@@ -279,6 +300,8 @@ internal sealed partial class SessionExecution {
   private ClaimedLlmRequest? ClaimContinuation() {
     ClaimedLlmRequest? next = session.CreateNextRequest(this);
     if (next is not null) {
+      backgroundResult = HasPendingTools && selection.Connection.Route == ProviderRoute.ChatGpt
+          ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null;
       IsWaitingForBackgroundTools = false;
       session.InvalidatePromptQueueEntries();
       session.PublishChange();

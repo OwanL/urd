@@ -231,7 +231,7 @@ internal sealed class SessionToolExecution {
     try {
       LlmToolResult? result = await InvokeAndDrainCancellationAsync(activity, run, ReportProgress);
       // A rejected or failed save leaves effects uncertain, never an ordinary tool error.
-      if (result is not null && !await recorder.CompleteToolAsync(requestId, result))
+      if (result is not null && !await recorder.CompleteToolAsync(requestId, result, background))
         throw new InvalidOperationException("The tool result could not be saved.");
     } catch (Exception failure) when (!background) {
       // A sibling may be paused indefinitely. Fence the execution before joining the batch.

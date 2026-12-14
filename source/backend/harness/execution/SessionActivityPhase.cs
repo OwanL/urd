@@ -52,6 +52,13 @@ internal sealed class SessionActivityPhase(string initialLabel) {
     }
   }
 
+  internal bool WaitingForResponse {
+    get {
+      lock (gate)
+        return !stopping && providerWait is null && modelPhase == ModelWorkingPhase.WaitingForResponse;
+    }
+  }
+
   internal void Stop() {
     lock (gate) {
       stopping = true;

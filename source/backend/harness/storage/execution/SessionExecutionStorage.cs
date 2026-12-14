@@ -85,6 +85,28 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
   internal ClaimedLlmRequest? CaptureInterruptedRequest(ExecutionIdentity execution) => database.Read(transaction =>
       ReadOpenRequest(transaction, execution.ExecutionId) is { } id ? CaptureRequest(transaction, execution, id) : null);
 
+  // Rebuild only an unanswered exchange. Never move steering inputs, replay a tool or
+  // publish a completion behind a partial response. The old stream must already be closed.
+  internal ClaimedLlmRequest? RefreshUnansweredRequest(ExecutionIdentity execution, Guid requestId) =>
+      database.Write(transaction => {
+        int claimed = database.Execute(transaction, $"""
+          UPDATE execution_tool_completions SET claimed_request_id = $request
+          WHERE session_id = $session AND history_revision = $revision AND claimed_request_id IS NULL
+              AND EXISTS (SELECT 1 FROM execution_requests q JOIN execution_runs r ON r.run_id = q.run_id
+                  JOIN sessions s ON s.session_id = r.session_id
+                  WHERE r.session_id = $session AND q.run_id = $run AND q.request_id = $request
+                      AND {ExecutionSql.CurrentRunCondition} AND q.outcome IS NULL AND q.response_final = 0
+                      AND q.next_chunk_index = 0 AND q.usage_json IS NULL AND q.response_id IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM execution_messages m WHERE m.request_id = q.request_id
+                          AND m.role IN ({(int)TranscriptEntryKind.Text}, {(int)TranscriptEntryKind.Tool}))
+                      AND NOT EXISTS (SELECT 1 FROM execution_tools t WHERE t.request_id = q.request_id));
+          """, ExecutionSql.Parameters(execution, ("$request", requestId)));
+        if (claimed == 0)
+          return null;
+        PublishCompletions(transaction, execution.SessionId, execution.HistoryRevision, requestId);
+        return CaptureRequest(transaction, execution, requestId);
+      });
+
   private ClaimedLlmRequest CaptureRequest(SqliteTransaction transaction, ExecutionIdentity execution, Guid requestId) {
     var (compactionId, prepare) = contextReader.Capture(transaction,
         execution.SessionId, execution.HistoryRevision, execution.ExecutionId, requestId);
@@ -614,7 +636,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
   }
 
   // Never append behind a streaming text tail: publication and input delivery are separate.
-  private void PublishCompletions(SqliteTransaction transaction, Guid sessionId, long revision, Guid? unstartedRequest = null) {
+  private void PublishCompletions(SqliteTransaction transaction, Guid sessionId, long revision, Guid? emptyRequest = null) {
     database.Execute(transaction, $"""
       INSERT INTO execution_messages (
           session_id, history_revision, run_id, role, message_id, request_id, created_at, call_id, tool_name)
@@ -624,13 +646,13 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
       WHERE c.session_id = $session AND c.history_revision = $revision AND c.published = 0
           AND NOT EXISTS (SELECT 1 FROM execution_requests q JOIN execution_runs r ON r.run_id = q.run_id
               WHERE r.session_id = $session AND r.history_revision = $revision AND q.outcome IS NULL
-                  AND ($claim IS NULL OR q.request_id <> $claim OR q.attempt <> 1))
+                  AND ($claim IS NULL OR q.request_id <> $claim OR q.next_chunk_index <> 0 OR q.response_final <> 0))
       ORDER BY c.ordinal;
       UPDATE execution_tool_completions SET published = 1
       WHERE session_id = $session AND history_revision = $revision AND published = 0
           AND EXISTS (SELECT 1 FROM execution_messages m
               WHERE m.role = {(int)TranscriptEntryKind.ToolCompletion} AND m.message_id = completion_id);
-      """, ("$session", sessionId), ("$revision", revision), ("$claim", unstartedRequest));
+      """, ("$session", sessionId), ("$revision", revision), ("$claim", emptyRequest));
   }
 
   internal SessionExecutionResult? ReadSettlement(Guid sessionId, Guid executionId) => database.Read(transaction =>

@@ -94,7 +94,24 @@ internal sealed partial class SessionExecution : IDisposable {
   internal async Task<SessionLoop.Attempt> ExchangeAsync(LlmRequest request, bool recovering) {
     Activity.SetPhase("Preparing request");
     ToolDraftBuffer? drafts = CreateDrafts(request.RequestId);
-    var attempt = await SendLlmRequestAsync(request, drafts, recovering: recovering);
+    SessionLoop.Attempt attempt;
+    try {
+      attempt = await SendLlmRequestAsync(request, drafts, recovering: recovering,
+          backgroundReady: backgroundResult?.Task.Unwrap());
+    } catch (LlmResponseRunner.BackgroundResultReadyException) {
+      RetireDrafts();
+      RetireContextEstimate();
+      session.PromptCache.Reset();
+      modelRun.ResetContinuity();
+      ClaimedLlmRequest? claim;
+      using (await sessionLock.AcquireAsync(CancellationToken.None))
+        claim = RefreshUnanswered(request.RequestId);
+      if (claim is null || PrepareRequest(claim) is not { } updated)
+        return new(CreateRequestResult(request.RequestId, new OutputRejectedException()), []);
+      request = updated;
+      drafts = CreateDrafts(request.RequestId);
+      attempt = await SendLlmRequestAsync(request, drafts, recovering: recovering);
+    }
     if (attempt.Result.Outcome != ExecutionOutcome.Completed)
       RetireDrafts();
     if (attempt.Result.Failure != ProviderFailure.ContextWindowExceeded || attempt.Result.OutputObserved
@@ -325,7 +342,8 @@ internal sealed partial class SessionExecution : IDisposable {
   }
 
   private async Task<SessionLoop.Attempt> SendLlmRequestAsync(
-      LlmRequest request, ToolDraftBuffer? drafts, bool allowAutomaticCompaction = true, bool recovering = false) {
+      LlmRequest request, ToolDraftBuffer? drafts, bool allowAutomaticCompaction = true, bool recovering = false,
+      Task? backgroundReady = null) {
     LlmModel model;
     IReadOnlyList<ChatMessage> messages;
     IReadOnlyList<AIFunctionDeclaration> offeredTools;
@@ -385,7 +403,9 @@ internal sealed partial class SessionExecution : IDisposable {
     if (drafts is not null)
       options.AdditionalProperties[ToolDraftBuffer.PropertyName] = drafts;
     bool waitingOnTools = HasPendingTools;
-    LlmResponseRunner.Result response = await ReadResponseAsync();
+    LlmResponseRunner.Result response = await ReadResponseAsync(backgroundReady);
+    if (response.Failure is LlmResponseRunner.BackgroundResultReadyException ready)
+      throw ready;
     bool stopping = waitingOnTools && IsStopping;
     OutputRecovery? replacement = null;
     if (response.Failure is ProviderOperationException { OutputLimit: not null } limit) {
@@ -437,13 +457,14 @@ internal sealed partial class SessionExecution : IDisposable {
       ResponseWarning = result.Outcome == ExecutionOutcome.Completed ? response.ResponseWarning : null
     }, offeredTools, stamp, replacement, drafts);
 
-    Task<LlmResponseRunner.Result> ReadResponseAsync() {
+    Task<LlmResponseRunner.Result> ReadResponseAsync(Task? refresh = null) {
       subagentActivity?.BeginResponse();
       return LlmResponseRunner.RunAsync(model, messages, options, request.RequestId, SaveChunkAsync,
           (callId, name) => RecordToolCallAsync(request.RequestId, callId, name, drafts),
           () => RequireSavedAsync(recorder.RetractResponseAsync(request.RequestId, drafts),
               static failure => new OutputSaveException(failure)),
-          stop.Token, contextEstimate: estimate, timing: WorkingTime, activity: Activity, subagentActivity: subagentActivity);
+          stop.Token, contextEstimate: estimate, timing: WorkingTime, activity: Activity, subagentActivity: subagentActivity,
+          backgroundReady: refresh);
     }
   }
 

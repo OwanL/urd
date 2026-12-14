@@ -5,6 +5,7 @@ namespace Urd.Core.Execution;
 
 // A claim owns the raw history until preparation, not for the lifetime of the provider stream.
 internal sealed class ClaimedLlmRequest(Guid requestId, ContextStamp stamp, Func<CancellationToken, ModelHistory> prepare) {
+  internal Guid RequestId => requestId;
   private Func<CancellationToken, ModelHistory>? prepareHistory = prepare;
 
   internal LlmRequest Prepare(CancellationToken cancellation = default) {

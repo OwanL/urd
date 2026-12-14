@@ -16,6 +16,44 @@ namespace Urd.Backend.Tests.Execution;
 
 public sealed class BackgroundToolExecutionTests {
   [Fact]
+  public async Task SilentChatGptRequestClosesBeforeDeliveringLateResultExactlyOnce() {
+    var entered = Signal();
+    var closed = Signal();
+    int calls = 0;
+    var tool = new TestAgentTool("work", async (_, _, cancellation) => {
+      await entered.Task.WaitAsync(cancellation);
+      return new ToolOutput("late result", []);
+    });
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) switch {
+      1 => ToolBatch(token, Background("late")),
+      2 => Silent(token),
+      3 when closed.Task.IsCompleted => Complete(token),
+      _ => throw new InvalidOperationException("Unexpected or concurrent replacement.")
+    });
+    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    var selection = TestLlmSelection.Create(TestLlmSelection.Default.Connection with { Route = ProviderRoute.ChatGpt });
+    var receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "start", selection));
+    var result = await fixture.Session.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value)
+        .WaitAsync(TimeSpan.FromSeconds(50));
+    Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
+    Assert.Equal(3, calls);
+    Assert.Single(StoredTools.Read(fixture.Database));
+    Assert.Single(client.LastRequest, message => message.Text.Contains("late result", StringComparison.Ordinal));
+    Assert.Single((await fixture.Session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0))).Entries,
+        entry => entry.Entry.Kind == TranscriptEntryKind.ToolCompletion);
+
+    async IAsyncEnumerable<ChatResponseUpdate> Silent([EnumeratorCancellation] CancellationToken token) {
+      entered.TrySetResult();
+      try {
+        await Task.Delay(Timeout.Infinite, token);
+      } finally {
+        closed.TrySetResult();
+      }
+      yield break;
+    }
+  }
+
+  [Fact]
   public async Task InvalidBackgroundReportsOnceAfterForcedClaimEvenIfObserverFails() {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);

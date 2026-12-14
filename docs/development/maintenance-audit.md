@@ -2,29 +2,30 @@
 
 Static review of `3f83415d` · 15 December 2026 · **No implementation changes.** This document is the only output. Recheck changed files against the current branch before implementing a finding.
 
-**Coverage correction.** The first pass missed [drift between the main and subagent composers](#duplication-and-drift). MA13 identified unused CSS after the discrepancy was reported, but deleting those rules alone would leave the two designs different. The line estimates below describe specific proposals, not how much of the codebase is clean.
+**Coverage correction.** The first pass missed [drift between the main and subagent composers](#duplication-and-drift). Removing obsolete CSS (MA13) would leave the mismatched icons and labels in place. The recheck also found tests still targeting the old Send command rather than the queue used by existing chats (D6). The estimates below cover specific proposals, not how much of the codebase is clean.
 
 ## Recommended order
 
-1. **Delete obsolete code first.** Start with the old transcript layout selectors (MA2), disconnected socket opener (PR2) and unused helpers (MA5). For the old tool-label map (MA4), move the assertions to the actual projection path before removing the test-only implementation.
-2. **Consolidate repeated work.** The largest production opportunities are the two viewport trackers (CH1) and six near-identical preference endpoints plus the matching client calls (XR1). Share only the common steps. Image budgets, special validation and different side effects stay explicit.
-3. **Simplify fixtures without dropping scenarios.** Share the transcript records in four browser fixtures (FX1, FX2), not the interactions each one exercises. Reuse the existing command client type in tests (FT2). Take the smaller readability changes alongside nearby work rather than creating churn for a few lines.
-4. **Review behaviour independently.** The [correctness findings](#correctness-findings) concern the test SQL hook and Linux profile defaults. Neither those fixes nor the [conditional changes](#conditional-changes) count toward the reduction. In particular, the large legacy position reader (LG1) still supports distinct test assertions.
+1. **Protect the live paths.** Compare the two composers with the same model, effort and context usage (D1–D2). Map the old Send tests to current behaviour before removing code (D6). Neither task is counted as a line saving.
+2. **Delete obsolete code.** Start with the old transcript layout selectors (MA2), disconnected socket opener (PR2) and unused helpers (MA5). For the old tool-label map (MA4), move the assertions to the actual projection path before removing the test-only implementation.
+3. **Consolidate repeated work.** The largest counted production opportunities are the two viewport trackers (CH1) and six near-identical preference endpoints plus the matching client calls (XR1). Share only the common steps. Image budgets, special validation and different side effects stay explicit.
+4. **Simplify fixtures without dropping scenarios.** Share the transcript records in four browser fixtures (FX1, FX2), not the interactions each one exercises. Reuse the existing command client type in tests (FT2). Take the smaller readability changes alongside nearby work rather than creating churn for a few lines.
+5. **Review behaviour independently.** The [correctness findings](#correctness-findings) concern the test SQL hook and Linux profile defaults. Neither those fixes nor the [conditional changes](#conditional-changes) count toward the reduction. In particular, the large legacy position reader (LG1) still supports distinct test assertions.
 
 ## Estimated net reduction
 
 | Scope | Physical lines saved | Accounting |
 | --- | ---: | --- |
 | Production: obsolete code | 178–192 | Includes only the production line of MA9 |
-| Production: consolidation | 216–266 | After replacement logic and caller changes |
+| Production: consolidation | 238–296 | After replacement logic and caller changes |
 | Production: readability | −5 to 0 | Allows five added lines in MA12 |
-| **Production subtotal** | **389–458** | Excludes tests, mockups and tooling |
-| Tests | 224–272 | Includes three MA9 assertions, excludes the MA6 mockup |
-| Mockups | 52 | MA6, an unimported helper |
+| **Production subtotal** | **411–488** | Excludes tests, mockups and tooling |
+| Tests | 235–287 | Includes three MA9 assertions and FX5’s fixture additions |
+| Mockups | 75–77 | MA6 and FX5, separate from browser tests |
 | Tooling | 0 | No credited deletion |
-| **All counted code** | **665–782** | Net reduction, not gross deleted lines |
+| **All counted code** | **721–852** | Net reduction, not gross deleted lines |
 
-These estimates treat Urd as the application, not its assemblies as a supported public SDK. If external assembly compatibility is required, set aside MA4 and MA7 in full: the estimate still comes to **349–416 production lines** and **625–740 lines overall**.
+These estimates treat Urd as the application, not its assemblies as a supported public SDK. If external assembly compatibility is required, set aside MA4 and MA7 in full: the estimate still comes to **371–446 production lines** and **681–810 lines overall**.
 
 The baseline contains approximately 114k production lines, 93k test lines, 7.6k mockup lines and 2.5k tooling lines. Counts use physical lines including comments and whitespace in tracked source, styles, markup, SQL, scripts and build definitions, not vendored code, output, package metadata or prose. This is a modest reduction, not a rewrite. Estimates are not measured diffs; do not claim success until implementation reduces total authored code with coverage intact.
 
@@ -43,7 +44,8 @@ Compare what two surfaces do with the same input, not just whether their source 
 Before `8e6160ab`, both composers rendered `IconButton` with `icon="send"` and `class="composer-send"`. That change introduced the main play/stop control but left the child on the paper plane. `f3a4cfcf` then refined model and effort styling for the interactive pickers. At `3f83415d`, the same effort `high` renders as lowercase 11px text after a dot in the main composer, but as `High` at 12px without the separator in the child.
 
 - Main: `source/ui/chat/composer/Composer.tsx:218–267`, `ComposerAction.tsx:67–68,188–195`, `composer.css:86–109,285–324`. Child: `source/ui/chat/subagents/SubagentComposer.tsx:31–70`, `subagent-view.css:14–30`. Both already use `ComposerControls` for overflow and focus transfer.
-- Share the idle action glyph, disabled appearance and model/effort presentation. Keep native disabled controls, static labels, panel focus fallback and child-specific metrics in the child; only the main form should submit, stop work or open pickers. The child’s read-only role is deliberate (`docs/development/ui.md:391–394`), not the reason to maintain a separate icon.
+- Share the idle glyph, disabled appearance and model/effort presentation, not the interactive form. The child deliberately has native disabled controls, static labels, panel focus fallback and its own metrics (`docs/development/ui.md:391–394`). Only the main form should submit, stop work or open pickers.
+- Put the shared glyph inside a disabled child button without relying on `IconButton.glyph` (MA1). Keep the SVG fallback and CSS animation in sync; set `data-state="idle"` explicitly because the non-idle selector also matches a missing state. Include native `:disabled` as well as `[aria-disabled="true"]` in the disabled and hover rules.
 - Compare both with identical model and effort at wide and narrow widths, and with effort absent. `source/ui/tests/browser/SubagentView.cases.ts:73–104` checks disabled controls, child metrics and overflow focus, not parity with `ChromeControls.browser.ts:163–179`. Keep those checks and add a paired presentation check. If unifying the buttons, retire `.composer-send` instead of also counting MA13.
 
 ### D2 · Compare the child’s context warning before and after opening it · policy divergence
@@ -67,6 +69,21 @@ Extract one pure presentation function taking the effective selection, catalog a
 ### D5 · Give composer image paste one listener lifecycle · duplicated handling
 
 `source/ui/workspace/NewChat.tsx:61–80` and `source/ui/chat/Chat.tsx:224–251` each keep a ref to the latest callback, install and remove a window paste listener, filter the target and files, prevent default and focus the composer. `chat/user-images/ImagePaste.ts:1–26` already shares the two filters, not the event handling. Use a small `useImagePaste` hook for the listener and accepted-image path. Let callers decide eligibility before consuming the event. Only a live chat can route to its own active message editor, and it must not refocus the composer in that case. Check plain text, other inputs, inactive panels, settings and the first-send handoff. No double upload has been established.
+
+### D6 · Test the Send path the composer actually uses · retired UI paths still under test
+
+In `source/ui`, `a36cb63a` switched existing chats from direct Send to the prompt queue, including when idle. `chat/Chat.tsx:372–380,524–539,920,951–971` passes `canQueue` as the composer’s `canSend` prop, then calls `enqueuePrompt`, not `WorkspaceCommands.send`. Earlier, `d9f29b9a` removed the not-sent input panel that called `resendNotSent`. Only tests still consume either command or the `ChatStatus.canSend` and `canResendNotSent` results.
+
+This matters more than the size of the code. `tests/chat/ChatStatus.test.ts:396–408` says an admission fence blocks direct Send. `tests/workspace/WorkspacePromptQueue.test.ts:20–44` correctly accepts a queued prompt during fenced Stop drain. Making those gates agree would break queueing. Assertions on the old flags do not protect the current button.
+
+- Map each case to the live composer, queue or receipt flow before retiring anything. Cover journal failure, image order, frozen selection, newer drafts and receipt identity (`tests/workspace/WorkspaceCommandsSend.test.ts:71–394`). A fresh resend ID is **not** a retry of an uncertain submission. If explicit resend remains a required capability, retain and test it as such.
+- Review `chat/ChatStatus.ts:38,41,127–151,185–186`, `chat/ChatCommands.ts:136–143`, `workspace/WorkspaceCommands.ts:73–76,346–356,468–475` and `workspace/SubmissionCommands.ts:67–126,194–238` together. These span **165 gross lines**, not a net saving. Keep New chat’s first Send (`workspace/NewChatDraft.ts:456`), existing journal reads, `preserveDraft`, exact-ID retry and receipt reconciliation (`chat/Chat.tsx:757–758`, `chat/ChatState.ts:300–305,612`, `workspace/SubmissionCommands.ts:374–428`). Do not infer that the server API is dead.
+
+### D7 · Decide whether direct Send permits blank user messages · API contract difference
+
+An otherwise valid new `POST /api/sessions/{sessionId}/message-submissions` with `text: " "` and no images can obtain an accepted receipt and start work in an idle, accepting session at the current revision. The route rejects null, not blank text (`source/hosting/server/SessionRoutes.cs:40–42,175–189`). Under `source/backend/harness`, `sessions/inputs/SessionInputs.cs:286–312` calls `storage/messages/SessionInputStorage.cs:17–36`. `UserMessageStorage.cs:38–51,65–99,189–196,249–284` checks UTF-8 and attachments but does not require content. By contrast, `PromptQueueStorage.cs:36–39`, `MessageEditStorage.cs:91–92` and the actual first-send UI (`source/ui/workspace/NewChatDraft.ts:221–230`) require text or images.
+
+This is not a demonstrated UI bug. Under `source/tests/Urd.Backend.Tests`, `hosting/SubmissionRoutesTests.cs:53–54` explicitly tests blank rejection only on the queue, and `storage/transcript/TranscriptPositionWriterTests.cs:19–27` **relies on** admitting an empty input to check position weight. Confirm the intended public contract before tightening it. If changed, apply the rule to new human submissions after checking retained receipts; keep exact replay, image-only input, internal context and zero-text position coverage. Otherwise document the difference and test both routes.
 
 ## Remove unreachable or obsolete code
 
@@ -128,9 +145,17 @@ Under `source/ui`, `chat/browser/BrowserIcon.tsx:11` duplicates the SVG renderer
 
 `source/backend/harness/providers/openai/OpenAIInferenceClient.cs:34–35,104–105,246–284` has four near-identical ten-line extractors. Replace them with a private `object? TakeOption(ref ChatOptions options, string key)` that returns the removed value. Keep the extraction sites in their current order and scopes. Preserve the no-clone absent path, copy before removal and remove even a wrongly typed value. Use `as Guid?` for session ID and `as` the relevant reference type for the other three. Avoid a class-constrained generic: `Guid` is a value type. Leave Anthropic’s non-removing read alone. Allow 14–19 lines for the replacement and casts. Check absent, malformed and shared options.
 
+### UI5 · Share the accessible Background call indicator · 11–15 LOC saved
+
+Under `source/ui/chat`, `composer/ActivityRows.tsx:129–138`, `transcript/SubagentRow.tsx:306–315` and `transcript/tool-calls/ToolRow.tsx:270–279` repeat the same icon, `role="img"`, label and title. Share a small `BackgroundCallIcon` accepting the class name. Keep visibility at the call sites, including the completion exclusion at `ToolRow.tsx:182`. Preserve the activity grid’s 13px icon, the transcript’s 14px icon before the time and the narrow subagent rule hiding it (`subagent-row.css:344–346`). Replace 30 lines with 15–19 including imports and calls. Check `source/ui/tests/browser/TranscriptToolRows.cases.ts:30–37`, `SubagentTitle.browser.ts:183–208` and nested Activity rows.
+
 ### TL1 · Inline the one-use invocation base · 8–10 LOC saved
 
 `source/backend/harness/tools/runtime/AgentToolCall.cs:3-10`, `tools/ReadCall.cs:5-6,10-28`, `tools/ReadTool.cs:34-35` — baseline references show `ToolRuntime` and `AgentTool<TArguments>` serve only `ReadCall`. `ReadTool.CreateCall` already parses arguments and allocates a fresh invocation. Pass parsed `ReadInput`, `ToolContext`, and cancellation directly to `ReadCall`; remove the generic base/runtime record, but keep the per-call object and shared mutation queue so concurrent reads retain isolated context and read-after-mutation ordering. Keep a read-only context property for the existing `ReadToolCallTests.ConcurrentReadsShareMutationOrderButNotCallState` and update its three `.Runtime.Context` accesses.
+
+### UI3 · Render model identity once for visible and hidden results · 7–9 LOC saved
+
+`source/ui/providers/models/ModelPicker.tsx:324–328,344–351,520–526,543–556` repeats the ID-only search match, checkmark, model label, optional ID and provider. Move just these contents into a local `rowContents(model)` fragment and use an expression for the hidden results map. Keep the outer listbox option and hidden button distinct: selected versus pressed, active-row refs, focus, details and context actions differ. About 32 lines become 23–25 including both calls. Check ID-only and label matches in both groups, including unhide and restored focus (`source/ui/tests/browser/ModelPicker.cases.ts:82–128`).
 
 ### WS2 · Centralize command-state record updates · 6–10 LOC saved
 
@@ -139,6 +164,10 @@ Under `source/ui`, `chat/browser/BrowserIcon.tsx:11` duplicates the SVG renderer
 ### WS1 · Reuse the existing validation and error helpers · 4–5 LOC saved
 
 `source/ui/workspace/WorkspacePersistence.ts:1,188–190` defines `isRecord` with the same non-null, non-array object check as `chat/ChatState.ts:341–343`; it already imports `isUserImage` from that module, so reuse the guard and remove the local copy. `source/ui/sessions/SessionEvents.ts:708–710` likewise duplicates `http/ErrorMessages.ts:5–8`; its three call sites (212, 557, 655) use the same one-argument formatting. Keep draft-field/version validation and event error handling intact. Net estimate includes the new `SessionEvents` import. Later, grep for remaining duplicate definitions and confirm non-Error fallbacks match.
+
+### UI4 · Share the uncertain Send and Continue recovery buttons · 4–6 LOC saved
+
+`source/ui/chat/ChatStatusDisplay.tsx:181–193,203–215` repeats the same two controls. A local `receiptActions(checking, check, retry)` can read `canPersist` and `executionSettingsSaving` from the enclosing scope. Disable Check only while checking; also disable Retry when persistence is unavailable or settings are saving. Keep each operation’s status text, checking flag and callbacks separate. Leave edit recovery (`218–230`) and queue recovery (`Chat.tsx:687–716`) alone: their gates and labels differ. Allow 20–22 lines for the typed helper and both conditional calls in place of 26. Check independent in-flight and disabled states.
 
 ### UI2 · Reuse the shared request-error formatter in preferences · 2 LOC saved
 
@@ -191,6 +220,10 @@ Under `source/tests/Urd.Backend.Tests`, five local `WaitUntilAsync` implementati
 ### FX4 · Share the workspace fixture event-stream setup · 15–20 test LOC saved
 
 `source/ui/tests/browser/IdleWorkspaceFixture.tsx:7–47` and `PausedRunFixture.tsx:7–47` duplicate the fake `/api/events`, transcript-watch and open-registration routes, `FixtureTranscript` wiring and snapshot passthrough. Put only that workspace event harness in a test helper; parameterize the initial status (`idle` vs `running`) and return `notify(session, status)` plus `setStreamAvailable`. Keep their global test hooks and `Workspace` mount local: IdleWorkspace must close/reject/reopen a stream, while PausedRun publishes a status change and transcript refresh. Net test-only estimate includes helper and call sites. Later check 503/reconnect behavior and the paused-run refresh; no browser cases should be removed.
+
+### FX5 · Reuse composer fixture state and defaults · 11–15 test LOC and 23–25 mockup LOC saved
+
+Under `source/ui/tests`, `browser/ComposerActionsFixture.tsx:90–132` passes all 21 fields of its controlled `State` straight through under the same names. Spread that state first instead, keeping explicit model lookup, activity client and callbacks (20 lines saved). Separately, `mockups/transcript-fold/ChatFrame.tsx:29–31,87–117` duplicates `browser/FixtureComposer.tsx:5–39`, including local text and input state. Allow 5–9 added fixture lines for narrow typed overrides. Replace the mockup’s two hooks and 31-line composer with an 8–10 line fixture call preserving the GPT-5.5 label, locked selection, disabled Send, no-op submission, busy and background flags. Check sizing, browser launcher, held-action gestures and the fold previews.
 
 ### BT1 · Remove unreferenced fold-schema teardown · 5 test LOC saved
 

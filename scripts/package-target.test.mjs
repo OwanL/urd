@@ -41,6 +41,11 @@ for (const [target, [server, fd, node, ...native]] of Object.entries(platforms))
         }
       };
       await buildTarget({ target, capture, work, output, run, archiveDll: 'archive.dll' });
+      const marker = path.join(output, 'app/portable');
+      if (target === 'linux-x64')
+        assert.ok((await stat(marker)).isFile());
+      else
+        await assert.rejects(stat(marker), { code: 'ENOENT' });
       if (target === 'win-x64')
         assert.equal(await readFile(path.join(output, 'app/vscode/urd.vsix'), 'utf8'), 'vsix');
       else

@@ -1,4 +1,4 @@
-import { chmod, copyFile, mkdir, stat } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const targets = {
@@ -59,6 +59,8 @@ export async function buildTarget({ target, capture, work, output, run, archiveD
     'wwwroot/index.html', `fd/${target}/${platform.fd}`, `.playwright/node/${platform.node}`,
     '.playwright/package/cli.js', '.playwright/package/browsers.json', ...platform.native];
   for (const file of files) await requireFile(app, file);
+  if (target === 'linux-x64')
+    await writeFile(path.join(app, 'portable'), '', { flag: 'wx' });
 
   if (target === 'win-x64') {
     await mkdir(path.join(app, 'vscode'), { recursive: true });

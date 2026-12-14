@@ -72,6 +72,9 @@ if [[ $action == build ]]; then
   printf 'Staged private copy: %s/%s\n' "$PWD" "$name"
 else
   [[ ! -e "$name.tar.gz" ]]
+  if [[ $rid == linux-x64 ]]; then
+    touch "$copy/app/portable"
+  fi
   tar -czf "$work/$name.tar.gz" -C "$work" "$name"
   mv "$work/$name.tar.gz" .
   printf 'Package: %s/%s.tar.gz\n' "$PWD" "$name"

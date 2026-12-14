@@ -93,6 +93,20 @@ internal static class LinuxProfileLease {
   [DllImport("libc", EntryPoint = "open", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
   private static extern int Open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
 
+  internal static bool OwnedPath(string path, bool directory) =>
+      Owned(path, directory ? DirectoryMode : RegularFileMode, out var info) && (info.Mode & 0x12) == 0;
+
+  // Serialize setup and removal across masters without leaving a lock file behind.
+  internal static SafeFileHandle LockDirectory(string path) {
+    const int directory = 0x10000, noFollow = 0x20000, closeOnExec = 0x80000;
+    var handle = new SafeFileHandle(Open(path, directory | noFollow | closeOnExec), ownsHandle: true);
+    const int exclusive = 2, nonBlocking = 4;
+    if (!handle.IsInvalid && flock(handle, exclusive | nonBlocking) == 0)
+      return handle;
+    handle.Dispose();
+    throw new IOException();
+  }
+
   private static bool Owned(string path, int type, out LinuxStat info) =>
       StatPath(CurrentDirectory, path, NoFollow, IdentityFields, out info) == 0 && Matches(info, type, geteuid());
 

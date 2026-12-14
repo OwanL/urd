@@ -133,12 +133,19 @@ internal static class Program {
       if (warmInstructions)
         store.WarmInstructionResources();
       var environmentNames = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-      AgentToolSettings? tools = OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || options.GitBashPath is not null
-          ? new AgentToolSettings(options.GitBashPath,
-              Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
-                  .Where(entry => !environmentNames.Equals((string)entry.Key, SystemdProfileCredential.EnrollmentVariable))
-                  .ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!, environmentNames))
-          : null;
+      AgentToolSettings? tools = null;
+      UnixCommandSetup? commandSetup = null;
+      if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || options.GitBashPath is not null) {
+        string? intent = Environment.GetEnvironmentVariable("URD_PORTABLE_START");
+        if (intent is not null)
+          Environment.SetEnvironmentVariable("URD_PORTABLE_START", null);
+        var environment = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+            .Where(entry => !environmentNames.Equals((string)entry.Key, SystemdProfileCredential.EnrollmentVariable))
+            .ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!, environmentNames);
+        if (OperatingSystem.IsLinux())
+          commandSetup = UnixCommandSetup.Prepare(environment, intent);
+        tools = new AgentToolSettings(options.GitBashPath, environment);
+      }
       mcp = new McpConnections(store, () => new Uri(Volatile.Read(ref servedOrigin)
           ?? throw new InvalidOperationException("The server is not ready."), "/mcp/auth/callback"), options.DataRoot,
           mcpCredentialProtector, profileSecrets);
@@ -207,6 +214,8 @@ internal static class Program {
         launcherPipe = new LauncherPipe(options.LauncherPipe, origin);
       await using var discovery = ProfileDiscovery.Listen(options.DataRoot, directoryLock, origin.Port,
           app.Lifetime.ApplicationStopping, new ProfileOperations(options.DataRoot, buildManagement, preferences, store));
+      if (OperatingSystem.IsLinux() && !stopping.IsCancellationRequested)
+        commandSetup?.Install();
       onReady(origin, lanHosting);
       if (launcherPipe is null)
         await shutdownRequested.Task;

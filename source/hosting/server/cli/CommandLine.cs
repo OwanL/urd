@@ -5,6 +5,8 @@ internal static class CommandLine {
       Usage: urd <command>  (or Urd.Server --cli <command>)
         build [--source <directory>]            Build the checkout, without activation
         test [--source <directory>]             Test the checkout (Linux x64)
+        setup [--master <absolute repo root>]   Register this command (Linux x64)
+        remove                                  Remove the unchanged command and PATH entry
       Running profile (Linux x64; append --data-root <absolute directory> to override):
         status | open | builds | logs | doctor | settings
         settings set alwaysAnimate|attentionSounds true|false
@@ -21,6 +23,8 @@ internal static class CommandLine {
       await Console.Out.WriteLineAsync(Usage);
       return 0;
     }
+    if (args is ["setup" or "remove", ..] && OperatingSystem.IsLinux() && ProfileDiscovery.Supported)
+      return UnixCommandSetup.Run(args);
     if (args is ["test" or "build", ..])
       return await CheckoutCommand.RunAsync(args);
     return await ProfileCommand.RunAsync(args, Console.Out, Console.Error);

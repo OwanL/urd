@@ -95,22 +95,26 @@ internal sealed partial class SessionExecution : IDisposable {
     Activity.SetPhase("Preparing request");
     ToolDraftBuffer? drafts = CreateDrafts(request.RequestId);
     SessionLoop.Attempt attempt;
-    try {
-      attempt = await SendLlmRequestAsync(request, drafts, recovering: recovering,
-          backgroundReady: backgroundResult?.Task.Unwrap());
-    } catch (LlmResponseRunner.BackgroundResultReadyException) {
-      RetireDrafts();
-      RetireContextEstimate();
-      session.PromptCache.Reset();
-      modelRun.ResetContinuity();
-      ClaimedLlmRequest? claim;
-      using (await sessionLock.AcquireAsync(CancellationToken.None))
-        claim = RefreshUnanswered(request.RequestId);
-      if (claim is null || PrepareRequest(claim) is not { } updated)
-        return new(CreateRequestResult(request.RequestId, new OutputRejectedException()), []);
-      request = updated;
-      drafts = CreateDrafts(request.RequestId);
-      attempt = await SendLlmRequestAsync(request, drafts, recovering: recovering);
+    // Each replacement consumes at least one newly persisted completion. No new
+    // tools run until this exchange ends, so the number of refreshes is bounded.
+    while (true) {
+      try {
+        attempt = await SendLlmRequestAsync(request, drafts, recovering: recovering,
+            backgroundReady: backgroundResult?.Task.Unwrap());
+        break;
+      } catch (LlmResponseRunner.BackgroundResultReadyException) {
+        RetireDrafts();
+        RetireContextEstimate();
+        session.PromptCache.Reset();
+        modelRun.ResetContinuity();
+        ClaimedLlmRequest? claim;
+        using (await sessionLock.AcquireAsync(CancellationToken.None))
+          claim = RefreshUnanswered(request.RequestId);
+        if (claim is null || PrepareRequest(claim) is not { } updated)
+          return new(CreateRequestResult(request.RequestId, new OutputRejectedException()), []);
+        request = updated;
+        drafts = CreateDrafts(request.RequestId);
+      }
     }
     if (attempt.Result.Outcome != ExecutionOutcome.Completed)
       RetireDrafts();

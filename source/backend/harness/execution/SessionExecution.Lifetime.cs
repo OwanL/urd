@@ -271,6 +271,13 @@ internal sealed partial class SessionExecution {
     return null;
   }
 
+  // Re-arm under the same lock as each claim. A later tool or user answer may
+  // finish while the replacement is waiting, even on the same request ID.
+  private void WatchBackgroundResults() {
+    backgroundResult = HasPendingTools && selection.Connection.Route == ProviderRoute.ChatGpt
+        ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+  }
+
   private ClaimedLlmRequest? ClaimInitialRequest(bool recovering) {
     if (!recovering || store.SessionExecutions.CaptureInterruptedRequest(Identity) is not { } claim)
       return ClaimContinuation();
@@ -281,6 +288,7 @@ internal sealed partial class SessionExecution {
     if (IsStopping || !ReferenceEquals(session.CurrentExecution, this) || !session.CanRecordExecution(ExecutionId))
       return null;
     var updated = session.WriteToStore(() => store.SessionExecutions.RefreshUnansweredRequest(Identity, requestId));
+    WatchBackgroundResults();
     if (updated is not null)
       session.PublishChange();
     return updated;
@@ -300,8 +308,7 @@ internal sealed partial class SessionExecution {
   private ClaimedLlmRequest? ClaimContinuation() {
     ClaimedLlmRequest? next = session.CreateNextRequest(this);
     if (next is not null) {
-      backgroundResult = HasPendingTools && selection.Connection.Route == ProviderRoute.ChatGpt
-          ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+      WatchBackgroundResults();
       IsWaitingForBackgroundTools = false;
       session.InvalidatePromptQueueEntries();
       session.PublishChange();

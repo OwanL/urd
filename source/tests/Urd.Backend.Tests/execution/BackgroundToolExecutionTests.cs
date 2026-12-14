@@ -87,6 +87,48 @@ public sealed class BackgroundToolExecutionTests {
   }
 
   [Fact]
+  public async Task SilentReplacementAlsoReceivesLaterBackgroundResultsExactlyOnce() {
+    var first = Signal();
+    var second = Signal();
+    int closed = 0;
+    int calls = 0;
+    var tool = new TestAgentTool("work", async (_, context, cancellation) => {
+      await (context.CallId == "first" ? first : second).Task.WaitAsync(cancellation);
+      return new ToolOutput($"result from {context.CallId}", []);
+    });
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) switch {
+      1 => ToolBatch(token, Background("first"), Background("second")),
+      2 => Silent(first, token),
+      3 when closed == 1 => Silent(second, token),
+      4 when closed == 2 => Complete(token),
+      _ => throw new InvalidOperationException("Unexpected or concurrent replacement.")
+    });
+    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    var selection = TestLlmSelection.Create(TestLlmSelection.Default.Connection with { Route = ProviderRoute.ChatGpt });
+    var receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "start", selection));
+    var result = await fixture.Session.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value)
+        .WaitAsync(TimeSpan.FromSeconds(80));
+    Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
+    Assert.Equal(4, calls);
+    Assert.Equal(["first", "second"], StoredTools.Read(fixture.Database).Select(tool => tool.CallId));
+    foreach (string id in new[] { "first", "second" })
+      Assert.Single(client.LastRequest, message => message.Text.Contains($"result from {id}", StringComparison.Ordinal));
+    var transcript = await fixture.Session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0));
+    Assert.Equal(2, transcript.Entries.Count(entry => entry.Entry.Kind == TranscriptEntryKind.ToolCompletion));
+
+    async IAsyncEnumerable<ChatResponseUpdate> Silent(TaskCompletionSource entered,
+        [EnumeratorCancellation] CancellationToken token) {
+      entered.TrySetResult();
+      try {
+        await Task.Delay(Timeout.Infinite, token);
+      } finally {
+        Interlocked.Increment(ref closed);
+      }
+      yield break;
+    }
+  }
+
+  [Fact]
   public async Task InvalidBackgroundReportsOnceAfterForcedClaimEvenIfObserverFails() {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);

@@ -70,6 +70,7 @@ internal static class ProfileCommand {
     status.CurrentBuildId,
     status.CurrentSchemaVersion,
     Trial = status.Trial?.CandidateBuildId,
+    AttemptId = status.Trial?.AttemptId,
     Builds = status.Builds.Take(100).Select(entry => new {
       entry.BuildId, entry.IsCurrent, entry.IsPrevious, entry.SchemaCompatible
     }),

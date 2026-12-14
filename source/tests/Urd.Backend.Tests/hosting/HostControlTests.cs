@@ -43,6 +43,9 @@ public sealed class HostControlTests {
     int shutdowns = 0;
     await using var builds = new BuildManagement(root, () => Task.FromResult(0), () => shutdowns++,
         path, root, null, "trial", "current", null);
+    byte[] summary = ProfileCommand.BuildSummary(await builds.StatusAsync());
+    using var response = System.Text.Json.JsonDocument.Parse(summary);
+    Assert.Equal("current", response.RootElement.GetProperty("AttemptId").GetString());
     Assert.Null(await builds.ApplyAsync(["keep", "wrong"]));
     Assert.Null(await builds.ApplyAsync(["rollback", "wrong"]));
     Assert.Equal(0, shutdowns);

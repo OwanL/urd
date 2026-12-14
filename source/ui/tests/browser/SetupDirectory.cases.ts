@@ -5,8 +5,17 @@ import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("SetupDirectoryFixture");
 
-async function openSetup(t: TestContext, failure?: "save" | "check", configured = false) {
+async function openSetup(t: TestContext, failure?: "save" | "check" | "stall", configured = false) {
   const page = await fixture.newPage(t, { viewport: { width: 720, height: 700 } });
+  if (failure === "stall") {
+    await page.addInitScript(() => {
+      const timeout = AbortSignal.timeout;
+      AbortSignal.timeout = (ms) => {
+        AbortSignal.timeout = timeout;
+        return timeout(ms === 15_000 ? 100 : ms);
+      };
+    });
+  }
   let directory: string | null = configured ? "/work" : null;
   let setupReads = 0;
   const writes: unknown[] = [];
@@ -30,6 +39,7 @@ async function openSetup(t: TestContext, failure?: "save" | "check", configured 
     let status = 200;
     if (path === "/api/setup") {
       setupReads++;
+      if (failure === "stall" && setupReads === 1) return;
       if (failure === "check" && setupReads === 2) {
         status = 500;
         body = { error: "Setup check failed" };
@@ -145,6 +155,13 @@ async function directoryDialog(page: Page) {
   }
   return dialog;
 }
+
+void test("a stalled setup check offers Retry without a reload", async (t) => {
+  const { page, setupReads } = await openSetup(t, "stall");
+  await page.getByRole("button", { name: "Retry", exact: true }).click({ timeout: 3_000 });
+  await directoryDialog(page);
+  assert.equal(setupReads(), 2);
+});
 
 void test("setup selects a folder inline, browsing without saving before advancing", async (t) => {
   const { page, reads, writes, setupReads } = await openSetup(t);

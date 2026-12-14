@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkspaceTabSync, type WorkspaceTabView } from "../../workspace/WorkspaceTabSync.ts";
 import { changeTabLayout, orderedWorkspaceTabs } from "../../workspace/WorkspaceTabs.ts";
+import { WorkspaceTabsClient } from "../../workspace/WorkspaceTabsClient.ts";
+import { startHttpServer } from "../support/HttpTestServer.ts";
 import { deferred } from "./WorkspaceCommandsFixture.ts";
 
 const initial = { revision: 0, tabs: ["a", "b", "c"], pinnedCount: 0 };
@@ -17,6 +19,40 @@ void test("tab layout stays in pin groups and never adds or deletes local chats"
   assert.equal(unpinned.pinnedCount, 1);
   assert.deepEqual(orderedWorkspaceTabs(["new", "a", "b"], unpinned), ["b", "a", "new"]);
 });
+
+void test(
+  "retry after a layout timeout supersedes a stalled reconnect read",
+  { timeout: 5_000 },
+  async (t) => {
+    const first = deferred<void>();
+    const reconnect = deferred<void>();
+    const recovered = deferred<void>();
+    const deadline = new AbortController();
+    const timeout = t.mock.method(AbortSignal, "timeout", () => deadline.signal, { times: 1 });
+    const server = await startHttpServer((_, response) => {
+      if (server.requests.length === 1) return first.resolve();
+      if (server.requests.length === 2) return reconnect.resolve();
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ ...initial, tabs: [] }));
+    });
+    t.after(() => server.close());
+    const sync = new WorkspaceTabSync(new WorkspaceTabsClient(server.origin), (view) => {
+      if (view.canArrange) recovered.resolve();
+    });
+    t.after(() => sync.close());
+    sync.refresh();
+    await first.promise;
+    assert.deepEqual(timeout.mock.calls[0]!.arguments, [15_000]);
+    sync.refresh();
+    deadline.abort();
+    await reconnect.promise;
+    assert.equal(sync.view.readFailed, true);
+    sync.retry();
+    await recovered.promise;
+    assert.equal(sync.view.error, null);
+    assert.equal(server.requests.length, 3);
+  },
+);
 
 void test("a streamed return advances the layout even if a stale read is in flight", async () => {
   const started = deferred<void>();

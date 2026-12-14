@@ -39,6 +39,8 @@ import "./setup.css";
 export type SetupState = "checking" | "required" | "complete";
 
 const endpoint = new URL("/api/setup", window.location.href);
+const readSetupStatus = () =>
+  requestJson<SetupStatus>(endpoint, "GET", undefined, AbortSignal.timeout(15_000));
 const buckets = ["small", "medium", "large"] as const;
 const titles = {
   directory: "Default working directory",
@@ -69,7 +71,7 @@ export function SetupDialog({
     setLoading(true);
     setError(null);
     try {
-      const current = await requestJson<SetupStatus>(endpoint, "GET");
+      const current = await readSetupStatus();
       setStatus(current);
       onStateChange(current.required ? "required" : "complete");
     } catch {
@@ -235,7 +237,7 @@ function Setup({
     setBusy(true);
     setError(null);
     try {
-      const current = await requestJson<SetupStatus>(endpoint, "GET");
+      const current = await readSetupStatus();
       setValidated(current);
       savedFolderAwaitingCheck.current = null;
       if (!current.required) {

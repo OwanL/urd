@@ -4,6 +4,7 @@
 
 - **F4 — start and service control.** There is no `urd start`. Stop and restart require an opted-in foreground host. Rejecting an unverified service is necessary, but does not demonstrate manager-controlled start, stop or restart. Verify the owner of the profile separately from the choice of build.
 - **F1/F2 — native discovery and setup.** Windows and macOS lack the running-profile discovery and registration paths. Implement and test them on their native platforms, including the Windows package versus stage distinction.
+- **[F5 — read-only SQL](#f5-inspect-a-running-profile-with-urd-sql).** Prove query limits and profile lifetime safety before exposing the command. Agent guidance needs separate human approval.
 - **A/F — native verification.** Check Windows spill-file permissions at creation, macOS behaviour, native vault recovery and fresh Zsh and fish sessions. Bash tests and startup-file inspection do not cover those cases.
 
 This roadmap follows the [architecture audit](architecture-audit.md) and a source review at `0478da76`. The architecture guides own the target design. The clean, pushed starting point is `00e9eea2`. The owner approved the roadmap as a programme of work, not a blanket approval of proposals or changes in behaviour.
@@ -102,6 +103,50 @@ Follow the [targeting and lifecycle decisions](architecture-audit.md#launchers-c
    | Slow or failed shutdown | Reuse server shutdown and `SessionManager.ShutdownSessionsAsync`. Hold cleanup beyond [the host's five-second stop limit](../../source/hosting/server/build-management/BuildHost.cs#L328-L341). Neither timeout nor pipe loss proves safe drain or profile release. |
    | Supervised trial | Coordinate with Keep in the host. Test both race winners and a competing standalone start during restore. Reuse rollback for an unconfirmed trial; Stop must exit without relaunch, restart must reach readiness on the confirmed build. A failed restore is not success. |
    | Managed service | Verify service/profile association and final state. Test automatic relaunch and forced termination with a fake manager. Reject unsupported policies; never bypass the manager. |
+
+### F5. Inspect a running profile with `urd sql`
+
+**Planned, not shipped.** One read-only SQLite command for humans and agents, not a new agent tool or a family of reporting commands. Independent of F4. Start with the existing [Linux x64 CLI](server.md#local-cli). No new durable schema, transcript view, search index, database copy or offline fallback.
+
+**Access decision.** A trusted local shell can query raw tables across the selected profile, including other chats, tool results and credential fields **as stored**. Never call a decryptor or the vault. This is not redaction: [legacy records](../features/profile-secrets.md) may contain plaintext. Session identifiers are filters, not permissions. Do not log SQL, rows or raw exceptions in diagnostics. Warn in help that Bash commands and results can themselves enter chat history and model context. Prefer narrow projections over dumping records.
+
+#### Proposed interface
+
+```sh
+urd sql --help
+urd sql --tables
+urd sql --schema execution_tools
+urd sql 'SELECT name, count(*) AS calls FROM execution_tools GROUP BY name ORDER BY calls DESC LIMIT 10'
+urd sql --cache 'SELECT count(*) AS packs FROM packs'
+urd sql --instructions 'SELECT count(*) AS paths FROM resource_paths'
+
+# Recent human prompts in the invoking session. Quote the delimiter so Bash leaves $session alone.
+urd sql <<'SQL'
+SELECT m.ordinal, CAST(d.original_text_utf8 AS TEXT) AS prompt
+FROM execution_messages m
+JOIN sessions s USING (session_id, history_revision)
+JOIN execution_inputs i USING (session_id, input_id)
+JOIN input_decisions d USING (session_id, input_id)
+WHERE m.session_id = $session AND m.role = 0 AND i.provenance = 0
+ORDER BY m.ordinal DESC LIMIT 5;
+SQL
+```
+
+- Default to `urd.sqlite`. Use one optional selector, `--cache` for the transcript render cache or `--instructions` for the instruction-path index. Apply it to discovery and queries alike. Reuse the owners' paths; no arbitrary filenames, cross-database joins or cache creation. A missing cache is unavailable, not empty. Neither cache is the source of conversation history.
+- Accept one query argument or redirected stdin, not both. No interactive shell. `--schema [table]` describes the selected database or one bound name. Report SQLite `user_version` for the main database and instruction index. For `--cache`, use the running formatter's version to select the file and report that version instead. Prefer the existing CLI's JSON output: ordered columns and row arrays preserve duplicate labels; distinguish null, text and encoded blobs. Escape terminal controls. Exit 0 for complete results including zero rows, 2 for usage, 1 for failures and limits. Never pass partial results off as complete.
+- Use the usual trailing `--data-root <absolute directory>`, otherwise the invoking Urd shell's actual profile, otherwise the normal human CLI default. Never fall back to a different profile on error. Help works without a server. On failed discovery say “Could not verify the selected profile. Check that Urd is running with SQL support.” Do not infer that Urd is stopped or start it.
+
+#### Delivery and acceptance
+
+1. **Prove the execution boundary first.** Proposed: use [verified local discovery](../../source/hosting/server/discovery/ProfileDiscovery.cs) and one short-lived, non-pooled read-only connection on the running side. This keeps reads inside the profile lease and shutdown drain. A client checking status then opening the file independently could outlive the lease while [rollback removes WAL sidecars and replaces the database](../../source/hosting/server/build-management/BuildHostRestore.cs). No HTTP endpoint, normal `UrdStore.Open`, migrations or borrowed application reader. Keep the existing 16 KiB request / 64 KiB reply limits including encoding. Admit one active SQL request per profile without queueing; return a small, explicit busy or size error rather than dropping the reply. Release the reader before sending output.
+
+   On disposable profiles, measure ordinary reads and pathological joins, recursive queries, large values and sorts alongside chat writes, `status`, shutdown and rollback. Check peak memory, temporary storage, latency and checkpoint recovery. A socket timeout doesn't stop native SQL. If bounded queries can still exhaust the server or block shutdown, stop and review process isolation before shipping; don't silently switch to uncoordinated file reads.
+2. **Enforce at SQLite, not by parsing keywords.** Use the pinned SQLite binding, read-only open and `query_only`. Install a deny-by-default authorizer before preparing input. Permit one read statement including CTEs and aggregates. Reject extra statements, writes (including temp), transaction control, `ATTACH`/`DETACH`, extension loading, side-effecting functions and unsafe pragmas. Use SQLite's statement tail, not semicolon splitting. Bound preparation, value size, rows and encoded bytes; use a short lock wait and a progress handler with its own server-side budget shorter than the two-second socket deadline. Cancel on shutdown and client disconnect. Prove a runaway query releases the discovery handler before profile drain and rollback. Don't claim a hard wall-clock guarantee for blocked I/O.
+
+   Prove rejection leaves sentinel data and schema untouched, creates no attached file and never calls secret services. Test quoted semicolons, comments, malformed input, oversized replies, cancellation, disconnect and a successful next query. Check concurrent WAL writes against a consistent committed snapshot. Exercise absent, busy, actively written and rebuilt caches, including the instruction index's `path_identity` collation. Never trigger recovery or rebuild through inspection.
+3. **Wire the CLI and agent shell.** Keep SQL on the existing local profile route. Check both directions of CLI/server version skew without breaking existing commands. Pass the resolved root and current session ID per Bash invocation, not by mutating shared process state. Bind `$session` as a SQLite parameter, never by text substitution. Fail clearly if requested without a matching session context. Test two simultaneous profiles, custom and isolated roots, unrelated working directories, primary and child shells, and stale inherited values. Don't change setup, PATH or other commands' targeting.
+4. **Ship executable examples in `urd sql --help`.** Run the actual help queries against owned fixtures. Cover schema discovery, locating a chat, reading recent human messages, inspecting failed tools and counting each cache's records. Check the prompt query above against edits, compaction, agent questions, child assignments and closure. Assistant text is chunked; closing a primary deletes detailed history. Do not promise a transcript archive or live pending-question state. Update the [CLI guide](server.md#local-cli) and run the local verification suite.
+5. **Agent guidance last — explicit human approval required.** After verification, propose the exact short pointer and its location, intended audience and when it loads. Cover CLI discovery and when to use `urd logs` versus `urd sql` for Urd debugging. Check that a pointer for normal agents doesn't encourage unrelated history reads by title or pruning runs. Show the proposed diff to the owner **before editing any guidance**, wait for approval or requested changes, and resubmit revisions. Neither approval of this plan nor acceptance of the CLI approves guidance. Keep any approved edit separate; otherwise leave guidance unchanged.
 
 ## Review and release
 

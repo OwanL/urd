@@ -11,7 +11,7 @@ internal static class ProfileCommand {
       root = path;
     }
     bool write = args is ["settings", "set", _, _];
-    bool lifecycle = HostRoute.Valid(args);
+    bool lifecycle = args is ["keep" or "rollback"] || HostRoute.Valid(args);
     if ((!write && !lifecycle && args is not ["open" or "status" or "builds" or "logs" or "doctor" or "settings"]) ||
         root is null || !Path.IsPathFullyQualified(root)) {
       await error.WriteLineAsync(CommandLine.Usage);

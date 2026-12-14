@@ -32,6 +32,11 @@ internal sealed record HostRoute(int Parent, string Generation, string Build, st
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
     try {
       HostRoute route = await FindAsync(root, null, timeout.Token) ?? throw new IOException();
+      if (command is ["keep" or "rollback"]) {
+        if (string.IsNullOrWhiteSpace(route.Attempt))
+          throw new IOException();
+        command = [command[0], route.Attempt];
+      }
       using var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
       await client.ConnectAsync(route.Endpoint, timeout.Token);
       using var stream = new NetworkStream(client);

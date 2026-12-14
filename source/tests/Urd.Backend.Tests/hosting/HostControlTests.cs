@@ -28,7 +28,8 @@ public sealed class HostControlTests {
     using var store = TestStore.Open(profile);
     var operations = new ProfileOperations(root, builds, new Urd.Core.Preferences.PreferenceManager(store), store);
     await using var listener = ProfileDiscovery.Listen(root, lease, 12345, CancellationToken.None, operations);
-    Assert.Equal(1, await ProfileCommand.RunAsync(["stop", "--data-root", root], TextWriter.Null, TextWriter.Null));
+    foreach (string action in new[] { "stop", "keep", "rollback" })
+      Assert.Equal(1, await ProfileCommand.RunAsync([action, "--data-root", root], TextWriter.Null, TextWriter.Null));
     Assert.NotNull(await ProfileDiscovery.FindAsync(root));
     Assert.Null(await builds.ApplyAsync(["restart"]));
   }

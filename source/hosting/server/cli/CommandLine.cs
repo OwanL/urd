@@ -13,7 +13,7 @@ internal static class CommandLine {
         settings set compactionTriggerTokenCount <positive integer>|default
         settings set workingDirectory <absolute directory>|default
       Foreground Host.sh --standalone only:
-        stop | restart | switch <build-id> | keep <attempt-id> | rollback <attempt-id>
+        stop | restart | switch <build-id> | keep | rollback
       Exit: 0 success, 1 failure or unverified result, 2 invalid arguments or unavailable checkout.
       Checkout commands pass through the child exit code. Do not retry an unconfirmed write without checking settings.
       """;

@@ -182,6 +182,31 @@ public sealed class OpenAIInferenceClientTests {
   public async Task ResponsesFailureNeverReleasesCalls(string terminal, ProviderFailure failure) =>
       await Rejected(Responses([Message, Call], terminal), failure, options: Options(tools: true));
 
+  [Theory]
+  [InlineData(ProviderRoute.ChatGpt, false, 2)]
+  [InlineData(ProviderRoute.ChatGpt, true, 10)]
+  [InlineData(ProviderRoute.Custom, true, 2)]
+  public async Task OnlyStartedChatGptStreamsGetTheLongerReadDeadline(ProviderRoute route, bool started, int minutes) {
+    var clock = new ManualProviderClock();
+    string wire = started ? Responses(terminal: null, itemDone: false) : "";
+    using var handler = new ScriptedOpenAIHandler(wire) { HoldAtEnd = true };
+    using var http = new HttpClient(handler);
+    using var stop = new CancellationTokenSource(TestTimeout);
+    var client = new OpenAIInferenceClient(http, readClock: clock);
+    Task request = ReadAsync();
+    await handler.ReachedEnd.Task.WaitAsync(TestTimeout);
+    Assert.Equal(TimeSpan.FromMinutes(minutes), await clock.NextDelayAsync());
+    clock.Advance(TimeSpan.FromMinutes(minutes));
+    var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => request.WaitAsync(TestTimeout));
+    Assert.Equal(ProviderFailure.ProviderUnavailable, failure.Failure);
+    Assert.Equal(1, handler.StreamDisposals);
+
+    async Task ReadAsync() {
+      await foreach (var update in client.GetStreamingResponseAsync(State(route: route), History(), Options(), stop.Token))
+        Assert.Null(update.FinishReason);
+    }
+  }
+
   [Fact]
   public async Task FailedResponseAfterPartialTextIsTransientAfterDrain() {
     string wire = Responses(terminal: "response.failed", text: "discarded", itemDone: false);

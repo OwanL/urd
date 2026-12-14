@@ -10,7 +10,7 @@ import { formatClockTime } from "../ClockTime.ts";
 export function pauseLabel(notice: SessionPause): string {
   const provider = notice.providerName || "Provider";
   const cause = {
-    outage: `${provider} unavailable for 10 minutes`,
+    outage: `No progress from ${provider} for 10 minutes`,
     quota: `${provider} quota or billing limit reached`,
     interrupted: "Run interrupted",
   }[notice.reason];

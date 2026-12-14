@@ -87,7 +87,8 @@ the one-off tool-free replacement for oversized output with pending work.
 
 ## Provider requests and health
 
-- Treat 5xx (including 529 overload), ordinary 429 rate limits, timeouts, connection resets and
+- Treat 5xx (including 529 overload), ordinary 429 rate limits, timeouts other than the
+  ChatGPT stream stall described below, connection resets and
   dropped streams as transient. Authentication, invalid requests and content-policy errors are
   permanent; context-length errors retain the existing compaction path. Quota and billing errors
   pause the affected request rather than retrying or tripping provider health.
@@ -142,6 +143,11 @@ the one-off tool-free replacement for oversized output with pending work.
   connection. A new request can still probe when eligible; after an idle, exhausted outage,
   its first transient failure starts a fresh window. `ReadHealth` observes but never authorizes
   expiry.
+- ChatGPT can send a response start and then buffer the entire answer. Keep the two-minute
+  limit for headers and the first SDK update. After that, each read gets ten minutes on either
+  WebSocket or HTTPS. A full ten minutes of silence pauses that request without an automatic
+  replay or a connection-wide health penalty. Other sessions cannot extend this read deadline.
+  Continue retries the saved request. Other routes retain their existing read timeouts.
 - Quota or billing pause comes from the classified inference failure, after retracting provisional
   output and draining the attempt. Neither passage of time nor recovered provider health resumes a
   paused request. Resuming uses the saved model and normal provider admission; it can pause again.

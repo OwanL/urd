@@ -6,7 +6,7 @@ namespace Urd.Core.Providers;
 internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Action? onAttention = null) {
   private const int TripThreshold = 3;
   private static readonly TimeSpan failureWindow = TimeSpan.FromSeconds(30);
-  private static readonly TimeSpan outageWindow = TimeSpan.FromMinutes(10);
+  internal static readonly TimeSpan OutageWindow = TimeSpan.FromMinutes(10);
   private static readonly TimeSpan rampInterval = TimeSpan.FromSeconds(10);
   private readonly Lock gate = new();
   private readonly Queue<long> recentFailures = new(TripThreshold);
@@ -172,7 +172,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
   private long? OutageStart => firstFailure is { } failure ? Math.Max(lastProgress ?? failure, failure) : null;
 
   private TimeSpan? OutageDelay(long now) => OutageStart is { } start
-      ? RemainingDelay(start, outageWindow, now) : null;
+      ? RemainingDelay(start, OutageWindow, now) : null;
 
   private TimeSpan RampDelay(long now) => RemainingDelay(rampStarted, rampInterval, now);
 
@@ -364,7 +364,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
       deadline = (retrySchedule.Start, retrySchedule.Delay);
     if (waiting.Count != 0 && OutageStart is { } start
         && (deadline is not { } due || OutageDelay(now) < RemainingDelay(due.Start, due.Delay, now)))
-      deadline = (start, outageWindow);
+      deadline = (start, OutageWindow);
     SetWakeDeadline(deadline, now);
   }
 

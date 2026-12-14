@@ -30,8 +30,9 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
     using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, readClock, cancellationToken);
     Guid? sessionId = TakeSessionId(ref options);
     ChatGptSocketRun? socketRun = TakeSocketRun(ref options);
-    var progress = new InferenceStreamProgress(readStop, readTimeout ?? defaultReadTimeout,
-        state.Connection.Route == ProviderRoute.ChatGpt ? sessionId : null) { Transport = state.Connection.Endpoint.Scheme };
+    bool chatGpt = state.Connection.Route == ProviderRoute.ChatGpt;
+    var progress = new InferenceStreamProgress(readStop, readTimeout ?? defaultReadTimeout, chatGpt ? sessionId : null,
+        allowBufferedResponse: chatGpt && readTimeout is null) { Transport = state.Connection.Endpoint.Scheme };
     await using var stream = ReadExchangeAsync(state, messages, options, readStop, progress, sessionId, socketRun,
         promptCache, clock, cancellationToken).GetAsyncEnumerator(cancellationToken);
     while (true) {
@@ -51,8 +52,9 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
           }
           throw;
         }
+        string stage = failure.FailureKind == ProviderFailureKind.Stalled ? "stream-idle-timeout" : progress.Stage;
         ProviderDiagnostic? diagnostic = diagnose is null ? null : CreateDiagnostic(state.Connection, sessionId,
-            progress.Transport, progress.Stage, failure.Failure, failure.DiagnosticCause, progress);
+            progress.Transport, stage, failure.Failure, failure.DiagnosticCause, progress);
         if (failure.IsSocketConnectionLost && socketRun is not null && reportSocketLoss is not null)
           reportSocketLoss(new(state, socketRun, progress.StreamStarted, diagnostic));
         else if (diagnostic is not null)

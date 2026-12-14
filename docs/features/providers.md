@@ -220,16 +220,18 @@ a client view does not dispose the manager or another consumer's transport.
 
 Both Responses and compatible Chat Completions stream through the official SDK/MEAI
 adapter. Ordinary inference has no total wall-clock cutoff. While reading from the
-provider, Urd allows up to two minutes for response headers, the first decoded stream
-event, or each next event (including the end of the stream). Non-text events count as
-progress; time spent processing updates locally does not. A timeout cancels and drains
+provider, Urd allows two minutes for headers and the first decoded event. Each subsequent
+read, including the end of the stream, has the same limit except on ChatGPT, which can
+buffer long answers. There, ten minutes without another event pauses the affected request
+without automatically retrying it or counting against connection health. Non-text events
+count as progress; time spent processing updates locally does not. A timeout cancels and drains
 the read, then reports the phase that stalled. It does not prove the provider never
 received the request. Stop, disconnect and shutdown still cancel and drain owned work.
 Diagnostics retain their separate two-minute total limit. `GetResponseAsync` consumes the same
 guarded streaming path, not a second unvalidated implementation.
 
 Conversations, prepasses and compaction retry transient inference failures on the same model:
-HTTP 5xx (including 529 overload), ordinary 429 rate limits, timeouts, connection resets and
+HTTP 5xx (including 529 overload), ordinary 429 rate limits, other timeouts, connection resets and
 streams cut short before positive completion. Known quota and billing failures pause without
 retry. Authentication, invalid requests and content-policy rejections fail without retry. Context-length errors retain
 the existing compaction path. Unrecognized provider errors are not assumed transient, and an

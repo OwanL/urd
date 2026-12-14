@@ -167,11 +167,13 @@ internal sealed class ProviderRequests(
           completion = null;
           yield return responseRetraction;
         }
-        if (rejected.FailureKind == ProviderFailureKind.Quota) {
+        // A stalled read already spent the full wait window. Other sessions cannot renew it.
+        if (rejected.FailureKind is ProviderFailureKind.Quota or ProviderFailureKind.Stalled) {
           using var held = await gate.AcquireAsync(token);
           token.ThrowIfCancellationRequested();
           requireCurrentGrant(state);
-          throw new ProviderPauseException(CreatePause(PauseReason.Quota, state.Connection, health), rejected);
+          var reason = rejected.FailureKind == ProviderFailureKind.Quota ? PauseReason.Quota : PauseReason.Outage;
+          throw new ProviderPauseException(CreatePause(reason, state.Connection, health), rejected);
         }
       }
 
@@ -281,7 +283,8 @@ internal sealed class ProviderRequests(
       CancellationToken cancellationToken) {
     try {
       return (await stream.MoveNextAsync(), null);
-    } catch (ProviderOperationException failure) when (failure.FailureKind is ProviderFailureKind.Transient or ProviderFailureKind.Quota) {
+    } catch (ProviderOperationException failure) when (failure.FailureKind is
+        ProviderFailureKind.Transient or ProviderFailureKind.Quota or ProviderFailureKind.Stalled) {
       return (false, failure);
     } catch (ProviderOperationException failure) when (imageModel is not null && failure.Failure == ProviderFailure.ImageInputUnsupported) {
       using var held = await gate.AcquireAsync(cancellationToken);

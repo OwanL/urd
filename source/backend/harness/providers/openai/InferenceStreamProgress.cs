@@ -4,7 +4,8 @@ namespace Urd.Core.Providers;
 
 // Scoped to one SDK stream. Response headers and native updates count as progress,
 // even if neither produces visible assistant text.
-internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpan timeout, Guid? sessionId = null) : PipelinePolicy {
+internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpan timeout, Guid? sessionId = null,
+    bool allowBufferedResponse = false) : PipelinePolicy {
   private int? httpStatus;
   private bool receivedUpdate;
 
@@ -21,7 +22,10 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
     _ => "response-headers"
   };
 
-  internal void BeginRead() => stop.SetDeadline(timeout);
+  // ChatGPT may announce the response and then hold all output until generation finishes.
+  private bool WaitingForBufferedOutput => allowBufferedResponse && receivedUpdate;
+
+  internal void BeginRead() => stop.SetDeadline(WaitingForBufferedOutput ? ProviderHealth.OutageWindow : timeout);
   internal void EndRead() => stop.SetDeadline(Timeout.InfiniteTimeSpan);
   internal void RecordUpdate() => receivedUpdate = true;
 
@@ -33,7 +37,9 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
     };
     string reason = $"Timed out waiting for {stage}.";
     if (cleanupFailed) reason += " Provider stream cleanup also failed.";
-    return ProviderOperationException.Timeout(reason, cleanupFailed);
+    return WaitingForBufferedOutput && !cleanupFailed
+        ? ProviderOperationException.StreamStalled(reason)
+        : ProviderOperationException.Timeout(reason, cleanupFailed);
   }
 
   public override void Process(PipelineMessage message, IReadOnlyList<PipelinePolicy> pipeline, int currentIndex) {

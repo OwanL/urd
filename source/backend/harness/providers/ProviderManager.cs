@@ -43,7 +43,7 @@ public sealed class ProviderManager : IDisposable {
   internal ProviderManager(UrdStore store, Func<Uri> callbackUri, HttpMessageHandler handler, Uri? issuer = null,
       ModelPriceCatalog? prices = null, Func<string, Guid, CancellationToken, Task<WebSocket>>? connectSocket = null,
       Action<ProviderDiagnostic>? diagnose = null, TimeProvider? retryClock = null,
-      string? copilotClientId = null, TimeProvider? copilotClock = null) {
+      string? copilotClientId = null, TimeProvider? copilotClock = null, TimeProvider? readClock = null) {
     ArgumentNullException.ThrowIfNull(store);
     ArgumentNullException.ThrowIfNull(callbackUri);
     ArgumentNullException.ThrowIfNull(handler);
@@ -59,7 +59,8 @@ public sealed class ProviderManager : IDisposable {
     modelProbe = new(client, store.Usage, prices);
     this.retryClock = retryClock ?? TimeProvider.System;
     copilotModels = new(client);
-    requests = new(gate, storage, modelSettings, new(client, connectSocket: connectSocket, diagnose: diagnose), new(client),
+    var inference = new OpenAIInferenceClient(client, connectSocket: connectSocket, diagnose: diagnose, readClock: readClock);
+    requests = new(gate, storage, modelSettings, inference, new(client),
         GetCredentialsAsync, ThrowIfStopping, EnsureAvailable, RequireCurrentGrant, store.Usage, prices, this.retryClock, diagnose,
         () => HealthAttention?.Invoke());
     signIns = new(storage, authentication, gate, callbackUri, id => requests.Cancel(id), copilot, RefreshCopilotCatalogAsync);

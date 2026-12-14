@@ -173,6 +173,9 @@ public sealed class ProviderOperationException : Exception {
   internal static ProviderOperationException StreamInterrupted(string reason = "The provider stream ended before completion.") =>
       new(ProviderFailure.IncompleteResponse, reason) { FailureKind = ProviderFailureKind.Transient };
 
+  internal static ProviderOperationException StreamStalled(string reason) =>
+      new(ProviderFailure.ProviderUnavailable, reason) { FailureKind = ProviderFailureKind.Stalled };
+
   internal static ProviderOperationException Timeout(string reason, bool cleanupFailed = false) =>
       new(ProviderFailure.ProviderUnavailable, reason) {
         FailureKind = cleanupFailed ? ProviderFailureKind.Permanent : ProviderFailureKind.Transient
@@ -320,4 +323,4 @@ public enum ProviderFailure {
   CredentialsUnavailable
 }
 
-internal enum ProviderFailureKind { Permanent, Transient, Quota }
+internal enum ProviderFailureKind { Permanent, Transient, Quota, Stalled }

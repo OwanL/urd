@@ -329,6 +329,74 @@ public sealed class ProviderSessionExecutionTests {
     }
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task ChatGptWaitsForBufferedOutputAndPausesOnlyTheStalledRequest(bool stall) {
+    using var database = new TemporaryDatabase();
+    using var identity = new FakeOpenAIIdentity();
+    using var store = TestProfileSecrets.Open(database.Path);
+    string stream = ProviderModelStreams.Responses();
+    using var fallback = new ScriptedOpenAIHandler(stream);
+    using var transport = new ChatGptLoopTransport(identity, fallback, fallback);
+    var clock = new ManualProviderClock();
+    var waiting = Signal();
+    var release = Signal();
+    using var slow = new LoopSocket([stream]) {
+      AfterCreated = async cancellation => {
+        waiting.TrySetResult();
+        await release.Task.WaitAsync(cancellation);
+      }
+    };
+    using var resumed = new LoopSocket([stream]);
+    int handshakes = 0;
+    List<ProviderDiagnostic> diagnostics = [];
+    using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
+        connectSocket: (_, _, _) => Task.FromResult<WebSocket>(++handshakes == 1 ? slow : resumed),
+        diagnose: diagnostics.Add, readClock: clock);
+    ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
+    ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
+    Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
+    await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
+        store, manager.GetModel, new ToolCatalog([]));
+    try {
+      var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
+      UserMessageReceipt receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
+      Guid execution = Assert.IsType<Guid>(receipt.ExecutionId);
+      await waiting.Task.WaitAsync(TestTimeout);
+      Assert.Equal(TimeSpan.FromMinutes(10), await clock.NextDelayAsync());
+      clock.Advance(TimeSpan.FromMinutes(3));
+      Assert.False(slow.Disposed);
+      if (stall) {
+        var paused = Signal();
+        using var subscription = await session.SubscribeAsync(change => {
+          if (change.Status == "paused")
+            paused.TrySetResult();
+        }, watched: true);
+        clock.Advance(TimeSpan.FromMinutes(7));
+        await paused.Task.WaitAsync(TestTimeout);
+        Assert.Equal(PauseReason.Outage, Assert.Single((await session.ReadSnapshotAsync()).Pauses!).Reason);
+        Assert.Equal(1, handshakes);
+        Assert.True(slow.Disposed);
+        Assert.Equal("stream-idle-timeout", Assert.Single(diagnostics).Stage);
+        Assert.Equal(ProviderHealthState.Healthy, manager.ReadHealth(connection.Id).State);
+        var resume = new ContinuationSubmission(Guid.NewGuid(), 0, execution, selection, ResumePaused: true);
+        Assert.NotNull(await session.ContinueAsync(resume));
+      } else {
+        release.SetResult();
+      }
+      await AssertExecutionOutcomeAsync(session, execution, ExecutionOutcome.Completed);
+      Assert.Equal(stall ? 2 : 1, handshakes);
+      Assert.Empty(transport.Requests);
+    } finally {
+      release.TrySetResult();
+      await session.StopAcceptingUserMessagesAsync();
+      await session.StopExecutionAsync().WaitAsync(TestTimeout);
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
   public enum ChatGptSocketScenario { Healthy, PartialStream, Recovered, HttpsFailed, HttpsCancelled }
 
   [Theory]
@@ -1157,6 +1225,8 @@ public sealed class ProviderSessionExecutionTests {
     private int offset;
     internal List<JsonObject> Requests { get; } = [];
     internal bool Disposed { get; private set; }
+    internal Func<CancellationToken, Task>? AfterCreated { get; init; }
+    private int reads;
 
     internal LoopSocket(string[] streams, bool closeWhenExhausted = false) {
       this.closeWhenExhausted = closeWhenExhausted;
@@ -1180,11 +1250,13 @@ public sealed class ProviderSessionExecutionTests {
       Requests.Add(JsonNode.Parse(buffer.AsSpan())!.AsObject());
       return Task.CompletedTask;
     }
-    public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) {
+    public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) {
       cancellationToken.ThrowIfCancellationRequested();
+      if (reads++ == 1 && AfterCreated is not null)
+        await AfterCreated(cancellationToken);
       if (frames.Count == 0) {
         if (closeWhenExhausted)
-          return Task.FromResult(new WebSocketReceiveResult(0, WebSocketMessageType.Close, true));
+          return new(0, WebSocketMessageType.Close, true);
         throw new WebSocketException("Synthetic interrupted response");
       }
       byte[] frame = frames.Peek();
@@ -1193,7 +1265,7 @@ public sealed class ProviderSessionExecutionTests {
       offset += count;
       bool end = offset == frame.Length;
       if (end) { frames.Dequeue(); offset = 0; }
-      return Task.FromResult(new WebSocketReceiveResult(count, WebSocketMessageType.Text, end));
+      return new(count, WebSocketMessageType.Text, end);
     }
   }
 

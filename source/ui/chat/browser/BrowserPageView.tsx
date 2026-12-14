@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { useDocumentVisible } from "../useDocumentVisible.ts";
 import type { BrowserAudio } from "./BrowserAudio.ts";
 import type { BrowserPage } from "./BrowserPage.ts";
 import { BrowserPageStream } from "./BrowserPageStream.ts";
@@ -56,8 +55,6 @@ export function BrowserPageView({
   const drawnRef = useRef(false);
   const [state, setState] = useState<BrowserPageStreamState>("connecting");
   const [drawn, setDrawn] = useState(false);
-  // Keep the viewer and listening choice mounted, but not the picture/audio socket.
-  const visible = useDocumentVisible();
   const [failure, setFailure] = useState<string | null>(null);
   const { manualText, requestCopy, clearCopy, cancelCopy, receiveCopy } = useBrowserPageCopy();
   const manualCopyInput = useRef<HTMLTextAreaElement>(null);
@@ -82,11 +79,11 @@ export function BrowserPageView({
       canvas.width = 1;
       canvas.height = 1;
     }
-  }, [page.id, enabled, visible]);
+  }, [page.id, enabled]);
 
   useLayoutEffect(() => {
     const box = surface.current;
-    if (!enabled || !visible || !box) return;
+    if (!enabled || !box) return;
     let live = true;
     let connected = false;
     let connectionVersion = 0;
@@ -211,7 +208,6 @@ export function BrowserPageView({
     sessionId,
     page.id,
     enabled,
-    visible,
     clearCopy,
     cancelCopy,
     receiveCopy,
@@ -240,7 +236,6 @@ export function BrowserPageView({
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [enabled]);
 
-  if (!enabled) return null;
   const label = `${page.title || page.url} browser page`;
 
   const onHistoryButton = (event: MouseEvent) => {
@@ -309,12 +304,13 @@ export function BrowserPageView({
           if (event.target === event.currentTarget) focusInput();
         }}
       >
+        {/* Keep the focused input mounted while the workspace suspends the stream. */}
         <textarea
           ref={textInput}
           class="browser-page-input-bridge"
           aria-label={`Input for ${page.title || page.url}`}
           tabindex={0}
-          readOnly={!visible || state !== "open"}
+          readOnly={!enabled || state !== "open"}
           spellcheck={false}
           autocapitalize="off"
           autocomplete="off"

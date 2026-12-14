@@ -124,6 +124,7 @@ function Fixture() {
         <BrowserViewer
           sessionId="session"
           active
+          visible
           refresh={0}
           browserRefresh={browserRefresh}
           onReturnToQuestion={undefined}

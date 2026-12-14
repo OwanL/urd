@@ -24,6 +24,7 @@ import "./browser-viewer.css";
 interface BrowserViewerProps {
   sessionId: string;
   active: boolean;
+  visible: boolean;
   refresh: number;
   browserRefresh: number;
   onReturnToQuestion: (() => void) | undefined;
@@ -33,6 +34,7 @@ interface BrowserViewerProps {
 export function BrowserViewer({
   sessionId,
   active,
+  visible,
   refresh,
   browserRefresh,
   onReturnToQuestion,
@@ -245,7 +247,7 @@ export function BrowserViewer({
             key={selected.id}
             sessionId={sessionId}
             page={selected}
-            enabled={active}
+            enabled={visible}
             audioController={audioManager}
           />
         )}

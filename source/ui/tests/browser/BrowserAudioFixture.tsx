@@ -43,7 +43,6 @@ BrowserPageStream.prototype.send = function (command) {
   return true;
 };
 BrowserPageStream.prototype.close = function () {
-  Object.assign(window, { browserAudioStream: undefined });
   connected.delete(this);
 };
 BrowserPageStream.prototype.open = function () {
@@ -71,6 +70,7 @@ function Fixture() {
       <BrowserViewer
         sessionId="audio-session"
         active
+        visible
         refresh={0}
         browserRefresh={0}
         onReturnToQuestion={undefined}

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "preact/hooks";
-import { useDocumentVisible } from "../useDocumentVisible.ts";
 import { RequestError } from "../../http/RequestError.ts";
 import { TranscriptNotice } from "../../sessions/transcript/TranscriptNotice.tsx";
 import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
@@ -55,7 +54,13 @@ export function SubagentView({
     snapshot: SubagentViewSnapshot;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const visible = useDocumentVisible();
+  const [visible, setVisible] = useState(() => !document.hidden);
+
+  useEffect(() => {
+    const change = () => setVisible(!document.hidden);
+    document.addEventListener("visibilitychange", change);
+    return () => document.removeEventListener("visibilitychange", change);
+  }, []);
 
   useEffect(() => {
     if (!id || !connected || !visible) return;

@@ -1011,6 +1011,7 @@ export function Chat({
       <BrowserViewer
         sessionId={sessionId}
         active={active}
+        visible={visible}
         refresh={refresh}
         browserRefresh={browserRefresh}
         onReturnToQuestion={hasQuestion ? () => questionPanel.current?.focus() : undefined}

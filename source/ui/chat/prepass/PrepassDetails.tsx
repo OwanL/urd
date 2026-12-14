@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { useDocumentVisible } from "../useDocumentVisible.ts";
 import type { PrepassDetails, PrepassResource } from "../../sessions/transcript/Prepass.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import { formatPrepassElapsed, prepassCostLabel } from "./PrepassFormatting.ts";
@@ -26,7 +25,7 @@ export function PrepassDetailsView({
   modelNames: ReadonlyMap<string, string>;
   summaryError?: string | null | undefined;
 }) {
-  const hidden = !useDocumentVisible();
+  const [hidden, setHidden] = useState(document.hidden);
   const [details, setDetails] = useState<PrepassDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -36,6 +35,12 @@ export function PrepassDetailsView({
   const loadMore = useRef<(() => void) | null>(null);
   const scrollport = useRef<HTMLDivElement>(null);
   const running = details !== null && details.state === "running";
+
+  useEffect(() => {
+    const update = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
 
   // The elapsed label ticks locally between polls; the finish only ever arrives published.
   useEffect(() => {

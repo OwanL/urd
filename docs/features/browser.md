@@ -93,7 +93,8 @@ Its tab strip lists the chat's and its helpers' pages.
 
 - Frames: Chromium's page screencast delivers JPEG frames, sent over a
   per-viewer WebSocket (input travels back on the same socket, keeping its order) and drawn on a
-  `<canvas>`. Frames flow only while a viewer is open. Send the latest frame when a viewer connects.
+  `<canvas>`. Hiding the Urd tab closes that viewer’s socket. Returning reconnects to the
+  selected page and receives a fresh frame.
 - Input: the viewer maps pointer and wheel coordinates to the page viewport and replays pointer,
   wheel and keyboard input in Chromium. Paste still uses `InsertTextAsync`. A copy request returns
   the selection only to the viewer that made the request, not to other viewers or the server's
@@ -105,11 +106,10 @@ Its tab strip lists the chat's and its helpers' pages.
 ## Viewer audio
 
 Select the speaker in the viewer header to listen, or the adjacent arrow to adjust volume.
-Sound follows the displayed tab while the viewer is open. Hiding the Urd tab pauses picture
-and audio traffic. Returning reconnects to the selected page with the same audio choice.
-Minimizing the viewer or switching chats stops playback; reopening starts muted. Each
-viewer chooses independently. The site's own mute, volume and playback controls still
-apply. This is one-way sound, not microphone access or recording.
+Sound follows the displayed tab. Hiding the Urd tab pauses audio without changing the
+listening choice. Minimizing the viewer or switching chats stops playback; reopening
+starts muted. Each viewer chooses independently. The site's own mute, volume and playback
+controls still apply. This is one-way sound, not microphone access or recording.
 
 - Urd relays audio on the same WebSocket as the picture and input. No extra port, direct
   media connection or microphone permission is needed. A proxy only needs to forward the

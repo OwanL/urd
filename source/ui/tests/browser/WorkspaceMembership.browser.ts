@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import type { BrowserPageCommand } from "../../chat/browser/BrowserPage.ts";
 import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import { decodeWorkspace } from "../../workspace/WorkspaceState.ts";
 import { deferred } from "../support/Deferred.ts";
@@ -98,6 +99,62 @@ void test(
     assert.equal(await composer.inputValue(), "Keep this draft");
     assert.equal(await composer.evaluate((element) => element.matches(":focus")), true);
     await secondPane.waitFor();
+  },
+);
+
+void test(
+  "suspending the workspace closes the viewer socket without losing focus or audio intent",
+  { timeout: 15_000 },
+  async (t) => {
+    const id = chatId(1);
+    const host = await startMembershipHost(t, [id]);
+    const { page, url } = await host.view(id);
+    const pages = [{ id, ownerId: id, title: "Board", active: true, url: "https://example.org" }];
+    await page.route(`**/api/sessions/${id}/browser`, (route) =>
+      route.fulfill({ json: { pages } }),
+    );
+    const jpeg = await page.evaluate(() =>
+      document.createElement("canvas").toDataURL("image/jpeg"),
+    );
+    const frame = Buffer.from(jpeg.split(",")[1]!, "base64");
+    const audio: boolean[] = [];
+    const pointer: string[] = [];
+    const closed = deferred<void>();
+    const resumed = deferred<void>();
+    const typed = deferred<string>();
+    let connections = 0;
+    await page.routeWebSocket(`**/browser-view/${id}/${id}`, (socket) => {
+      const connection = ++connections;
+      socket.onClose(() => closed.resolve());
+      socket.onMessage((data) => {
+        const command = JSON.parse(String(data)) as BrowserPageCommand;
+        if (command.type === "resize") socket.send(frame);
+        if (command.type === "pointer") pointer.push(command.phase);
+        if (command.type === "audio") {
+          audio.push(command.enabled);
+          if (connection === 2 && command.enabled) resumed.resolve();
+        }
+        if (command.type === "text") typed.resolve(command.text);
+      });
+    });
+    await page.goto(url);
+    await page.getByRole("button", { name: "Join browser" }).click();
+    await page.getByRole("button", { name: "Enable browser audio" }).click();
+    const canvas = page.locator(".browser-page-frame");
+    await canvas.hover();
+    await page.mouse.down();
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    await closed.promise;
+    assert.equal(await page.getByLabel("Input for Board").isEditable(), false);
+    assert.deepEqual(pointer, ["down", "cancel"]);
+    assert.deepEqual(audio, [true, false]);
+    await page.mouse.up();
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow")));
+    await resumed.promise;
+    await page.locator(".browser-page-frame:not([width='1'])").waitFor();
+    await page.keyboard.insertText("hello");
+    assert.equal(await typed.promise, "hello");
+    assert.equal(connections, 2);
   },
 );
 

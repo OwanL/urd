@@ -23,7 +23,7 @@ reject() {
   run "$@" 2>"$work/error" || status=$?
   [[ $status == 1 ]]
 }
-printf '# retained' >"$home/.bashrc"
+printf 'export VISUAL=nano' >"$home/.bashrc"
 cp "$home/.bashrc" "$work/original"
 shell=/bin/unknown reject setup
 [[ ! -e $bin ]]
@@ -51,8 +51,9 @@ echo change >>"$bin/urd"
 reject remove
 cmp "$home/.bashrc" "$work/installed"
 cp "$work/shim" "$bin/urd"
-printf '\n# added by user\n' >>"$home/.bashrc"
-printf '\n# added by user\n' >>"$work/original"
+# Setup ended its block with a newline. Appending a command needs no extra blank line.
+printf 'export EDITOR=vim\n' >>"$home/.bashrc"
+printf '\nexport EDITOR=vim\n' >>"$work/original"
 run remove
 cmp "$home/.bashrc" "$work/original"
 [[ ! -e $bin/urd ]]

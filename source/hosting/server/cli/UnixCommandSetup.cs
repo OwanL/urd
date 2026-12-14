@@ -231,8 +231,14 @@ internal sealed class UnixCommandSetup {
     int index = contents.AsSpan().IndexOf(block);
     if (index >= 0 && !allowExisting)
       throw new IOException();
-    byte[] original = index < 0 ? contents : [.. contents.AsSpan(0, index), .. contents.AsSpan(index + block.Length)];
-    if (original.AsSpan().IndexOf("# Urd command"u8) >= 0 || original.Length + block.Length > 1024 * 1024)
+    byte[] original = contents;
+    if (index >= 0) {
+      int end = index + block.Length;
+      // The block supplied a line break that an appended command may now rely on.
+      bool keepNewline = index > 0 && contents[index - 1] != '\n' && end < contents.Length && contents[end] != '\n';
+      original = [.. contents.AsSpan(0, keepNewline ? index + 1 : index), .. contents.AsSpan(end)];
+    }
+    if (original.AsSpan().IndexOf("# Urd command"u8) >= 0 || (index < 0 && contents.Length + block.Length > 1024 * 1024))
       throw new IOException();
     if (remove)
       return index < 0 ? null : new(path, mode, contents, original);

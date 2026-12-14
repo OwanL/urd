@@ -555,10 +555,12 @@ Tab arrangement does not invalidate membership. Host-wide `attention` events car
 a primary conversation run completes successfully without more work starting immediately.
 They are live-only, not replayed on registration or reconnect, and pending events of the same kind
 may coalesce. A hidden page drops its session subscriptions but keeps the host-wide stream for
-chimes until the browser freezes or closes it. Heartbeats keep the stream active; an unacknowledged
-registration independently times out and reconnects with the latest open/watched set. Events are
-not durable history. Legacy change notices do not carry message payloads. On reconnect, the
-browser rereads saved IDs and shared layout. The existing local API marker and gates apply.
+chimes until the browser freezes or closes it. The client allows 15 seconds for the initial
+`connected` event, including HTTP headers. Heartbeats keep the established stream active; an
+unacknowledged registration independently times out and reconnects with the latest open/watched
+set. Events are not durable history. Legacy change notices do not carry message payloads. On
+reconnect, the browser rereads saved IDs and shared layout. The existing local API marker and
+gates apply.
 
 A host-wide `provider-health` hint with empty data wakes health reads when a provider goes down
 or starts queueing requests. Hints can coalesce and are not replayed. Read `/api/providers/health`

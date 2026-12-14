@@ -71,26 +71,33 @@ void test("reconnects after EOF and resyncs both unchanged and restarted boot ve
   assert.equal(currentStreamId, null);
 });
 
-for (const failure of ["network", "HTTP"] as const) {
+for (const failure of ["network", "HTTP", "stalled headers", "missing handshake"] as const) {
   void test(`reports an initial ${failure} failure, recovers and stops without extra errors`, async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     let attempts = 0;
     let connected = 0;
     const errors: string[] = [];
-    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-      assert.ok(input instanceof URL);
+    t.mock.method(globalThis, "fetch", async (input: URL, options: RequestInit) => {
       if (input.pathname !== "/api/events") return new Response(null, { status: 204 });
       attempts++;
       if (attempts === 1) {
         if (failure === "network") throw new TypeError("Failed to fetch");
-        return new Response(null, { status: 503 });
+        if (failure === "HTTP") return new Response(null, { status: 503 });
+        if (failure === "stalled headers") {
+          const signal = options.signal!;
+          return new Promise<Response>((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        }
       }
       return new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(
-              encoder.encode('event: connected\ndata: {"stream":"recovered","boot":"boot"}\n\n'),
-            );
+            if (attempts === 1) controller.enqueue(encoder.encode(": heartbeat\n\n"));
+            else
+              controller.enqueue(
+                encoder.encode('event: connected\ndata: {"stream":"recovered","boot":"boot"}\n\n'),
+              );
           },
         }),
         { headers: { "Content-Type": "text/event-stream" } },
@@ -111,9 +118,15 @@ for (const failure of ["network", "HTTP"] as const) {
     t.after(() => events.stop());
     events.start();
     await flush();
-    assert.deepEqual(errors, [
-      failure === "network" ? "Failed to fetch" : "Session event stream failed (HTTP 503).",
-    ]);
+    if (failure === "stalled headers" || failure === "missing handshake") {
+      t.mock.timers.tick(15_000);
+      await flush();
+      assert.deepEqual(errors, ["Session event connection timed out."]);
+    } else {
+      assert.deepEqual(errors, [
+        failure === "network" ? "Failed to fetch" : "Session event stream failed (HTTP 503).",
+      ]);
+    }
     assert.equal(connected, 0);
     t.mock.timers.tick(250);
     await flush();

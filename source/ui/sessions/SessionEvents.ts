@@ -86,7 +86,7 @@ interface RegistrationHandshake {
   acknowledged: boolean;
 }
 
-const registrationTimeout = 15_000;
+const handshakeTimeout = 15_000;
 const initialRetryDelay = 250;
 const maxRetryDelay = 5_000;
 
@@ -185,6 +185,13 @@ export class SessionEvents {
     while (this.isCurrent(generation)) {
       const controller = new AbortController();
       this.streamController = controller;
+      // The read watchdog only starts after headers. Require a connected event even if
+      // the server (or a proxy) sends headers and then only keepalive comments.
+      const timeout = setTimeout(() => {
+        if (this.streamController !== controller || this.connected) return;
+        this.clearConnection(controller);
+        this.reportError("Session event connection timed out.");
+      }, handshakeTimeout);
       let failure: unknown;
       let aborted = false;
 
@@ -194,6 +201,7 @@ export class SessionEvents {
       } catch (error) {
         failure = error;
       } finally {
+        clearTimeout(timeout);
         // Cleanup aborts the controller too; preserve whether the failure preceded it.
         aborted = controller.signal.aborted;
         this.clearConnection(controller);
@@ -221,6 +229,7 @@ export class SessionEvents {
       signal: controller.signal,
     });
 
+    controller.signal.throwIfAborted();
     if (!response.ok) throw new Error(`Session event stream failed (HTTP ${response.status}).`);
     if (response.body === null) throw new Error("Session event stream returned no body.");
     const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
@@ -531,7 +540,7 @@ export class SessionEvents {
         this.registration = registration;
         const timeout = setTimeout(
           () => controller.abort(new Error("Session event registration timed out.")),
-          registrationTimeout,
+          handshakeTimeout,
         );
 
         try {

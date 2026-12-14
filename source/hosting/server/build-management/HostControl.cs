@@ -10,7 +10,7 @@ internal sealed class HostControl(string root, FileStream lease, BuildHostStateS
   private Socket? caller;
   private string? action;
   private string? id;
-  private string? dispatched;
+  private string? pendingExit;
   private HostRoute? route;
 
   internal bool Stopping => action == "stop";
@@ -19,7 +19,7 @@ internal sealed class HostControl(string root, FileStream lease, BuildHostStateS
 
   internal void Prepare(Process child, string build, string? attempt) {
     listener?.Dispose();
-    dispatched = null;
+    pendingExit = null;
     route = new HostRoute(Environment.ProcessId, Guid.NewGuid().ToString("N"), build, attempt);
     child.StartInfo.Environment[BuildHostProtocol.Generation] = route.Generation;
     listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
@@ -30,6 +30,12 @@ internal sealed class HostControl(string root, FileStream lease, BuildHostStateS
   internal async Task WaitAsync(Process child, Task exited, Task deadline, CancellationToken stopping) {
     using var waiting = CancellationTokenSource.CreateLinkedTokenSource(stopping);
     while (!child.HasExited && !deadline.IsCompleted && !stopping.IsCancellationRequested) {
+      // After a lost admission reply only the child's exit can settle this request.
+      // Keep checking trial deadlines, but never let another command replace the intent.
+      if (pendingExit is not null) {
+        await Task.WhenAny(exited, deadline);
+        return;
+      }
       Task<Socket> accept = listener!.AcceptAsync(waiting.Token).AsTask();
       if (await Task.WhenAny(accept, exited, deadline) != accept)
         await waiting.CancelAsync();
@@ -49,11 +55,15 @@ internal sealed class HostControl(string root, FileStream lease, BuildHostStateS
         if (JsonSerializer.Deserialize<string[]>(request) is not { } args || !HostRoute.Valid(args) ||
             child.HasExited || stopping.IsCancellationRequested)
           continue;
-        dispatched = args[0];
         var decision = await ProfileDiscovery.QueryAsync(root,
-            ["host", route!.Generation, fd.ToString(System.Globalization.CultureInfo.InvariantCulture), .. args], child.Id, stopping);
-        if (decision?.Result is not { } reply || JsonSerializer.Deserialize<string>(reply) is not { } accepted)
+            ["host", route!.Generation, fd.ToString(System.Globalization.CultureInfo.InvariantCulture), .. args], child.Id, stopping,
+            sent: () => pendingExit = args[0] is "keep" ? null : args[0]);
+        if (decision?.Result is not { } reply)
           continue;
+        if (JsonSerializer.Deserialize<string>(reply) is not { } accepted) {
+          pendingExit = null; // Explicit rejection, not a lost reply.
+          continue;
+        }
         caller = connection;
         connection = null;
         action = args[0];
@@ -70,22 +80,18 @@ internal sealed class HostControl(string root, FileStream lease, BuildHostStateS
   }
 
   internal bool ObserveExit(int code) {
-    int expected = action switch {
-      "stop" => BuildHostProtocol.StopRequestedExitCode,
-      "restart" => BuildHostProtocol.RestartRequestedExitCode,
-      "switch" => BuildHostProtocol.SwitchRequestedExitCode,
-      "rollback" => BuildHostProtocol.RollbackRequestedExitCode,
-      _ => -1
+    if (pendingExit is null) {
+      Reset();
+      return true;
+    }
+    action = pendingExit;
+    return action switch {
+      "stop" => code == BuildHostProtocol.StopRequestedExitCode,
+      "restart" => code == BuildHostProtocol.RestartRequestedExitCode,
+      "switch" => code == BuildHostProtocol.SwitchRequestedExitCode,
+      "rollback" => code == BuildHostProtocol.RollbackRequestedExitCode,
+      _ => false
     };
-    if (action is not null && dispatched == action)
-      return code == expected;
-    Reset();
-    // A lost admission reply must not turn an accepted trial stop into a relaunch.
-    if (dispatched == "stop" && code == BuildHostProtocol.StopRequestedExitCode)
-      action = "stop";
-    else if (dispatched == "restart" && code == BuildHostProtocol.RestartRequestedExitCode)
-      action = "restart";
-    return true;
   }
 
   internal async Task ReadyAsync(Process child, CancellationToken stopping) {

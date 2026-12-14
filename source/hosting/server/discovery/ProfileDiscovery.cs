@@ -99,7 +99,7 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
       CancellationToken cancellation = default) => await QueryAsync(root, args, null, cancellation);
 
   internal static async Task<(Uri Origin, string? Result)?> QueryAsync(string root, string[] args,
-      int? expectedChild, CancellationToken cancellation) {
+      int? expectedChild, CancellationToken cancellation, Action? sent = null) {
     if (!Supported)
       return null;
     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -125,6 +125,7 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
       if (request.Length > MaximumRequest)
         return null;
       await WriteAsync(stream, request, deadline.Token);
+      sent?.Invoke();
       byte[] result = await ReadAsync(stream, MaximumResponse, deadline.Token);
       using var document = JsonDocument.Parse(result);
       if ((!LinuxProfileLease.Verify(client, root, fd) && args is not ["host", ..]) || deadline.IsCancellationRequested)

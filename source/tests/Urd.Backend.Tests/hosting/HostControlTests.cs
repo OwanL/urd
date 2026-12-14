@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Net.Sockets;
 using Urd.Backend.Tests.Support;
 using Urd.Server;
 using Xunit;
@@ -54,6 +56,41 @@ public sealed class HostControlTests {
     Assert.Null(await builds.ApplyAsync(["keep", "current"]));
     Assert.Null(await builds.ApplyAsync(["stop"]));
     Assert.Equal(1, shutdowns);
+  }
+
+  [Theory]
+  [InlineData(BuildHostProtocol.StopRequestedExitCode, true)]
+  [InlineData(1, false)]
+  public async Task MissingStopReplyRequiresADrainedExit(int code, bool drained) {
+    if (!ProfileDiscovery.Supported) return;
+    using var profile = new TemporaryDatabase("urd-missing-reply");
+    string root = Path.GetDirectoryName(profile.Path)!;
+    using var lease = new FileStream(Path.Combine(root, "urd.lock"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+    using var store = TestStore.Open(profile);
+    await using var builds = new BuildManagement(root, () => Task.FromResult(0), () => Assert.Fail(),
+        null, null, null, null, null, null);
+    var operations = new ProfileOperations(root, builds, new Urd.Core.Preferences.PreferenceManager(store), store);
+    // The verified listener reads the whole command but has no enrolled parent, so closes without replying.
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    await using var listener = ProfileDiscovery.Listen(root, lease, 12345, timeout.Token, operations);
+    using var host = new HostControl(root, lease, new BuildHostStateStore(Path.Combine(root, "state")));
+    using var launch = new Process();
+    host.Prepare(launch, "current", null);
+    string generation = launch.StartInfo.Environment[BuildHostProtocol.Generation]!;
+    using var child = Process.GetCurrentProcess();
+    var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    Task wait = host.WaitAsync(child, exited.Task, exited.Task, timeout.Token);
+    using var caller = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+    await caller.ConnectAsync(new HostRoute(child.Id, generation, "current", null).Endpoint, timeout.Token);
+    using var stream = new NetworkStream(caller);
+    await ProfileDiscovery.ReadAsync(stream, 256, timeout.Token);
+    await ProfileDiscovery.WriteAsync(stream, "[\"stop\"]"u8.ToArray(), timeout.Token);
+    Assert.Equal(0, await stream.ReadAsync(new byte[1], timeout.Token));
+    exited.SetResult();
+    await wait.WaitAsync(timeout.Token);
+    Assert.Equal(drained, host.ObserveExit(code));
+    if (drained)
+      Assert.True(host.Stopping);
   }
 
   [Fact]

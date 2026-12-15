@@ -74,6 +74,23 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
     assert.equal(await row.locator("[data-tool-title]").innerText(), "printf abcdefg…");
   });
 
+  for (const field of ["request", "execution"]) {
+    await t.test(`${field} mismatch does not borrow a draft label`, async (t) => {
+      const page = await fixture.newPage(t);
+      await page.goto(await fixture.url());
+      await page.getByRole("button", { name: `Mismatched ${field}` }).click();
+      const promoted = page.locator(
+        `[data-fixture-stage="wrong-${field}"][data-fixture-applied-draft="promoted"]`,
+      );
+      await promoted.waitFor();
+      assert.equal(await promoted.getAttribute("data-fixture-applied-label"), "false");
+      const row = promoted.locator('[data-transcript-row="entry"] [data-tool-row-kind="call"]');
+      await row.waitFor();
+      assert.equal(await row.getAttribute("data-tool-status"), "running");
+      assert.equal(await row.locator("[data-tool-title]").count(), 0);
+    });
+  }
+
   await t.test("long preview closes", async (t) => {
     const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
     await page.goto(await fixture.url("?long"));

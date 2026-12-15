@@ -361,6 +361,7 @@ provider calls.
 | GET `/api/sessions/{sessionId}/user-images/{imageId}` | 200 stored raster bytes, or 404 if not found in that session |
 | POST `/api/sessions/{sessionId}/message-submissions` | `UserMessageSubmission` → 200 `UserMessageReceipt`, Accepted **or** Refused |
 | GET `/api/sessions/{sessionId}/message-submissions/{submissionId}` | 200 receipt or literal JSON `null`; 409 if an edit removed the input |
+| GET `/api/sessions/{sessionId}/message-submissions/{submissionId}/presentation` | 200 `{markdown, images, truncated}` preview of an accepted input; 404 for a missing or refused submission |
 | POST `/api/sessions/{sessionId}/prompt-queue` | `UserMessageSubmission` → 200 durable queue receipt; 409 if the ID was reused with different input |
 | GET `/api/sessions/{sessionId}/prompt-queue` | 200 `{sessionId, entries, held}`; each entry has its original `submission` |
 | GET `/api/sessions/{sessionId}/prompt-queue/{submissionId}` | 200 receipt with `queued`, `dispatched`, or `removed` status; 404 if unknown |
@@ -745,9 +746,15 @@ POST and preparation PUT require JSON. Encoded bodies are limited to 128 KiB, in
 Core no longer applies the old separate 16 KiB submission-text cap. Missing required submission members,
 null text, empty/malformed GUIDs and invalid cursors are rejected before admission.
 JSON uses camelCase properties and enum names, string GUIDs and integer revisions.
-Not-sent GET accepts an optional opaque positive-ordinal cursor and returns bounded previews;
-the browser retrieves the retained receipt before offering
-an explicit resend. Content GET requires `executionId`, `messageId`, `role` (`user` or `assistant`),
+
+The submission presentation is a temporary preview, not a receipt or a replacement for the
+committed transcript. It contains transcript Markdown blocks and image references. If the text
+exceeds 64 KiB of UTF-8, the encoded blocks exceed 256 KiB or formatting hits a limit, the
+preview returns `truncated: true` with empty `markdown` and retains the images.
+
+Not-sent GET accepts an optional opaque positive-ordinal cursor and returns bounded previews.
+The workspace does not offer a resend action for these inputs.
+Content GET requires `executionId`, `messageId`, `role` (`user` or `assistant`),
 `historyRevision`, `segmentIndex` and `utf8Offset`. Offsets are bytes, not string indices.
 Snapshots contain slim current facts; transcript metadata uses the watch and content uses bounded reads.
 Closed, final-output and settlement facts remain distinct; see [Core](backend.md).

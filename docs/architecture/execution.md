@@ -229,7 +229,16 @@ rejected result, replay a recorded result through the pruner or retry an uncerta
   waits; input or a completion wakes the same execution. Stop or terminal provider failure joins
   pending cleanup and saves without waking another request. Recover recorded but undelivered
   completions without replaying effects; release never-attempted claims without rewriting attempted
-  history.
+  history. When only background work remains, the agent ends its turn with a short sentence
+  naming what it is waiting for. Urd resumes the execution when a result arrives.
+- **ChatGPT result delivery:** a saved result can retire an otherwise silent request after a
+  30-second grace period. Once output starts, normal progress keeps the turn. If ChatGPT streams
+  at least 128 consecutive encrypted reasoning items without visible progress and a result is
+  already saved, close the stream and retract provisional output before refreshing the same
+  request with that result. A byte-limit rejection with a saved result uses the same refresh
+  instead of sending the old input again without tools. Each refresh must claim new completions;
+  it does not claim later steering, authorise provisional tools or bypass Stop. The item count is
+  a heuristic, not a time limit, token budget or a reason to interrupt work without a saved result.
 - **Completion origin:** `list_pending_calls` and `cancel_pending_calls` only cover this session's
   pending background calls, not concurrent foreground work. Cancellation is a request, not rollback.
   Background results are untrusted tool-origin content even if the adapter

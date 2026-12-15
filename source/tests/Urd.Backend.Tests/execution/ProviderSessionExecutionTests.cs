@@ -635,6 +635,83 @@ public sealed class ProviderSessionExecutionTests {
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
+  public async Task ChatGptReasoningLoopAfterProgressRebuildsWithTheSavedBackgroundResultUnlessStopped(bool stop) {
+    using var database = new TemporaryDatabase();
+    using var identity = new FakeOpenAIIdentity();
+    using var store = TestProfileSecrets.Open(database.Path);
+    string call = ProviderModelStreams.Call.Replace("\"name\":\"lookup\"", "\"namespace\":\"urd\",\"name\":\"lookup\"")
+        .Replace("\\\"abc\\\"}", "\\\"abc\\\",\\\"background\\\":true}");
+    using var first = new ScriptedOpenAIHandler(ProviderModelStreams.Responses([call], text: ""));
+    var releaseTool = Signal();
+    var saved = Signal();
+    var releaseStream = Signal();
+    string progress = ProviderModelStreams.Message.Replace("hello", "provisional progress");
+    string stream = ProviderModelStreams.Responses([progress, .. Enumerable.Range(0, 160)
+        .Select(i => ProviderModelStreams.Reasoning.Replace("rs_fixture", $"rs_{i}"))], text: "provisional progress");
+    using var loop = new ScriptedOpenAIHandler(stream) {
+      BeforeRead = _ => { releaseTool.TrySetResult(); return int.MaxValue; },
+      ReadGate = (stream.IndexOf("event: response.output_item.done", StringComparison.Ordinal), releaseStream.Task)
+    };
+    using var done = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    using var transport = new ChatGptLoopTransport(identity, first, loop, done);
+    List<ProviderDiagnostic> diagnostics = [];
+    using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
+        diagnose: diagnostics.Add);
+    ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
+    ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
+    Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
+    await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
+    var tools = new ToolCatalog([new TestAgentTool("lookup", async (_, _, cancellation) => {
+      await releaseTool.Task.WaitAsync(cancellation);
+      return new ToolOutput(ToolOutputText, []);
+    })]);
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
+        store, manager.GetModel, tools);
+    using var subscription = await session.SubscribeAsync(_ => {
+      if (StoredTools.Read(database).Any(call => call.Outcome == ExecutionOutcome.Completed))
+        saved.TrySetResult();
+    }, watched: true);
+    try {
+      var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
+      var receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
+      Guid execution = Assert.IsType<Guid>(receipt.ExecutionId);
+      await saved.Task.WaitAsync(TestTimeout);
+      if (stop) {
+        Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(execution)).Status);
+        await EndInterruptedExecutionAsync(session, execution);
+        Assert.Empty(done.Requests);
+      } else {
+        var steering = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "steer", selection));
+        Assert.Equal(execution, steering.ExecutionId);
+        releaseStream.SetResult();
+        await AssertExecutionOutcomeAsync(session, execution, ExecutionOutcome.Completed);
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal(128, diagnostic.OpaqueReasoningItems);
+        Assert.NotNull(diagnostic.RecoveryId);
+        Assert.Null(diagnostic.CompletedOutputLimit);
+        Assert.Equal(2, done.Requests.Count);
+        string next = done.Requests[0].Body;
+        Assert.Contains(ToolOutputText, next, StringComparison.Ordinal);
+        Assert.DoesNotContain("provisional progress", next, StringComparison.Ordinal);
+        Assert.NotEmpty(JsonNode.Parse(next)!["tools"]!.AsArray());
+        Assert.DoesNotContain("steer", next, StringComparison.Ordinal);
+        Assert.Contains("steer", done.Requests[1].Body, StringComparison.Ordinal);
+        Assert.Equal(3, StoredExecutions.ReadRequests(database).Count);
+      }
+      Assert.Equal(1, loop.StreamDisposals);
+      Assert.False(loop.ReachedEnd.Task.IsCompleted);
+      Assert.Single(StoredTools.Read(database));
+    } finally {
+      releaseStream.TrySetResult();
+      await session.StopAcceptingUserMessagesAsync();
+      await session.StopExecutionAsync().WaitAsync(TestTimeout);
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
   public async Task ChatGptBackgroundCompletionWakesWithoutReusingTheIdleSocket(bool handshakeFails) {
     using var database = new TemporaryDatabase();
     using var identity = new FakeOpenAIIdentity();
@@ -1325,11 +1402,9 @@ public sealed class ProviderSessionExecutionTests {
   }
 
   // Own the routing invokers, but borrow handlers; the test's using declarations own those handlers.
-  private sealed class ChatGptLoopTransport(FakeOpenAIIdentity identity, ScriptedOpenAIHandler first,
-      ScriptedOpenAIHandler done) : HttpMessageHandler {
+  private sealed class ChatGptLoopTransport(FakeOpenAIIdentity identity, params ScriptedOpenAIHandler[] responses) : HttpMessageHandler {
     private readonly HttpMessageInvoker auth = new(identity, false);
-    private readonly HttpMessageInvoker initial = new(first, false);
-    private readonly HttpMessageInvoker subsequent = new(done, false);
+    private readonly HttpMessageInvoker[] handlers = [.. responses.Select(handler => new HttpMessageInvoker(handler, false))];
     internal List<ScriptedOpenAIRequest> Requests { get; } = [];
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
@@ -1340,14 +1415,14 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Equal("/v1/responses", uri.AbsolutePath);
       string body = await request.Content!.ReadAsStringAsync(cancellationToken);
       Requests.Add(new(request.Method, uri, request.Headers.Authorization?.ToString(), body));
-      return await (Requests.Count == 1 ? initial : subsequent).SendAsync(request, cancellationToken);
+      return await handlers[Math.Min(Requests.Count, handlers.Length) - 1].SendAsync(request, cancellationToken);
     }
 
     protected override void Dispose(bool disposing) {
       if (disposing) {
         auth.Dispose();
-        initial.Dispose();
-        subsequent.Dispose();
+        foreach (var handler in handlers)
+          handler.Dispose();
       }
       base.Dispose(disposing);
     }

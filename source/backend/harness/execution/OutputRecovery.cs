@@ -4,7 +4,7 @@ using Urd.Core.Sessions;
 namespace Urd.Core.Execution;
 
 internal enum Retraction { NoPendingTools, Stopping, UsagePresent, Refused, Uncertain, Retracted }
-internal enum Replacement { PreparationFailed, ReadThrew, Failed, Cancelled, Completed, CompletedThenStopped }
+internal enum Replacement { PreparationFailed, ReadThrew, Failed, Cancelled, Completed, CompletedThenStopped, RefreshRequested }
 internal enum ResponseSave { Refused, Uncertain, UncertainAfterInterrupt, Accepted }
 
 // Only the replacement exchange, not a subsequent overflow retry or the fate of background work.

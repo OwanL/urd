@@ -31,8 +31,13 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
     using var transportStop = chatGpt && readTimeout is null
         ? new ProviderCancellation(Timeout.InfiniteTimeSpan, readClock, cancellationToken) : null;
     using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, readClock, transportStop?.Token ?? cancellationToken);
-    Guid? sessionId = TakeSessionId(ref options);
-    ChatGptSocketRun? socketRun = TakeSocketRun(ref options);
+    // Remove internal controls from one private copy, not the caller's retry options.
+    if (options.AdditionalProperties is { } properties) {
+      options = options.Clone();
+      options.AdditionalProperties = new(properties);
+    }
+    Guid? sessionId = TakeProperty(options, ModelConversation.SessionIdProperty) as Guid?;
+    ChatGptSocketRun? socketRun = TakeProperty(options, ChatGptSocketRun.PropertyName) as ChatGptSocketRun;
     var progress = new InferenceStreamProgress(readStop, readTimeout ?? defaultReadTimeout, chatGpt ? sessionId : null,
         transportStop, readClock) { Transport = state.Connection.Endpoint.Scheme };
     await using var stream = ReadExchangeAsync(state, messages, options, readStop, progress, sessionId, socketRun,
@@ -42,12 +47,12 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         if (!await stream.MoveNextAsync().ConfigureAwait(false))
           break;
       } catch (ProviderOperationException failure) when (!cancellationToken.IsCancellationRequested) {
-        if (failure.OutputLimit is not null || failure.ArgumentRejection is not null) {
+        if (failure.HitOutputLimit || failure.ArgumentRejection is not null) {
           try {
             diagnose?.Invoke(CreateDiagnostic(state.Connection, sessionId, progress.Transport, progress.Stage,
                 failure.Failure, failure.DiagnosticCause, progress) with {
               CompletedOutputLimit = failure.OutputLimit, RecoveryId = failure.OutputRecoveryId,
-              ArgumentRejection = failure.ArgumentRejection
+              OpaqueReasoningItems = failure.OpaqueReasoningItems, ArgumentRejection = failure.ArgumentRejection
             });
           } catch (Exception) {
             // Preserve the original failure even if the diagnostic cannot be delivered.
@@ -99,10 +104,12 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       LlmProviderScope scope;
       RequestContextEstimate? estimate;
       ToolDraftBuffer? drafts;
+      Task? backgroundResult;
       try {
         cancellationToken.ThrowIfCancellationRequested();
-        estimate = TakeContextEstimate(ref options);
-        drafts = TakeToolDraftBuffer(ref options);
+        estimate = TakeProperty(options, RequestContextEstimate.PropertyName) as RequestContextEstimate;
+        drafts = TakeProperty(options, ToolDraftBuffer.PropertyName) as ToolDraftBuffer;
+        backgroundResult = TakeProperty(options, ProviderRequests.BackgroundResultProperty) as Task;
         wireOptions = ProviderModelOptions.Prepare(state.Connection, options);
         scope = new(state.Connection.Id, state.Generation, state.Connection.Api, options.ModelId!);
         IReadOnlyList<ChatMessage>? input = estimate is null ? null : messages as IReadOnlyList<ChatMessage> ?? messages.ToArray();
@@ -134,7 +141,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       }
 
       using (client) {
-        var guard = new ProviderStreamState(scope, options.Tools, state.Connection.Route, state.Credentials, drafts);
+        var guard = new ProviderStreamState(scope, options.Tools, state.Connection.Route, state.Credentials, drafts, backgroundResult);
         IAsyncEnumerator<ChatResponseUpdate> stream;
         try {
           stream = client.GetStreamingResponseAsync(history, wireOptions, progress.Token).GetAsyncEnumerator(progress.Token);
@@ -243,45 +250,8 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         CreatedAt = update.CreatedAt
       }, ProviderTokenUsage.IsFinal(update.RawRepresentation, chatFinished));
 
-  private static Guid? TakeSessionId(ref ChatOptions options) {
-    if (options.AdditionalProperties?.TryGetValue(ModelConversation.SessionIdProperty, out object? value) != true)
-      return null;
-
-    options = options.Clone();
-    options.AdditionalProperties = new(options.AdditionalProperties!);
-    options.AdditionalProperties.Remove(ModelConversation.SessionIdProperty);
-    return value is Guid id ? id : null;
-  }
-
-  private static ChatGptSocketRun? TakeSocketRun(ref ChatOptions options) {
-    if (options.AdditionalProperties?.TryGetValue(ChatGptSocketRun.PropertyName, out object? value) != true)
-      return null;
-
-    options = options.Clone();
-    options.AdditionalProperties = new(options.AdditionalProperties!);
-    options.AdditionalProperties.Remove(ChatGptSocketRun.PropertyName);
-    return value as ChatGptSocketRun;
-  }
-
-  private static ToolDraftBuffer? TakeToolDraftBuffer(ref ChatOptions options) {
-    if (options.AdditionalProperties?.TryGetValue(ToolDraftBuffer.PropertyName, out object? value) != true)
-      return null;
-
-    options = options.Clone();
-    options.AdditionalProperties = new(options.AdditionalProperties!);
-    options.AdditionalProperties.Remove(ToolDraftBuffer.PropertyName);
-    return value as ToolDraftBuffer;
-  }
-
-  private static RequestContextEstimate? TakeContextEstimate(ref ChatOptions options) {
-    if (options.AdditionalProperties?.TryGetValue(RequestContextEstimate.PropertyName, out object? value) != true)
-      return null;
-
-    options = options.Clone();
-    options.AdditionalProperties = new(options.AdditionalProperties!);
-    options.AdditionalProperties.Remove(RequestContextEstimate.PropertyName);
-    return value as RequestContextEstimate;
-  }
+  private static object? TakeProperty(ChatOptions options, string key) =>
+      options.AdditionalProperties?.Remove(key, out object? value) == true ? value : null;
 
   // Native Responses replay holds SDK objects. For those items, count the already decoded visible
   // content, not the opaque wire envelope or encrypted reasoning. Projection still owns the send.

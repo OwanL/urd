@@ -61,7 +61,8 @@ Preserve the [retry and acceptance rules](#provider-requests-and-health). Retrac
 output, including tool drafts, before retrying; do not replay partial output to a consumer
 that cannot retract it. Withhold terminal success until the manager accepts the attempt.
 [Session execution](execution.md#send-attempt-and-result-recording) retains compaction and
-the one-off tool-free replacement for oversized output with pending work.
+the one-off tool-free replacement for oversized output with pending work. For ChatGPT, prefer
+refreshing with a saved background result after safe retraction rather than resending stale input.
 
 ## Today
 

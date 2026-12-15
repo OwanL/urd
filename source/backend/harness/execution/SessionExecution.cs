@@ -90,7 +90,7 @@ internal sealed partial class SessionExecution : IDisposable {
   internal bool HasPendingTools => toolExecution.HasRunningBackgroundTools;
   internal BackgroundToolActivity? ReadBackgroundTools() => pending.ReadActivity(ExecutionId);
 
-  // Retry only a rejected exchange, never a tool or any observed partial output.
+  // Refresh only a silent or safely retracted exchange. Never replay a tool.
   internal async Task<SessionLoop.Attempt> ExchangeAsync(LlmRequest request, bool recovering) {
     Activity.SetPhase("Preparing request");
     ToolDraftBuffer? drafts = CreateDrafts(request.RequestId);
@@ -100,7 +100,7 @@ internal sealed partial class SessionExecution : IDisposable {
     while (true) {
       try {
         attempt = await SendLlmRequestAsync(request, drafts, recovering: recovering,
-            backgroundReady: backgroundResult?.Task.Unwrap());
+            savedResult: backgroundResult?.Task);
         break;
       } catch (LlmResponseRunner.BackgroundResultReadyException) {
         RetireDrafts();
@@ -347,7 +347,7 @@ internal sealed partial class SessionExecution : IDisposable {
 
   private async Task<SessionLoop.Attempt> SendLlmRequestAsync(
       LlmRequest request, ToolDraftBuffer? drafts, bool allowAutomaticCompaction = true, bool recovering = false,
-      Task? backgroundReady = null) {
+      Task<Task>? savedResult = null) {
     LlmModel model;
     IReadOnlyList<ChatMessage> messages;
     IReadOnlyList<AIFunctionDeclaration> offeredTools;
@@ -406,16 +406,25 @@ internal sealed partial class SessionExecution : IDisposable {
     }
     if (drafts is not null)
       options.AdditionalProperties[ToolDraftBuffer.PropertyName] = drafts;
-    bool waitingOnTools = HasPendingTools;
-    LlmResponseRunner.Result response = await ReadResponseAsync(backgroundReady);
+    // The outer task signals a durable result. The inner delay is only for the
+    // silent-first-read race; a long loop of opaque items has its own threshold.
+    if (savedResult is not null)
+      options.AdditionalProperties[ProviderRequests.BackgroundResultProperty] = savedResult;
+    bool waitingOnTools = HasPendingTools || savedResult is not null;
+    LlmResponseRunner.Result response = await ReadResponseAsync(savedResult?.Unwrap());
     if (response.Failure is LlmResponseRunner.BackgroundResultReadyException ready)
       throw ready;
     bool stopping = waitingOnTools && IsStopping;
     OutputRecovery? replacement = null;
-    if (response.Failure is ProviderOperationException { OutputLimit: not null } limit) {
-      var decision = await RetractOversizedResponseAsync(request.RequestId, drafts, waitingOnTools, stopping,
+    if (response.Failure is ProviderOperationException { HitOutputLimit: true } limit) {
+      var decision = await RetractLimitedResponseAsync(request.RequestId, drafts, waitingOnTools, stopping,
           response.Usage is not null, limit.OutputRecoveryId);
       if (decision.Retracted) {
+        subagentActivity?.RetractResponse();
+        if (savedResult?.IsCompletedSuccessfully == true) {
+          decision.Observation?.ReportReplacement(session, Replacement.RefreshRequested);
+          throw new LlmResponseRunner.BackgroundResultReadyException();
+        }
         replacement = decision.Observation;
         // A rejected exchange never reaches RunBatchAsync. Replace only that provisional response,
         // once, without offering new calls; the execution can then park or deliver queued results.
@@ -423,11 +432,11 @@ internal sealed partial class SessionExecution : IDisposable {
         try {
           modelRun.ResetContinuity();
           session.PromptCache.Reset();
-          subagentActivity?.RetractResponse();
           if (estimate is not null)
             await estimate.ResetOutputAsync();
           offeredTools = [];
           options.Tools = null;
+          options.AdditionalProperties.Remove(ProviderRequests.BackgroundResultProperty);
           stage = Replacement.ReadThrew;
           response = await ReadResponseAsync();
         } catch (Exception failure) {
@@ -472,7 +481,7 @@ internal sealed partial class SessionExecution : IDisposable {
     }
   }
 
-  private async Task<(bool Retracted, OutputRecovery? Observation)> RetractOversizedResponseAsync(
+  private async Task<(bool Retracted, OutputRecovery? Observation)> RetractLimitedResponseAsync(
       Guid requestId, ToolDraftBuffer? drafts, bool waitingOnTools, bool stopping, bool hasUsage, Guid? recoveryId) {
     Retraction decision;
     if (!waitingOnTools)

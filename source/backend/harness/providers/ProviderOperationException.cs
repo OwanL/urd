@@ -27,19 +27,30 @@ public sealed class ProviderOperationException : Exception {
   public string? Reason { get; }
   internal ProviderArgumentRejection? ArgumentRejection { get; set; }
   internal Guid? OutputRecoveryId { get; private init; }
+  internal int? OpaqueReasoningItems {
+    get;
+    init {
+      field = value;
+      if (value is not null) OutputRecoveryId = NewRecoveryId();
+    }
+  }
   internal CompletedOutputLimit? OutputLimit {
     get;
     init {
       field = value;
-      if (value is not null) {
-        try {
-          OutputRecoveryId = Guid.NewGuid();
-        } catch (Exception) {
-          // A missing diagnostic link must not replace the provider error.
-        }
-      }
+      if (value is not null) OutputRecoveryId = NewRecoveryId();
     }
   }
+  internal bool HitOutputLimit => OutputLimit is not null || OpaqueReasoningItems is not null;
+
+  private static Guid? NewRecoveryId() {
+    try {
+      return Guid.NewGuid();
+    } catch (Exception) {
+      return null; // A missing diagnostic link must not replace the provider error.
+    }
+  }
+
   internal ProviderFailureKind FailureKind { get; private init; }
   internal TimeSpan? RetryAfter { get; private init; }
   internal bool IsRetryableRateLimit { get; private init; }

@@ -405,6 +405,51 @@ public sealed class BackgroundToolExecutionTests {
   }
 
   [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task ChatGptOutputLimitRefreshesSavedWorkWithoutAStaleRetryUnlessUsageWasReported(bool usage) {
+    var release = Signal();
+    var saved = Signal();
+    var tool = new TestAgentTool("work", async (_, _, cancellation) => {
+      await release.Task.WaitAsync(cancellation);
+      return new ToolOutput("saved work", []);
+    });
+    int requests = 0;
+    var client = new ScriptedChatClient(token => ++requests switch {
+      1 => ToolBatch(token, Background("running")),
+      2 => OversizedAfterSave(token),
+      _ => Complete(token)
+    });
+    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    using var subscription = await fixture.Session.SubscribeAsync(_ => {
+      if (StoredTools.Read(fixture.Database).Any(call => call.Outcome == ExecutionOutcome.Completed))
+        saved.TrySetResult();
+    }, watched: true);
+    var selection = TestLlmSelection.Create(TestLlmSelection.Default.Connection with { Route = ProviderRoute.ChatGpt });
+    var receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
+    await AssertExecutionOutcomeAsync(fixture.Session, Assert.IsType<Guid>(receipt.ExecutionId),
+        usage ? ExecutionOutcome.Failed : ExecutionOutcome.Completed);
+    Assert.Equal(usage ? 2 : 3, client.Calls);
+    Assert.Single(StoredTools.Read(fixture.Database));
+    if (!usage) {
+      Assert.Single(client.LastRequest, message => message.Text.Contains("saved work", StringComparison.Ordinal));
+      Assert.DoesNotContain(client.LastRequest, message => message.Text.Contains("discard me", StringComparison.Ordinal));
+      Assert.Contains(client.Options[2]!.Tools!, tool => tool.Name == "work");
+    }
+
+    async IAsyncEnumerable<ChatResponseUpdate> OversizedAfterSave([EnumeratorCancellation] CancellationToken token) {
+      yield return Text("discard me");
+      release.SetResult();
+      await saved.Task.WaitAsync(token);
+      if (usage) yield return new() { Contents = [new UsageContent()] };
+      throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse) {
+        OutputLimit = new("output-item-done", "reasoning", 4106, 4090,
+            LlmProviderContext.MaximumOutputBytes + 100, LlmProviderContext.MaximumOutputBytes)
+      };
+    }
+  }
+
+  [Theory]
   [InlineData("oversized", 3)]
   [InlineData("text", 4)]
   [InlineData("tool", 5)]

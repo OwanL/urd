@@ -17,6 +17,7 @@ internal sealed class ProviderRequests(
     UsageStorage usage, ModelPriceCatalog? prices, TimeProvider retryClock, Action<ProviderDiagnostic>? diagnose,
     Action onHealthAttention) {
   internal const string RetractPartialResponseProperty = "urd.retract_partial_response";
+  internal const string BackgroundResultProperty = "urd.background_result";
   internal const string RateLimitStatusProperty = "urd.rate_limit_retry_status";
   private static readonly ChatResponseUpdate responseRetraction = new();
   private readonly List<ProviderRequest> requests = [];

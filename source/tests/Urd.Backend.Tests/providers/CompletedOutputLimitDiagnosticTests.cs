@@ -28,6 +28,17 @@ public sealed class CompletedOutputLimitDiagnosticTests {
     Assert.Equal(1024, LlmProviderContext.Replay(response).Contents.Count);
   }
 
+  [Fact]
+  public async Task DuplicateIndexesDoNotTriggerOutputLimitRecovery() {
+    string item = ReasoningItem(new string('x', LlmProviderContext.MaximumOutputBytes / 2));
+    string stream = Responses([item, item], text: "", terminal: null)
+        .Replace("\"output_index\":1", "\"output_index\":0");
+    var (error, diagnostic) = await ReadFailure(stream, throwOnDiagnostic: false);
+    Assert.Equal("duplicate output item index", error.Reason);
+    Assert.Null(diagnostic.CompletedOutputLimit);
+    Assert.False(error.HitOutputLimit);
+  }
+
   [Theory]
   [InlineData(true, "output-item-done")]
   [InlineData(false, "response-completed")]
@@ -58,13 +69,14 @@ public sealed class CompletedOutputLimitDiagnosticTests {
     type = "reasoning", id = "rs_fixture", encrypted_content = encryptedContent, summary = Array.Empty<object>()
   });
 
-  private static async Task<(ProviderOperationException Error, ProviderDiagnostic Diagnostic)> ReadFailure(string stream) {
+  private static async Task<(ProviderOperationException Error, ProviderDiagnostic Diagnostic)> ReadFailure(string stream,
+      bool throwOnDiagnostic = true) {
     using var handler = new ScriptedOpenAIHandler(stream);
     using var http = new HttpClient(handler);
     List<ProviderDiagnostic> diagnostics = [];
     var inference = new OpenAIInferenceClient(http, diagnose: diagnostic => {
       diagnostics.Add(diagnostic);
-      throw new InvalidOperationException("broken observer");
+      if (throwOnDiagnostic) throw new InvalidOperationException("broken observer");
     });
 
     var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {

@@ -183,6 +183,29 @@ public sealed class OpenAIInferenceClientTests {
       await Rejected(Responses([Message, Call], terminal), failure, options: Options(tools: true));
 
   [Theory]
+  [InlineData(ProviderRoute.ChatGpt, false, false)]
+  [InlineData(ProviderRoute.ChatGpt, true, true)]
+  [InlineData(ProviderRoute.Custom, true, false)]
+  public async Task LongReasoningRequiresBothAnUnbrokenStreakAndASavedChatGptResult(
+      ProviderRoute route, bool ready, bool interveningMessage) {
+    string[] items = [.. Enumerable.Range(0, 160).Select(i => Reasoning.Replace("rs_fixture", $"rs_{i}"))];
+    if (interveningMessage)
+      items[80] = Message;
+    using var handler = new ScriptedOpenAIHandler(Responses(items, text: interveningMessage ? "hello" : ""));
+    using var http = new HttpClient(handler);
+    var options = Options();
+    options.AdditionalProperties = new() {
+      [ProviderRequests.BackgroundResultProperty] = ready ? Task.CompletedTask : Signal().Task
+    };
+    var client = new OpenAIInferenceClient(http);
+    LlmProviderResponse? response = null;
+    await foreach (var update in client.GetStreamingResponseAsync(State(route: route), History(), options, default))
+      response = LlmProviderContext.GetResponse(update) ?? response;
+    Assert.NotNull(response);
+    Assert.DoesNotContain(ProviderRequests.BackgroundResultProperty, Assert.Single(handler.Requests).Body, StringComparison.Ordinal);
+  }
+
+  [Theory]
   [InlineData(ProviderRoute.ChatGpt, false, 2)]
   [InlineData(ProviderRoute.ChatGpt, true, 10)]
   [InlineData(ProviderRoute.Custom, true, 2)]

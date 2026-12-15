@@ -14,7 +14,8 @@ namespace Urd.Core.Providers;
 
 // Bounded completed state, never a transcript of streaming updates. Native terminals authorize completion.
 internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AITool>? tools, ProviderRoute route,
-    ProviderCredentials? credentials, ToolDraftBuffer? drafts = null) {
+    ProviderCredentials? credentials, ToolDraftBuffer? drafts = null, Task? backgroundResult = null) {
+  private const int BackgroundReasoningThreshold = 128;
   private const int MaximumOutputBytes = LlmProviderContext.MaximumOutputBytes;
   private readonly HashSet<string> allowedFunctions = tools?.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal) ?? [];
   private readonly SortedDictionary<int, string> completedItems = [];
@@ -32,6 +33,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   private string? reasoningOpaque;
   private int contentBytes;
   private int completedBytes;
+  private int consecutiveOpaqueItems;
   private int argumentBytes;
 
   internal bool InvalidArgumentsJson { get; private set; }
@@ -75,6 +77,9 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
 
   private void AcceptResponses(ChatResponseUpdate update) {
     if (terminal is not null) throw Invalid("response update after terminal");
+    if (update.RawRepresentation is StreamingResponseOutputTextDeltaUpdate or StreamingResponseFunctionCallArgumentsDeltaUpdate
+        or StreamingResponseReasoningTextDeltaUpdate or StreamingResponseReasoningSummaryTextDeltaUpdate)
+      consecutiveOpaqueItems = 0;
     switch (update.RawRepresentation) {
       case StreamingResponseCompletedUpdate completed:
         if (completed.Response?.Status != ResponseStatus.Completed) throw Invalid("response status is not completed");
@@ -84,7 +89,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
         int bytes = 0;
         for (int index = 0; index < output.Length; index++) {
           string json = Encode(output[index]);
-          bytes = ValidateItem(json, index, bytes, "response-completed");
+          bytes = ValidateItem(json, index, bytes, "response-completed", out _);
           if (completedItems.TryGetValue(index, out string? previous) && previous != json)
             throw Invalid("completed output item differs from streamed item");
         }
@@ -111,10 +116,17 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
         draftCapture?.ArgumentsDone(argumentsDone);
         break;
       case StreamingResponseOutputItemDoneUpdate done:
-        string encoded = Encode(done.Item);
-        completedBytes = ValidateItem(encoded, done.OutputIndex, completedBytes, "output-item-done");
         if (done.OutputIndex < 0) throw Invalid("negative output item index");
+        string encoded = Encode(done.Item);
         if (!completedItems.TryAdd(done.OutputIndex, encoded)) throw Invalid("duplicate output item index");
+        completedBytes = ValidateItem(encoded, done.OutputIndex, completedBytes, "output-item-done", out bool opaque);
+        // Count distinct streamed items, never deltas or the terminal replay. Long reasoning
+        // alone isn't a reason to abandon an attempt: a saved result must change its input.
+        consecutiveOpaqueItems = opaque ? consecutiveOpaqueItems + 1 : 0;
+        if (route == ProviderRoute.ChatGpt && consecutiveOpaqueItems >= BackgroundReasoningThreshold
+            && backgroundResult?.IsCompletedSuccessfully == true)
+          throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse,
+              "Repeated opaque reasoning while a background result was ready.") { OpaqueReasoningItems = consecutiveOpaqueItems };
         draftCapture?.ItemDone(done.OutputIndex, done.Item);
         break;
       case null:
@@ -269,7 +281,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
     if (call.InformationalOnly) throw Invalid("informational function call");
   }
 
-  private int ValidateItem(string json, int index, int previousBytes, string stage) {
+  private int ValidateItem(string json, int index, int previousBytes, string stage, out bool opaque) {
     using var document = JsonDocument.Parse(json);
     var root = document.RootElement;
     string? type = root.GetProperty("type").GetString();
@@ -287,6 +299,9 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       throw Invalid("unexpected output item type", type);
     }
 
+    opaque = backgroundResult is not null && type == "reasoning" && root.TryGetProperty("encrypted_content", out var encrypted)
+        && encrypted.ValueKind == JsonValueKind.String && !encrypted.ValueEquals("")
+        && EmptyParts(root, "summary") && EmptyParts(root, "content");
     int bytes = Encoding.UTF8.GetByteCount(json);
     long total = (long)previousBytes + bytes;
     if (total > MaximumOutputBytes) {
@@ -297,6 +312,9 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
     }
     return (int)total;
   }
+
+  private static bool EmptyParts(JsonElement item, string key) => !item.TryGetProperty(key, out var parts)
+      || parts.ValueKind == JsonValueKind.Null || (parts.ValueKind == JsonValueKind.Array && parts.GetArrayLength() == 0);
 
   private void Count(string? value) => contentBytes = Add(contentBytes, Encoding.UTF8.GetByteCount(value ?? ""),
       "streamed content size limit exceeded");

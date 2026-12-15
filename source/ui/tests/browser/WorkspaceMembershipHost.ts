@@ -12,6 +12,7 @@ import type {
   TranscriptWatch,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { startHttpServer, type HttpRequest } from "../support/HttpTestServer.ts";
+import { deferred } from "../support/Deferred.ts";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 import { firstExecutionId, selection, snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
 
@@ -40,14 +41,6 @@ class View {
 
 type MetricsOptions = { startedAt?: string; estimated?: boolean };
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((complete) => {
-    resolve = complete;
-  });
-  return { promise, resolve };
-}
-
 function sendJson(response: ServerResponse, data: unknown) {
   response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(data));
 }
@@ -72,7 +65,11 @@ function transcriptEntries(session: string, historyRevision: number): Transcript
   }));
 }
 
-export async function startMembershipHost(t: TestContext, initialSessions: string[]) {
+export async function startMembershipHost(
+  t: TestContext,
+  initialSessions: string[],
+  model = selection,
+) {
   const sessions = new Set(initialSessions);
   const views = new Map<string, View>();
   const releaseOnCleanup = new Set<() => void>();
@@ -272,7 +269,7 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       sessionId: id,
       title: title(id),
       canChangeWorkingDirectory: false,
-      latestLlmSelection: { ...selection, contextWindow: 100_000 },
+      latestLlmSelection: { ...model, contextWindow: 100_000 },
       contextUsage: { usedTokens: 2_000, source: "measured" },
       workingTime: {
         completedMilliseconds: 60_000,
@@ -393,8 +390,8 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     },
     emit,
     holdNextList(view: View) {
-      const started = deferred();
-      const released = deferred();
+      const started = deferred<void>();
+      const released = deferred<void>();
       releaseOnCleanup.add(released.resolve);
       view.listGate = { started: started.resolve, released: released.promise };
       return { started: started.promise, release: released.resolve };

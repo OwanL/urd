@@ -268,6 +268,24 @@ void test("a lost preparation acknowledgement does not dispatch a message until 
   assert.equal(env.accepted.length, 1);
 });
 
+void test("a first Send rejected with HTTP 400 keeps the editable draft without a receipt read", async () => {
+  const env = fixture();
+  env.client.submitMessage = async () => {
+    throw new RequestError(400, { error: "Invalid image." });
+  };
+  const draft = env.draft();
+  draft.editText("keep this");
+  draft.addImage("original-image");
+  await draft.send(model, settings);
+  assert.match(draft.view.status.message ?? "", /Invalid image/);
+  assert.deepEqual(env.reads, []);
+  const restored = env.draft();
+  assert.equal(restored.editable, true);
+  assert.equal(restored.view.state.attempt, null);
+  assert.equal(restored.view.state.text, "keep this");
+  assert.deepEqual(restored.view.state.imageIds, ["original-image"]);
+});
+
 void test("a saved refusal unlocks the draft and the corrected Send reuses the prepared session", async () => {
   const env = fixture();
   const originalSubmit = env.client.submitMessage;

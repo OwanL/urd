@@ -4,6 +4,7 @@ import type { BrowserPageCommand } from "../../chat/browser/BrowserPage.ts";
 import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import { decodeWorkspace } from "../../workspace/WorkspaceState.ts";
 import { deferred } from "../support/Deferred.ts";
+import { selection } from "../workspace/WorkspaceCommandsFixture.ts";
 import { chatId, startMembershipHost } from "./WorkspaceMembershipHost.ts";
 
 void test(
@@ -220,6 +221,84 @@ void test("generated titles render before persistence and fold intervening typin
   assert.equal(chat.title, "Generated title");
   assert.equal(chat.draft, "Typed after the title");
 });
+
+for (const waitingFor of ["provider settings", "image uploads"]) {
+  void test(`Enter captures a prompt while waiting for ${waitingFor}`, async (t) => {
+    const id = chatId(2);
+    const host = await startMembershipHost(t, [id], { ...selection, supportsImages: true });
+    const { page, url } = await host.view(id);
+    const release = deferred<void>();
+    t.after(() => release.resolve());
+    const imageIds: string[] = [];
+    await page.route("**/api/providers/available", (route) =>
+      route.fulfill({ json: [selection.connection] }),
+    );
+    await page.route(`**/api/sessions/${id}/subagent-providers`, async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { connectionIds: null } });
+      await release.promise;
+      await route.fulfill({ json: { connectionIds: [] } });
+    });
+    await page.route(`**/api/sessions/${id}/user-images/*`, async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      const imageId = route.request().url().split("/").at(-1)!;
+      imageIds.push(imageId);
+      await release.promise;
+      await route.fulfill({ json: { imageId, width: 1, height: 1 } });
+    });
+    const submissions: UserMessageSubmission[] = [];
+    await page.route(`**/api/sessions/${id}/prompt-queue`, (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const submission = route.request().postDataJSON() as UserMessageSubmission;
+      submissions.push(submission);
+      return route.fulfill({ json: { sessionId: id, submission, status: "queued" } });
+    });
+    await page.goto(url);
+    const panel = page.locator(`#chat-view[aria-labelledby="tab-${id}"]`);
+    const composer = panel.getByRole("textbox", { name: "Message" });
+    await composer.fill("Captured");
+    if (waitingFor === "provider settings") {
+      await page.getByRole("button", { name: "Subagent providers" }).click();
+      await page.getByRole("checkbox", { name: "All connected providers" }).uncheck();
+      await page.getByText("Saving…", { exact: true }).waitFor();
+    } else {
+      const uploading = page.waitForRequest(`**/api/sessions/${id}/user-images/*`);
+      await composer.evaluate((input) => {
+        const clipboardData = new DataTransfer();
+        for (const name of ["first.png", "second.png"])
+          clipboardData.items.add(new File([name], name, { type: "image/png" }));
+        input.dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      });
+      await uploading;
+    }
+    await composer.press("Enter");
+    const waiting = page.getByText("Waiting to queue…");
+    await waiting.waitFor();
+    await composer.fill("Newer draft");
+    assert.equal(submissions.length, 0);
+    const queued = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(`/api/sessions/${id}/prompt-queue`),
+    );
+    release.resolve();
+    await queued;
+    await waiting.waitFor({ state: "hidden" });
+    await page.waitForFunction(
+      (id) => !JSON.parse(sessionStorage.getItem("urd.workspace.v1")!).chats[id].pendingPrompt,
+      id,
+    );
+    assert.deepEqual(
+      submissions.map(({ text }) => text),
+      ["Captured"],
+    );
+    assert.equal(imageIds.length, waitingFor === "image uploads" ? 2 : 0);
+    assert.deepEqual(submissions[0]?.imageIds ?? [], imageIds);
+    assert.equal(await composer.inputValue(), "Newer draft");
+  });
+}
 
 void test("queue journal contains the latest title before dispatch", async (t) => {
   const { id, page, composer, saved } = await pendingTitle(t);

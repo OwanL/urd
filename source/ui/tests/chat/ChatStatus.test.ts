@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deriveChatStatus, rateLimitLabel, rateLimitRetryTime } from "../../chat/ChatStatus.ts";
+import {
+  canEnqueuePrompt,
+  deriveChatStatus,
+  rateLimitLabel,
+  rateLimitRetryTime,
+} from "../../chat/ChatStatus.ts";
 import { composerSubmissionState } from "../../chat/composer/ComposerSubmission.ts";
 import type { ChatStopState } from "../../chat/ChatCommands.ts";
 import { newChat } from "../../chat/ChatState.ts";
@@ -182,6 +187,22 @@ void test("an empty composer submits Continue only when explicitly eligible", ()
     action: null,
     label: "Send",
   });
+});
+
+void test("queue admission checks the draft, model, recovery and pending receipt", () => {
+  const current = snapshot();
+  assert.equal(canEnqueuePrompt(chat, current, selection), true);
+  assert.equal(canEnqueuePrompt(chat, current, null), false);
+  assert.equal(canEnqueuePrompt({ ...chat, draft: "  " }, current, selection), false);
+  assert.equal(canEnqueuePrompt({ ...chat, draft: "\uD800" }, current, selection), false);
+  assert.equal(canEnqueuePrompt(chat, snapshot({ requiresRecovery: true }), selection), false);
+  const sending = { ...chat, pendingPrompt: pendingChat("sending").pending! };
+  assert.equal(canEnqueuePrompt(sending, current, selection, undefined, true), false);
+  const newer = { ...sending, draft: "next" };
+  assert.equal(canEnqueuePrompt(newer, current, selection), false);
+  assert.equal(canEnqueuePrompt(newer, current, selection, undefined, true), true);
+  const uncertain = { ...newer, pendingPrompt: pendingChat("uncertain").pending! };
+  assert.equal(canEnqueuePrompt(uncertain, current, selection, undefined, true), false);
 });
 
 void test("send and resend share execution gates but retain distinct input requirements", () => {
@@ -393,19 +414,19 @@ void test("active execution steers selection; a blocked run locks without steeri
   assert.equal(active.selection, latestSelection);
   assert.equal(active.executionStatus, "running");
 
-  const fenced = deriveChatStatus(
-    chat,
-    snapshot({ unsettledExecutionId: executionId, admissionFenced: true }),
-    undefined,
-    true,
-    true,
-  );
+  const draining = snapshot({
+    unsettledExecutionId: executionId,
+    admissionFenced: true,
+    stopRequested: true,
+  });
+  const fenced = deriveChatStatus(chat, draining, undefined, true, true);
   assert.equal(fenced.active, false);
   assert.equal(fenced.executionStatus, "blocked-run");
   assert.equal(fenced.selectionLocked, true);
   assert.equal(fenced.selection, selection);
   assert.equal(fenced.canSend, false);
   assert.equal(fenced.canResendNotSent, false);
+  assert.equal(canEnqueuePrompt(chat, draining, selection), true);
 });
 
 void test("uncertain submissions and known executions retain their distinct status and send gates", () => {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RequestError } from "../../http/RequestError.ts";
 import { appendDraftImage, capturePromptDraft, editDraft } from "../../chat/ChatState.ts";
+import { maxUserImages } from "../../chat/user-images/ImagePaste.ts";
 import type { QueueResumeReceipt } from "../../sessions/inputs/StartOperation.ts";
 import { nextSnapshotOrder } from "../../sessions/SessionSnapshot.ts";
 import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
@@ -43,31 +44,82 @@ void test("queues during Stop drain and leaves newer draft text alone", async ()
   assert.equal(workspace.read().chats[sessionId]?.draft, "follow-up draft");
 });
 
-void test("waiting for an upload keeps the prompt and attachments captured at queue time", async () => {
+void test("an idle existing chat journals its prompt before using the queue endpoint", async () => {
   const workspace = fixture();
-  const imageId = "30000000-0000-0000-0000-000000000001";
-  const newerImageId = "30000000-0000-0000-0000-000000000002";
-  const captured = capturePromptDraft(workspace.read().chats[sessionId]!, [imageId]);
+  const selected = { ...selection, modelId: "idle-queue-model" };
+  workspace.access.updateChat(sessionId, (chat) => ({ ...chat, selection: null }));
+  let posts = 0;
+  let sends = 0;
+  let journaledId: string | null = null;
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(async () => {
+      sends++;
+      throw new Error("Existing chats must queue, not use direct Send.");
+    }),
+    async enqueuePrompt(id, submission) {
+      posts++;
+      assert.equal(id, sessionId);
+      const saved = workspace.durable().chats[id]!;
+      assert.deepEqual(saved.pendingPrompt?.original, submission);
+      assert.equal(saved.pendingPrompt?.status, "sending");
+      assert.deepEqual(saved.queueStart, { kind: "queue", operationId: submission.submissionId });
+      assert.equal(journaledId, submission.submissionId);
+      assert.equal(submission.expectedHistoryRevision, 7);
+      assert.deepEqual(submission.llmSelection, selected);
+      return { sessionId: id, submission, status: "queued" };
+    },
+  });
+  const receipt = await coordinator.enqueuePrompt(
+    sessionId,
+    snapshot({ latestLlmSelection: null }),
+    selected,
+    (id) => {
+      journaledId = id;
+    },
+  );
+  assert.equal(receipt?.status, "queued");
+  assert.equal(posts, 1);
+  assert.equal(sends, 0);
+  assert.deepEqual(workspace.durable().lastSelection, selected);
+  assert.equal(workspace.read().chats[sessionId]?.selection, null);
+  assert.equal(workspace.read().chats[sessionId]?.pendingPrompt, undefined);
+  assert.equal(workspace.read().chats[sessionId]?.queueStart?.operationId, journaledId);
+  assert.equal(workspace.read().chats[sessionId]?.draft, "");
+});
+
+void test("captured uploads preserve image order and the selected model after selection changes", async () => {
+  const workspace = fixture();
+  const uploadedImageId = "30000000-0000-0000-0000-000000000001";
+  const uploadingImageId = "30000000-0000-0000-0000-000000000002";
+  const newerImageId = "30000000-0000-0000-0000-000000000003";
+  const selectedAtSend = { ...selection, modelId: "image-model", supportsImages: true };
+  const changedSelection = { ...selection, modelId: "text-only-model", supportsImages: false };
+  workspace.access.updateChat(sessionId, (chat) =>
+    appendDraftImage(
+      { ...chat, selection: selectedAtSend },
+      { imageId: uploadedImageId, width: 4, height: 4 },
+    ),
+  );
+  const captured = capturePromptDraft(workspace.read().chats[sessionId]!, [uploadingImageId]);
   workspace.access.updateChat(sessionId, (chat) => {
-    const first = appendDraftImage(chat, { imageId, width: 4, height: 4 });
-    return appendDraftImage(editDraft(first, "newer text"), {
-      imageId: newerImageId,
-      width: 4,
-      height: 4,
-    });
+    const uploaded = appendDraftImage(chat, { imageId: uploadingImageId, width: 4, height: 4 });
+    const next = { ...editDraft(uploaded, "newer text"), selection: changedSelection };
+    return appendDraftImage(next, { imageId: newerImageId, width: 4, height: 4 });
   });
   const coordinator = commands(workspace.access, {
     ...emptyClient(),
     async enqueuePrompt(id, submission) {
       assert.equal(submission.text, "submitted text");
-      assert.deepEqual(submission.imageIds, [imageId]);
+      assert.deepEqual(submission.imageIds, [uploadedImageId, uploadingImageId]);
+      assert.deepEqual(submission.llmSelection, selectedAtSend);
+      assert.deepEqual(workspace.durable().chats[id]?.pendingPrompt?.original, submission);
       return { sessionId: id, submission, status: "queued" };
     },
   });
   const receipt = await coordinator.enqueuePrompt(
     sessionId,
     snapshot(),
-    { ...selection, supportsImages: true },
+    selectedAtSend,
     undefined,
     captured,
   );
@@ -75,8 +127,143 @@ void test("waiting for an upload keeps the prompt and attachments captured at qu
   assert.equal(workspace.read().chats[sessionId]?.draft, "newer text");
   assert.deepEqual(
     workspace.read().chats[sessionId]?.draftImages.map((image) => image.imageId),
-    [imageId, newerImageId],
+    [uploadedImageId, uploadingImageId, newerImageId],
   );
+});
+
+for (const { name, count, supportsImages, accepted } of [
+  { name: "the maximum image count", count: maxUserImages, supportsImages: true, accepted: true },
+  {
+    name: "a ninth image still uploading",
+    count: maxUserImages + 1,
+    supportsImages: true,
+    accepted: false,
+  },
+  { name: "a text-only model", count: 1, supportsImages: false, accepted: false },
+]) {
+  void test(`the prompt queue handles ${name} before journaling`, async () => {
+    const workspace = fixture();
+    const selected = { ...selection, supportsImages };
+    const images = Array.from({ length: Math.min(count, maxUserImages) }, (_, index) => ({
+      imageId: `30000000-0000-0000-0000-${String(index + 1).padStart(12, "0")}`,
+      width: 4,
+      height: 4,
+    }));
+    workspace.access.updateChat(sessionId, (chat) => ({
+      ...chat,
+      selection: selected,
+      draftImages: images,
+    }));
+    const uploading = count > maxUserImages ? ["30000000-0000-0000-0000-000000000099"] : [];
+    const draft = capturePromptDraft(workspace.read().chats[sessionId]!, uploading);
+    let journaled = false;
+    let posts = 0;
+    const coordinator = commands(workspace.access, {
+      ...emptyClient(),
+      async enqueuePrompt(id, submission) {
+        posts++;
+        return { sessionId: id, submission, status: "queued" };
+      },
+    });
+    const queued = await coordinator.enqueuePrompt(
+      sessionId,
+      snapshot(),
+      selected,
+      () => {
+        journaled = true;
+      },
+      draft,
+    );
+    assert.equal(journaled, accepted);
+    assert.equal(posts, accepted ? 1 : 0);
+    assert.equal(queued?.status === "queued", accepted);
+    assert.equal(workspace.read().chats[sessionId]?.pendingPrompt, undefined);
+    if (!accepted) assert.deepEqual(workspace.read().chats[sessionId]?.draftImages, images);
+  });
+}
+
+void test("a failed queue journal retains the draft and never dispatches", async () => {
+  const workspace = fixture();
+  const image = { imageId: "retained", width: 4, height: 4 };
+  workspace.access.updateChat(sessionId, (chat) => appendDraftImage(chat, image));
+  workspace.setWritable(false);
+  let queuePosts = 0;
+  let directSends = 0;
+  let journaled = false;
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(async () => {
+      directSends++;
+      throw new Error("must not dispatch");
+    }),
+    async enqueuePrompt() {
+      queuePosts++;
+      throw new Error("must not dispatch");
+    },
+  });
+
+  await coordinator.enqueuePrompt(
+    sessionId,
+    snapshot(),
+    { ...selection, supportsImages: true },
+    () => {
+      journaled = true;
+    },
+  );
+
+  const chat = workspace.read().chats[sessionId]!;
+  assert.equal(queuePosts, 0);
+  assert.equal(directSends, 0);
+  assert.equal(journaled, false);
+  assert.equal(chat.pendingPrompt, undefined);
+  assert.equal(chat.queueStart, undefined);
+  assert.equal(chat.draft, "submitted text");
+  assert.match(chat.promptQueueError ?? "", /journal could not be saved/);
+  assert.deepEqual(chat.draftImages, [image]);
+  const restored = workspace.reload().chats[sessionId]!;
+  assert.equal(restored.pendingPrompt, undefined);
+  assert.equal(restored.queueStart, undefined);
+  assert.deepEqual(restored.draftImages, [image]);
+});
+
+void test("a first 400 refusal clears the queue attempt and cannot be retried as uncertain", async () => {
+  const workspace = fixture();
+  let posts = 0;
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    async enqueuePrompt() {
+      posts++;
+      throw new RequestError(400, { error: "The queue refused this prompt." });
+    },
+  });
+
+  assert.equal(await coordinator.enqueuePrompt(sessionId, snapshot(), selection), null);
+  const refused = workspace.read().chats[sessionId]!;
+  assert.equal(posts, 1);
+  assert.equal(refused.pendingPrompt, undefined);
+  assert.equal(refused.queueStart, undefined);
+  assert.equal(refused.draft, "submitted text");
+  assert.match(refused.promptQueueError ?? "", /Message not queued/);
+  assert.equal(await coordinator.retryEnqueuePrompt(sessionId), null);
+  assert.equal(posts, 1);
+});
+
+void test("a 400 on queue retry cannot rule out an earlier admission", async () => {
+  const workspace = fixture();
+  const posts: UserMessageSubmission[] = [];
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    async enqueuePrompt(_id, submission) {
+      posts.push(submission);
+      throw new RequestError(posts.length === 1 ? 500 : 400, null);
+    },
+  });
+  await coordinator.enqueuePrompt(sessionId, snapshot(), selection);
+  await coordinator.retryEnqueuePrompt(sessionId);
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts[1], posts[0]);
+  const pending = workspace.reload().chats[sessionId]?.pendingPrompt;
+  assert.equal(pending?.status, "uncertain");
+  assert.deepEqual(pending?.original, posts[0]);
 });
 
 for (const saved of [true, false]) {

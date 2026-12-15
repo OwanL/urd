@@ -103,6 +103,48 @@ void test(
 );
 
 void test(
+  "Stop follows the main agent through a background wait on a follow-up message",
+  { timeout: 20_000 },
+  async (t) => {
+    const host = await getHost();
+    const id = await host.create();
+    await waitForRun(host.client, id, await host.run(id, "First message", { text: "Ready." }));
+    const page = await host.browserPage(await chromium.newContext(t), id);
+    await page.getByText("Ready.", { exact: true }).waitFor();
+    host.model.enqueue({
+      text: "",
+      toolCall: {
+        id: "call-question",
+        name: "ask_user",
+        arguments: { question: "Which colour?", choices: [], background: true },
+      },
+    });
+    const beforeWait = host.model.enqueueHeld({ text: "Waiting for a colour." });
+    const afterWait = host.model.enqueueHeld({ text: "Colour received." });
+    t.after(() => {
+      beforeWait.release();
+      afterWait.release();
+    });
+    await page.getByRole("textbox", { name: "Message" }).fill("Ask in the background.");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    const working = stop.and(page.locator('[data-state="working"]'));
+    await beforeWait.requested;
+    await working.waitFor();
+    beforeWait.release();
+    await stop.and(page.locator('[data-state="background"]')).waitFor();
+    assert.ok(await stop.isEnabled());
+    const [question] = await host.client.getUserQuestions(id);
+    assert.ok(question);
+    await host.client.answerUserQuestion(id, question.id, "Green");
+    await afterWait.requested;
+    await working.waitFor();
+    afterWait.release();
+    await page.locator('.composer-action[data-state="idle"]').waitFor();
+  },
+);
+
+void test(
   "a queue hold published during the initial read causes a fresh queue read",
   { timeout: 15_000 },
   async (t) => {

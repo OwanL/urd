@@ -129,12 +129,14 @@ export function Composer({
     ((!stopping && !starting) || (queueDraft && submission.action === "send"));
   const submissionLabel =
     queueDraft && submission.label === "Send" ? "Queue message" : submission.label;
+  // The start can remain the interrupt target even after the agent parks.
+  const activeState = backgroundWork && !stopping ? "background" : "working";
   let actionState: ComposerActionState = "idle";
-  if (startInterruptKey) actionState = !canStop ? "stopping" : working ? "working" : "starting";
-  else if (pendingResumeOperationId) actionState = "working";
+  if (startInterruptKey) actionState = !canStop ? "stopping" : working ? activeState : "starting";
+  else if (pendingResumeOperationId) actionState = activeState;
   else if (resumeCheckpoint) actionState = "idle";
   else if (stopping) actionState = "stopping";
-  else if (working) actionState = backgroundWork ? "background" : "working";
+  else if (working) actionState = activeState;
   else if (starting) actionState = "starting";
   const action =
     startInterruptKey || pendingResumeOperationId

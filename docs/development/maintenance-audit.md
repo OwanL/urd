@@ -2,7 +2,9 @@
 
 Static review of `3f83415d` · 15 December 2026 · **No implementation changes.** This document is the only output. Recheck changed files against the current branch before implementing a finding.
 
-**Coverage correction.** The first pass missed [drift between the main and subagent composers](#duplication-and-drift). Removing obsolete CSS (MA13) would leave the mismatched icons and labels in place. The recheck also found tests still targeting the old Send command rather than the queue used by existing chats (D6). The estimates below cover specific proposals, not how much of the codebase is clean.
+**60 findings across 1,722 reviewed files (223,374 physical lines).** [Coverage and limits](#coverage-and-limits) accounts for the other 34 baseline paths and explains how to reproduce the inventory.
+
+The first pass missed [drift between the main and subagent composers](#duplication-and-drift). Removing obsolete CSS (MA13) would leave the mismatched icons and labels in place. The recheck also found tests still targeting the old Send command rather than the queue used by existing chats (D6). The estimates below cover specific proposals, not how much of the codebase is clean.
 
 ## Recommended order
 
@@ -10,34 +12,30 @@ Static review of `3f83415d` · 15 December 2026 · **No implementation changes.*
 2. **Delete obsolete code.** Start with the old transcript layout selectors (MA2), disconnected socket opener (PR2) and unused helpers (MA5). For the old tool-label map (MA4), move the assertions to the actual projection path before removing the test-only implementation.
 3. **Consolidate repeated work.** The largest counted production opportunities are the two viewport trackers (CH1) and six near-identical preference endpoints plus the matching client calls (XR1). Share only the common steps. Image budgets, special validation and different side effects stay explicit.
 4. **Simplify fixtures without dropping scenarios.** Share the transcript records in four browser fixtures (FX1, FX2), not the interactions each one exercises. Reuse the existing command client type in tests (FT2). Take the smaller readability changes alongside nearby work rather than creating churn for a few lines.
-5. **Review behaviour independently.** The [correctness findings](#correctness-findings) concern the test SQL hook and Linux profile defaults. Neither those fixes nor the [conditional changes](#conditional-changes) count toward the reduction. In particular, the large legacy position reader (LG1) still supports distinct test assertions.
+5. **Review behaviour independently.** The [correctness findings](#correctness-findings) concern failed message reads, the test SQL hook and Linux profile defaults. Neither those fixes nor the [conditional changes](#conditional-changes) count toward the reduction. In particular, the large legacy position reader (LG1) still supports distinct test assertions.
 
 ## Estimated net reduction
 
 | Scope | Physical lines saved | Accounting |
 | --- | ---: | --- |
-| Production: obsolete code | 178–192 | Includes only the production line of MA9 |
-| Production: consolidation | 238–296 | After replacement logic and caller changes |
+| Production: obsolete code | 182–196 | Includes only the production line of MA9 |
+| Production: consolidation | 247–309 | After replacement logic and caller changes |
 | Production: readability | −5 to 0 | Allows five added lines in MA12 |
-| **Production subtotal** | **411–488** | Excludes tests, mockups and tooling |
-| Tests | 235–287 | Includes three MA9 assertions and FX5’s fixture additions |
+| **Production subtotal** | **424–505** | Excludes tests, mockups and tooling |
+| Tests | 273–346 | Includes three MA9 assertions and FX5’s fixture additions |
 | Mockups | 75–77 | MA6 and FX5, separate from browser tests |
 | Tooling | 0 | No credited deletion |
-| **All counted code** | **721–852** | Net reduction, not gross deleted lines |
+| **All counted code** | **772–928** | Net reduction, not gross deleted lines |
 
-These estimates treat Urd as the application, not its assemblies as a supported public SDK. If external assembly compatibility is required, set aside MA4 and MA7 in full: the estimate still comes to **371–446 production lines** and **681–810 lines overall**.
+These estimates treat Urd as the application, not its assemblies as a supported public SDK. If external assembly compatibility is required, set aside MA4 and MA7 in full: the estimate still comes to **384–463 production lines** and **732–886 lines overall**.
 
-The baseline contains approximately 114k production lines, 93k test lines, 7.6k mockup lines and 2.5k tooling lines. Counts use physical lines including comments and whitespace in tracked source, styles, markup, SQL, scripts and build definitions, not vendored code, output, package metadata or prose. This is a modest reduction, not a rewrite. Estimates are not measured diffs; do not claim success until implementation reduces total authored code with coverage intact.
-
-## Review method
-
-Parallel reviews covered the harness, providers, tools, storage, transcript projection, hosting, launcher, VS Code, browser UI, tests, scripts, build and release tooling, hooks and mockups. Cross-cutting reviews checked callers, duplicate blocks, exports, CSS producers and paths used only in tests. The review was static and risk-based, not line-by-line proof. No builds, tests, live profiles or runtime probes. Checks below are for implementation.
+The baseline code count is 113,803 production lines, 92,560 test lines, 7,597 mockup lines and 2,457 tooling lines. Counts use physical lines including comments and whitespace in tracked source, styles, markup, SQL, scripts and build definitions, not vendored code, output, package metadata or prose. This is a modest reduction, not a rewrite. Estimates are not measured diffs; do not claim success until implementation reduces total authored code with coverage intact.
 
 Duplicate reports were merged. Estimates include replacement code and caller changes; IDs identify findings, not priority. Prefer removing an unnecessary concept to compressing syntax. Treat a change as a win only if it makes the code easier to maintain without losing supported behaviour or meaningful coverage. Keep intentional differences: for example, schema migrations describe historical shapes, shared tool cancellation is not time tracking, and a test-only entry point is not automatically dead. Paths are repository-relative or share the nearest stated directory.
 
 ## Duplication and drift
 
-Compare what two surfaces do with the same input, not just whether their source looks alike. The first pass leaned too heavily on unused symbols, similar blocks and line savings. This follow-up checks selected parallel implementations, their history and tests. It is not a repository-wide parity check. These items do not contribute to the LOC totals: some require a behaviour decision, and some may be worth doing even if they add code.
+Compare what two surfaces do with the same input, not just whether their source looks alike. The first pass leaned too heavily on unused symbols, similar blocks and line savings. The follow-up compares selected parallel implementations, their history, tests and documented contracts. Reading the full source does not check every pairing or state. These items do not contribute to the LOC totals: some require a behaviour decision, and some may be worth doing even if they add code.
 
 ### D1 · Give both composers one visual definition · confirmed drift
 
@@ -74,16 +72,51 @@ Extract one pure presentation function taking the effective selection, catalog a
 
 In `source/ui`, `a36cb63a` switched existing chats from direct Send to the prompt queue, including when idle. `chat/Chat.tsx:372–380,524–539,920,951–971` passes `canQueue` as the composer’s `canSend` prop, then calls `enqueuePrompt`, not `WorkspaceCommands.send`. Earlier, `d9f29b9a` removed the not-sent input panel that called `resendNotSent`. Only tests still consume either command or the `ChatStatus.canSend` and `canResendNotSent` results.
 
-This matters more than the size of the code. `tests/chat/ChatStatus.test.ts:396–408` says an admission fence blocks direct Send. `tests/workspace/WorkspacePromptQueue.test.ts:20–44` correctly accepts a queued prompt during fenced Stop drain. Making those gates agree would break queueing. Assertions on the old flags do not protect the current button.
+This matters more than the size of the code. `tests/chat/ChatStatus.test.ts:396–408` says an admission fence blocks direct Send. `tests/workspace/WorkspacePromptQueue.test.ts:20–44` correctly accepts a queued prompt during fenced Stop drain. Making those gates agree would break queueing. Assertions on the old flags do not protect the current button. One browser test does cover the live path: `tests/browser/WorkspaceMembership.browser.ts:224–251` presses Enter and checks the queue journal against the outgoing POST.
 
-- Map each case to the live composer, queue or receipt flow before retiring anything. Cover journal failure, image order, frozen selection, newer drafts and receipt identity (`tests/workspace/WorkspaceCommandsSend.test.ts:71–394`). A fresh resend ID is **not** a retry of an uncertain submission. If explicit resend remains a required capability, retain and test it as such.
-- Review `chat/ChatStatus.ts:38,41,127–151,185–186`, `chat/ChatCommands.ts:136–143`, `workspace/WorkspaceCommands.ts:73–76,346–356,468–475` and `workspace/SubmissionCommands.ts:67–126,194–238` together. These span **165 gross lines**, not a net saving. Keep New chat’s first Send (`workspace/NewChatDraft.ts:456`), existing journal reads, `preserveDraft`, exact-ID retry and receipt reconciliation (`chat/Chat.tsx:757–758`, `chat/ChatState.ts:300–305,612`, `workspace/SubmissionCommands.ts:374–428`). Do not infer that the server API is dead.
+Use this map before retiring any assertions. Test files are relative to `source/ui/tests/workspace` unless otherwise noted; production paths are relative to `source/ui`.
+
+| Existing coverage | Live path and remaining checks |
+| --- | --- |
+| `ImageSubmissionLimit.test.ts:12–30`, `WorkspaceCommandsSend.test.ts:71–178` | `WorkspacePromptQueue.test.ts:46–80` checks one captured upload and newer edits. Exercise ordered multiple images, the ninth-image rejection, a text-only model and a selection change during upload through `chat/ChatStatus.ts:46–67` and `workspace/PromptQueueCommands.ts:37–86`. Check `pendingPrompt`, not just `pending`. |
+| `WorkspaceCommandsSend.test.ts:179–198` | Force the actual enqueue journal write to fail (`WorkspaceCommandsFixture.ts:84–89,98–113`). Expect no POST, a retained draft, a queue error and no pending prompt or matching start. Direct Send instead expects an uncertain in-memory journal. The failed **Resume** write at `WorkspacePromptQueue.test.ts:277` is a different operation. |
+| `WorkspaceCommandsCompaction.test.ts:137–199`, `WorkspaceCommandsProviders.test.ts:15–35` and the status flags | Check admission and deferred dispatch separately in `chat/Chat.tsx:369–380,546–575,951–971`. Preserve Continue and compaction assertions; waiting for a settings write is not the same as rejecting the prompt. |
+| `SubmissionRejection.test.ts:15–73`, `SubmissionRejectionAdditional.test.ts:6–22`, `WorkspaceCommandsSend.test.ts:200–271` | Separate first refusal, uncertain retry and an already accepted receipt. `WorkspacePromptQueue.test.ts:82–116` checks both 500/reload outcomes and exact replay. Keep direct receipt tests too. New chat calls `NewChatDraft.send`, **not** `WorkspaceCommands.send` (`workspace/WorkspaceNewChat.tsx:100`, `workspace/NewChatDraft.ts:456`); see `NewChatDraft.test.ts:125–183,271–310,386–404`. |
+| `WorkspaceCommandsSend.test.ts:272–401` | A fresh not-sent resend ID is **not** an exact-ID retry. Decide whether to retain this command separately. Keep the read API (`docs/development/server.md:348`), but correct lines 703–705: the browser no longer offers this action (`docs/development/ui.md:592–593`). Only a test calls `getNotSent` (`sessions/SessionClient.ts:236`). |
+
+Review `chat/ChatStatus.ts:38,41,127–151,185–186`, `chat/ChatCommands.ts:136–143`, `workspace/WorkspaceCommands.ts:73–76,346–356,468–475` and `workspace/SubmissionCommands.ts:67–126,194–238` together. These span **165 gross lines**, not a net saving. Keep journal reads, `preserveDraft`, exact-ID retry and receipt reconciliation (`chat/Chat.tsx:757–758`, `chat/ChatState.ts:300–305,612`, `workspace/SubmissionCommands.ts:374–428`). Do not infer that the server API is dead.
 
 ### D7 · Decide whether direct Send permits blank user messages · API contract difference
 
 An otherwise valid new `POST /api/sessions/{sessionId}/message-submissions` with `text: " "` and no images can obtain an accepted receipt and start work in an idle, accepting session at the current revision. The route rejects null, not blank text (`source/hosting/server/SessionRoutes.cs:40–42,175–189`). Under `source/backend/harness`, `sessions/inputs/SessionInputs.cs:286–312` calls `storage/messages/SessionInputStorage.cs:17–36`. `UserMessageStorage.cs:38–51,65–99,189–196,249–284` checks UTF-8 and attachments but does not require content. By contrast, `PromptQueueStorage.cs:36–39`, `MessageEditStorage.cs:91–92` and the actual first-send UI (`source/ui/workspace/NewChatDraft.ts:221–230`) require text or images.
 
 This is not a demonstrated UI bug. Under `source/tests/Urd.Backend.Tests`, `hosting/SubmissionRoutesTests.cs:53–54` explicitly tests blank rejection only on the queue, and `storage/transcript/TranscriptPositionWriterTests.cs:19–27` **relies on** admitting an empty input to check position weight. Confirm the intended public contract before tightening it. If changed, apply the rule to new human submissions after checking retained receipts; keep exact replay, image-only input, internal context and zero-text position coverage. Otherwise document the difference and test both routes.
+
+### D8 · Test model-bucket readiness where setup uses it · stale test target
+
+Under `source/ui`, `tests/preferences/ModelBucketSelection.test.ts:38–45` claims to check an empty-chat notice. `afbb1ee0` removed that caller. Only the test uses `missingModelBuckets` (`preferences/ModelBucketSelection.ts:48–53`); changing it cannot break the actual setup gate. `setup/SetupDialog.tsx:42,307–312` checks three nonempty buckets independently, and `settings/ModelPreferencesSettings.tsx:20,212,329,359` lists the same keys. Share the ordered keys and test the readiness predicate setup actually calls. Keep missing preferences blocked, each empty-bucket case, all assigned, the separate `describeBucket` assertion and server validation. Do not restore the old notice just to satisfy the test name.
+
+### D9 · Exercise the two mismatched handoffs already in the fixture · untested branches
+
+`source/ui/chat/transcript/TranscriptRows.tsx:64–78,90` borrows a draft label only when entry, execution, request, call and tool name all match. Under `source/ui/tests/browser`, `BashStreaming.browser.ts:39–61` checks a match and an unrelated row that differs in several fields. That would not catch dropping just the request or execution comparison. `BashStreamingFixture.tsx:37–62,184–199,216–225` already has buttons that change just one ID on a promoted draft. Neither is exercised. Start each case separately, wait for the applied promotion and assert the open, unlabeled `entry` did not inherit the command. Keep the positive match. The fixture’s `?write` draft is not a matching control: the durable row still says `bash`.
+
+### D10 · Check the provider set restored for first Send · malformed saved state
+
+Under `source/ui/workspace`, `NewChatState.ts:49–78,85–103` checks image ID uniqueness but accepts duplicate provider IDs, including in preparation and attempt settings. `WorkspaceNewChat.tsx:49–53,100` passes these through. With a confirmed preparation, `NewChatDraft.ts:382–387,437–444,558–565` treats existing `[A,B]` and requested `[A,A]` as equal: both lists have two items and each requested ID appears in the existing set. That skips the update. Fresh preparation instead rejects duplicates (`source/backend/harness/sessions/SessionManager.Preparation.cs:12`, `preferences/PreferenceManager.cs:226–235`).
+
+This needs malformed saved state; the normal toggle avoids duplicates (`source/ui/providers/subagents/SubagentProviderSelection.ts:8–17`). Validate uniqueness before comparing or sending. Do not silently widen a selection to `null` (all connected), conflate it with `[]` (none), discard an uncertain journal or rewrite its frozen request. Check duplicates, order-only changes and both empty cases.
+
+### D11 · Document the live pending-message preview · missing HTTP contract
+
+`docs/development/server.md:317–318` lists the submission and receipt but not `GET /api/sessions/{sessionId}/message-submissions/{submissionId}/presentation`. `source/ui/chat/transcript/ClaimedUserMessage.tsx:23–41` requests it through `sessions/SessionClient.ts:433–440`. Document the bounded Markdown, images and truncation flag, not a second authoritative transcript. A missing receipt returns JSON `null`. The preview returns 404 for both missing and refused submissions. See `source/hosting/server/SessionRoutes.cs:43–46,312–330`, `source/backend/harness/sessions/inputs/UserMessagePresentation.cs:7–33` and `source/tests/Urd.Backend.Tests/hosting/SessionRoutesTests.cs:25–56`. No route change needed.
+
+### D12 · Record the 73 → 74 fold-position rebuild · missing migration note
+
+`docs/development/backend.md:7–17` starts its recent migration notes at 73. `source/backend/harness/storage/DatabaseSchema.cs:7,435` already upgrades to 74. `transcript/TranscriptFoldPositions.cs:61–80` rebuilds fold positions and advances `position_version` for sessions with agent questions inside current-history folds. Document that selective invalidation and point to `source/tests/Urd.Backend.Tests/storage/transcript/TranscriptFoldPositionMigrationTests.cs:120–168` for failure recovery. This is a gap in the guide, not a missing migration or a reason to bump the schema.
+
+### D13 · Check the same runtime files in local packages and releases · validation gap
+
+Under `scripts`, `package-target.mjs:4–7,58–61` checks the release payload for all three targets. The local Build and Package scripts check different subsets. The Windows checks (`portable.ps1:57–71`) omit `e_sqlite3.dll` and `libSkiaSharp.dll`. The Unix checks (`portable-unix.sh:43–48`) omit `Urd.Server.dll`, `Urd.Server.runtimeconfig.json` and `.playwright/package/browsers.json`. Align these required-file checks before staging or archiving. Preserve executable checks, target-specific paths, Windows VSIX packaging and distinct archive formats. Use missing-file cases alongside `package-target.test.mjs:8–11,34–37`. This shows inconsistent validation, not that any published package is incomplete.
 
 ## Remove unreachable or obsolete code
 
@@ -119,6 +152,10 @@ Only `source/ui/chat/subagents/SubagentComposer.tsx:56` uses `.composer-send`, a
 
 `source/ui/providers/settings/provider-settings.css:84–95` groups `.provider-settings-group-heading` with `.provider-settings-actions`, then separately justifies the heading. No tracked component or dynamic class builder emits that heading class. `ProviderChooser.tsx:86` and `ProviderBucketSuggestions.tsx:32` use a plain `h4` in `.provider-settings-group`. Drop the heading branch and its standalone rule, not the shared action layout. Check the unfinished and suggested-provider groups and their action rows.
 
+### MA14 · Remove the former Reveal menu’s client method · 4 LOC saved
+
+`f5365924` removed the tool menu’s call to `client.revealPath`. The private UI package has no remaining reference to `source/ui/sessions/SessionClient.ts:266–269`, including tests. Remove only that method and its separator; `requestEmpty` still has callers at 391 and 400. Keep `source/hosting/server/FileRoutes.cs:8–14,68–79`, the documented Windows operation (`docs/development/server.md:473`) and `ToolCallDisplayRoutesTests.cs:233–238`. A vanished menu does not retire an HTTP endpoint.
+
 ### MA9 · Keep the isolation switch local to launcher parsing · 1 production LOC and 3 test LOC saved
 
 `source/hosting/launcher/LauncherOptions.cs:21–62` resolves `--isolated-profile` to a unique temporary `DataRoot` and rejects combination with an explicit root. Only `source/tests/Urd.Backend.Tests/hosting/LauncherOptionsTests.cs:14,29,44` reads the resulting `IsolatedProfile` flag. Remove that internal record’s redundant property and initializer, not the local variable or option. Drop just the three flag assertions: the same cases already assert default and explicit roots, fresh paths, no directory creation and invalid combinations. Check that the server is still launched with the resolved path. The win is one source of truth, not the line count.
@@ -131,7 +168,7 @@ Under `source/ui/chat`, `transcript/TranscriptImageLoading.ts:340–432` repeats
 
 ### XR1 · Bind simple preference updates once on each side · 48–65 LOC saved
 
-`source/hosting/server/PreferencesRoutes.cs:20–27,57–127` repeats POST registration, abortable JSON read, null check, manager call and `Read()` for six straightforward setters (compaction, choice, bucket, depth, providers, protected items). Replace those handlers with a local `MapUpdate<T>(path, Action<T>)` capturing the group and manager. Keep typed request records, filters and fallback-aware `Read()` (`source/backend/harness/preferences/PreferenceManager.cs:15`). Reject a null body, not every null field: `ConnectionIds` is required but nullable (`PreferencesRoutes.cs:198`, `PreferenceManager.cs:146`). Leave special guards, warming and source operations explicit. In `source/ui/preferences/PreferencesClient.ts:140–229` use a private `post(path, body): Promise<Preferences>` behind existing methods, preserving hidden-model projection. Roughly 36–43 server lines plus 12–22 client lines net. Check missing/null fields, strict numbers and response defaults.
+`source/hosting/server/PreferencesRoutes.cs:20–28,57–127` repeats POST registration, abortable JSON read, null check, manager call and `Read()` for six straightforward setters (compaction, choice, bucket, depth, providers, protected items). Replace those handlers with a local `MapUpdate<T>(path, Action<T>)` capturing the group and manager. Keep typed request records, filters and fallback-aware `Read()` (`source/backend/harness/preferences/PreferenceManager.cs:15`). Reject a null body, not every null field: `ConnectionIds` is required but nullable (`PreferencesRoutes.cs:198`, `PreferenceManager.cs:146`). Leave special guards, warming and source operations explicit. In `source/ui/preferences/PreferencesClient.ts:139–225` use a private `post(path, body): Promise<Preferences>` behind existing methods, preserving hidden-model projection. Roughly 36–43 server lines plus 12–22 client lines net. Check missing/null fields, strict numbers and response defaults.
 
 ### MA1 · Put four viewer glyphs in the shared icon set · 40–44 LOC saved
 
@@ -148,6 +185,10 @@ Under `source/ui`, `chat/browser/BrowserIcon.tsx:11` duplicates the SVG renderer
 ### UI5 · Share the accessible Background call indicator · 11–15 LOC saved
 
 Under `source/ui/chat`, `composer/ActivityRows.tsx:129–138`, `transcript/SubagentRow.tsx:306–315` and `transcript/tool-calls/ToolRow.tsx:270–279` repeat the same icon, `role="img"`, label and title. Share a small `BackgroundCallIcon` accepting the class name. Keep visibility at the call sites, including the completion exclusion at `ToolRow.tsx:182`. Preserve the activity grid’s 13px icon, the transcript’s 14px icon before the time and the narrow subagent rule hiding it (`subagent-row.css:344–346`). Replace 30 lines with 15–19 including imports and calls. Check `source/ui/tests/browser/TranscriptToolRows.cases.ts:30–37`, `SubagentTitle.browser.ts:183–208` and nested Activity rows.
+
+### UI6 · Share the optional-read 404 policy · 9–13 LOC saved
+
+`source/ui/sessions/SessionClient.ts:87–98,199–204,258–263,377–387` repeats four identical error decisions. Use a local rejection handler that returns `null` only for `RequestError` 404 and rethrows everything else. Opt in on those four reads only; keep typed results, signals and the prompt receipt deadline. Validate successful preparation responses **before** mapping failures so a 200 with JSON `null` still fails `checkPreparationReceipt` at 569. Check 404, other failures, malformed success and cancellation. Do not change the transport default: `tests/sessions/SessionClient.test.ts:80–109` requires close to reject 404. Estimate allows for the handler and typed call sites.
 
 ### TL1 · Inline the one-use invocation base · 8–10 LOC saved
 
@@ -201,6 +242,10 @@ Under `source/backend/harness/sessions`, `SessionBase.cs:530–544` fills a `Ses
 
 Under `source/ui/tests`, `sessions/SessionClientFixtures.ts:104–116` exports unused `promptRef` and `positionSummary`. `browser/TranscriptFrames.ts:187` exports `assertStableAnchor` but no test invokes it. Remove those declarations and any now-unused type imports; keep `assertStableRows`, frame recording and marker readers. Separately, `mockups/session-fold/main.tsx` mounts `mountFoldPreview` without ever importing `holdWorkPosition.ts`. Its 52-line observer helper has no tracked consumer or registration side effect. Delete just that file. Browser discovery loads `*.browser.ts`, not arbitrary helpers (`support/BrowserTests.ts:14`). Check type resolution and the fold demo. No executed assertions removed.
 
+### BT2 · Share the two HTTP test peers for remote tool probes · 20–35 test LOC saved
+
+Under `source/tests/Urd.Backend.Tests/tools`, `RemoteMcpProbeOperationsTests.cs:104–180` and `RemoteMcpProbeTests.cs:89–166` each start an ephemeral Kestrel host, resolve `/mcp/`, parse JSON-RPC, handle notifications and discovery, write JSON and dispose the host. Use one peer recording both headers and cloned parameters. Share the transport and allow test-specific responses, not a scenario switchboard. Preserve redirect handling before normal replies, optional tool capability, paging, failed calls, credentials, cancellation and startup-failure disposal. Keep assertions local and the OAuth peer (`hosting/McpRoutesTests.cs:592`) separate. Net estimate allows for a combined peer, imports and caller changes.
+
 ### FX3 · Default repeated model-catalog fixture metadata · 20–30 test LOC saved
 
 `source/ui/tests/browser/ModelPickerFixture.tsx:8–108` repeats option identity fields (`key` is always `connectionId/modelId`), fixture price source/capture time, and price/image defaults across the four base models, two history models and generated extras. Introduce a local `modelOption` helper with named price and image overrides. Derive the key and supply only their common metadata; keep explicit overrides for null-priced Model A, cache pricing, image support, custom rates and release dates. Leave query modes and picker controls intact, including modes not referenced by `ModelPicker.cases.ts`; this is data setup only, not a reduction in UI coverage. Net estimate is test-only after helper/call sites. Later compare each option's effective fields.
@@ -225,11 +270,27 @@ Under `source/tests/Urd.Backend.Tests`, five local `WaitUntilAsync` implementati
 
 Under `source/ui/tests`, `browser/ComposerActionsFixture.tsx:90–132` passes all 21 fields of its controlled `State` straight through under the same names. Spread that state first instead, keeping explicit model lookup, activity client and callbacks (20 lines saved). Separately, `mockups/transcript-fold/ChatFrame.tsx:29–31,87–117` duplicates `browser/FixtureComposer.tsx:5–39`, including local text and input state. Allow 5–9 added fixture lines for narrow typed overrides. Replace the mockup’s two hooks and 31-line composer with an 8–10 line fixture call preserving the GPT-5.5 label, locked selection, disabled Send, no-op submission, busy and background flags. Check sizing, browser launcher, held-action gestures and the fold previews.
 
+### BT3 · Start and release a held parent execution once · 10–14 test LOC saved
+
+Under `source/tests/Urd.Backend.Tests/context`, `StartingContextPreparationTests.cs:324–343` and `StartingResourcePrunerTests.cs:559–581` repeat the same two signals, paused client, execution start, timeout and asynchronous cleanup. Move the latter version to one `RunningParent` fixture with a `StartAsync` factory. Preserve the fenced case at `StartingResourcePrunerTests.cs:165`: only that path expects an `AggregateException` at settlement. Keep release before waiting, disposal and per-scenario catalog and child assertions. Estimate includes a separate file and imports.
+
+### BT4 · Share only the synthetic ChatGPT sign-in step · 8–10 test LOC saved
+
+`source/tests/Urd.Backend.Tests/execution/ProviderSessionExecutionTests.cs:223–227,357–360,415–418,502–505,663–666,744–747` repeats the same connection, sign-in, fake callback and completion sequence. Pass the configured manager and fake identity to a local helper returning the connection. Keep the pending-state assertion at 225 and the completion timeout. Leave socket injection, clocks, stalled and healthy streams, diagnostics, cleanup and their assertions separate. About 25 lines become six calls plus a 9–11 line helper.
+
 ### BT1 · Remove unreferenced fold-schema teardown · 5 test LOC saved
 
 `source/tests/Urd.Backend.Tests/support/TemporaryDatabase.cs:115–120` — `RemoveFoldSchema` has no baseline caller; `git grep` finds only its declaration. Its drops of `transcript_folds`, `transcript_fold_positions`, and `execution_runs.working_ms` are not needed by current fixtures, which use narrower schema-removal helpers or direct SQL to preserve the fold data under test. Delete the unused helper, keeping those distinct reconstruction paths intact. Net saving is its five-line body/declaration with no replacement; no scenario or isolation changes. Recheck callers if a later legacy-schema fixture is added.
 
 ## Conditional changes
+
+### FX6 · Establish whether the setup preview still regenerates the design images · not counted
+
+`docs/mockups/setup-sources/SourceIgnorePreview.tsx:66` exports a component with no tracked mount, importer or instructions. But `7f234090` added it alongside revised screenshots, replacing the earlier SVGs. It may be the editable design source. The live UI uses `source/ui/setup/SourceIgnorePicker.tsx:11` from `SetupDialog.tsx:352` and `settings/SourceSettings.tsx:15`; its tests mount that picker, not the prototype. If the preview is still used, document how to render it. Otherwise retire only the TSX after confirming the screenshots suffice. Keep these **159 mockup lines** outside the estimate.
+
+### EX1 · Stop building a fallback title once its prefix is fixed · resource use, not counted
+
+Under `source/backend/harness/execution`, `SessionExecution.cs:280–299` falls back to the prompt after failed or cancelled title generation. `TitleGenerator.cs:22–44` reserves `prompt.Length`, normalizes every rune and materializes the result before keeping just 30 scalars. Bound the builder and stop at 30 normalized scalars, counting a collapsed space as one. Preserve trailing-space trimming, null for whitespace/control-only prompts and surrogate pairs. A long blank prefix may still require a full scan. Extend `execution/TitleGeneratorTests.cs:24–29` with a space in position 30 and a long unused suffix. This targets temporary allocations, not a measured speedup.
 
 ### LG1 · Retire the legacy position-window API only after proving coverage · not counted
 
@@ -249,6 +310,10 @@ In `source/hosting/server/SessionEventPage.cs:226`, return on watched drafts rat
 
 ## Correctness findings
 
+### UI7 · Stop reporting an edit as loading after the read fails · incorrect status
+
+Under `source/ui/chat/message-editing`, open a user message with text facts (`EditableMessage.tsx:59–65`). If a content request rejects or a page repeats its cursor, `MessageEditing.ts:60–121` sets `error` but leaves `status` at `loading` and removes the read controller. `EditableMessage.tsx:138–155,218–247` then shows **Loading message…** alongside the error with no read in progress. The user can cancel and reopen the editor; the Save retry is unrelated (`chat/Chat.tsx:748–751`). Suppress the loading text on failure. Keep incomplete text read-only, Save disabled and the incomplete draft discarded on reload (`workspace/WorkspaceState.ts:89–97`). Check a failed second page, cancel/reopen and the existing abort case (`tests/chat/message-editing/MessageEditing.test.ts:183–200`).
+
 ### MA3 · Enforce the documented raw SQL rule beyond literal strings · bug
 
 `docs/development/backend.md:209–211` requires a same-line justification for raw `Scalar(...)` in tests. For staged `*Tests.cs` files, `.githooks/pre-commit:13` looks for a double quote immediately after `(`. It would miss the unjustified interpolated call in `source/tests/Urd.Backend.Tests/hosting/ToolCallDisplayRoutesTests.cs:126` and multiline calls such as `execution/ToolExecutionTests.cs:538`. The subsequent secret scan does not validate SQL evidence. Match the call opening independent of argument syntax. First reconcile existing calls with shared readers or justified exceptions, including comments currently on closing lines, so unrelated future edits aren’t blocked. Check staged literal, interpolated, variable and multiline forms, with and without comments.
@@ -256,3 +321,39 @@ In `source/hosting/server/SessionEventPage.cs:226`, return on watched drafts rat
 ### PK1 · Relative XDG data paths break Linux default startup · standards mismatch
 
 With an absolute `HOME`, `XDG_DATA_HOME=relative` and no explicit root, `Start.sh:52–55,92` passes a relative profile. `source/hosting/server/ServerOptions.cs:15–16` rejects it and `source/hosting/server/Program.cs:33–39` exits 2. `Host.sh:12,49` exits at its own guard; `source/hosting/server/cli/ProfileCommand.cs:8–18,59–60` gets null and prints usage. The [XDG Base Directory specification, §3](https://specifications.freedesktop.org/basedir-spec/latest/) says to ignore relative environment paths. Apply the existing unset-variable fallback consistently to all three defaults; still reject an explicit relative `--data-root`. Check unset, absolute, relative and isolated cases on disposable profiles. This changes profile selection; review separately, not as a cleanup.
+
+## Coverage and limits
+
+**Complete file coverage within the stated scope, not proof that every issue was found.** The follow-up split the baseline into 45 review groups and 34 excluded files. Reviewers read the numbered contents in each group, including file continuations. A separate check compared the text of all 391 review pages against the Git blobs (ignoring UTF-8 BOM and line endings). Each included path appeared in one group; no missing, duplicated or blocked files. The comparison verifies the material reviewed, not the quality of every judgement.
+
+| Baseline paths, most specific first | Files | Physical lines |
+| --- | ---: | ---: |
+| `source/backend/` | 493 | 47,201 |
+| `source/hosting/` | 97 | 11,040 |
+| `source/tests/` | 338 | 59,850 |
+| `source/ui/tests/browser/` | 98 | 11,530 |
+| `source/ui/tests/mockups/` | 69 | 6,757 |
+| Other `source/ui/tests/` | 121 | 19,477 |
+| Rest of `source/ui/` | 403 | 55,401 |
+| Root and `docs/` Markdown, including historical plans | 32 | 6,417 |
+| Remaining paths, including release scripts, build definitions, hooks, VS Code and standalone mockups | 71 | 5,701 |
+| **Reviewed** | **1,722** | **223,374** |
+
+The [code inventory used for estimates](#estimated-net-reduction) is narrower: 1,668 files and 216,417 lines. The extra 54 files include prose, embedded skills, configuration, manifests, `source/vendor/fd/{fd.targets,README.md}` and the VS Code SVG. Of **1,756** tracked paths, the **34 excluded** from the line inventory were 14 dependency locks, six third-party `fd` executables, eight raster images/icons, five licenses/notices and one historical pruning CSV. Some screenshots and asset references were checked separately; no visual or binary completeness claim is made.
+
+Reproduce the reviewed path list from the repository root (omit the last pipe and `sha256sum` to see the paths):
+
+```sh
+git ls-tree -r --name-only 3f83415d |
+  grep -Ev '(\.lock\.json|/package-lock\.json|\.ico|\.png|\.csv|LICENSE|LICENSE\.txt|NOTICES\.txt|/LICENSE-(MIT|APACHE)|/fd(\.exe)?)$' |
+  sha256sum
+# bdfe4b4877672bbc1f37763112d415881d3a05d840d62fba1d8f908af5cb04c2
+```
+
+Cross-checks used repeated blocks, declaration and caller searches, import paths, CSS producers, history and tests. A match or missing reference was a lead, not a verdict:
+
+- Keep framework callbacks such as `ToolHandoffBoundary.tsx:15`, `ITokenCache.StoreTokensAsync` in `McpConnections.cs:222–224` and the registered JSON converter’s `WriteAsPropertyName` in `TranscriptFrameEncoding.cs:11,127–139`. They need no direct application calls.
+- Keep `ToolDraftRow.tsx:71`’s dynamically generated added/removed styles and the browser fixtures discovered by `BrowserFixtureServer.ts:23,48–59`. Do not infer dead files from a static import graph alone.
+- Keep the schema-36 SQL fixture independent of current schema writers. Conversely, the manual `source/ui/tests/support/transcript-baseline/DatabaseFixture.ts:11–15` requires schema 16 after `TranscriptBaselineRun.ts:67–76` initializes the current database (74 at `DatabaseSchema.cs:7`). As `docs/development/ui.md:561` warns, this cannot supply current performance evidence. Requalify the seed, not just its guard.
+
+The review did not exercise the app, build, run tests or inspect live profiles. It cannot establish rendered parity across states and platforms, absence of dynamic or external callers, runtime correctness or actual savings. The checks in each finding are for implementation. Recheck any post-baseline changes separately.

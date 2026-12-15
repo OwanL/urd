@@ -1,8 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { deferred } from "../support/Deferred.ts";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("EditableMessageFixture");
+
+void test("a failed edit read replaces loading with the error and keeps Save disabled", async (t) => {
+  const page = await fixture.newPage(t);
+  const release = deferred<void>();
+  await page.route("**/api/sessions/chat/content?*", async (route) => {
+    await release.promise;
+    await route.fulfill({ status: 500 });
+  });
+  await page.goto(await fixture.url("?read"));
+  const status = page.getByRole("status");
+  try {
+    await page.getByRole("button", { name: "Edit message" }).press("Enter");
+    await status.filter({ hasText: "Loading message" }).waitFor();
+  } finally {
+    release.resolve();
+  }
+  await status.filter({ hasText: "HTTP 500" }).waitFor();
+  assert.doesNotMatch(await status.innerText(), /Loading/);
+  const draft = page.getByRole("textbox", { name: "Edit message" });
+  assert.equal(await draft.isEditable(), false);
+  assert.equal(await page.getByRole("button", { name: "Save" }).isDisabled(), true);
+});
 
 void test("the edit action follows the prompt, not the empty transcript row", async (t) => {
   const url = await fixture.url();

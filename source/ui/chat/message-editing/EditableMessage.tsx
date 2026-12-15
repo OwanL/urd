@@ -238,7 +238,7 @@ export function InlineMessageEditor({
         </button>
       </div>
       <div role="status">
-        {draft.status === "loading"
+        {draft.status === "loading" && draft.error === null
           ? "Loading message…"
           : draft.status === "saving"
             ? "Stopping work and saving…"

@@ -180,6 +180,35 @@ void test("opening reads every page, cancel preserves history and composer draft
   assert.equal(f.read().knownExecutionId, null);
 });
 
+void test("a failed second page leaves no partial draft to save or restore", async () => {
+  const f = fixture();
+  const read = f.client.getMessageContent;
+  f.client.getMessageContent = async (id, from) => {
+    if (from.utf8Offset) throw new Error("Page unavailable");
+    return {
+      ...(await read(id, from)),
+      text: "one ",
+      next: { ...from, utf8Offset: 4 },
+      hasMore: true,
+    };
+  };
+  const controller = f.controller();
+  await controller.open("session", target, facts);
+  assert.equal(f.read().messageEdit?.error, "Page unavailable");
+  controller.change("session", "replacement");
+  await controller.save("session", selection);
+  assert.equal(f.read().messageEdit?.text, "");
+  f.reload();
+  assert.equal(f.read().messageEdit, undefined);
+
+  await controller.open("session", target, facts);
+  controller.cancel("session");
+  f.client.getMessageContent = read;
+  await controller.open("session", target, facts);
+  assert.equal(f.read().messageEdit?.text, "original 雪🙂");
+  assert.equal(f.read().messageEdit?.error, null);
+});
+
 void test("cancelling an unfinished message read aborts it without restoring the editor", async () => {
   const f = fixture();
   let observed: AbortSignal | undefined;

@@ -9,12 +9,27 @@ import "../../chat/transcript/transcript.css";
 import { ViewportActivity } from "../../chat/transcript/ViewportActivity.ts";
 import { useImageUploads } from "../../chat/user-images/useImageUploads.ts";
 import { SessionClient } from "../../sessions/SessionClient.ts";
+import { selection } from "../sessions/SessionClientFixtures.ts";
 
 const entry = { executionId: "run", entryId: "message", kind: "user", historyRevision: 1 } as const;
 const client = new SessionClient(new URL(location.href));
 const viewport = new ViewportActivity();
 const text = "Example prompt";
 const source = { start: 0, end: text.length };
+const from = {
+  message: { executionId: "run", messageId: "message", role: "user", historyRevision: 1 },
+  segmentIndex: 0,
+  utf8Offset: 0,
+} as const;
+const facts =
+  location.search === "?read"
+    ? {
+        from,
+        availableThrough: { ...from, utf8Offset: text.length },
+        isClosed: true,
+        finalOutputCommitted: false,
+      }
+    : null;
 
 function Fixture() {
   const [chat, setChat] = useState(() => newChat(null));
@@ -46,7 +61,7 @@ function Fixture() {
             draft: chat.messageEdit,
             uploads,
             active: true,
-            selection: null,
+            selection,
             canEdit: true,
           }}
         >
@@ -59,7 +74,7 @@ function Fixture() {
             editable
             row={{
               entryOrder: 0,
-              entry: { entry, text: null, tool: null, createdAt: null },
+              entry: { entry, text: facts, tool: null, createdAt: null },
               toolLabel: null,
               child: null,
               fold: null,

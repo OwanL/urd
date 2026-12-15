@@ -113,7 +113,10 @@ export class MessageEditing {
         previous.messageEdit?.target === target
           ? {
               ...previous,
-              messageEdit: { ...previous.messageEdit, error: description(cause) },
+              messageEdit: {
+                ...previous.messageEdit,
+                error: description(cause) || "Could not load the message.",
+              },
             }
           : previous,
       );

@@ -19,8 +19,9 @@ function handoffToken(uri) {
 }
 
 function validateHandoffStat(stat, timestamp) {
+  // Date.now() reports whole milliseconds; file timestamps can include fractions.
   if (!stat.isFile() || !Number.isFinite(stat.mtimeMs) ||
-      stat.mtimeMs > timestamp || timestamp - stat.mtimeMs > HANDOFF_MAX_AGE_MS ||
+      Math.floor(stat.mtimeMs) > timestamp || timestamp - stat.mtimeMs > HANDOFF_MAX_AGE_MS ||
       !Number.isInteger(stat.size) || stat.size < 1 || stat.size > HANDOFF_MAX_BYTES)
     throw invalidHandoff();
 }

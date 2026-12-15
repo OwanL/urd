@@ -3,7 +3,7 @@ import type {
   WorkspaceCommandAccess,
   WorkspaceCommandState,
 } from "../../workspace/WorkspaceCommands.ts";
-import { editDraft, newChat } from "../../chat/ChatState.ts";
+import { editDraft, newChat, type ChatState } from "../../chat/ChatState.ts";
 import {
   decodeWorkspace,
   emptyWorkspace,
@@ -131,6 +131,24 @@ export function continuableSnapshot(overrides: Partial<SessionSnapshot> = {}): S
     lastSettlement: { executionId: firstExecutionId, outcome: "completed" },
     ...overrides,
   });
+}
+
+// Older tabs can still hold a direct Send awaiting a receipt, including a not-sent resend.
+export function withPendingSubmission(
+  chat: ChatState,
+  original: UserMessageSubmission,
+  preserveDraft = false,
+): ChatState {
+  return {
+    ...chat,
+    pending: {
+      original,
+      draftVersion: chat.draftVersion,
+      draftImagesVersion: chat.draftImagesVersion,
+      status: "sending",
+      ...(preserveDraft ? { preserveDraft: true } : {}),
+    },
+  };
 }
 
 export function receipt(submission: UserMessageSubmission): UserMessageReceipt {

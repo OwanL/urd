@@ -35,10 +35,8 @@ export interface ChatStatus {
   selectedProviderUnavailable: boolean;
   pausedModelMessage: string | null;
   textError: string | null;
-  canSend: boolean;
   canContinue: boolean;
   continuationAvailable: boolean;
-  canResendNotSent: boolean;
   executionStatus: ChatExecutionStatus;
   pendingStatus: "sending" | "uncertain" | null;
 }
@@ -124,31 +122,6 @@ export function deriveChatStatus(
     ? savedModelMessage(chat.selection, snapshot?.latestLlmSelection)
     : null;
   const textError = submissionTextError(chat.draft);
-  const canResendNotSent = Boolean(
-    snapshot &&
-    canPersist &&
-    !chat.pending &&
-    !chat.pendingContinuation &&
-    !chat.messageEdit &&
-    !pendingCommand &&
-    !snapshot.admissionFenced &&
-    !snapshot.stopRequested &&
-    !stopId &&
-    ((useSavedSelection && !pausedId) || !providerUnavailable) &&
-    (!chat.knownExecutionId ||
-      snapshot.unsettledExecutionId === chat.knownExecutionId ||
-      snapshot.queuedInputExecutionId === chat.knownExecutionId ||
-      snapshot.lastSettlement?.executionId === chat.knownExecutionId),
-  );
-  const canSend = Boolean(
-    ready &&
-    snapshot &&
-    selection &&
-    (chat.draft.trim() || chat.draftImages.length > 0) &&
-    !(chat.draftImages.length > 0 && selection.supportsImages === false) &&
-    !textError &&
-    canResendNotSent,
-  );
   const resumeId = pausedId ?? checkpointId;
   const continuationAvailable = Boolean(
     interrupting ||
@@ -182,8 +155,6 @@ export function deriveChatStatus(
     selectedProviderUnavailable,
     pausedModelMessage,
     textError,
-    canSend,
-    canResendNotSent,
     executionStatus: executionStatus(snapshot, chat.knownExecutionId, stopId),
     pendingStatus: chat.pending?.status ?? null,
     canContinue,

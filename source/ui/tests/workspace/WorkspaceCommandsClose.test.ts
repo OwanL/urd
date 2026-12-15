@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { beginSubmission, editDraft, newChat } from "../../chat/ChatState.ts";
+import { editDraft, newChat } from "../../chat/ChatState.ts";
 import { RequestError } from "../../http/RequestError.ts";
 import {
   WorkspaceCommands,
   type WorkspaceCommandState,
 } from "../../workspace/WorkspaceCommands.ts";
 import { removeWorkspaceSessions } from "../../workspace/WorkspaceState.ts";
-import { deferred, emptyClient, fixture, sessionId, snapshot } from "./WorkspaceCommandsFixture.ts";
+import {
+  deferred,
+  emptyClient,
+  fixture,
+  sessionId,
+  snapshot,
+  withPendingSubmission,
+} from "./WorkspaceCommandsFixture.ts";
 
 const otherId = "10000000-0000-0000-0000-000000000002";
 
@@ -80,7 +87,7 @@ void test("close does not dispatch with a busy status or unresolved input", asyn
   ])
     await commands.close(sessionId, status, forget);
   access.updateChat(sessionId, (chat) =>
-    beginSubmission(chat, {
+    withPendingSubmission(chat, {
       submissionId: otherId,
       text: "in-flight",
       expectedHistoryRevision: 0,

@@ -25,7 +25,7 @@ import { EmptyChatOverview } from "./EmptyChatOverview.tsx";
 import type { ResponseStatusContext } from "./prepass/PrepassRows.tsx";
 import { uniqueModelNames } from "./prepass/PrepassPresentation.ts";
 import { usePreparationDisclosure } from "./prepass/usePreparationDisclosure.ts";
-import { compactionBlocksSend, compactionStatus } from "./ChatCommands.ts";
+import { compactionAwaitingSnapshot, compactionStatus } from "./ChatCommands.ts";
 import type { ChatCommands, ChatResumeState, ChatStopState } from "./ChatCommands.ts";
 import {
   capturePromptDraft,
@@ -289,7 +289,7 @@ export function Chat({
       stop,
       ready,
       canPersist,
-      pendingInputRemoval || compactionBlocksSend(snapshot, compaction),
+      pendingInputRemoval || compactionAwaitingSnapshot(snapshot, compaction),
       defaultSelection,
       models.availableProviderIds,
     );

@@ -153,25 +153,6 @@ export function removeDraftImage(chat: ChatState, imageId: string): ChatState {
   };
 }
 
-export function beginSubmission(
-  chat: ChatState,
-  original: UserMessageSubmission,
-  preserveDraft = false,
-): ChatState {
-  if (!isSubmission(original)) throw new TypeError("Invalid original submission.");
-  return {
-    ...chat,
-    pending: {
-      original: copySubmission(original),
-      draftVersion: chat.draftVersion,
-      draftImagesVersion: chat.draftImagesVersion,
-      status: "sending",
-      ...(preserveDraft ? { preserveDraft: true } : {}),
-    },
-    error: null,
-  };
-}
-
 export interface PromptDraft {
   readonly text: string;
   readonly draftVersion: number;

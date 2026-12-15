@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkspacePersistence } from "../../workspace/WorkspacePersistence.ts";
-import { appendDraftImage, beginSubmission, editDraft, newChat } from "../../chat/ChatState.ts";
+import { appendDraftImage, editDraft, newChat } from "../../chat/ChatState.ts";
 import { emptyWorkspace, removeWorkspaceSessions } from "../../workspace/WorkspaceState.ts";
-import { selection } from "./WorkspaceCommandsFixture.ts";
+import { selection, withPendingSubmission } from "./WorkspaceCommandsFixture.ts";
 import type { ChatState } from "../../chat/ChatState.ts";
 
 class MemoryStorage implements Storage {
@@ -100,7 +100,7 @@ void test("a synchronous workspace journal wins ties with a stale draft overlay"
   };
   const journal = {
     ...state,
-    chats: { ...state.chats, [sessionId]: beginSubmission(chat("submitted"), original) },
+    chats: { ...state.chats, [sessionId]: withPendingSubmission(chat("submitted"), original) },
   };
   saved.save(journal);
 
@@ -227,7 +227,7 @@ void test("a broken draft falls back to its snapshot without losing other edits 
     text: "submitted",
     llmSelection: selection,
   };
-  const pending = beginSubmission(editDraft(newChat(selection), original.text), original);
+  const pending = withPendingSubmission(editDraft(newChat(selection), original.text), original);
   const state = {
     ...emptyWorkspace(),
     tabs: [sessionId, otherId],

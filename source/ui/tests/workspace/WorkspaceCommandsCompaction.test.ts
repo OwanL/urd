@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import type { CompactionReceipt } from "../../sessions/inputs/Compaction.ts";
-import { compactionStatus } from "../../chat/ChatCommands.ts";
+import { compactionAwaitingSnapshot, compactionStatus } from "../../chat/ChatCommands.ts";
+import { deriveChatStatus } from "../../chat/ChatStatus.ts";
 import { editDraft } from "../../chat/ChatState.ts";
 import {
   sessionId,
@@ -12,7 +13,6 @@ import {
   fixture,
   commands,
   compactionReceipt,
-  receipt,
   emptyClient,
   deferred,
 } from "./WorkspaceCommandsFixture.ts";
@@ -134,15 +134,16 @@ void test("compaction status prioritizes manual running and queued work over aut
   assert.equal(compactionStatus(snapshot(), { ...queued, queued: false }), "running");
 });
 
-void test("acknowledged queued compaction allows steering but prevents duplicate compaction", async () => {
+void test("acknowledged queued compaction allows enqueueing but prevents duplicate compaction", async () => {
   const workspace = fixture();
   let starts = 0;
-  let sends = 0;
+  let prompts = 0;
   const coordinator = commands(workspace.access, {
-    ...emptyClient(async (_id, submission) => {
-      sends++;
-      return receipt(submission);
-    }),
+    ...emptyClient(),
+    async enqueuePrompt(id, submission) {
+      prompts++;
+      return { sessionId: id, submission, status: "queued" };
+    },
     startCompaction: async (_id, submission) => {
       starts++;
       return { ...compactionReceipt(submission.operationId, null), queued: true };
@@ -151,21 +152,22 @@ void test("acknowledged queued compaction allows steering but prevents duplicate
   const active = snapshot({ unsettledExecutionId: firstExecutionId });
   await coordinator.compact(sessionId, active, true);
   await coordinator.compact(sessionId, active, true);
-  await coordinator.send(sessionId, active, true, true);
+  await coordinator.enqueuePrompt(sessionId, active, selection);
   assert.equal(starts, 1);
-  assert.equal(sends, 1);
+  assert.equal(prompts, 1);
 });
 
-void test("manual compaction admits Send only after its snapshot confirms it", async () => {
+void test("manual compaction locks selection until confirmed, then binds the queued model", async () => {
   const workspace = fixture();
   const submitted: UserMessageSubmission["llmSelection"][] = [];
   const chosen = { ...selection, modelId: "next-model", reasoningEffort: "low" };
   let operationId = "";
   const coordinator = commands(workspace.access, {
-    ...emptyClient(async (_id, submission) => {
+    ...emptyClient(),
+    async enqueuePrompt(id, submission) {
       submitted.push(submission.llmSelection);
-      return receipt(submission);
-    }),
+      return { sessionId: id, submission, status: "queued" };
+    },
     startCompaction: async (_id, submission) => {
       assert.deepEqual(submission.llmSelection, selection);
       operationId = submission.operationId;
@@ -173,28 +175,44 @@ void test("manual compaction admits Send only after its snapshot confirms it", a
     },
   });
   await coordinator.compact(sessionId, snapshot(), true);
-  await coordinator.send(sessionId, snapshot(), false, true);
-  assert.deepEqual(submitted, []);
+  function status(current: ReturnType<typeof snapshot>) {
+    const waiting = compactionAwaitingSnapshot(current, coordinator.status.compactions[sessionId]);
+    return deriveChatStatus(
+      workspace.read().chats[sessionId]!,
+      current,
+      undefined,
+      true,
+      true,
+      waiting,
+    );
+  }
+  assert.equal(status(snapshot()).selectionLocked, true);
   workspace.access.updateChat(sessionId, (chat) => ({ ...chat, selection: chosen }));
   const active = snapshot({
     unsettledExecutionId: operationId,
     manualCompactionId: operationId,
     isCompacting: true,
   });
-  await coordinator.send(sessionId, active, true, true);
+  assert.equal(status(active).selectionLocked, false);
+  await coordinator.enqueuePrompt(sessionId, active, status(active).selection!);
   assert.deepEqual(submitted, [chosen]);
   const queued = {
     ...active,
     queuedInputExecutionId: firstExecutionId,
     queuedInputLlmSelection: chosen,
   };
+  workspace.access.updateChat(sessionId, (chat) => ({
+    ...chat,
+    knownExecutionId: firstExecutionId,
+  }));
   coordinator.observeSnapshot(queued, firstExecutionId);
   assert.equal(workspace.read().chats[sessionId]?.knownExecutionId, firstExecutionId);
+  assert.equal(status(queued).selectionLocked, true);
   workspace.access.updateChat(sessionId, (chat) => ({
     ...editDraft(chat, "next prompt"),
     selection,
   }));
-  await coordinator.send(sessionId, queued, true, true);
+  await coordinator.enqueuePrompt(sessionId, queued, status(queued).selection!);
   assert.deepEqual(submitted, [chosen, chosen]);
 });
 

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { withPendingSubmission } from "./WorkspaceCommandsFixture.ts";
 import {
   applyContinuationReceipt,
   applyReceipt,
   beginContinuation,
-  beginSubmission,
+  beginPromptEnqueue,
+  capturePromptDraft,
   editDraft,
   executionSettled,
   newChat,
@@ -119,7 +121,10 @@ const continuationReceipt: ContinuationReceipt = {
 };
 
 function sending(submission = original) {
-  return beginSubmission(editDraft(newChat(submission.llmSelection), submission.text), submission);
+  return withPendingSubmission(
+    editDraft(newChat(submission.llmSelection), submission.text),
+    submission,
+  );
 }
 
 function workspace(): WorkspaceState {
@@ -215,21 +220,21 @@ void test("draft edits increment the version without mutating earlier state", ()
   assert.equal(edited.selection, selection);
 });
 
-void test("beginSubmission saves the full original and version and clears an old error", () => {
-  const chat = { ...editDraft(newChat(null), original.text), error: "Previous refusal" };
-  const pending = beginSubmission(chat, original);
-  assert.deepEqual(pending.pending, {
+void test("beginPromptEnqueue saves the full original and version and clears an old error", () => {
+  const chat = { ...editDraft(newChat(null), original.text), promptQueueError: "Previous refusal" };
+  const pending = beginPromptEnqueue(chat, original, capturePromptDraft(chat));
+  assert.deepEqual(pending.pendingPrompt, {
     original,
     draftVersion: 1,
     draftImagesVersion: 0,
     status: "sending",
   });
-  assert.equal(pending.error, null);
+  assert.equal(pending.promptQueueError, undefined);
   assert.equal(pending.draft, original.text);
-  assert.equal(chat.pending, null);
-  assert.equal(chat.error, "Previous refusal");
-  assert.notEqual(pending.pending?.original, original);
-  assert.notEqual(pending.pending?.original.llmSelection?.connection, selection.connection);
+  assert.equal(chat.pendingPrompt, undefined);
+  assert.equal(chat.promptQueueError, "Previous refusal");
+  assert.notEqual(pending.pendingPrompt?.original, original);
+  assert.notEqual(pending.pendingPrompt?.original.llmSelection?.connection, selection.connection);
 });
 
 void test("Continue journals reload as uncertain and accepted receipts preserve the draft and title", () => {
@@ -315,7 +320,7 @@ void test("a later edit is preserved even when its text is changed back to the o
     assert.equal(updated.pending, null);
     assert.equal(updated.knownExecutionId, executionId);
   }
-  const unrelated = beginSubmission(editDraft(newChat(null), "Unrelated draft"), original);
+  const unrelated = withPendingSubmission(editDraft(newChat(null), "Unrelated draft"), original);
   assert.equal(applyReceipt(unrelated, sessionId, receipt).draft, "Unrelated draft");
 });
 

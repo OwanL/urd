@@ -184,8 +184,9 @@ prompts stay in the queue. A prompt with different model settings waits for an e
 Manual compaction delays dispatch until it finishes. Temporarily unavailable admission does not
 prevent saving a prompt. A queued prompt keeps its original receipt identity but uses the chat's
 current history when it is admitted. [Send-attempt recording](execution.md#send-attempt-and-result-recording)
-distinguishes acceptance, local provider attempt and delivery. An explicitly resent known-not-sent
-input gets a new identity.
+distinguishes acceptance, local provider attempt and delivery. Clients submitting a known-not-sent
+input again must use a new identity. Retrying an uncertain submission instead reuses the exact
+original identity and payload. The workspace offers receipt recovery, not a not-sent resend action.
 
 **Continue** is a deliberate input-less run against an idle, nonempty chat's exact history revision
 and last execution. Its model and identity are durable; retries/receipt reads never restart it. It

@@ -8,7 +8,6 @@ import { SubmissionCommands } from "./SubmissionCommands.ts";
 import { PromptQueueCommands, type PromptQueueClient } from "./PromptQueueCommands.ts";
 import { RequestError } from "../http/RequestError.ts";
 import { errorMessage, requestErrorDescription } from "../http/ErrorMessages.ts";
-import { compactionBlocksSend } from "../chat/ChatCommands.ts";
 import type {
   ChatCompactionState,
   ChatResumeState,
@@ -43,10 +42,7 @@ import type { WorkspaceState } from "./WorkspaceState.ts";
 import type { CloseTally, SessionClient } from "../sessions/SessionClient.ts";
 import { nextSnapshotOrder } from "../sessions/SessionSnapshot.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
-import type {
-  UserMessageReceipt,
-  UserMessageSubmission,
-} from "../sessions/inputs/UserMessageSubmission.ts";
+import type { UserMessageReceipt } from "../sessions/inputs/UserMessageSubmission.ts";
 
 export type WorkspaceStopState = ChatStopState & {
   readonly observeAfter: number;
@@ -68,11 +64,6 @@ export interface WorkspaceCommandState {
   readonly pendingInputRemovals: Readonly<Record<string, PendingInputRemovalState>>;
   readonly queueHolds: Readonly<Record<string, { interruptId: string; observeAfter: number }>>;
   readonly startInterrupts: Readonly<Record<string, StartInterruptState>>;
-}
-
-export interface NotSentResendResult {
-  readonly submissionId: string;
-  readonly receipt: UserMessageReceipt | null;
 }
 
 export interface WorkspaceCommandAccess extends MessageEditingAccess {
@@ -174,8 +165,6 @@ export class WorkspaceCommands {
     this.submissions = new SubmissionCommands(client, access, {
       executionSettingsSaving: (id) => this.executionSettingsSaving(id),
       isCompacting: (id) => this.isCompacting(id),
-      compactionBlocksSend: (id, snapshot) =>
-        compactionBlocksSend(snapshot, this.state.compactions[id]),
       isStopping: (id) => this.state.stopping[id]?.pending === true,
       hasPendingInputRemoval: (id) => this.hasPendingInputRemoval(id),
       isChecking: (id) => this.checks.has(id),
@@ -343,17 +332,6 @@ export class WorkspaceCommands {
     }
   }
 
-  send(
-    id: string,
-    snapshot: SessionSnapshot,
-    active: boolean,
-    canSend: boolean,
-    defaultSelection: LlmSelection | null = null,
-    onJournaled?: (submissionId: string) => void,
-  ): Promise<UserMessageReceipt | null> {
-    if (this.state.closing.has(id)) return Promise.resolve(null);
-    return this.submissions.send(id, snapshot, active, canSend, defaultSelection, onJournaled);
-  }
   enqueuePrompt(
     id: string,
     snapshot: SessionSnapshot,
@@ -464,14 +442,6 @@ export class WorkspaceCommands {
         this.setResuming(id, { ...state, interruptId, phase: "admitting" });
       } else this.setResuming(id, null);
     })();
-  }
-  resendNotSent(
-    id: string,
-    snapshot: SessionSnapshot,
-    source: UserMessageSubmission,
-  ): Promise<NotSentResendResult | null> {
-    if (this.state.closing.has(id)) return Promise.resolve(null);
-    return this.submissions.resendNotSent(id, snapshot, source);
   }
   checkReceipt(id: string): Promise<UserMessageReceipt | null> {
     return this.submissions.checkReceipt(id);

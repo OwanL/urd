@@ -1,29 +1,21 @@
 import { RequestError } from "../http/RequestError.ts";
 import { errorMessage, requestErrorDescription } from "../http/ErrorMessages.ts";
 import { newUuid } from "../Uuid.ts";
-import { maxUserImages } from "../chat/user-images/ImagePaste.ts";
 import {
   applyContinuationReceipt,
   applyReceipt,
   beginContinuation,
-  beginSubmission,
   idleChatSelection,
-  messageSelection,
-  usesSavedMessageSelection,
 } from "../chat/ChatState.ts";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
-import { submissionTextError } from "../sessions/inputs/UserMessageSubmission.ts";
 import type { SessionClient } from "../sessions/SessionClient.ts";
 import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import type {
   ContinuationReceipt,
   ContinuationSubmission,
 } from "../sessions/inputs/Continuation.ts";
-import type {
-  UserMessageReceipt,
-  UserMessageSubmission,
-} from "../sessions/inputs/UserMessageSubmission.ts";
-import type { WorkspaceCommandAccess, NotSentResendResult } from "./WorkspaceCommands.ts";
+import type { UserMessageReceipt } from "../sessions/inputs/UserMessageSubmission.ts";
+import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
 
 type SubmissionClient = Pick<
   SessionClient,
@@ -32,7 +24,6 @@ type SubmissionClient = Pick<
 type SubmissionCoordinator = {
   executionSettingsSaving(id: string): boolean;
   isCompacting(id: string): boolean;
-  compactionBlocksSend(id: string, snapshot: SessionSnapshot): boolean;
   isStopping(id: string): boolean;
   hasPendingInputRemoval(id: string): boolean;
   isChecking(id: string): boolean;
@@ -62,67 +53,6 @@ export class SubmissionCommands {
     this.client = client;
     this.access = access;
     this.coordinator = coordinator;
-  }
-
-  async send(
-    id: string,
-    snapshot: SessionSnapshot,
-    active: boolean,
-    canSend: boolean,
-    defaultSelection: LlmSelection | null,
-    onJournaled?: (submissionId: string) => void,
-  ): Promise<UserMessageReceipt | null> {
-    if (
-      !canSend ||
-      !this.access.canPersist() ||
-      this.coordinator.compactionBlocksSend(id, snapshot) ||
-      this.coordinator.executionSettingsSaving(id)
-    )
-      return null;
-    const latest = this.access.read().chats[id];
-    const useSavedSelection = usesSavedMessageSelection(snapshot, active);
-    const selection = messageSelection(latest, snapshot, defaultSelection, useSavedSelection);
-    if (
-      !latest ||
-      latest.pending ||
-      latest.pendingContinuation ||
-      latest.messageEdit ||
-      !selection ||
-      (!latest.draft.trim() && latest.draftImages.length === 0) ||
-      latest.draftImages.length > maxUserImages ||
-      (latest.draftImages.length > 0 && selection.supportsImages === false) ||
-      submissionTextError(latest.draft)
-    )
-      return null;
-
-    const original: UserMessageSubmission = {
-      submissionId: newUuid(),
-      expectedHistoryRevision: snapshot.historyRevision,
-      text: latest.draft,
-      ...(latest.draftImages.length
-        ? { imageIds: latest.draftImages.map((image) => image.imageId) }
-        : {}),
-      llmSelection: selection,
-    };
-    const persisted = this.access.updateChat(
-      id,
-      (previous) => beginSubmission(previous, original),
-      useSavedSelection ? undefined : selection,
-    );
-    if (!persisted) {
-      this.access.updateChat(id, (previous) =>
-        previous.pending
-          ? {
-              ...previous,
-              pending: { ...previous.pending, status: "uncertain" },
-              error: "Send was not dispatched because the journal could not be saved.",
-            }
-          : previous,
-      );
-      return null;
-    }
-    onJournaled?.(original.submissionId);
-    return this.reconcile(id, true, true);
   }
 
   async continueSession(
@@ -189,52 +119,6 @@ export class SubmissionCommands {
       return null;
     }
     return this.retryOriginalContinuation(id);
-  }
-
-  async resendNotSent(
-    id: string,
-    snapshot: SessionSnapshot,
-    source: UserMessageSubmission,
-  ): Promise<NotSentResendResult | null> {
-    const latest = this.access.read().chats[id];
-    if (
-      snapshot.sessionId !== id ||
-      (source.imageIds?.length ?? 0) > maxUserImages ||
-      this.coordinator.executionSettingsSaving(id) ||
-      this.coordinator.compactionBlocksSend(id, snapshot) ||
-      !latest ||
-      latest.pending ||
-      latest.pendingContinuation ||
-      latest.messageEdit ||
-      !this.access.canPersist()
-    )
-      return null;
-
-    const submission: UserMessageSubmission = {
-      submissionId: newUuid(),
-      expectedHistoryRevision: snapshot.historyRevision,
-      text: source.text,
-      ...(source.imageIds ? { imageIds: [...source.imageIds] } : {}),
-      llmSelection: source.llmSelection,
-    };
-    if (
-      !this.access.updateChat(id, (previous) =>
-        previous.pending ? previous : beginSubmission(previous, submission, true),
-      )
-    ) {
-      this.access.updateChat(id, (previous) =>
-        previous.pending
-          ? {
-              ...previous,
-              pending: { ...previous.pending, status: "uncertain" },
-              error: "Resend was not dispatched because the journal could not be saved.",
-            }
-          : previous,
-      );
-      return null;
-    }
-    const receipt = await this.reconcile(id, true, true);
-    return { submissionId: submission.submissionId, receipt };
   }
 
   checkReceipt(id: string): Promise<UserMessageReceipt | null> {
@@ -371,11 +255,7 @@ export class SubmissionCommands {
     );
   }
 
-  private async reconcile(
-    id: string,
-    retry: boolean,
-    firstAttempt = false,
-  ): Promise<UserMessageReceipt | null> {
+  private async reconcile(id: string, retry: boolean): Promise<UserMessageReceipt | null> {
     const original = this.access.read().chats[id]?.pending?.original;
     if (
       !original ||
@@ -406,18 +286,6 @@ export class SubmissionCommands {
     } catch (cause) {
       if (controller?.signal.aborted) return null;
       if (retry && cause instanceof RequestError && cause.status === 400) {
-        if (firstAttempt) {
-          this.access.updateChat(id, (previous) =>
-            previous.pending?.original.submissionId === original.submissionId
-              ? {
-                  ...previous,
-                  pending: null,
-                  error: `Send was rejected: ${requestErrorDescription(cause)}`,
-                }
-              : previous,
-          );
-          return null;
-        }
         try {
           const receipt = await this.client.getMessageReceipt(id, original.submissionId);
           if (receipt) {

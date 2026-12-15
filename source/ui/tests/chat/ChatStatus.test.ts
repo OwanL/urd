@@ -143,7 +143,6 @@ void test("paused chat uses its saved selection until the run ends", () => {
   assert.equal(state.selection, latestSelection);
   assert.equal(state.selectionLocked, true);
   assert.equal(state.canContinue, true);
-  assert.equal(state.canSend, true);
   assert.match(state.pausedModelMessage ?? "", /latest-model.*Stop it to change models/);
 
   const disconnected = deriveChatStatus(
@@ -158,7 +157,6 @@ void test("paused chat uses its saved selection until the run ends", () => {
   );
   assert.equal(disconnected.selectedProviderUnavailable, true);
   assert.equal(disconnected.canContinue, false);
-  assert.equal(disconnected.canSend, false);
   assert.equal(deriveChatStatus(chat, snapshot(), undefined, true, true).selection, selection);
 });
 
@@ -205,55 +203,12 @@ void test("queue admission checks the draft, model, recovery and pending receipt
   assert.equal(canEnqueuePrompt(uncertain, current, selection, undefined, true), false);
 });
 
-void test("send and resend share execution gates but retain distinct input requirements", () => {
-  const available = deriveChatStatus(chat, snapshot(), undefined, true, true);
-  assert.equal(available.canSend, true);
-  assert.equal(available.canResendNotSent, true);
-
-  const notReady = deriveChatStatus(chat, snapshot(), undefined, false, true);
-  assert.equal(notReady.canSend, false);
-  assert.equal(notReady.canResendNotSent, true);
-
-  const noSelection = deriveChatStatus(
-    { ...chat, selection: null },
-    snapshot({ latestLlmSelection: null }),
-    undefined,
-    true,
-    true,
-  );
-  assert.equal(noSelection.canSend, false);
-  assert.equal(noSelection.canResendNotSent, true);
-
-  const noDraft = deriveChatStatus({ ...chat, draft: "  " }, snapshot(), undefined, true, true);
-  assert.equal(noDraft.canSend, false);
-  assert.equal(noDraft.canResendNotSent, true);
-
-  const invalidDraft = deriveChatStatus(
-    { ...chat, draft: "\uD800" },
-    snapshot(),
-    undefined,
-    true,
-    true,
-  );
-  assert.equal(invalidDraft.canSend, false);
-  assert.equal(invalidDraft.canResendNotSent, true);
-
-  const cannotPersist = deriveChatStatus(chat, snapshot(), undefined, true, false);
-  assert.equal(cannotPersist.canSend, false);
-  assert.equal(cannotPersist.canResendNotSent, false);
-
-  const noSnapshot = deriveChatStatus(chat, null, undefined, true, true);
-  assert.equal(noSnapshot.canSend, false);
-  assert.equal(noSnapshot.canResendNotSent, false);
-});
-
 void test("only an unselected idle chat inherits the workspace model", () => {
   const fallback = { ...selection, modelId: "remembered-model" };
   const empty = { ...chat, selection: null };
   const unmatched = snapshot({ latestLlmSelection: null });
   const status = deriveChatStatus(empty, unmatched, undefined, true, true, false, fallback);
   assert.equal(status.selection, fallback);
-  assert.equal(status.canSend, true);
   assert.equal(
     deriveChatStatus(chat, unmatched, undefined, true, true, false, fallback).selection,
     selection,
@@ -306,7 +261,6 @@ void test("Continue eligibility requires the core capability, idle session and n
   });
   const empty = { ...chat, draft: "" };
   const eligible = deriveChatStatus(empty, settled, undefined, true, true);
-  assert.equal(eligible.canSend, false);
   assert.equal(eligible.continuationAvailable, true);
   assert.equal(eligible.canContinue, true);
 
@@ -340,7 +294,6 @@ void test("Continue eligibility requires the core capability, idle session and n
     true,
   );
   assert.equal(uncertain.selectionLocked, true);
-  assert.equal(uncertain.canSend, false);
   assert.equal(uncertain.canContinue, false);
 });
 
@@ -361,20 +314,21 @@ void test("a saved chat requires explicit reselection when its provider is no lo
   const blocked = status(savedChat);
   assert.equal(blocked.selection, latestSelection);
   assert.equal(blocked.selectedProviderUnavailable, true);
-  assert.equal(blocked.canSend, false);
   assert.equal(blocked.canContinue, false);
   assert.equal(blocked.continuationAvailable, true);
   assert.equal(blocked.selectionLocked, false);
   assert.equal(status({ ...savedChat, draft: "" }).canContinue, false);
   assert.equal(status(savedChat, new Set()).selectedProviderUnavailable, true);
-  assert.equal(status(savedChat, new Set([latestSelection.connection.id])).canSend, true);
-  assert.equal(status(savedChat, null).canSend, true);
-  assert.equal(status({ ...savedChat, knownExecutionId: executionId }).canSend, false);
+  assert.equal(
+    status(savedChat, new Set([latestSelection.connection.id])).selectedProviderUnavailable,
+    false,
+  );
+  assert.equal(status(savedChat, null).selectedProviderUnavailable, false);
+  assert.equal(status({ ...savedChat, knownExecutionId: executionId }).selectionLocked, true);
 
   const reselected = status({ ...savedChat, selection: replacement });
   assert.equal(reselected.selection, replacement);
   assert.equal(reselected.selectedProviderUnavailable, false);
-  assert.equal(reselected.canSend, true);
   assert.equal(status({ ...savedChat, draft: "", selection: replacement }).canContinue, true);
 });
 
@@ -384,7 +338,6 @@ void test("an unavailable provider does not alter the model of an active or pend
   const active = deriveChatStatus(chat, running, undefined, true, true, false, null, missing);
   assert.equal(active.selectedProviderUnavailable, false);
   assert.equal(active.selection, latestSelection);
-  assert.equal(active.canSend, true);
 
   const pending = deriveChatStatus(
     pendingChat("uncertain"),
@@ -424,17 +377,13 @@ void test("active execution steers selection; a blocked run locks without steeri
   assert.equal(fenced.executionStatus, "blocked-run");
   assert.equal(fenced.selectionLocked, true);
   assert.equal(fenced.selection, selection);
-  assert.equal(fenced.canSend, false);
-  assert.equal(fenced.canResendNotSent, false);
   assert.equal(canEnqueuePrompt(chat, draining, selection), true);
 });
 
-void test("uncertain submissions and known executions retain their distinct status and send gates", () => {
+void test("uncertain submissions and known executions retain their distinct status", () => {
   const uncertain = deriveChatStatus(pendingChat("uncertain"), snapshot(), undefined, true, true);
   assert.equal(uncertain.pendingStatus, "uncertain");
   assert.equal(uncertain.selectionLocked, true);
-  assert.equal(uncertain.canSend, false);
-  assert.equal(uncertain.canResendNotSent, false);
 
   const known = deriveChatStatus(
     { ...chat, knownExecutionId: executionId },
@@ -444,8 +393,6 @@ void test("uncertain submissions and known executions retain their distinct stat
     true,
   );
   assert.equal(known.executionStatus, "accepted");
-  assert.equal(known.canSend, false);
-  assert.equal(known.canResendNotSent, false);
 
   const settled = deriveChatStatus(
     { ...chat, knownExecutionId: executionId },
@@ -455,11 +402,9 @@ void test("uncertain submissions and known executions retain their distinct stat
     true,
   );
   assert.equal(settled.executionStatus, null);
-  assert.equal(settled.canSend, true);
-  assert.equal(settled.canResendNotSent, true);
 });
 
-void test("compaction accepts queued input while preserving execution gates", () => {
+void test("compaction preserves the running model and prevents Continue", () => {
   const knownChat = { ...chat, knownExecutionId: executionId };
   const running = deriveChatStatus(
     knownChat,
@@ -469,8 +414,6 @@ void test("compaction accepts queued input while preserving execution gates", ()
     true,
   );
   assert.equal(running.executionStatus, "running");
-  assert.equal(running.canSend, true);
-  assert.equal(running.canResendNotSent, true);
 
   const compacting = deriveChatStatus(
     knownChat,
@@ -482,8 +425,6 @@ void test("compaction accepts queued input while preserving execution gates", ()
   assert.equal(compacting.executionStatus, "compacting");
   assert.equal(compacting.selectionLocked, true);
   assert.equal(compacting.selection, latestSelection);
-  assert.equal(compacting.canSend, true);
-  assert.equal(compacting.canResendNotSent, true);
   assert.equal(compacting.canContinue, false);
 });
 
@@ -498,7 +439,6 @@ void test("manual compaction allows a new selection until a queued run binds it"
   const unqueued = deriveChatStatus(nextChat, manual, undefined, true, true);
   assert.equal(unqueued.selectionLocked, false);
   assert.equal(unqueued.selection, chosen);
-  assert.equal(unqueued.canSend, true);
   assert.equal(unqueued.canContinue, false);
 
   const unavailable = deriveChatStatus(
@@ -512,7 +452,6 @@ void test("manual compaction allows a new selection until a queued run binds it"
     new Set(),
   );
   assert.equal(unavailable.selectedProviderUnavailable, true);
-  assert.equal(unavailable.canSend, false);
 
   const queued = deriveChatStatus(
     nextChat,
@@ -528,7 +467,6 @@ void test("manual compaction allows a new selection until a queued run binds it"
   assert.equal(queued.selectionLocked, true);
   assert.equal(queued.selection?.modelId, "next-model");
   assert.equal(queued.selection?.reasoningEffort, "medium");
-  assert.equal(queued.canSend, true);
   assert.equal(queued.canContinue, false);
 });
 
@@ -550,9 +488,7 @@ void test("a chat that needs recovery shows only the recovery state", () => {
   );
   assert.equal(status.executionStatus, "recovery-required");
   assert.equal(status.active, false);
-  assert.equal(status.canSend, false);
   assert.equal(status.canContinue, false);
-  assert.equal(status.canResendNotSent, false);
   assert.equal(
     deriveChatStatus(chat, { ...blocked, canCloseAfterFailure: true }, stop, true, true)
       .executionStatus,
@@ -589,7 +525,6 @@ void test("stopping takes priority over settlement facts", () => {
   );
   assert.equal(stopping.stopId, executionId);
   assert.equal(stopping.executionStatus, "stopping");
-  assert.equal(stopping.canResendNotSent, false);
 
   const stopRequested = deriveChatStatus(
     chat,
@@ -599,7 +534,6 @@ void test("stopping takes priority over settlement facts", () => {
     true,
   );
   assert.equal(stopRequested.executionStatus, "stopping");
-  assert.equal(stopRequested.canResendNotSent, false);
 
   const failed = deriveChatStatus(
     chat,

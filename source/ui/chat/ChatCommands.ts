@@ -55,7 +55,7 @@ export type ChatCompactionState =
   | { readonly phase: "uncertain"; readonly operationId: string; readonly message: string }
   | { readonly phase: "settled"; readonly message: string; readonly cancelledOperationId?: string };
 
-export function compactionBlocksSend(
+export function compactionAwaitingSnapshot(
   snapshot: SessionSnapshot | null | undefined,
   compaction: ChatCompactionState | undefined,
 ): boolean {
@@ -133,14 +133,6 @@ export interface ChatCommands {
     defaultSelection: LlmSelection | null,
   ): Promise<void>;
   cancelCompaction(id: string, snapshot: SessionSnapshot): Promise<void>;
-  send(
-    id: string,
-    snapshot: SessionSnapshot,
-    active: boolean,
-    canSend: boolean,
-    defaultSelection: LlmSelection | null,
-    onJournaled?: (submissionId: string) => void,
-  ): Promise<UserMessageReceipt | null>;
   enqueuePrompt(
     id: string,
     snapshot: SessionSnapshot,

@@ -55,11 +55,6 @@ export function refreshTranscriptWarmth(
   if (root && target) viewports.get(root)?.remeasure(target);
 }
 
-// Keep pending user movement while excluding a Markdown anchor correction.
-export function adjustTranscriptWarmthScroll(root: HTMLElement, adjustment: number) {
-  viewports.get(root)?.adjustScroll(adjustment);
-}
-
 // One geometry pass per scrollport per frame. Only rows inside the retention envelope
 // are measured during scrolling; IntersectionObserver tracks arrivals and departures.
 class TranscriptWarmth {
@@ -109,10 +104,6 @@ class TranscriptWarmth {
       this.root.removeEventListener("scroll", this.schedule);
       viewports.delete(this.root);
     };
-  }
-
-  adjustScroll(adjustment: number) {
-    this.top += adjustment;
   }
 
   remeasure(target: HTMLElement) {

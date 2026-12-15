@@ -21,7 +21,7 @@ public sealed partial class UrdStore : IDisposable {
       Action<ToolImageReference>? beforeUserImageRead) {
     DatabasePath = databasePath;
     database = new(connection);
-    instructionCatalog = new(databasePath + ".instructions.sqlite", new FdResourceScanner());
+    instructionCatalog = new(InstructionResourceCatalogIndex.GetPath(databasePath), new FdResourceScanner());
     InstructionDiscovery = new(instructionCatalog, InstructionResourceDiscovery.PackagedDirectory);
     string toolImagesPath = databasePath + ".tool-images";
     string markdownImagesPath = databasePath + ".markdown-images";

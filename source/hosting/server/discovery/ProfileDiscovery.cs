@@ -8,8 +8,8 @@ namespace Urd.Server;
 // Discovery is optional. The socket name locates a candidate; only the OS can establish ownership.
 internal sealed class ProfileDiscovery : IAsyncDisposable {
   internal const byte Version = 2;
-  private const int MaximumRequest = 16 * 1024;
-  private const int MaximumResponse = 64 * 1024;
+  internal const int MaximumRequest = 16 * 1024;
+  internal const int MaximumResponse = 64 * 1024;
   private const int ReplyBytes = 7; // version, loopback port, file descriptor hint
   private readonly CancellationTokenSource stop;
   private readonly Task serving;
@@ -75,7 +75,9 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
               await WriteAsync(stream, decision, admission.Token);
               continue;
             }
-            byte[] result = await operations.RunAsync(args);
+            byte[] result = args is ["sql", ..]
+                ? await operations.Sql.QueryAsync(client, BinaryPrimitives.ReadInt32LittleEndian(reply.AsSpan(3)), request, stopping)
+                : await operations.RunAsync(args);
             if (result.Length <= MaximumResponse)
               await WriteAsync(stream, result, deadline.Token);
           } catch (Exception error) when (error is SocketException or IOException or OperationCanceledException
@@ -138,14 +140,14 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
     }
   }
 
-  internal static async Task WriteAsync(NetworkStream stream, byte[] payload, CancellationToken cancellation) {
+  internal static async Task WriteAsync(Stream stream, byte[] payload, CancellationToken cancellation) {
     byte[] length = new byte[sizeof(int)];
     BinaryPrimitives.WriteInt32LittleEndian(length, payload.Length);
     await stream.WriteAsync(length, cancellation);
     await stream.WriteAsync(payload, cancellation);
   }
 
-  internal static async Task<byte[]> ReadAsync(NetworkStream stream, int limit, CancellationToken cancellation) {
+  internal static async Task<byte[]> ReadAsync(Stream stream, int limit, CancellationToken cancellation) {
     byte[] length = new byte[sizeof(int)];
     await stream.ReadExactlyAsync(length, cancellation);
     int size = BinaryPrimitives.ReadInt32LittleEndian(length);

@@ -5,6 +5,8 @@ using Urd.Core.Storage;
 namespace Urd.Server;
 
 internal sealed class ProfileOperations(string root, BuildManagement builds, PreferenceManager preferences, UrdStore store) {
+  internal SqlReader Sql { get; } = new(root);
+
   internal async Task<byte[]> HostAsync(System.Net.Sockets.Socket client, string[] args) {
     HostRoute route = HostRoute.Current();
     if (args is not [_, var generation, var descriptor, .. var command] || generation != route.Generation ||

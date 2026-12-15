@@ -8,7 +8,7 @@ namespace Urd.Core.Tools;
 // A chat retains each independent supervisor until its entire call has been reaped.
 [SupportedOSPlatform("linux")]
 internal sealed class LinuxChatProcesses(string executable, Func<ProcessStartInfo>? startSupervisor = null,
-    TimeProvider? shutdownClock = null) : IChatProcesses {
+    TimeProvider? shutdownClock = null, Guid sessionId = default) : IChatProcesses {
   private readonly object stateLock = new();
   private readonly List<LinuxShellProcess> calls = [];
   private Task? shutdown;
@@ -26,7 +26,10 @@ internal sealed class LinuxChatProcesses(string executable, Func<ProcessStartInf
       if (string.IsNullOrEmpty(name) || name.Contains('=') || name.Contains('\0') || value is null || value.Contains('\0'))
         throw new ArgumentException("Shell environment requires nonempty names without '=' or NUL, and values without NUL.", nameof(environment));
     }
-    var request = new LinuxShellRequest(Executable, command, new Dictionary<string, string>(environment, StringComparer.Ordinal));
+    var variables = new Dictionary<string, string>(environment, StringComparer.Ordinal);
+    if (sessionId != Guid.Empty)
+      variables["URD_SESSION_ID"] = sessionId.ToString("D");
+    var request = new LinuxShellRequest(Executable, command, variables);
     byte[] payload = LinuxShellSupervisor.SerializeRequest(request);
     string workingDirectory = Path.GetFullPath(directory);
     lock (stateLock) {

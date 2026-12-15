@@ -266,7 +266,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     IChatProcesses? processes = null;
     (UserPreferences defaults, ToolCatalog catalog) = await registry.RunOpenAsync(() => {
       UserPreferences defaults = preferences.Read(fallbackWorkingDirectory);
-      ToolCatalog catalog = toolCatalog.Create(SessionKind.Primary, new PendingToolCalls(), true, out processes);
+      ToolCatalog catalog = toolCatalog.Create(SessionKind.Primary, new PendingToolCalls(), true, Guid.Empty, out processes);
       return (defaults, catalog);
     }, cancellation);
     // Catalog construction starts no processes; still dispose its empty shell owner.
@@ -280,13 +280,13 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
 
   private PrimarySession CreateSession(SessionRecord record) {
     var pending = new PendingToolCalls();
-    ToolCatalog catalog = toolCatalog.Create(SessionKind.Primary, pending, record.WorkingDirectory is not null, out IChatProcesses? processes);
+    ToolCatalog catalog = toolCatalog.Create(SessionKind.Primary, pending, record.WorkingDirectory is not null, record.Id, out IChatProcesses? processes);
     return new PrimarySession(record, store, getModel, catalog, processes, pending, preferences, modelSelector, this);
   }
 
   private SubagentSession CreateChild(SessionRecord record, int depth, ModelBucket bucket) {
     var pending = new PendingToolCalls();
-    ToolCatalog catalog = toolCatalog.Create(SessionKind.Subagent, pending, record.WorkingDirectory is not null, out IChatProcesses? processes);
+    ToolCatalog catalog = toolCatalog.Create(SessionKind.Subagent, pending, record.WorkingDirectory is not null, record.Id, out IChatProcesses? processes);
     return new SubagentSession(record, store, getModel, bucket, catalog, processes, pending, preferences, modelSelector, this, depth);
   }
 

@@ -141,7 +141,7 @@ internal sealed class TranscriptCache : IDisposable {
     }
   }
 
-  private static string VersionedPath(string path, int representationVersion) => $"{path}.v{representationVersion}";
+  internal static string VersionedPath(string path, int representationVersion) => $"{path}.v{representationVersion}";
 
   private static long FileLength(string path) => File.Exists(path) ? new FileInfo(path).Length : 0;
 

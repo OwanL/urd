@@ -25,18 +25,19 @@ internal sealed class SessionToolCatalog(AgentToolSettings? toolSettings,
     return null;
   }
 
-  private IChatProcesses CreateProcesses() {
+  private IChatProcesses CreateProcesses(Guid sessionId) {
     if (OperatingSystem.IsWindows())
       return new ChatProcesses(gitBash!);
     if (OperatingSystem.IsLinux())
-      return new LinuxChatProcesses("/bin/bash");
+      return new LinuxChatProcesses("/bin/bash", sessionId: sessionId);
     throw new PlatformNotSupportedException("Native shell tools require Windows or Linux.");
   }
 
   // Only sessions with configured agent tools capture a saved working directory.
   internal bool ProvidesWorkingDirectory => environment is not null || injectedTools.Count > 0;
 
-  internal ToolCatalog Create(SessionKind kind, PendingToolCalls pending, bool processTools, out IChatProcesses? processes) {
+  internal ToolCatalog Create(SessionKind kind, PendingToolCalls pending, bool processTools, Guid sessionId,
+      out IChatProcesses? processes) {
     processes = null;
     AgentTool[] shared = [search, new WebReadTool(browser),
       new ListPendingCallsTool(pending), new CancelPendingCallsTool(pending), new SubagentTool(), new ListAgentsTool(),
@@ -47,7 +48,7 @@ internal sealed class SessionToolCatalog(AgentToolSettings? toolSettings,
       shared = [.. shared, new BrowserTool(host)];
     if (environment is null || !processTools)
       return new([.. injectedTools, .. shared]);
-    processes = CreateProcesses();
+    processes = CreateProcesses(sessionId);
     return new([
       new ReadTool(files), new WriteTool(files), new EditTool(files),
       new BashTool(processes, environment), .. shared

@@ -12,6 +12,7 @@ internal static class CommandLine {
 
       Running profile (Linux x64; append --data-root <absolute directory> to select one):
         status | open | builds | logs | doctor | settings
+        sql --help                Inspect profile databases with read-only SQL
         settings set alwaysAnimate|attentionSounds true|false
         settings set compactionTriggerTokenCount <positive integer>|default
         settings set workingDirectory <absolute directory>|default

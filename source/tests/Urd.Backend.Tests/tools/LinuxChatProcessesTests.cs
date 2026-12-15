@@ -18,6 +18,25 @@ public sealed class LinuxChatProcessesTests {
       """;
 
   [Fact]
+  public async Task EachChatSuppliesItsOwnSessionWithoutChangingTheSharedEnvironment() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    var environment = EnvironmentVariables();
+    environment["URD_SESSION_ID"] = "inherited";
+    environment["URD_SQL_ROOT"] = folder.Path;
+    foreach (Guid id in new[] { Guid.NewGuid(), Guid.NewGuid() }) {
+      await using var chat = new LinuxChatProcesses(Bash, SupervisorStartInfo, sessionId: id);
+      using var output = new MemoryStream();
+      await using var call = chat.StartBash("printf '%s' \"$URD_SESSION_ID:$URD_SQL_ROOT\"", folder.Path,
+          environment, bytes => output.Write(bytes.Span));
+      Assert.Equal(0, await call.WaitForExitAsync().WaitAsync(Deadline));
+      Assert.Equal($"{id:D}:{folder.Path}", Encoding.UTF8.GetString(output.ToArray()));
+    }
+    Assert.Equal("inherited", environment["URD_SESSION_ID"]);
+  }
+
+  [Fact]
   public async Task NonzeroShellExitStreamsAndPreservesPipeHoldingChildrenUntilChatClose() {
     if (!OperatingSystem.IsLinux())
       return;

@@ -24,6 +24,9 @@ namespace Urd.Server;
 // Owns the local process boundary: database lease, Core composition, HTTP and their ordered shutdown.
 internal static class Program {
   public static async Task<int> Main(string[] args) {
+    if (ProfileDiscovery.Supported && args is [SqlReader.Argument, var pid, var fd] &&
+        int.TryParse(pid, out int parent) && int.TryParse(fd, out int leaseFd))
+      return await SqlReader.RunAsync(parent, leaseFd);
     if (args is ["--cli", ..])
       return await CommandLine.RunAsync(args[1..]);
     if (OperatingSystem.IsLinux() && LinuxShellSupervisor.TryRun(args, out int supervisorExitCode))
@@ -142,6 +145,8 @@ internal static class Program {
         var environment = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
             .Where(entry => !environmentNames.Equals((string)entry.Key, SystemdProfileCredential.EnrollmentVariable))
             .ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!, environmentNames);
+        if (ProfileDiscovery.Supported)
+          environment["URD_SQL_ROOT"] = options.DataRoot;
         commandSetup = CommandSetup.Prepare(environment, intent);
         tools = new AgentToolSettings(options.GitBashPath, environment);
       }

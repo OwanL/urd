@@ -4,7 +4,7 @@
 
 - **F4 — start and service control.** There is no `urd start`. Stop and restart require an opted-in foreground host. Rejecting an unverified service is necessary, but does not demonstrate manager-controlled start, stop or restart. Verify the owner of the profile separately from the choice of build.
 - **F1/F2 — native discovery and setup.** Windows and macOS lack the running-profile discovery and registration paths. Implement and test them on their native platforms, including the Windows package versus stage distinction.
-- **[F5 — read-only SQL](#f5-inspect-a-running-profile-with-urd-sql).** Prove query limits and profile lifetime safety before exposing the command. Agent guidance needs separate human approval.
+- **[F5 — read-only SQL](#f5-inspect-a-running-profile-with-urd-sql).** The Linux x64 command is implemented. Agent guidance remains separate and requires human approval.
 - **A/F — native verification.** Check Windows spill-file permissions at creation, macOS behaviour, native vault recovery and fresh Zsh and fish sessions. Bash tests and startup-file inspection do not cover those cases.
 
 This roadmap follows the [architecture audit](architecture-audit.md) and a source review at `0478da76`. The architecture guides own the target design. The clean, pushed starting point is `00e9eea2`. The owner approved the roadmap as a programme of work, not a blanket approval of proposals or changes in behaviour.
@@ -106,11 +106,11 @@ Follow the [targeting and lifecycle decisions](architecture-audit.md#launchers-c
 
 ### F5. Inspect a running profile with `urd sql`
 
-**Planned, not shipped.** One read-only SQLite command for humans and agents, not a new agent tool or a family of reporting commands. Independent of F4. Start with the existing [Linux x64 CLI](server.md#local-cli). No new durable schema, transcript view, search index, database copy or offline fallback.
+**Implemented for the [Linux x64 CLI](server.md#read-only-sql).** One read-only SQLite command for humans and agents, not a new agent tool or a family of reporting commands. Independent of F4. No new durable schema, transcript view, search index, database copy or offline fallback.
 
 **Access decision.** A trusted local shell can query raw tables across the selected profile, including other chats, tool results and credential fields **as stored**. Never call a decryptor or the vault. This is not redaction: [legacy records](../features/profile-secrets.md) may contain plaintext. Session identifiers are filters, not permissions. Do not log SQL, rows or raw exceptions in diagnostics. Warn in help that Bash commands and results can themselves enter chat history and model context. Prefer narrow projections over dumping records.
 
-#### Proposed interface
+#### Interface
 
 ```sh
 urd sql --help
@@ -138,7 +138,7 @@ SQL
 
 #### Delivery and acceptance
 
-1. **Prove the execution boundary first.** Proposed: use [verified local discovery](../../source/hosting/server/discovery/ProfileDiscovery.cs) and one short-lived, non-pooled read-only connection on the running side. This keeps reads inside the profile lease and shutdown drain. A client checking status then opening the file independently could outlive the lease while [rollback removes WAL sidecars and replaces the database](../../source/hosting/server/build-management/BuildHostRestore.cs). No HTTP endpoint, normal `UrdStore.Open`, migrations or borrowed application reader. Keep the existing 16 KiB request / 64 KiB reply limits including encoding. Admit one active SQL request per profile without queueing; return a small, explicit busy or size error rather than dropping the reply. Release the reader before sending output.
+1. **Prove the execution boundary first.** Use [verified local discovery](../../source/hosting/server/discovery/ProfileDiscovery.cs) and one short-lived, non-pooled read-only connection in a supervised reader process. This keeps reads inside the profile lease and shutdown drain. A client checking status then opening the file independently could outlive the lease while [rollback removes WAL sidecars and replaces the database](../../source/hosting/server/build-management/BuildHostRestore.cs). No HTTP endpoint, normal `UrdStore.Open`, migrations or borrowed application reader. Keep the existing 16 KiB request / 64 KiB reply limits including encoding. Admit one active SQL request per profile without queueing; return a small, explicit busy or size error rather than dropping the reply. Release the reader before sending output.
 
    On disposable profiles, measure ordinary reads and pathological joins, recursive queries, large values and sorts alongside chat writes, `status`, shutdown and rollback. Check peak memory, temporary storage, latency and checkpoint recovery. A socket timeout doesn't stop native SQL. If bounded queries can still exhaust the server or block shutdown, stop and review process isolation before shipping; don't silently switch to uncoordinated file reads.
 2. **Enforce at SQLite, not by parsing keywords.** Use the pinned SQLite binding, read-only open and `query_only`. Install a deny-by-default authorizer before preparing input. Permit one read statement including CTEs and aggregates. Reject extra statements, writes (including temp), transaction control, `ATTACH`/`DETACH`, extension loading, side-effecting functions and unsafe pragmas. Use SQLite's statement tail, not semicolon splitting. Bound preparation, value size, rows and encoded bytes; use a short lock wait and a progress handler with its own server-side budget shorter than the two-second socket deadline. Cancel on shutdown and client disconnect. Prove a runaway query releases the discovery handler before profile drain and rollback. Don't claim a hard wall-clock guarantee for blocked I/O.

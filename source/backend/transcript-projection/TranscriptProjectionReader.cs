@@ -19,11 +19,14 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   private int readers;
   private bool disposed;
 
+  private static string CacheBase(string databasePath) => databasePath + ".transcript-cache.sqlite.simple";
+  internal static string CachePath(string databasePath) => Cache.TranscriptCache.VersionedPath(CacheBase(databasePath), FormatterVersion);
+
   private TranscriptProjectionReader(UrdStore store, TranscriptProjectionStorage storage,
       Action<Guid, bool, CancellationToken>? beforeFormatting) {
     this.store = store;
     this.storage = storage;
-    messages = new(store.Content, store.DatabasePath + ".transcript-cache.sqlite.simple", beforeFormatting);
+    messages = new(store.Content, CacheBase(store.DatabasePath), beforeFormatting);
     store.HistoryRetracted += messages.Retract;
   }
 

@@ -18,6 +18,10 @@ internal static class LinuxProfileLease {
     return new UnixDomainSocketEndPoint($"\0urd.{directory.Owner:x}.{directory.DeviceMajor:x}.{directory.DeviceMinor:x}.{directory.Inode:x}");
   }
 
+  internal static bool SameDirectory(string root, string other) => root == other ||
+      Owned(root, DirectoryMode, out var selected) && Owned(other, DirectoryMode, out var inherited) &&
+      selected.DeviceMajor == inherited.DeviceMajor && selected.DeviceMinor == inherited.DeviceMinor && selected.Inode == inherited.Inode;
+
   internal static bool SameUser(Socket connection) => Peer(connection) > 0;
 
   internal static int Peer(Socket connection) {
@@ -113,6 +117,9 @@ internal static class LinuxProfileLease {
   private static bool Matches(LinuxStat info, int type, uint owner) =>
       (info.Mask & IdentityFields) == IdentityFields && info.Owner == owner &&
       (info.Mode & 0xf000) == type && (type == DirectoryMode || info.Links == 1);
+
+  internal static bool OwnsProfile(string root, int pid, int leaseFd) =>
+      Owned(Path.Combine(root, "urd.lock"), RegularFileMode, out var lease) && HoldsLock(pid, leaseFd, lease);
 
   private static bool HoldsLock(int pid, int leaseFd, LinuxStat lease) {
     // Inspect just the hinted descriptor, without opening or competing for urd.lock.

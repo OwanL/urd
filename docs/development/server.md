@@ -189,7 +189,8 @@ before server initialisation. It doesn't use the browser API or start a second s
   return their exit code. Tests require Linux x64. Building doesn't activate the result.
   `package` requires a clean local commit; see [targets and versions](../releases/guide.md#build-a-maintainer-release-set).
 - For the commands below, append `--data-root <absolute directory>` to select a profile.
-  Without it the command uses the OS user profile, not a directory in the checkout.
+  Without it the command uses the OS user profile, except that `sql` in Urd Bash uses the
+  invoking profile. The working directory never selects a profile.
 
 Running-profile commands currently require Linux x64 with `SO_PEERPIDFD`, accessible procfs
 and a server supporting the same discovery protocol. A local socket connects the command to
@@ -203,11 +204,44 @@ A PID, HTTP response or matching port is not sufficient. Never start a replaceme
 | `builds` | Supervision, current build, schema, trial build, `AttemptId` and at most 100 catalogue entries. No raw build output. |
 | `logs` | Up to 50 timestamped event names from the final 64 KiB of each structured log rotation. `Omitted` covers truncation, partial lines and unsupported events. No details or `server.log`. |
 | `doctor` | Origin, protocol, supervision, structured log availability and omissions. |
+| `sql --help` | Read-only SQLite examples for the running profile and its two optional caches. Help works offline. |
 | `settings` | Read the supported settings through the running profile's preference manager. |
 | `settings set <name> <value>` | Set `alwaysAnimate` or `attentionSounds` to a boolean, `compactionTriggerTokenCount` to a positive integer, or `workingDirectory` to an existing absolute directory. Use `default` to reset the latter two. |
 
 A lost reply to a write does not imply failure to save. Read back the setting before retrying.
 Log limits bound bytes and rows, not the time a stalled filesystem can take to read a regular file.
+
+### Read-only SQL
+
+Start with `urd sql --tables` and `urd sql --schema execution_tools`. Use one query argument
+or pipe one statement to `urd sql`. For example:
+
+```sh
+urd sql 'SELECT name, count(*) AS calls FROM execution_tools GROUP BY name ORDER BY calls DESC LIMIT 10'
+```
+
+The default database is `urd.sqlite`. Put `--cache` (rendered transcript packs) or
+`--instructions` (indexed paths) before the query or discovery option to inspect one cache.
+Missing caches are unavailable, not empty. Inspection never creates or rebuilds them.
+
+**This is raw profile-wide access**, including other chats, tool output and credentials as
+stored, potentially in plaintext. SQL never calls the vault or decrypts fields. Bash commands
+and results can enter history and model context. Prefer `urd logs` for recent diagnostic events.
+In Urd Bash use single quotes or a quoted heredoc so SQLite receives the literal `$session`
+parameter. It filters by the current primary or child session ID, not an access boundary.
+`urd sql --help` includes a current-history prompt query. Assistant text is chunked; closing a
+primary deletes detailed history. This is not a transcript archive.
+
+JSON contains `Version` (SQLite `user_version`, or formatter version for `--cache`), `Columns`
+and `Rows`. Row arrays follow column order even for duplicate names. Blobs use `{"Base64":"…"}`.
+Exit 0 means a complete result, including zero rows; 2 means usage error and 1 means failure.
+The limits are 16 KiB per encoded request, 64 KiB per encoded response and 500 rows. Narrow
+large queries with filters, `LIMIT` or `substr()`. No offline fallback or automatic startup.
+
+The server admits one query per profile without queueing. A one-shot reader isolates SQLite's
+48 MiB heap cap from chat storage. SQLite checks a 750 ms execution budget; the server stops
+the reader on disconnect, shutdown or a 1.5 second deadline and waits for exit before replying
+or draining the profile. These deadlines cannot bound a blocked filesystem operation.
 
 ### Command setup
 

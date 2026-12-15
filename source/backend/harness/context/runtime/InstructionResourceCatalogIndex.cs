@@ -7,9 +7,15 @@ namespace Urd.Core.Context;
 internal sealed class InstructionResourceCatalogIndex : IDisposable {
   private const int applicationId = 0x55524449; // URDI
   private const int version = 4;
+  internal static StringComparer PathNames { get; } = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
   private readonly SqliteConnection connection;
 
   private InstructionResourceCatalogIndex(SqliteConnection connection) => this.connection = connection;
+
+  internal static string GetPath(string databasePath) => databasePath + ".instructions.sqlite";
+
+  internal static void RegisterPathIdentityCollation(SqliteConnection connection, StringComparer names) =>
+      connection.CreateCollation("path_identity", names.Compare);
 
   internal static InstructionResourceCatalogIndex Open(string path, StringComparer names, bool allowRebuild = true) {
     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -17,7 +23,7 @@ internal sealed class InstructionResourceCatalogIndex : IDisposable {
     var connection = new SqliteConnection(options.ToString());
     try {
       connection.Open();
-      connection.CreateCollation("path_identity", names.Compare);
+      RegisterPathIdentityCollation(connection, names);
       long owner = (long)Scalar(connection, "PRAGMA application_id");
       long schema = (long)Scalar(connection, "PRAGMA user_version");
       if (owner != applicationId && (owner != 0 || schema != 0 ||

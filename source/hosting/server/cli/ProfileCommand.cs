@@ -5,11 +5,14 @@ namespace Urd.Server;
 
 internal static class ProfileCommand {
   internal static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, Action<Uri>? open = null) {
-    string? root = DefaultRoot();
+    bool sql = args is ["sql", ..];
+    string? root = (sql ? Environment.GetEnvironmentVariable("URD_SQL_ROOT") : null) ?? DefaultRoot();
     if (args is [.. var command, "--data-root", var path]) {
       args = command;
       root = path;
     }
+    if (sql)
+      return await SqlCommand.RunAsync(args[1..], root, output, error, Console.IsInputRedirected ? Console.In : null);
     bool write = args is ["settings", "set", _, _];
     bool lifecycle = args is ["keep" or "rollback"] || HostRoute.Valid(args);
     if ((!write && !lifecycle && args is not ["open" or "status" or "builds" or "logs" or "doctor" or "settings"]) ||

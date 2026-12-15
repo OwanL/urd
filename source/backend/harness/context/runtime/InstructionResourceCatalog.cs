@@ -7,7 +7,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
   private const int recoveryQuietMilliseconds = 1500;
   private const int maxRecoveryWaitMilliseconds = 15000;
   private const int recoveryStreakResetMilliseconds = 30000;
-  private static readonly StringComparer pathNames = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+  private static readonly StringComparer pathNames = InstructionResourceCatalogIndex.PathNames;
   private static readonly StringComparison pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
   private readonly string databasePath;

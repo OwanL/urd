@@ -11,6 +11,7 @@
     <InternalsVisibleTo Include="Urd.Backend.Tests" />
     <EmbeddedResource Include="urd.ico" LogicalName="Urd.Server.urd.ico" />
     <EmbeddedResource Include="security/SystemdProfileSetup.sh" LogicalName="Urd.Server.SystemdProfileSetup.sh" />
+    <Content Include="agent-bin/urd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../ui/dist/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
              Condition="'$(UrdCopyUiAssets)' != 'false'" />

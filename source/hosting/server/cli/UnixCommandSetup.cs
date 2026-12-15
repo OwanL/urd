@@ -70,42 +70,10 @@ internal sealed class UnixCommandSetup {
     }
   }
 
-  // SessionToolCatalog freezes this environment before Kestrel binds. Check the plan here,
-  // but do not publish the command or edit a startup file until the server is listening.
-  internal static UnixCommandSetup? Prepare(Dictionary<string, string> environment, string? pid) {
-    if (pid != Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
-        !environment.TryGetValue("PATH", out string? path) || path.Length == 0)
-      return null;
+  internal static void Install() {
     try {
       CheckTarget(null);
-      var setup = new UnixCommandSetup();
-      using var guard = setup.CheckDirectories(create: false) ? UnixCommandFiles.LockDirectory(setup.bin) : null;
-      var saved = guard is null ? null : setup.ReadReceipt();
-      if (saved is { Installing: false }) {
-        // A completed setup is never repaired implicitly, even in the agent environment.
-        if (saved.Removed || path.Split(':').Contains(setup.bin) || !setup.HasShim(saved) || !File.Exists(saved.Server) ||
-            !File.GetUnixFileMode(setup.command).HasFlag(UnixFileMode.UserExecute) ||
-            setup.CheckShell(saved, allowExisting: true) is not null)
-          return null;
-      } else {
-        if (saved is not null && saved.Server != Environment.ProcessPath)
-          return null;
-        if (saved is not null && !setup.HasShim(saved))
-          _ = setup.Plan();
-        setup.CheckShell(saved ?? setup.Plan(), allowExisting: saved is not null);
-      }
-      if (!path.Split(':').Contains(setup.bin))
-        environment["PATH"] = $"{path}:{setup.bin}";
-      return saved is { Installing: false } ? null : setup;
-    } catch (Exception failure) when (Expected(failure)) {
-      Console.Error.WriteLine(Failure);
-      return null;
-    }
-  }
-
-  internal void Install() {
-    try {
-      Apply(remove: false, automatic: true);
+      new UnixCommandSetup().Apply(remove: false, automatic: true);
     } catch (Exception failure) when (Expected(failure)) {
       Console.Error.WriteLine(Failure);
     }

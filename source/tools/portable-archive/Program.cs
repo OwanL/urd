@@ -104,6 +104,7 @@ internal static class Program {
           executable.Add(entry.Path);
       }
       executable.Add("app/Urd.Server");
+      executable.Add("app/agent-bin/urd");
       executable.Add("app/createdump");
       executable.Add($"app/fd/{rid}/fd");
       executable.Add($"app/.playwright/node/{(rid == "osx-arm64" ? "darwin-arm64" : rid)}/node");

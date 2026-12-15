@@ -7,6 +7,14 @@ namespace Urd.Server;
 internal static class UnixCommandFiles {
   private const int Directory = 0x4000, Regular = 0x8000;
 
+  internal static bool IsExecutable(string path) {
+    const int execute = 1; // X_OK
+    return File.Exists(path) && access(path, execute) == 0;
+  }
+
+  [DllImport("libc", BestFitMapping = false, ThrowOnUnmappableChar = true)]
+  private static extern int access([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int mode);
+
   internal static bool OwnedPath(string path, bool directory) {
     if (!OperatingSystem.IsMacOS())
       return LinuxProfileLease.OwnedPath(path, directory);

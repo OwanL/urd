@@ -13,15 +13,30 @@ internal sealed class CommandSetup(Action install) {
   }
 
   internal static CommandSetup? Prepare(Dictionary<string, string> environment, string? intent) {
-    if (intent is null || environment.GetValueOrDefault("URD_SKIP_CLI_SETUP") == "1")
+    if (environment.GetValueOrDefault("URD_SKIP_CLI_SETUP") == "1")
       return null;
+    string path = environment.GetValueOrDefault("PATH", "");
+    if (path.Split(Path.PathSeparator).Any(HasCommand))
+      return null;
+
+    // Chat shells don't read login files. Give them this build's CLI even when
+    // permanent registration is inappropriate, fails or hasn't happened yet.
+    string directory = Path.Combine(AppContext.BaseDirectory, "agent-bin");
+    if (!directory.Contains(Path.PathSeparator) && HasCommand(directory))
+      environment["PATH"] = path.Length == 0 ? directory : $"{path}{Path.PathSeparator}{directory}";
+
+    // Only a normal package launch may change the user's PATH after readiness.
     if (OperatingSystem.IsWindows())
-      return intent == "launcher" ? WindowsCommandSetup.Prepare(environment) : null;
-    if ((OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() && ProfileDiscovery.Supported) &&
-        UnixCommandSetup.Prepare(environment, intent) is { } setup)
-      return new(setup.Install);
+      return intent == "launcher" ? new(WindowsCommandSetup.Install) : null;
+    if ((OperatingSystem.IsMacOS() || ProfileDiscovery.Supported) &&
+        intent == Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture))
+      return new(UnixCommandSetup.Install);
     return null;
   }
+
+  private static bool HasCommand(string directory) => OperatingSystem.IsWindows()
+      ? WindowsCommandSetup.HasCommand(directory)
+      : UnixCommandFiles.IsExecutable(Path.Combine(directory, "urd"));
 
   internal static void CheckMaster(string master) {
     for (var parent = Directory.GetParent(master); parent?.Parent is { } owner; parent = owner)

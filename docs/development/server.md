@@ -211,11 +211,16 @@ Log limits bound bytes and rows, not the time a stalled filesystem can take to r
 
 ### Command setup
 
-A normal launch of a marked package through `Start.exe` or `Start.sh` attempts setup after
-the server starts listening. Successful registration is remembered across launches.
-`--no-open` still counts. To skip a launch, set `URD_SKIP_CLI_SETUP=1`. An explicit
-`--data-root` (even the default path), `--isolated-profile`, build, trial, direct server or
-host launch does not trigger registration.
+At startup, Urd leaves an existing `urd` on PATH alone. Otherwise it adds this build's
+`agent-bin` directory to the PATH passed to chat shells. This works without a shell profile,
+including for supervised builds, trials, isolated profiles and direct server launches. It does
+not change the parent shell or install a command for other applications.
+
+Only a normal launch of a marked package through `Start.exe` or `Start.sh` also attempts
+permanent setup after the server starts listening. `--no-open` still counts. An explicit
+`--data-root` (even the default path) or `--isolated-profile` skips permanent setup.
+`urd remove` opts out of permanent setup, not the bundled chat command. To skip both PATH
+changes for a launch, set `URD_SKIP_CLI_SETUP=1`.
 
 - Windows registers `app\cli` on the user PATH and links `urd.exe` to `Start.exe` on a hard-link capable volume. Open a fresh terminal. `urd remove` unregisters the directory and prevents automatic reinstallation. Use `app\Urd.Server.exe --cli setup` to register again.
 - On Unix, `./app/Urd.Server --cli setup` registers the portable master. For a checkout, explicitly
@@ -227,8 +232,6 @@ host launch does not trigger registration.
   a writable, user-owned `.bashrc`, `.zshrc` or `.config/fish/config.fish` at the standard
   location. On macOS, Bash uses a login file instead, and setup can create a missing startup file. It won't replace an unrelated command. Open a fresh shell after a PATH edit.
   For other shells and custom locations, add the directory yourself and run setup explicitly.
-  Removing the marked block stops Urd adding that directory to new agent shells. It does
-  not remove the shim or strip a directory already on the inherited PATH.
 - `urd remove` removes the unchanged shim and exact marked PATH block. A small receipt
   (`~/.local/bin/.urd-setup`) prevents automatic reinstallation. To change masters, remove
   the old command first. If the shim is missing, use a CLI-capable `Urd.Server --cli remove`.

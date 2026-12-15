@@ -93,6 +93,9 @@ async function smoke(directory) {
         const output = windows ? run('urd.exe', '--help') : run(shell, '-c', 'source "$1"; urd --help', 'verify', startup);
         if (!output.includes('Usage: urd') || !output.includes('package [')) throw Error('Missing package command.');
         run(server, '--cli', 'setup');
+      } catch (error) {
+        console.error(`Command setup failed: ${error.message}\n${log}`);
+        throw error;
       } finally {
         run(server, '--cli', 'remove');
       }

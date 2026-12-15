@@ -41,7 +41,7 @@ internal static class WindowsCommandSetup {
       return 0;
     } catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
         System.Security.SecurityException or NotSupportedException) {
-      Console.Error.WriteLine(Failure);
+      Console.Error.WriteLine($"{Failure} {error.Message}");
       return 1;
     }
   }
@@ -52,7 +52,7 @@ internal static class WindowsCommandSetup {
     if (saved == Removed && (automatic || remove))
       return;
     if (remove && saved is null)
-      throw new IOException();
+      throw new IOException("No registered command was found.");
     string directory = remove ? saved! : CommandDirectory();
     if (!Path.IsPathFullyQualified(directory) || directory.IndexOfAny([';', '%', '"']) >= 0 ||
         !directory.EndsWith(@"\app\cli", StringComparison.OrdinalIgnoreCase))
@@ -113,9 +113,10 @@ internal static class WindowsCommandSetup {
   private static string CommandDirectory() {
     string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
     CommandSetup.CheckMaster(root);
-    if (!string.Equals(Environment.ProcessPath, Path.Combine(root, "app", "Urd.Server.exe"), StringComparison.OrdinalIgnoreCase) ||
+    // Windows can report an 8.3 process path even when GetFullPath expanded the package directory.
+    if (Environment.ProcessPath is not { } process || Identity(process) != Identity(Path.Combine(root, "app", "Urd.Server.exe")) ||
         !File.Exists(Path.Combine(root, "app", "portable")))
-      throw new IOException();
+      throw new IOException("The running server does not match a portable package.");
     return Path.Combine(root, "app", "cli");
   }
 
@@ -140,7 +141,7 @@ internal static class WindowsCommandSetup {
       return;
     Directory.CreateDirectory(directory);
     if (!CreateHardLinkW(command, launcher, 0))
-      throw new IOException();
+      throw new IOException($"Could not link urd.exe (Windows error {Marshal.GetLastPInvokeError()}).");
   }
 
   private static (ulong Volume, Guid Id) Identity(string path) {
@@ -160,7 +161,7 @@ internal static class WindowsCommandSetup {
   [DllImport("kernel32.dll")]
   private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out FileIdentity identity, uint size);
 
-  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   private static extern bool CreateHardLinkW(string command, string launcher, nint security);
 
   [DllImport("user32.dll", CharSet = CharSet.Unicode)]

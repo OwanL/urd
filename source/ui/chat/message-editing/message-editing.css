@@ -26,10 +26,6 @@
   visibility: hidden;
 }
 
-.transcript-entry > .editable-message > .message {
-  margin-bottom: 0;
-}
-
 .message-editor {
   width: min(86%, 52rem);
 }

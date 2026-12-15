@@ -37,18 +37,3 @@
 :where(:root:not([data-reduced-motion])) .work-disclosure .icon {
   transition: transform 160ms ease-out;
 }
-
-/* Adjacent virtual rows form a single work list, not a stack of separate messages. */
-.transcript-entry.transcript-work-entry {
-  padding-bottom: 0;
-}
-
-.transcript-work-content {
-  margin-left: 6px;
-  padding: 0 0 4px 12px;
-  border-left: 1px solid var(--border-subtle);
-}
-
-.transcript-work-content > .message {
-  margin-bottom: 0;
-}

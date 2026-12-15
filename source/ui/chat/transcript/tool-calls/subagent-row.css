@@ -1,13 +1,3 @@
-.transcript-entry.transcript-subagent-entry {
-  padding-bottom: 2px;
-}
-
-/* Keep a measurable virtual rank without a second visible result row. */
-.transcript-entry.transcript-subagent-hidden {
-  min-height: 1px;
-  padding-bottom: 0;
-}
-
 .subagent-row {
   container-type: inline-size;
 }
@@ -116,13 +106,11 @@
   opacity: 1;
 }
 
-button.subagent-title,
-.subagent-preview-toggle {
+button.subagent-title {
   cursor: pointer;
 }
 
-button.subagent-title:hover .subagent-title-text,
-.subagent-preview-toggle:hover:not([aria-disabled="true"]) {
+button.subagent-title:hover .subagent-title-text {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -133,7 +121,6 @@ button.subagent-title:hover .subagent-title-text {
 
 .subagent-call-icon:focus-visible,
 .subagent-title:focus-visible,
-.subagent-preview-toggle:focus-visible,
 .subagent-metric-control:focus-visible,
 .subagent-report-action:focus-visible {
   outline: var(--focus-outline);
@@ -290,10 +277,6 @@ button.subagent-title:hover .subagent-title-text {
 
 .subagent-activity-tool.tool-row-mono {
   font-size: 12px;
-}
-
-.subagent-preview-toggle[aria-disabled="true"] {
-  cursor: default;
 }
 
 @container (max-width: 440px) {

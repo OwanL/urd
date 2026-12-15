@@ -2,25 +2,6 @@
   min-width: 0;
 }
 
-.agent-exchange-entry {
-  margin-bottom: 18px;
-}
-
-/* Virtual rows carry their own entry padding instead of a margin. */
-.transcript-entry.agent-exchange-entry {
-  margin-bottom: 0;
-  padding-bottom: 18px;
-}
-
-/* A plain tool row directly before an exchange keeps entry spacing, not 2px. */
-.transcript-tool-entry:has(+ .transcript-entry.agent-exchange-entry) {
-  padding-bottom: 18px;
-}
-
-.transcript-tool-entry:has(+ .agent-exchange-entry:not(.transcript-entry)) {
-  margin-bottom: 18px;
-}
-
 .agent-exchange .tool-row-title {
   flex: none;
   font-weight: 500;

@@ -344,14 +344,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.transcript-tool-entry {
-  margin-bottom: 2px;
-}
-
-.transcript-entry.transcript-tool-entry {
-  padding-bottom: 2px;
-}
-
 .tool-row-arguments {
   --streaming-text-color: var(--text-secondary);
   color: var(--streaming-text-color);

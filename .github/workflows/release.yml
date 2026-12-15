@@ -42,13 +42,14 @@ jobs:
           version=${INPUT_VERSION:-${GITHUB_REF_NAME#v}}
           source scripts/unix-build-tools.sh
           use_build_tools source
-          node scripts/package.mjs --all --version "$version"
+          (cd source && dotnet build hosting/server/Urd.Server.csproj -c Release -p:RestoreLockedMode=true)
+          URD_RELEASE_VERSION="$version" dotnet run --project source/hosting/server -c Release --no-build --no-launch-profile -- --cli package
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "artifact=portable-set-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ steps.build.outputs.artifact }}
-          path: builds/releases/${{ steps.build.outputs.version }}/
+          path: packages/${{ steps.build.outputs.version }}/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -72,7 +73,7 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: ${{ needs.package.outputs.artifact }}
-          path: builds/releases/${{ needs.package.outputs.version }}
+          path: packages/${{ needs.package.outputs.version }}
       - name: Test Windows launch and staging helpers
         if: runner.os == 'Windows'
         shell: bash
@@ -82,8 +83,9 @@ jobs:
       - name: Verify and launch the native archive
         env:
           VERSION: ${{ needs.package.outputs.version }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: bash
-        run: node scripts/smoke-release.mjs "builds/releases/$VERSION"
+        run: node scripts/smoke-release.mjs "packages/$VERSION"
 
   publish:
     needs: [test, package, smoke]
@@ -103,9 +105,9 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: ${{ needs.package.outputs.artifact }}
-          path: builds/releases/${{ needs.package.outputs.version }}
-      - name: Publish verified files as a GitHub prerelease
+          path: packages/${{ needs.package.outputs.version }}
+      - name: Publish verified files as a GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}
-        run: node scripts/publish-release.mjs "builds/releases/$VERSION"
+        run: node scripts/publish-release.mjs "packages/$VERSION"

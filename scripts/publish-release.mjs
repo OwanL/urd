@@ -5,11 +5,11 @@ import { lstat, readFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { releaseTargets } from './package-target.mjs';
-import { releaseOptions } from './package.mjs';
+import { validateVersion } from './package.mjs';
 
 const help = `Usage: node scripts/publish-release.mjs <release-directory>
 
-Publishes a verified release set as a GitHub prerelease. Requires gh authentication.
+Publishes a verified release set as a GitHub release. Requires gh authentication.
 On failure, the tag or a draft may remain, and publication may have succeeded despite
 an error. Inspect GitHub before retrying. An existing release is never overwritten;
 after inspection, manually remove any unwanted draft before starting again. An existing
@@ -66,7 +66,8 @@ function remoteTag(run, root, repo, tag) {
 
 export async function publishRelease(directory, { root = dirname(import.meta.dirname), run = command } = {}) {
   const version = basename(resolve(directory));
-  releaseOptions(['--all', '--version', version]);
+  validateVersion(version);
+  const prerelease = version.includes('-');
   const revision = run('git', ['rev-parse', '--verify', 'HEAD^{commit}'], root);
   if (!/^[0-9a-f]{40}$/.test(revision)) throw Error('Expected a full GitHub commit SHA for checkout HEAD.');
   try {
@@ -82,11 +83,11 @@ export async function publishRelease(directory, { root = dirname(import.meta.dir
     // Creating the ref is atomic and binds the tag before the draft can be published.
     if (!existing)
       run('gh', ['api', '-X', 'POST', `repos/${repo}/git/refs`, '-f', `ref=refs/tags/${tag}`, '-f', `sha=${revision}`], root);
-    run('gh', ['release', 'create', tag, '--repo', repo, '--draft', '--prerelease', '--verify-tag', '--title', `Urd ${tag}`, '--notes',
-      'Portable preview for Windows x64, Linux x64 and Apple Silicon macOS. Unsigned archives; not an installer or Marketplace release. See SHA256SUMS for archive digests and REVISION for the source commit.'], root);
+    run('gh', ['release', 'create', tag, '--repo', repo, '--draft', ...(prerelease ? ['--prerelease'] : []), '--verify-tag', '--title', `Urd ${tag}`, '--notes',
+      'Portable builds for Windows x64, Linux x64 and Apple Silicon macOS. Unsigned archives; not an installer or Marketplace release. See SHA256SUMS for archive digests and REVISION for the source commit.'], root);
     run('gh', ['release', 'upload', tag, '--repo', repo, ...names.map(name => resolve(directory, name))], root);
     const release = releases(run, root, repo).find(item => item.tag_name === tag);
-    if (!release || !release.draft || !release.prerelease ||
+    if (!release || !release.draft || release.prerelease !== prerelease ||
         release.assets.length !== names.length || names.some(name => !release.assets.some(asset => asset.name === name && asset.state === 'uploaded')) ||
         remoteTag(run, root, repo, tag) !== revision)
       throw Error('Remote draft, assets or tag do not match the intended release.');

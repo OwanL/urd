@@ -9,13 +9,15 @@ import { publishRelease } from './publish-release.mjs';
 
 const revision = 'a'.repeat(40);
 const version = '1.2.3-trial.1';
-const archives = [`Urd-win-x64-${version}.zip`, `Urd-linux-x64-${version}.tar.gz`, `Urd-osx-arm64-${version}.tar.gz`];
+const archiveNames = version => [`Urd-win-x64-${version}.zip`, `Urd-linux-x64-${version}.tar.gz`, `Urd-osx-arm64-${version}.tar.gz`];
+const archives = archiveNames(version);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function fixture(t) {
+async function fixture(t, label = version) {
+  const archives = archiveNames(label);
   const temp = await mkdtemp(join(tmpdir(), 'urd-publish-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
-  const directory = join(temp, version);
+  const directory = join(temp, label);
   await mkdir(directory);
   for (const name of archives) await writeFile(join(directory, name), `bytes of ${name}`);
   await writeFile(join(directory, 'REVISION'), `${revision}\n`);
@@ -23,7 +25,7 @@ async function fixture(t) {
   return directory;
 }
 
-function fake({ existingTag = false, existingRelease = false, failUpload = false, badDigest = false, badTag = false, annotated = false } = {}) {
+function fake({ label = version, prerelease = true, existingTag = false, existingRelease = false, failUpload = false, badDigest = false, badTag = false, annotated = false } = {}) {
   const calls = [];
   let tagged = existingTag;
   let draft = existingRelease;
@@ -32,7 +34,7 @@ function fake({ existingTag = false, existingRelease = false, failUpload = false
     calls.push([file, ...args]);
     if (file === 'git') return revision;
     if (args[0] === 'repo') return JSON.stringify({ nameWithOwner: 'owner/repo' });
-    if (args[0] === 'api' && args.includes('--slurp')) return JSON.stringify([draft ? [{ tag_name: `v${version}`, name: `v${version}`, draft: true, prerelease: true, assets }] : []]);
+    if (args[0] === 'api' && args.includes('--slurp')) return JSON.stringify([draft ? [{ tag_name: `v${label}`, name: `v${label}`, draft: true, prerelease, assets }] : []]);
     if (args[0] === 'api' && args.includes('--include')) {
       if (!tagged) throw Error('gh api failed: HTTP 404: Not Found');
       return `HTTP/2 200 OK\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ object: { type: annotated ? 'tag' : 'commit', sha: annotated ? 'c'.repeat(40) : badTag ? 'b'.repeat(40) : revision } })}`;
@@ -64,6 +66,17 @@ test('stages, verifies remote digests and publishes a prerelease at the exact ne
   assert.ok(create.includes('--draft') && create.includes('--prerelease') && create.includes('--verify-tag'));
   assert.equal(edits(calls).length, 1);
   assert.ok(!calls.flat().some(arg => arg.startsWith('--latest')));
+});
+
+test('stable versions publish only after verifying a stable draft', async t => {
+  const label = '1.2.3';
+  const directory = await fixture(t, label);
+  const { run, calls } = fake({ label, prerelease: false });
+  assert.equal(await publishRelease(directory, { run }), `v${label}`);
+  assert.ok(!calls.find(call => call[2] === 'create').includes('--prerelease'));
+  const mismatch = fake({ label });
+  await assert.rejects(publishRelease(directory, mismatch), /Remote draft/);
+  assert.equal(edits(mismatch.calls).length, 0);
 });
 
 test('rejects invalid local inputs before calling gh', async t => {

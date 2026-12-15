@@ -1,8 +1,8 @@
 // Native packaged smoke, not a browser automation or installer test. SHA256SUMS
 // detects corruption; it is not a signature and does not authenticate a release.
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { archiveName, checksum, parseChecksums } from './release-files.mjs';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -46,8 +46,27 @@ async function smoke(directory) {
     // Start.sh execs the server in the foreground. Start.exe detaches its server;
     // use the owned packaged server on Windows instead to guarantee cleanup.
     const executable = windows ? path.join(root, 'app', 'Urd.Server.exe') : path.join(root, 'Start.sh');
-    const args = windows ? ['--data-root', profile, '--port', '0', '--no-tray'] : ['--no-open', '--data-root', profile];
+    const args = windows ? ['--data-root', profile, '--port', '0', '--no-tray'] : ['--no-open'];
     const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_DATA_HOME: path.join(home, 'data'), XDG_CONFIG_HOME: path.join(home, 'config'), XDG_CACHE_HOME: path.join(home, 'cache'), LOCALAPPDATA: path.join(home, 'local'), APPDATA: path.join(home, 'roaming'), TMPDIR: trial, TEMP: trial, TMP: trial, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' };
+    // Unix startup files and the default profile are confined to our temporary HOME.
+    // Windows changes HKCU, so simulate launcher intent only on disposable hosted runners.
+    for (const key of Object.keys(env))
+      if (key.startsWith('URD_')) delete env[key];
+    const hosted = env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted';
+    const shell = process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash';
+    const startup = path.join(home, shell.endsWith('zsh') ? '.zshrc' : '.bashrc');
+    const run = (file, ...args) => execFileSync(file, args, { env, cwd: home, timeout: 30000, encoding: 'utf8' });
+    const userPath = () => run('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+      "[Environment]::GetEnvironmentVariable('Path', 'User')").trimEnd();
+    const before = windows ? (hosted ? userPath() : '') : '# test\n';
+    if (!windows) {
+      env.SHELL = shell;
+      env.PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
+      delete env.ZDOTDIR;
+      await writeFile(startup, before);
+    } else if (hosted) {
+      env.URD_PORTABLE_START = 'launcher';
+    }
     child = spawn(executable, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.on('error', error => { spawnError = error; exited = true; });
     child.on('exit', () => { exited = true; });
@@ -64,6 +83,23 @@ async function smoke(directory) {
       if (!origin) await pause(100);
     }
     if (!origin) throw Error(`Native process did not report readiness within 30s.\n${log}`);
+    if (!windows || hosted) {
+      const server = windows ? executable : path.join(root, 'app', 'Urd.Server');
+      try {
+        if (windows) {
+          const key = Object.keys(env).find(name => name.toLowerCase() === 'path');
+          env[key] = `${env[key]};${userPath()}`;
+        }
+        const output = windows ? run('urd.exe', '--help') : run(shell, '-c', 'source "$1"; urd --help', 'verify', startup);
+        if (!output.includes('Usage: urd') || !output.includes('package [')) throw Error('Missing package command.');
+        run(server, '--cli', 'setup');
+      } finally {
+        run(server, '--cli', 'remove');
+      }
+      const after = windows ? userPath() : await readFile(startup, 'utf8');
+      if (after !== before) throw Error('Removal changed unrelated PATH settings.');
+      console.log('Automatic command setup, PATH lookup and removal OK.');
+    }
     for (const route of ['/health', '/']) {
       const response = await fetch(origin + route, { signal: AbortSignal.timeout(10000), redirect: 'error' });
       if (route === '/health' && response.status !== 204) throw Error(`/health returned ${response.status}, expected 204.`);

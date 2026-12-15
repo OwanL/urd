@@ -21,10 +21,11 @@ internal static class SharedAgentGuidance {
       - If a Urd-owned tool can’t run because of setup, dependencies, or host restrictions, identify the blocker and get approval for a lasting fix that preserves safeguards. Report failures in other projects or services; don’t fix them unless asked.
       - If a development tool you routinely reach for is missing or broken where you’d expect it to work, get the user’s approval and install or repair it.
       - If the user or calling agent is working under incorrect assumptions or gives poor direction, or you disagree with them, push back firmly.
-      - Prefer git to be clean. Commit and push verified, task-related work in logical chunks with useful descriptions. Never include unrelated changes.
-      - If unrelated changes get in the way, ask whether to commit, stash or discard them.
+      - Follow the repository's established workflow for branching, committing, pushing and opening pull requests. Infer conventions from project instructions, contribution guidelines and recent Git history.
+      - Create branches without asking when required by repository rules or clearly established practice. Otherwise, seek approval before creating one.
+      - Prefer a clean working tree. Commit and push verified work in logical chunks with useful descriptions.
+      - You may review, tidy and commit existing user changes where appropriate. Keep unrelated changes in separate commits. Preserve unfinished work and changes whose purpose you do not understand.
       - Avoid Git worktrees. If you need an isolated checkout and repository rules allow it, get the user's approval before creating a separate clone. Set any required environment variables for that clone.
-      - Require approval before creating branches.
       - Keep temporary notes, logs and other artifacts in an OS temp directory. Files meant for the repository belong in the appropriate place within it.
       - Defend against large or noisy outputs and redundant reads, for example by filtering and truncating output in the command, or delegating broad exploration to a subagent that returns only its conclusions. In broad searches, skip generated and ignored files unless they’re relevant to the task.
       - Consider style. For example, relative paths versus full paths, naming, design. Stylistic concerns should not be neglected. A pr containing poor naming, messy tests, illogical grouping or data flows, is less likely to get merged.

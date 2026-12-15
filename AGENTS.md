@@ -1,5 +1,6 @@
 # Development workflow
 
+- Prefer working directly on `main` unless the task warrants a separate branch or the user requests one.
 - Keep verification local. Do not add CI workflows or CI-only tooling unless the owner explicitly requests it.
 - See `urd --help` and the [Urd skill](source/backend/harness/context/skills/urd/SKILL.md) for working on Urd and investigating sessions and tool calls.
 

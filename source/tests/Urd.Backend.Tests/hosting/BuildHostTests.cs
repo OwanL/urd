@@ -6,6 +6,24 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class BuildHostTests {
   [Fact]
+  public async Task SelectedBuildIsNotReadyUntilItsCurrentLaunchReportsReadiness() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    fixture.Build("old", "exit 17");
+    Assert.Equal(17, await BuildHost.RunAsync(fixture.Options));
+    Assert.Equal("old", fixture.Store.Read().CurrentBuildId);
+    Assert.Null(fixture.Store.Read().CurrentBuildReadyAtUtc);
+
+    fixture.Build("old", "echo '{\"event\":\"urd-ready\",\"origin\":\"http://127.0.0.1:44444\"}'");
+    Assert.Equal(0, await BuildHost.RunAsync(fixture.Options));
+    Assert.NotNull(fixture.Store.Read().CurrentBuildReadyAtUtc);
+
+    fixture.Build("old", "echo '{\"event\":\"other\"}'; exit 17");
+    Assert.Equal(17, await BuildHost.RunAsync(fixture.Options));
+    Assert.Null(fixture.Store.Read().CurrentBuildReadyAtUtc);
+  }
+
+  [Fact]
   public async Task InterruptedTrialRestoresDatabaseAndRemovesWal() {
     if (OperatingSystem.IsWindows()) return;
     using var fixture = new HostFixture();
@@ -88,19 +106,30 @@ public sealed class BuildHostTests {
   public async Task ReadyCandidateCanBeConfirmed() {
     if (OperatingSystem.IsWindows()) return;
     using var fixture = new HostFixture();
-    fixture.Build("old", "if [ ! -e \"$URD_HOST_STATE.switched\" ]; then touch \"$URD_HOST_STATE.switched\"; while [ ! -e \"$URD_HOST_STATE.continue\" ]; do sleep 0.02; done; exit 42; fi; exit 0");
+    // Deliver the original child's buffered ready line after publication of the pending switch.
+    fixture.Build("old", """
+        [ ! -e "$URD_HOST_STATE.switched" ] || exit 0
+        touch "$URD_HOST_STATE.switched"
+        while [ ! -e "$URD_HOST_STATE.continue" ]; do sleep 0.02; done
+        echo '{"event":"urd-ready"}'
+        exit 42
+        """);
     fixture.Build("candidate", "echo '{\"event\":\"urd-ready\"}'; while [ ! -e \"$URD_HOST_STATE.confirmed\" ]; do sleep 0.02; done; exit 0");
     fixture.InitialState();
     Task<int> host = BuildHost.RunAsync(fixture.Options);
     await fixture.ReleaseTrialAsync();
     for (int i = 0; i < 200 && fixture.Store.Read().ActiveTrial?.Phase != BuildHostProtocol.AwaitingConfirmation; i++)
       await Task.Delay(10);
+    var pending = fixture.Store.Read();
     fixture.Store.Update(state => state.ActiveTrial?.Phase == BuildHostProtocol.AwaitingConfirmation
         ? state with { ActiveTrial = state.ActiveTrial with { Phase = BuildHostProtocol.Confirmed } } : state);
     await fixture.ReleaseConfirmedAsync();
     Assert.Equal(0, await host.WaitAsync(TimeSpan.FromSeconds(10)));
+    Assert.NotNull(pending.CurrentBuildReadyAtUtc);
+    Assert.NotNull(pending.ActiveTrial?.ReadyAtUtc);
     var result = fixture.Store.Read();
     Assert.Equal("candidate", result.CurrentBuildId);
+    Assert.Equal(pending.ActiveTrial.ReadyAtUtc, result.CurrentBuildReadyAtUtc);
     Assert.Equal("old", result.PreviousBuildId);
     Assert.Null(result.ActiveTrial);
     Assert.Equal("promoted", result.LastOutcome?.Status);

@@ -202,13 +202,7 @@ internal sealed class BuildManagement : IAsyncDisposable {
         }
         backup = trial.DbBackupPath;
         cookieBackup = trial.CookieBackup;
-        return state with {
-          CurrentBuildId = trial.CandidateBuildId,
-          PreviousBuildId = trial.PreviousBuildId,
-          ActiveTrial = null,
-          LastOutcome = new BuildSwitchOutcome(trial.AttemptId, trial.CandidateBuildId, trial.PreviousBuildId,
-              "promoted", "Confirmed by user", DateTimeOffset.UtcNow, null)
-        };
+        return state.Promote(trial);
       });
     }
     if (error is not null)

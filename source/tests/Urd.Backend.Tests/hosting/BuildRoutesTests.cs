@@ -77,6 +77,7 @@ public sealed class BuildRoutesTests {
     Assert.Equal("promoted", confirmed.GetProperty("lastOutcome").GetProperty("status").GetString());
     BuildHostState state = fixture.Store.Read();
     Assert.Equal("new", state.CurrentBuildId);
+    Assert.Equal(trial.ReadyAtUtc, state.CurrentBuildReadyAtUtc);
     Assert.Equal("old", state.PreviousBuildId);
     Assert.Null(state.ActiveTrial);
     Assert.Equal("promoted", state.LastOutcome?.Status);

@@ -23,7 +23,16 @@ internal static class BuildHostProtocol {
 }
 
 internal sealed record BuildHostState(string? CurrentBuildId = null, string? PreviousBuildId = null,
-    BuildTrialState? ActiveTrial = null, BuildSwitchOutcome? LastOutcome = null);
+    BuildTrialState? ActiveTrial = null, BuildSwitchOutcome? LastOutcome = null, DateTimeOffset? CurrentBuildReadyAtUtc = null) {
+  internal BuildHostState Promote(BuildTrialState trial) => this with {
+    CurrentBuildId = trial.CandidateBuildId,
+    CurrentBuildReadyAtUtc = trial.ReadyAtUtc,
+    PreviousBuildId = trial.PreviousBuildId,
+    ActiveTrial = null,
+    LastOutcome = new(trial.AttemptId, trial.CandidateBuildId, trial.PreviousBuildId,
+        "promoted", "Confirmed by user", DateTimeOffset.UtcNow, null)
+  };
+}
 
 internal sealed record BuildCookieBackup(bool Existed, string? BackupPath);
 

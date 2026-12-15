@@ -69,7 +69,9 @@ internal static class BuildHost {
 
     string? launchedAttempt = null;
     while (!stopping.IsCancellationRequested) {
-      BuildHostState state = store.Read();
+      // Selection is not readiness. Clear the previous launch's signal before resolving the executable.
+      BuildHostState state = store.Update(current => current.ActiveTrial is null
+          ? current with { CurrentBuildReadyAtUtc = null } : current);
       BuildTrialState? trial = state.ActiveTrial;
       if (trial is not null && trial.Phase != BuildHostProtocol.Pending)
         throw new InvalidOperationException("Unexpected active build trial.");
@@ -121,8 +123,12 @@ internal static class BuildHost {
       }
       try {
         child.StandardInput.Close();
-        Task output = DrainAsync(child.StandardOutput, Console.Out, log, ready, true);
-        Task error = DrainAsync(child.StandardError, Console.Error, log, ready, false);
+        bool isTrial = trial is not null;
+        Task output = DrainAsync(child.StandardOutput, Console.Out, log, () => {
+          if (ready.TrySetResult() && !isTrial)
+            RecordReadiness(store, id);
+        });
+        Task error = DrainAsync(child.StandardError, Console.Error, log);
         Task exited = child.WaitForExitAsync(CancellationToken.None);
         string? rollbackReason = null;
         if (control?.Draining == true && trial is null) {
@@ -278,16 +284,27 @@ internal static class BuildHost {
     return start;
   }
 
-  private static async Task DrainAsync(StreamReader input, TextWriter output, BuildLog log, TaskCompletionSource ready, bool parseReady) {
+  private static void RecordReadiness(BuildHostStateStore store, string id) {
+    try {
+      // The child may already have queued a switch while its ready line was buffered.
+      store.Update(state => state.CurrentBuildId == id
+          ? state with { CurrentBuildReadyAtUtc = DateTimeOffset.UtcNow } : state);
+    } catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) {
+      // A missing receipt must not stop draining a live child's output.
+      Console.Error.WriteLine("Build host: could not record readiness.");
+    }
+  }
+
+  private static async Task DrainAsync(StreamReader input, TextWriter output, BuildLog log, Action? onReady = null) {
     while (await input.ReadLineAsync() is { } line) {
       log.Add(line);
       await output.WriteLineAsync(line);
-      if (!parseReady) continue;
+      if (onReady is null) continue;
       try {
         using var json = JsonDocument.Parse(line);
         if (json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("event", out var value)
             && value.ValueKind == JsonValueKind.String && value.GetString() == "urd-ready")
-          ready.TrySetResult();
+          onReady();
       } catch (JsonException) {
         // Ordinary server output is not necessarily JSON.
       }
@@ -296,8 +313,7 @@ internal static class BuildHost {
 
   private static void FinishConfirmed(BuildHostStateStore store, BuildTrialState trial) {
     BuildHostState result = store.Update(state => state.ActiveTrial?.AttemptId == trial.AttemptId && state.ActiveTrial.Phase == BuildHostProtocol.Confirmed
-        ? state with { CurrentBuildId = trial.CandidateBuildId, PreviousBuildId = trial.PreviousBuildId, ActiveTrial = null,
-            LastOutcome = new(trial.AttemptId, trial.CandidateBuildId, trial.PreviousBuildId, "promoted", "Confirmed by user", DateTimeOffset.UtcNow, null) } : state);
+        ? state.Promote(trial) : state);
     if (result.ActiveTrial?.AttemptId != trial.AttemptId)
       BuildHostRestore.TryDeleteBackup(trial.DbBackupPath, trial.CookieBackup);
   }

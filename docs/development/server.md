@@ -275,6 +275,12 @@ changes for a launch, set `URD_SKIP_CLI_SETUP=1`.
 
 ### Host control
 
+In host state, `currentBuildId` selects the build even before startup. `currentBuildReadyAtUtc`
+records when the host saw that child's `urd-ready` event. It clears before the next ordinary
+launch. A trial uses its own readiness time until Keep promotes it. Missing or null means
+no evidence of readiness. A timestamp does **not** verify the files on disk, another launch
+outside the host, or who controls a stopped profile.
+
 Only a cooperating `Host.sh --standalone` accepts lifecycle commands. This is a foreground
 Linux x64 launch directly from an interactive Bash session leader in a user session scope.
 A direct server, ordinary host, wrapper, managed service or unrecognised launch cannot opt in

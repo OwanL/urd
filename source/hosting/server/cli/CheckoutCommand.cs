@@ -5,9 +5,8 @@ namespace Urd.Server;
 
 internal static class CheckoutCommand {
   internal static async Task<int> RunAsync(string[] args) {
-    if (args is not (["test" or "build"] or ["test" or "build", "--source", _]) ||
-        args.Length == 3 && (string.IsNullOrWhiteSpace(args[2]) || args[2].StartsWith("--", StringComparison.Ordinal))) {
-      await Console.Error.WriteLineAsync("Usage: Urd.Server --cli test|build [--source <directory>]");
+    if (!TryParse(args, out string? source, out string? target)) {
+      await Console.Error.WriteLineAsync("Usage: urd test|build [--source <directory>] or urd package [--source <directory>] [--target <rid>]");
       return 2;
     }
     bool test = args[0] == "test";
@@ -16,12 +15,12 @@ internal static class CheckoutCommand {
       return 2;
     }
     try {
-      string? root = FindRoot(Environment.CurrentDirectory, args.Length == 3 ? args[2] : null);
+      string? root = FindRoot(Environment.CurrentDirectory, source);
       if (root is null) {
         await Console.Error.WriteLineAsync("No complete Urd checkout found. Specify --source <directory>.");
         return 2;
       }
-      return await RunWrapperAsync(root, test);
+      return await RunWrapperAsync(root, args[0], target);
     } catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or ArgumentException
         or InvalidOperationException or System.ComponentModel.Win32Exception) {
       await Console.Error.WriteLineAsync(failure.Message);
@@ -29,34 +28,59 @@ internal static class CheckoutCommand {
     }
   }
 
+  private static bool TryParse(string[] args, out string? source, out string? target) {
+    source = target = null;
+    if (args is not ["test" or "build" or "package", ..] || args.Length % 2 == 0)
+      return false;
+    for (int i = 1; i < args.Length; i += 2) {
+      string value = args[i + 1];
+      if (args[i] == "--source" && source is null && !string.IsNullOrWhiteSpace(value) && !value.StartsWith("--", StringComparison.Ordinal))
+        source = value;
+      else if (args[i] == "--target" && args[0] == "package" && target is null && value is "win-x64" or "linux-x64" or "osx-arm64")
+        target = value;
+      else
+        return false;
+    }
+    return true;
+  }
+
   internal static string? FindRoot(string cwd, string? source) {
     for (var directory = new DirectoryInfo(source is null ? cwd : Path.GetFullPath(source, cwd));
         directory is not null; directory = directory.Parent) {
       string root = directory.FullName;
       bool Has(string name) => File.Exists(Path.Combine(root, name));
-      if (Has("source/Urd.slnx") && Has("source/ui/package.json") && Has("Build.sh") && Has("Build.cmd") && Has("scripts/test.sh"))
+      if (Has("source/Urd.slnx") && Has("source/ui/package.json") && Has("scripts/build.sh") && Has("scripts/build.cmd") &&
+          Has("scripts/test.sh") && Has("scripts/package.sh") && Has("scripts/package.ps1"))
         return root;
       // A broken inner checkout or a different repository is not permission to run a parent's scripts.
-      if (source is not null || Path.Exists(Path.Combine(root, ".git")) || Has("source/Urd.slnx") || Has("Build.sh") || Has("Build.cmd"))
+      if (source is not null || Path.Exists(Path.Combine(root, ".git")) || Has("source/Urd.slnx") || Has("scripts/build.sh") || Has("scripts/build.cmd"))
         break;
     }
     return null;
   }
 
-  private static async Task<int> RunWrapperAsync(string root, bool test) {
+  private static async Task<int> RunWrapperAsync(string root, string command, string? target) {
     bool windows = OperatingSystem.IsWindows();
     if (windows && root.StartsWith(@"\\", StringComparison.Ordinal))
-      throw new ArgumentException("Build.cmd requires a local checkout drive.");
-    var start = new ProcessStartInfo(windows ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/bash") {
+      throw new ArgumentException("Checkout scripts require a local checkout drive.");
+    string interpreter = command == "package" ? @"WindowsPowerShell\v1.0\powershell.exe" : "cmd.exe";
+    var start = new ProcessStartInfo(windows ? Path.Combine(Environment.SystemDirectory, interpreter) : "/bin/bash") {
       WorkingDirectory = root,
       UseShellExecute = false
     };
-    if (windows) {
+    if (!windows) {
+      start.ArgumentList.Add($"./scripts/{command}.sh");
+    } else if (command == "package") {
+      foreach (string option in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", @".\scripts\package.ps1" })
+        start.ArgumentList.Add(option);
+    } else {
       start.ArgumentList.Add("/d");
       start.ArgumentList.Add("/c");
-      start.ArgumentList.Add(@".\Build.cmd");
-    } else {
-      start.ArgumentList.Add(test ? "./scripts/test.sh" : "./Build.sh");
+      start.ArgumentList.Add(@".\scripts\build.cmd");
+    }
+    if (target is not null) {
+      start.ArgumentList.Add("--target");
+      start.ArgumentList.Add(target);
     }
     BuildRunner.RemoveHostEnvironment(start);
     start.Environment.Remove("URD_BUILD_OUTPUT_ROOT");

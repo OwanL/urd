@@ -24,11 +24,26 @@ internal static class Program {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)]
   private static extern int MessageBoxW(IntPtr window, string text, string caption, uint type);
 
+  private static int RunCommand(string[] args) {
+    var start = new ProcessStartInfo(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Urd.Server.exe"))) {
+      UseShellExecute = false
+    };
+    start.ArgumentList.Add("--cli");
+    foreach (string argument in args)
+      start.ArgumentList.Add(argument);
+    using var child = Process.Start(start) ?? throw new IOException("Could not run the urd command.");
+    child.WaitForExit();
+    return child.ExitCode;
+  }
+
   private static int Main(string[] args) {
-    bool noOpen = args.Contains("--no-open", StringComparer.Ordinal);
+    bool command = string.Equals(Path.GetFileName(Environment.ProcessPath), "urd.exe", StringComparison.OrdinalIgnoreCase);
+    bool noOpen = command || args.Contains("--no-open", StringComparer.Ordinal);
     try {
       if (!OperatingSystem.IsWindows())
         throw new InvalidOperationException("This launcher requires Windows.");
+      if (command)
+        return RunCommand(args);
       var options = LauncherOptions.Parse(args);
       string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
       string custom = Path.Combine(root, "custom", "app", "Urd.Server.exe");
@@ -58,6 +73,11 @@ internal static class Program {
             UseShellExecute = false, WorkingDirectory = root, CreateNoWindow = true,
             RedirectStandardError = true, RedirectStandardOutput = true, RedirectStandardInput = true
           };
+          start.Environment.Remove("URD_PORTABLE_START");
+          if (options.DefaultProfile && executable != custom && File.Exists(Path.Combine(root, "app", "portable")) &&
+              Environment.GetEnvironmentVariable("URD_SKIP_CLI_SETUP") != "1" && !start.Environment.ContainsKey("URD_BUILD_OUTPUT_ROOT") &&
+              !start.Environment.Keys.Any(name => name.StartsWith("URD_HOST_", StringComparison.OrdinalIgnoreCase)))
+            start.Environment["URD_PORTABLE_START"] = "launcher";
           start.ArgumentList.Add("--data-root");
           start.ArgumentList.Add(options.DataRoot);
           start.ArgumentList.Add("--port");

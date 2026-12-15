@@ -184,9 +184,10 @@ hidden-icons overflow, unless it has been hidden in Settings → Personalization
 Use a CLI-capable `Urd.Server --cli` followed by a command. This enters the command handler
 before server initialisation. It doesn't use the browser API or start a second server for lookup.
 
-- `test` and `build` use the nearest enclosing Urd checkout. `--source <directory>` selects
+- `test`, `build` and `package` use the nearest enclosing Urd checkout. `--source <directory>` selects
   an exact checkout root. Only use a trusted checkout: these commands run its scripts and
   return their exit code. Tests require Linux x64. Building doesn't activate the result.
+  `package` requires a clean local commit; see [targets and versions](../releases/guide.md#build-a-maintainer-release-set).
 - For the commands below, append `--data-root <absolute directory>` to select a profile.
   Without it the command uses the OS user profile, not a directory in the checkout.
 
@@ -210,20 +211,21 @@ Log limits bound bytes and rows, not the time a stalled filesystem can take to r
 
 ### Command setup
 
-On Linux x64, a normal launch of a marked package through `Start.sh` attempts setup after
+A normal launch of a marked package through `Start.exe` or `Start.sh` attempts setup after
 the server starts listening. Successful registration is remembered across launches.
 `--no-open` still counts. To skip a launch, set `URD_SKIP_CLI_SETUP=1`. An explicit
 `--data-root` (even the default path), `--isolated-profile`, build, trial, direct server or
-host launch does not trigger registration. Windows and macOS do not have this setup path.
+host launch does not trigger registration.
 
-- `./app/Urd.Server --cli setup` registers the portable master. For a checkout, explicitly
+- Windows registers `app\cli` on the user PATH and links `urd.exe` to `Start.exe` on a hard-link capable volume. Open a fresh terminal. `urd remove` unregisters the directory and prevents automatic reinstallation. Use `app\Urd.Server.exe --cli setup` to register again.
+- On Unix, `./app/Urd.Server --cli setup` registers the portable master. For a checkout, explicitly
   choose a CLI-capable build: `./builds/<id>/app/Urd.Server --cli setup --master "$PWD"`
   from the checkout root. This selects the command runtime, **not** the profile's current build.
   Keep that build available. This is an explicit choice, not a check that the build was confirmed.
   Switching the running build never retargets the command.
-- Setup creates a per-user shim in `~/.local/bin`. If the directory isn't on PATH, it needs
+- Unix setup creates a per-user shim in `~/.local/bin`. If the directory isn't on PATH, it needs
   a writable, user-owned `.bashrc`, `.zshrc` or `.config/fish/config.fish` at the standard
-  location. It won't replace an unrelated command. Open a fresh shell after a PATH edit.
+  location. On macOS, Bash uses a login file instead, and setup can create a missing startup file. It won't replace an unrelated command. Open a fresh shell after a PATH edit.
   For other shells and custom locations, add the directory yourself and run setup explicitly.
   Removing the marked block stops Urd adding that directory to new agent shells. It does
   not remove the shim or strip a directory already on the inherited PATH.

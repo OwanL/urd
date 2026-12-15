@@ -6,6 +6,7 @@ internal sealed record LauncherOptions {
   public bool IsolatedProfile { get; private init; }
   public bool NoOpen { get; private init; }
   public bool NoTray { get; private init; }
+  public bool DefaultProfile { get; private init; }
   public bool Staged { get; private init; }
 
   public static LauncherOptions Parse(string[] args) => Parse(args,
@@ -53,6 +54,7 @@ internal sealed record LauncherOptions {
 
     if (isolatedProfile && dataRoot is not null)
       throw new ArgumentException("--isolated-profile cannot be combined with --data-root.", nameof(args));
+    bool defaultProfile = !isolatedProfile && dataRoot is null;
     dataRoot ??= isolatedProfile
         ? IsolatedDataRoot(temporaryDirectory)
         : DefaultDataRoot(localApplicationData);
@@ -60,7 +62,7 @@ internal sealed record LauncherOptions {
       throw new ArgumentException("Data root must be a nonempty, fully qualified path.", nameof(args));
     return new LauncherOptions {
       DataRoot = Path.GetFullPath(dataRoot), IsolatedProfile = isolatedProfile,
-      NoOpen = noOpen, NoTray = noTray, Staged = staged
+      NoOpen = noOpen, NoTray = noTray, Staged = staged, DefaultProfile = defaultProfile
     };
   }
 

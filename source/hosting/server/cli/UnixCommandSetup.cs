@@ -2,15 +2,16 @@ using System.Text.Json;
 
 namespace Urd.Server;
 
-[System.Runtime.Versioning.SupportedOSPlatform("linux")]
+[System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
 internal sealed class UnixCommandSetup {
+  private static readonly string[] BashLoginFiles = [".bash_profile", ".bash_login", ".profile"];
   private const string Failure = "Could not safely change the urd command. Check ~/.local/bin, PATH and shell startup files; run Urd.Server --cli setup to retry.";
   private readonly string home, bin, command, receipt;
 
   private UnixCommandSetup() {
     home = Environment.GetEnvironmentVariable("HOME") ?? "";
     if (!Path.IsPathFullyQualified(home) || home.Contains(':') || home.Any(char.IsControl) ||
-        home != Path.GetFullPath(home) || !LinuxProfileLease.OwnedPath(home, true))
+        home != Path.GetFullPath(home) || !UnixCommandFiles.OwnedPath(home, true))
       throw new IOException();
     bin = Path.Combine(home, ".local/bin");
     command = Path.Combine(bin, "urd");
@@ -26,7 +27,7 @@ internal sealed class UnixCommandSetup {
         _ = Plan();
         Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
       }
-      if (!LinuxProfileLease.OwnedPath(directory, true))
+      if (!UnixCommandFiles.OwnedPath(directory, true))
         throw new IOException();
     }
     return true;
@@ -59,12 +60,9 @@ internal sealed class UnixCommandSetup {
     if (Environment.ProcessPath != server || server.Any(char.IsControl))
       throw new IOException();
     // A package unpacked in builds/ is a version of that master, not a new master.
-    string master = repository ?? root;
-    for (var parent = Directory.GetParent(master); parent?.Parent is { } owner; parent = owner)
-      if (parent.Name == "builds" && File.Exists(Path.Combine(owner.FullName, "source/Urd.slnx")))
-        throw new IOException();
+    CommandSetup.CheckMaster(repository ?? root);
     if (repository is null) {
-      if (!LinuxProfileLease.OwnedPath(Path.Combine(root, "app/portable"), false))
+      if (!UnixCommandFiles.OwnedPath(Path.Combine(root, "app/portable"), false))
         throw new IOException();
     } else if (!Path.IsPathFullyQualified(repository) || Path.GetDirectoryName(root) != Path.Combine(Path.GetFullPath(repository), "builds") ||
         !File.Exists(Path.Combine(repository, "source/Urd.slnx"))) {
@@ -76,12 +74,12 @@ internal sealed class UnixCommandSetup {
   // but do not publish the command or edit a startup file until the server is listening.
   internal static UnixCommandSetup? Prepare(Dictionary<string, string> environment, string? pid) {
     if (pid != Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
-        !ProfileDiscovery.Supported || !environment.TryGetValue("PATH", out string? path) || path.Length == 0)
+        !environment.TryGetValue("PATH", out string? path) || path.Length == 0)
       return null;
     try {
       CheckTarget(null);
       var setup = new UnixCommandSetup();
-      using var guard = setup.CheckDirectories(create: false) ? LinuxProfileLease.LockDirectory(setup.bin) : null;
+      using var guard = setup.CheckDirectories(create: false) ? UnixCommandFiles.LockDirectory(setup.bin) : null;
       var saved = guard is null ? null : setup.ReadReceipt();
       if (saved is { Installing: false }) {
         // A completed setup is never repaired implicitly, even in the agent environment.
@@ -116,8 +114,8 @@ internal sealed class UnixCommandSetup {
   private CommandRegistration? ReadReceipt() {
     if (!Path.Exists(receipt))
       return null;
-    using var file = LinuxProfileLease.OpenRegularFile(receipt);
-    if (!LinuxProfileLease.OwnedPath(receipt, false) || file.Length > 32768 ||
+    using var file = UnixCommandFiles.OpenRegularFile(receipt);
+    if (!UnixCommandFiles.OwnedPath(receipt, false) || file.Length > 32768 ||
         JsonSerializer.Deserialize<CommandRegistration>(file) is not { Server: not null } saved ||
         !Path.IsPathFullyQualified(saved.Server) || saved.Server.Any(char.IsControl) ||
         !saved.Server.EndsWith("/app/Urd.Server", StringComparison.Ordinal))
@@ -128,9 +126,9 @@ internal sealed class UnixCommandSetup {
   private bool HasShim(CommandRegistration saved) {
     if (!Path.Exists(command))
       return false;
-    using var file = LinuxProfileLease.OpenRegularFile(command);
+    using var file = UnixCommandFiles.OpenRegularFile(command);
     byte[] expected = saved.Shim;
-    if (!LinuxProfileLease.OwnedPath(command, false) || file.Length != expected.Length)
+    if (!UnixCommandFiles.OwnedPath(command, false) || file.Length != expected.Length)
       throw new IOException();
     byte[] actual = new byte[expected.Length];
     file.ReadExactly(actual);
@@ -144,6 +142,8 @@ internal sealed class UnixCommandSetup {
     if (Path.Exists(command) || path.Any(entry => Path.Exists(Path.Combine(entry, "urd"))))
       throw new IOException();
     string? startup = path.Contains(bin) ? null : Path.GetFileName(Environment.GetEnvironmentVariable("SHELL")) switch {
+      "bash" when OperatingSystem.IsMacOS() => BashLoginFiles
+          .FirstOrDefault(name => Path.Exists(Path.Combine(home, name))) ?? ".bash_profile",
       "bash" => ".bashrc",
       "zsh" when Environment.GetEnvironmentVariable("ZDOTDIR") is null => ".zshrc",
       "fish" when Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is null => ".config/fish/config.fish",
@@ -157,7 +157,7 @@ internal sealed class UnixCommandSetup {
   private void Apply(bool remove, bool automatic) {
     if (!CheckDirectories(create: !remove))
       throw new IOException();
-    using var guard = LinuxProfileLease.LockDirectory(bin);
+    using var guard = UnixCommandFiles.LockDirectory(bin);
     var saved = ReadReceipt();
     if (automatic && saved is { Installing: false } || remove && saved?.Removed == true)
       return;
@@ -176,7 +176,7 @@ internal sealed class UnixCommandSetup {
     if (!remove && !installed)
       Publish(command, registration.Shim, replace: false);
     if (edit is not null)
-      Publish(edit.Path, edit.Updated, replace: true, edit);
+      Publish(edit.Path, edit.Updated, replace: !edit.Create, edit);
     if (remove && installed)
       File.Delete(command);
     Publish(receipt, JsonSerializer.SerializeToUtf8Bytes(registration with { Removed = remove, Installing = false }), replace: true);
@@ -189,9 +189,9 @@ internal sealed class UnixCommandSetup {
       File.SetUnixFileMode(file.SafeFileHandle, UnixFileMode.UserRead | UnixFileMode.UserWrite);
       file.Write(bytes);
       file.Flush();
-      if (edit is not null) {
+      if (edit is { Create: false }) {
         // Keep user changes, including text added after our block. Refuse stale snapshots.
-        using var current = LinuxProfileLease.OpenRegularFile(destination);
+        using var current = UnixCommandFiles.OpenRegularFile(destination);
         if (File.GetUnixFileMode(current.SafeFileHandle) != edit.Mode || !ReadShell(current).AsSpan().SequenceEqual(edit.Original))
           throw new IOException();
         File.SetUnixFileMode(file.SafeFileHandle, edit.Mode);
@@ -205,24 +205,27 @@ internal sealed class UnixCommandSetup {
   }
 
   private string StartupPath(string startup) {
-    if (startup is not (".bashrc" or ".zshrc" or ".config/fish/config.fish"))
+    if (startup is not (".bashrc" or ".zshrc" or ".config/fish/config.fish") &&
+        !(OperatingSystem.IsMacOS() && startup is ".bash_profile" or ".bash_login" or ".profile"))
       throw new IOException();
-    if (startup == ".config/fish/config.fish" && (!LinuxProfileLease.OwnedPath(Path.Combine(home, ".config"), true) ||
-        !LinuxProfileLease.OwnedPath(Path.Combine(home, ".config/fish"), true)))
+    if (startup == ".config/fish/config.fish" && (!UnixCommandFiles.OwnedPath(Path.Combine(home, ".config"), true) ||
+        !UnixCommandFiles.OwnedPath(Path.Combine(home, ".config/fish"), true)))
       throw new IOException();
     string path = Path.Combine(home, startup);
-    if (!LinuxProfileLease.OwnedPath(path, false))
+    if (!(OperatingSystem.IsMacOS() && !Path.Exists(path)) && !UnixCommandFiles.OwnedPath(path, false))
       throw new IOException();
     return path;
   }
 
-  private sealed record ShellEdit(string Path, UnixFileMode Mode, byte[] Original, byte[] Updated);
+  private sealed record ShellEdit(string Path, UnixFileMode Mode, byte[] Original, byte[] Updated, bool Create = false);
 
   private ShellEdit? CheckShell(CommandRegistration registration, bool allowExisting, bool remove = false) {
     if (registration.Startup is null)
       return null;
     string path = StartupPath(registration.Startup);
-    using var file = LinuxProfileLease.OpenRegularFile(path);
+    if (OperatingSystem.IsMacOS() && !Path.Exists(path))
+      return remove ? null : new(path, UnixFileMode.UserRead | UnixFileMode.UserWrite, [], registration.Block, Create: true);
+    using var file = UnixCommandFiles.OpenRegularFile(path);
     UnixFileMode mode = File.GetUnixFileMode(file.SafeFileHandle);
     if (!mode.HasFlag(UnixFileMode.UserWrite))
       throw new IOException();

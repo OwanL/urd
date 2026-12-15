@@ -8,21 +8,38 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { buildTarget, releaseTargets } from './package-target.mjs';
 
-const help = `Usage: node scripts/package.mjs (--all | --target <rid>) [--version <version>]
+const help = `Usage: urd package [--source <directory>] [--target <rid>]
 
-Build portable release archives from a clean Git checkout. Targets: ${releaseTargets.join(', ')}.
-Writes builds/releases/<version-or-commit>/ without replacing an existing set. Does not publish.`;
+Build portable archives from a clean Git checkout. Defaults to all targets: ${releaseTargets.join(', ')}.
+Writes packages/<version-or-dev-commit>/ without replacing an existing set. Does not publish.`;
+
+const versionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+function isVersion(version) {
+  const match = typeof version === 'string' && version.match(versionPattern);
+  return Boolean(match && !match[1]?.split('.').some(part => /^0\d+$/.test(part)));
+}
+
+export function validateVersion(version) {
+  if (!isVersion(version)) throw Error('Expected a version such as 0.1.0 or 0.1.0-preview.1.');
+  return version;
+}
 
 export function releaseOptions(args) {
   const { values } = parseArgs({ args, options: {
-    all: { type: 'boolean' }, target: { type: 'string' }, version: { type: 'string' }, help: { type: 'boolean' }
+    target: { type: 'string', multiple: true }, help: { type: 'boolean' }
   } });
   if (values.help) return { help };
-  if (Boolean(values.all) === (values.target !== undefined) || (values.target !== undefined && !releaseTargets.includes(values.target)))
-    throw Error(help);
-  if (values.version !== undefined && !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/.test(values.version))
-    throw Error('Expected a version such as 0.1.0 or 0.1.0-trial.1.');
-  return { targets: values.all ? releaseTargets : [values.target], version: values.version };
+  if (values.target && (values.target.length !== 1 || !releaseTargets.includes(values.target[0]))) throw Error(help);
+  return { targets: values.target ?? releaseTargets };
+}
+
+export function releaseLabel(root, revision, version) {
+  if (version !== undefined) return validateVersion(version);
+  const tags = command('git', ['tag', '--points-at', revision, '--list', 'v*'], root, true);
+  const versions = tags.split(/\r?\n/).map(tag => tag.slice(1)).filter(isVersion);
+  if (versions.length > 1) throw Error(`Multiple release tags at ${revision}: ${versions.join(', ')}`);
+  return versions[0] ?? `dev-${revision.slice(0, 12)}`;
 }
 
 function command(file, args, cwd, capture = false) {
@@ -38,7 +55,7 @@ export function cleanRevision(root) {
   if (command('git', ['rev-parse', '--show-prefix'], root, true) !== '')
     throw Error('Run from a Urd Git checkout, not an extracted source folder.');
   if (command('git', ['status', '--porcelain=v1', '--untracked-files=normal'], root, true))
-    throw Error('Release packaging needs a clean checkout. Commit the intended inputs, or use the local Build or Package command for edits.');
+    throw Error('Release packaging needs a clean checkout. Commit the intended inputs, or use urd build for local edits.');
   return command('git', ['rev-parse', '--verify', 'HEAD^{commit}'], root, true);
 }
 
@@ -89,8 +106,8 @@ export async function writeRelease(releases, label, assemble) {
 
 async function buildRelease(root, options) {
   const revision = cleanRevision(root);
-  const label = options.version ?? revision.slice(0, 12);
-  return writeRelease(join(root, 'builds/releases'), label, async pending => {
+  const label = releaseLabel(root, revision, process.env.URD_RELEASE_VERSION);
+  return writeRelease(join(root, 'packages'), label, async pending => {
     const scratch = await mkdtemp(join(tmpdir(), 'urd-release-'));
     try {
       console.log(`Packaging ${revision} for ${options.targets.join(', ')}`);
@@ -100,9 +117,9 @@ async function buildRelease(root, options) {
       const ui = join(tools, 'ui');
       const { engines } = JSON.parse(await readFile(join(ui, 'package.json'), 'utf8'));
       const { sdk } = JSON.parse(await readFile(join(tools, 'global.json'), 'utf8'));
-      // npm.cmd isn't an executable. On Windows use the npm CLI shipped beside node.exe.
+      // npm.cmd isn't an executable. On Windows use the npm CLI selected by the bootstrap.
       const npm = process.platform === 'win32' ? process.execPath : 'npm';
-      const npmArgs = process.platform === 'win32' ? [join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')] : [];
+      const npmArgs = process.platform === 'win32' ? [process.env.URD_NPM_CLI ?? join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')] : [];
       if (process.versions.node !== engines.node || command(npm, [...npmArgs, '--version'], ui, true) !== engines.npm ||
           command('dotnet', ['--version'], tools, true) !== sdk.version)
         throw Error(`Release builds require Node ${engines.node}, npm ${engines.npm} and .NET SDK ${sdk.version}.`);
@@ -123,8 +140,7 @@ async function buildRelease(root, options) {
         await cp(join(capture, 'source'), join(work, 'source'), { recursive: true });
         await cp(join(ui, 'dist'), join(work, 'source/ui/dist'), { recursive: true });
         await cp(capture, output, { recursive: true });
-        const modes = target === 'win-x64' ? [] : ['--executables', join(scratch, 'executables')];
-        command('dotnet', [seedDll, output, '--target', target, ...modes], tools);
+        command('dotnet', [seedDll, output, '--target', target, '--executables', join(scratch, 'executables')], tools);
         await buildTarget({ target, capture, work, output, archiveDll, run });
         const name = archiveName(target, label);
         command('dotnet', [archiveDll, 'archive', target, output, join(pending, name)], tools);

@@ -2,6 +2,7 @@
 /data/
 /app/
 /builds/
+/packages/
 /artifacts/
 /custom/
 /.tools/

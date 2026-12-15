@@ -14,7 +14,7 @@ git diff urd-base        # tracked changes since this copy shipped
 
 Restore a deleted file, or deliberately discard its edits, with `git restore --source=urd-base -- path/to/file`. To retain work, stage only the intended files, review `git diff --cached`, and commit. The baseline recovers shipped source, not earlier uncommitted edits.
 
-For local edits, use `Package.cmd` or `./Package.sh`: they package the current editable source, including uncommitted changes, for the current platform. The maintainer command `urd package` is different: it requires a clean Git checkout, packages all supported platforms by default (or one with `--target`), and writes release archives under `packages/<version>/`. It does not publish to GitHub.
+Use `urd build` to try local edits. Commit them before sharing: `urd package` requires a clean local checkout, packages all supported platforms by default (or one with `--target`), and writes archives under `packages/<version>/`. It does not publish to GitHub.
 
 A local package captures a fresh source snapshot and gives its recipient one new release commit, not the builder's `.git`: prior commits, deleted objects, hooks, remotes, reflogs and personal Git identity are excluded. `scripts/.urd-base`, if present, separately records the builder's revision for provenance; use `urd-base` to recover shipped files. Runtime, chats, profile and build output are not in the baseline. Review authored source for secrets before sharing: a credential pasted into source is still source.
 
@@ -40,6 +40,6 @@ Install or extract the new release alongside the old one. To start clean, just u
    ```
 
    Resolve and stage conflicts, then run `git rebase --continue`; or run `git rebase --abort` and `git switch custom` to return to the new baseline. Review merge-heavy branches separately.
-4. Build and test with a fresh absolute temporary `--data-root`: on Windows run `Package.cmd`, extract its ZIP and launch `Start.exe`; on Linux or macOS run `./Build.sh` and launch `Start.sh` in the newly printed folder. Normal launches instead use the shared per-user profile, so stop the current build before switching. If satisfied, run `git switch custom` and `git merge --ff-only try-update`.
+4. Build and test with a fresh absolute temporary `--data-root`: run `urd build`, then on Windows launch `staged\Start.exe`; on Linux or macOS launch `Start.sh` in the newly printed folder. Normal launches instead use the shared per-user profile, so stop the current build before switching. If satisfied, run `git switch custom` and `git merge --ff-only try-update`.
 
 Moving source does not move chats. Copy-local `data/` is ignored. Publishing to a remote is a separate deliberate Git action. See the [release guide](guide.md) for builds, activation and profile ownership.

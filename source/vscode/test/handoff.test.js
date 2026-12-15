@@ -86,20 +86,26 @@ test('rejects stale, future and oversized handoffs', windowsFileSystem, async t 
   await assert.rejects(readTrayHandoff(uri(), { environment, now: () => now }), /invalid or expired/);
 });
 
-test('rejects an overwrite observed during the read', async () => {
-  const stat = {
-    isFile: () => true,
-    size: 2,
-    mtimeMs: 1000,
-  };
+function readWithTimestamps(before, after = before) {
+  const content = Buffer.from(JSON.stringify({ token, root: 'C:\\Urd' }));
+  const timestamps = [before, after];
   const handle = {
-    stat: async () => ({ ...stat, mtimeMs: stat.mtimeMs++ === 1000 ? 1000 : 1001 }),
-    read: async () => ({ bytesRead: 2 }),
+    stat: async () => ({ isFile: () => true, size: content.length, mtimeMs: timestamps.shift() }),
+    read: async buffer => ({ bytesRead: content.copy(buffer) }),
     close: async () => {},
   };
-  await assert.rejects(readTrayHandoff(uri(), {
+  return readTrayHandoff(uri(), {
     environment: { LOCALAPPDATA: 'C:\\Local' },
     fileSystem: { open: async () => handle },
     now: () => 1000,
-  }), /invalid or expired/);
+  });
+}
+
+test('accepts a handoff written within the current clock millisecond but not the next', async () => {
+  assert.equal(await readWithTimestamps(1000.9), 'C:\\Urd');
+  await assert.rejects(readWithTimestamps(1001), /invalid or expired/);
+});
+
+test('rejects an overwrite within the same millisecond during the read', async () => {
+  await assert.rejects(readWithTimestamps(999.1, 999.2), /invalid or expired/);
 });

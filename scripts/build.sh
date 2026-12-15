@@ -42,7 +42,7 @@ dotnet publish "$project" "${properties[@]}" -c Release -o "$copy/app" --no-rest
 for file in "libhostfxr.$lib" "libe_sqlite3.$lib" "libSkiaSharp.$lib" wwwroot/index.html .playwright/package/cli.js; do
   [[ -f "$copy/app/$file" ]] || { echo "Missing published file: $file" >&2; exit 1; }
 done
-for file in Urd.Server "fd/$rid/fd" ".playwright/node/$driver/node"; do
+for file in Urd.Server agent-bin/urd "fd/$rid/fd" ".playwright/node/$driver/node"; do
   [[ -x "$copy/app/$file" ]] || { echo "Missing published executable: $file" >&2; exit 1; }
 done
 node - "$copy" "$work/source/backend/harness/storage/DatabaseSchema.cs" "$root" "$name" "$rid" <<'NODE'

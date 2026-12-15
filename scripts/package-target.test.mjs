@@ -31,7 +31,7 @@ for (const [target, [server, fd, node, ...native]] of Object.entries(platforms))
         commands.push({ command, args, options });
         if (args[0] === 'publish') {
           const dest = args[args.indexOf('-o') + 1];
-          const files = args[1].includes('Launcher') ? ['Start.exe'] : [server, 'Urd.Server.dll',
+          const files = args[1].includes('Launcher') ? ['Start.exe'] : [server, 'agent-bin/urd', 'Urd.Server.dll',
             'Urd.Server.runtimeconfig.json', 'wwwroot/index.html', `fd/${target}/${fd}`,
             `.playwright/node/${node}`, '.playwright/package/cli.js', '.playwright/package/browsers.json', ...native];
           for (const file of files) await put(dest, file);
@@ -51,6 +51,7 @@ for (const [target, [server, fd, node, ...native]] of Object.entries(platforms))
       assert.equal(commands.filter(c => c.args[0] === 'publish').length, target === 'win-x64' ? 2 : 1);
       if (target !== 'win-x64' && process.platform !== 'win32') {
         assert.ok((await stat(path.join(output, 'app', server))).mode & 0o111);
+        assert.equal((await stat(path.join(output, 'app/agent-bin/urd'))).mode & 0o777, 0o755);
         assert.equal((await stat(path.join(output, 'Host.sh'))).mode & 0o777, 0o755);
       }
     } finally {

@@ -20,7 +20,7 @@ Only one host may own a profile at a time. Different builds may use it sequentia
 
 Use the editable source in a writable copy, not generated `app/`, `custom/` or `staged/` files. Builds and packages resolve pinned tools, fetching missing tools into a per-user cache; cold builds require network access. Do not install global tools or change pins just to build. Review source for secrets before sharing.
 
-On first normal launch, `Start.exe` or `Start.sh` attempts to register `urd` on your user PATH. Open a new terminal. See [setup and repair](../development/server.md#command-setup) for opt-outs and supported shells. For a developer checkout with no installed command, run `bash scripts/build.sh` or `scripts\build.cmd` to build the first CLI-capable server, then invoke it with `--cli`.
+If `urd` is missing from PATH, Urd makes it available in chat shells from the running build. Normal package launches through `Start.exe` or `Start.sh` also try to register it for new terminals. See [setup and repair](../development/server.md#command-setup) for opt-outs and supported shells. For a developer checkout with no installed command, run `bash scripts/build.sh` or `scripts\build.cmd` to build the first CLI-capable server, then invoke it with `--cli`.
 
 - `urd build` stages current edits without activating them. Windows writes `staged/` and `staged/snapshot/`; Unix prints a new runnable folder under `builds/`.
 - `urd package` builds archives from a clean local commit, not from the last stage. No prior build or remote is required. See [package options](#build-a-maintainer-release-set).
@@ -45,10 +45,10 @@ On Windows with stable desktop VS Code, tray **Open in VS Code** installs the bu
 
 Extract the tarball in a writable folder, and run `./Start.sh --isolated-profile` from the extraction. Keep the terminal open; Ctrl+C stops the backend. For headless use `./Start.sh --no-open --isolated-profile` and open the printed loopback address on that host. Use `--data-root <absolute-path>` instead of `--isolated-profile` to reuse a test profile. Launch requires no SDK, Node, npm, Git or `sudo`.
 
-**Unix command setup.** The first normal `Start.sh` launch of a new package
+**Unix command setup.** When `urd` is missing, a normal `Start.sh` launch of a package
 tries to register `~/.local/bin/urd`. If needed, it adds a marked PATH block to a supported
 shell startup file. `--no-open` does not suppress setup. Use `URD_SKIP_CLI_SETUP=1 ./Start.sh`
-to skip it on that launch. Isolated and explicit-profile launches skip it automatically.
+to skip both chat and user PATH changes. Isolated and explicit-profile launches skip only permanent setup.
 Use `urd remove` before moving or removing a registered package. See [CLI setup and repair](../development/server.md#command-setup).
 
 Edit extracted `source/` and run `urd build`; start `Start.sh` in the newly printed folder with an isolated profile. To share the edits commit them and run `urd package` in the copy containing them. Normal launches share the per-user profile and require stopping the previous host first. Linux uses a foreground launcher, with no desktop registration.

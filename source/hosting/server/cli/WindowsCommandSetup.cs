@@ -18,13 +18,12 @@ internal static class WindowsCommandSetup {
       Console.Error.WriteLine(CommandLine.Usage);
       return 2;
     }
-    return Apply(args[0] == "remove", automatic: false, null);
+    return Apply(args[0] == "remove", automatic: false);
   }
 
-  internal static CommandSetup? Prepare(Dictionary<string, string> environment) =>
-      Apply(remove: false, automatic: true, environment) == 0 ? new(() => Apply(remove: false, automatic: true, null)) : null;
+  internal static void Install() => Apply(remove: false, automatic: true);
 
-  private static int Apply(bool remove, bool automatic, Dictionary<string, string>? preview) {
+  private static int Apply(bool remove, bool automatic) {
     try {
       using var mutex = new Mutex(false, @"Local\Urd-CommandSetup");
       try {
@@ -34,7 +33,7 @@ internal static class WindowsCommandSetup {
         // Re-read both the receipt and PATH after an interrupted setup.
       }
       try {
-        Update(remove, automatic, preview);
+        Update(remove, automatic);
       } finally {
         mutex.ReleaseMutex();
       }
@@ -46,7 +45,7 @@ internal static class WindowsCommandSetup {
     }
   }
 
-  private static void Update(bool remove, bool automatic, Dictionary<string, string>? preview) {
+  private static void Update(bool remove, bool automatic) {
     using var settings = Registry.CurrentUser.OpenSubKey(Receipt);
     string? saved = settings?.GetValue(Value) as string;
     if (saved == Removed && (automatic || remove))
@@ -62,7 +61,7 @@ internal static class WindowsCommandSetup {
         return;
       throw new IOException();
     }
-    using var user = Registry.CurrentUser.OpenSubKey("Environment", writable: preview is null) ?? throw new IOException();
+    using var user = Registry.CurrentUser.OpenSubKey("Environment", writable: true) ?? throw new IOException();
     // Environment.SetEnvironmentVariable expands existing %...% entries and loses REG_EXPAND_SZ.
     object? raw = user.GetValue("Path", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
     var kind = raw is null ? RegistryValueKind.ExpandString : user.GetValueKind("Path");
@@ -81,12 +80,7 @@ internal static class WindowsCommandSetup {
       if (current.Split(';').Concat(Environment.ExpandEnvironmentVariables(path).Split(';'))
           .Where(entry => !Same(entry)).Any(HasCommand))
         throw new IOException();
-      EnsureCommand(directory, create: preview is null);
-      if (preview is not null) {
-        if (!current.Split(';').Any(Same))
-          preview["PATH"] = $"{current};{directory}";
-        return;
-      }
+      EnsureCommand(directory);
     }
     string updated = path;
     if (remove)
@@ -107,7 +101,7 @@ internal static class WindowsCommandSetup {
       receipt.SetValue(Value, Removed);
   }
 
-  private static bool HasCommand(string entry) => entry.Length > 0 &&
+  internal static bool HasCommand(string entry) => entry.Length > 0 &&
       Commands.Any(name => File.Exists(Path.Combine(entry.Trim('"'), name)));
 
   private static string CommandDirectory() {
@@ -122,7 +116,7 @@ internal static class WindowsCommandSetup {
 
   // The launcher also forwards CLI arguments directly, without shell parsing. Keep
   // its second name inside the package; removal only needs to unregister PATH.
-  private static void EnsureCommand(string directory, bool create) {
+  private static void EnsureCommand(string directory) {
     string launcher = Path.GetFullPath(Path.Combine(directory, "..", "..", "Start.exe"));
     string command = Path.Combine(directory, "urd.exe");
     if (!File.Exists(launcher))
@@ -137,8 +131,6 @@ internal static class WindowsCommandSetup {
         return;
       }
     }
-    if (!create)
-      return;
     Directory.CreateDirectory(directory);
     if (!CreateHardLinkW(command, launcher, 0))
       throw new IOException($"Could not link urd.exe (Windows error {Marshal.GetLastPInvokeError()}).");

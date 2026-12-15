@@ -55,7 +55,7 @@ export async function buildTarget({ target, capture, work, output, run, archiveD
     await copyFile(path.join(launcherOutput, 'Start.exe'), path.join(output, 'Start.exe'));
   }
 
-  const files = [platform.server, 'Urd.Server.dll', 'Urd.Server.runtimeconfig.json',
+  const files = [platform.server, 'agent-bin/urd', 'Urd.Server.dll', 'Urd.Server.runtimeconfig.json',
     'wwwroot/index.html', `fd/${target}/${platform.fd}`, `.playwright/node/${platform.node}`,
     '.playwright/package/cli.js', '.playwright/package/browsers.json', ...platform.native];
   for (const file of files) await requireFile(app, file);
@@ -68,7 +68,7 @@ export async function buildTarget({ target, capture, work, output, run, archiveD
   }
 
   if (target !== 'win-x64' && process.platform !== 'win32') {
-    for (const file of [platform.server, `fd/${target}/${platform.fd}`, `.playwright/node/${platform.node}`])
+    for (const file of [platform.server, 'agent-bin/urd', `fd/${target}/${platform.fd}`, `.playwright/node/${platform.node}`])
       await chmod(path.join(app, file), 0o755);
     for (const file of ['Start.sh', 'Host.sh', 'scripts/build.sh']) {
       await requireFile(output, file);

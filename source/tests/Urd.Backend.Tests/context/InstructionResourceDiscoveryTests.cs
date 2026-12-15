@@ -224,6 +224,7 @@ public sealed class InstructionResourceDiscoveryTests : IDisposable {
 
     Assert.Contains(resources.Skills, skill => skill.Name == "diagnose");
     Assert.Contains(resources.Skills, skill => skill.Name == "customize-urd");
+    Assert.Contains(resources.Skills, skill => skill.Name == "urd-cli");
   }
 
   [Theory]

@@ -22,6 +22,13 @@ replaces the later conversation but does not undo tool effects. Reopening never 
 See the [UI guide](docs/development/ui.md) for workspace behavior and
 [browser guide](docs/features/browser.md) for browser handoff.
 
+## Command line
+
+Run `urd --help` in a fresh terminal, or use `./app/Urd.Server --cli --help` from a
+portable copy (`.\app\Urd.Server.exe --cli --help` on Windows). `urd build` stages local
+edits without switching builds. `urd package` creates archives from a clean Git commit.
+On Linux x64, `urd doctor` checks the [running profile](docs/development/server.md#local-cli).
+
 ## Start here
 
 - [Documentation](docs/README.md): the topic index.

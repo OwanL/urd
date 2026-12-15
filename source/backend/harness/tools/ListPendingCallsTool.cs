@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Urd.Core.Context;
 
 namespace Urd.Core.Tools;
 
@@ -41,7 +42,7 @@ internal sealed class ListPendingCallsTool(PendingToolCalls pending, TimeProvide
 
     if (unchangedPoll)
       return Task.FromResult(new ToolOutput("Pending background work is unchanged. Do not poll. " +
-          "If you're only waiting, end your response without calling another tool. Urd will resume you when a result arrives.", []));
+          SharedAgentGuidance.BackgroundWait, []));
 
     JsonElement calls = JsonSerializer.SerializeToElement(snapshot, JsonSerializerOptions.Web);
     return Task.FromResult(new ToolOutput(calls.GetRawText(), [], calls));

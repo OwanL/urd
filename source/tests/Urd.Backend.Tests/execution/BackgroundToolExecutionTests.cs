@@ -229,7 +229,7 @@ public sealed class BackgroundToolExecutionTests {
       string placeholder = Assert.IsType<string>(Assert.Single(client.Requests[1].SelectMany(message => message.Contents)
           .OfType<FunctionResultContent>()).Result);
       Assert.StartsWith("Background tool started:", placeholder);
-      Assert.Contains("end your response without calling another tool", placeholder, StringComparison.Ordinal);
+      Assert.Contains("one short sentence naming what you're waiting for", placeholder, StringComparison.Ordinal);
       Assert.Equal(placeholder, Assert.IsType<string>(Assert.Single(client.LastRequest.SelectMany(message => message.Contents)
           .OfType<FunctionResultContent>()).Result));
       ChatMessage completion = Assert.Single(client.LastRequest,

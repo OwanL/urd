@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
+using Urd.Core.Context;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
 using Urd.Core.Tools;
@@ -36,7 +37,7 @@ internal sealed class ToolResultCodec(ToolImageStore images) {
 
   internal static string BackgroundStarted(Guid requestId, string callId) =>
       "Background tool started: " + JsonSerializer.Serialize(new { request_id = requestId, call_id = callId })
-      + ". If you have no other work, end your response without calling another tool. Urd will resume you when a result arrives.";
+      + ". " + SharedAgentGuidance.BackgroundWait;
 
   internal List<AIContent> ReadModelCompletion(
       string callId, string name, ExecutionOutcome outcome, string resultJson) {

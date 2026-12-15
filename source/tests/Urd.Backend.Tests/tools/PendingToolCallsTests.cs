@@ -95,7 +95,8 @@ public sealed class PendingToolCallsTests {
       ToolOutput repeated = await list.RunAsync(Arguments, context, CancellationToken.None);
       Assert.Null(repeated.Details);
       Assert.DoesNotContain(first.Text, repeated.Text, StringComparison.Ordinal);
-      Assert.Contains("without calling another tool", repeated.Text, StringComparison.Ordinal);
+      Assert.Contains("one short sentence naming what you're waiting for", repeated.Text, StringComparison.Ordinal);
+      Assert.Contains("Don't call another tool or give a final report", repeated.Text, StringComparison.Ordinal);
 
       var otherAgentList = new ListPendingCallsTool(pending, clock);
       Assert.Equal(first.Text, (await otherAgentList.RunAsync(Arguments, context, CancellationToken.None)).Text);

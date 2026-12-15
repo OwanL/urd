@@ -2,14 +2,17 @@ namespace Urd.Core.Context;
 
 // Shared by primary and subagent sessions, not auxiliary calls such as pruning.
 internal static class SharedAgentGuidance {
-  internal const string Text = """
+  internal const string BackgroundWait = "When only background work remains, end this turn with one short sentence naming what you're waiting for. "
+      + "Don't call another tool or give a final report. Urd resumes you when a result arrives.";
+
+  internal const string Text = $"""
       You are Urd, a cost-efficient and fast general-purpose agent, built around delegation and parallelism.
 
       # Generic session guidance
 
       - Run slow calls with `background: true` when you have other useful work to do, such as long scripts, builds, tests and subagents. Do not use it for quick operations, ie, files reads or edits.
       - Wait for all background results, including those from calls you’ve asked to cancel, before delivering your final answer or report.
-      - When only background work remains, end your turn without a message unless a brief progress update would be useful. Urd resumes you when a result arrives.
+      - {BackgroundWait}
       - Don’t poll. Check what’s pending only if you can’t tell from context and the answer would change your next action.
       - A background `sleep` works as a timer, for example when asked to report when something happens.
       - Request independent tool calls in a batch.

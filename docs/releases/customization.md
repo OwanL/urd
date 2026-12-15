@@ -14,7 +14,9 @@ git diff urd-base        # tracked changes since this copy shipped
 
 Restore a deleted file, or deliberately discard its edits, with `git restore --source=urd-base -- path/to/file`. To retain work, stage only the intended files, review `git diff --cached`, and commit. The baseline recovers shipped source, not earlier uncommitted edits.
 
-A package captures a fresh source snapshot and gives its recipient one new release commit, not the builder's `.git`: prior commits, deleted objects, hooks, remotes, reflogs and personal Git identity are excluded. `scripts/.urd-base`, if present, separately records the builder's revision for provenance; use `urd-base` to recover shipped files. Runtime, chats, profile and build output are not in the baseline. Review authored source for secrets before sharing: a credential pasted into source is still source.
+For local edits, use `Package.cmd` or `./Package.sh`: they package the current editable source, including uncommitted changes, for the current platform. The maintainer command `urd package` is different: it requires a clean Git checkout, packages all supported platforms by default (or one with `--target`), and writes release archives under `packages/<version>/`. It does not publish to GitHub.
+
+A local package captures a fresh source snapshot and gives its recipient one new release commit, not the builder's `.git`: prior commits, deleted objects, hooks, remotes, reflogs and personal Git identity are excluded. `scripts/.urd-base`, if present, separately records the builder's revision for provenance; use `urd-base` to recover shipped files. Runtime, chats, profile and build output are not in the baseline. Review authored source for secrets before sharing: a credential pasted into source is still source.
 
 ## Carry edits to a newer release
 

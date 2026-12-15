@@ -27,9 +27,8 @@ See the [UI guide](docs/development/ui.md) for workspace behavior and
 - [Documentation](docs/README.md): the topic index.
 - [Customize Urd](source/backend/harness/context/skills/customize-urd/SKILL.md): edit, stage or
   package your copy without switching the running application.
-- [Build and release](docs/releases/guide.md): portable builds, platform targets, Windows
-  installation and isolated trials. `node scripts/package.mjs --all` packages all portable
-  targets from one clean commit.
+- [Build and release](docs/releases/guide.md): local builds and packages, maintainer release
+  archives with `urd package`, platform targets, Windows installation and isolated trials.
 - [Carry your changes forward](docs/releases/customization.md): review the shipped source
   baseline and bring local commits to a newer release.
 - [Development](docs/development/backend.md): backend commands;

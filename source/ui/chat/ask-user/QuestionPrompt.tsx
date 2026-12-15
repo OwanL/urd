@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
+import { useTextComposition } from "../useTextComposition.ts";
 import { QuestionMarkdown } from "./QuestionMarkdown.tsx";
 
 interface QuestionPromptProps {
@@ -22,7 +23,7 @@ export function QuestionPrompt({
   const customButton = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const focusEditor = useRef(false);
-  const composing = useRef(false);
+  const { isComposing, ...compositionEvents } = useTextComposition();
   const editorId = useId();
   const hasChoices = question.answers.length > 0;
   const context = question.context?.trim();
@@ -115,14 +116,9 @@ export function QuestionPrompt({
             maxLength={8000}
             value={draft}
             onInput={(event) => onDraft(event.currentTarget.value)}
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={() => {
-              composing.current = false;
-            }}
+            {...compositionEvents}
             onKeyDown={(event) => {
-              if (event.isComposing || event.keyCode === 229 || composing.current) return;
+              if (isComposing(event)) return;
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 submitDraft();

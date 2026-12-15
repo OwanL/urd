@@ -11,6 +11,7 @@ import type {
 import type { MessageEditing } from "./MessageEditing.ts";
 import { submissionTextError } from "../../sessions/inputs/UserMessageSubmission.ts";
 
+import { useTextComposition } from "../useTextComposition.ts";
 import { DraftImagePreviews } from "../user-images/DraftImagePreviews.tsx";
 import { imageLimitError, imageModelError, maxUserImages } from "../user-images/ImagePaste.ts";
 import type { ImageUploads } from "../user-images/useImageUploads.ts";
@@ -135,6 +136,7 @@ export function InlineMessageEditor({
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<HTMLDivElement>(null);
+  const { isComposing, ...compositionEvents } = useTextComposition();
   const editing = draft.status === "editing";
   const textError = submissionTextError(draft.text);
   const images = draft.images ?? [];
@@ -194,7 +196,7 @@ export function InlineMessageEditor({
       ref={editor}
       tabIndex={-1}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.isComposing && !draft.submission) {
+        if (event.key === "Escape" && !isComposing(event) && !draft.submission) {
           event.preventDefault();
           onCancel();
         }
@@ -221,8 +223,9 @@ export function InlineMessageEditor({
         value={draft.text}
         readOnly={!editing}
         onInput={(event) => context.controller.change(context.sessionId, event.currentTarget.value)}
+        {...compositionEvents}
         onKeyDown={(event) => {
-          if (event.isComposing || event.keyCode === 229) return;
+          if (isComposing(event)) return;
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
             save();

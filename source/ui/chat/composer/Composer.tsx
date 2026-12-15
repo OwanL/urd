@@ -1,6 +1,7 @@
 import "../../controls/selector.css";
 import type { ComponentChildren, RefObject, TargetedKeyboardEvent } from "preact";
-import { useCallback, useRef } from "preact/hooks";
+import { useCallback } from "preact/hooks";
+import { useTextComposition } from "../useTextComposition.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import { ComposerAction, type ComposerActionState } from "./ComposerAction.tsx";
 import { composerSubmissionState } from "./ComposerSubmission.ts";
@@ -115,7 +116,7 @@ export function Composer({
   indicators,
 }: ComposerProps) {
   const focusInput = useCallback(() => input.current?.focus({ preventScroll: true }), [input]);
-  const composing = useRef(false);
+  const { isComposing, ...compositionEvents } = useTextComposition();
   const locked = selectionLocked || (working && !manualCompaction) || stopping || starting;
   const submission = composerSubmissionState(
     text,
@@ -172,14 +173,7 @@ export function Composer({
   useComposerSizing(input, text);
 
   function send(event: TargetedKeyboardEvent<HTMLTextAreaElement>) {
-    if (
-      event.key !== "Enter" ||
-      event.shiftKey ||
-      event.isComposing ||
-      event.keyCode === 229 ||
-      composing.current
-    )
-      return;
+    if (event.key !== "Enter" || event.shiftKey || isComposing(event)) return;
     event.preventDefault();
     if (canSubmit) submit();
   }
@@ -210,12 +204,7 @@ export function Composer({
         readOnly={readOnly}
         onInput={(event) => onTextChange(event.currentTarget.value)}
         onKeyDown={send}
-        onCompositionStart={() => {
-          composing.current = true;
-        }}
-        onCompositionEnd={() => {
-          composing.current = false;
-        }}
+        {...compositionEvents}
       />
       <ComposerControls
         selectionLayoutKey={`${modelLabel}:${reasoningEffort}:${hasProviders}`}

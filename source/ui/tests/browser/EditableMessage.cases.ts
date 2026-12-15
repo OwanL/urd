@@ -27,6 +27,42 @@ void test("a failed edit read replaces loading with the error and keeps Save dis
   assert.equal(await page.getByRole("button", { name: "Save" }).isDisabled(), true);
 });
 
+void test("composition keys leave a valid edit open until Enter saves it once", async (t) => {
+  const page = await fixture.newPage(t);
+  page.setDefaultTimeout(5_000);
+  const saves: string[] = [];
+  await page.route("**/api/sessions/chat/message-edits", (route) => {
+    const { text, operationId } = route.request().postDataJSON();
+    saves.push(text);
+    return route.fulfill({
+      json: { sessionId: "chat", operationId, historyRevision: 2, executionId: "next" },
+    });
+  });
+  await page.goto(await fixture.url());
+  await page.getByRole("button", { name: "Edit message" }).press("Enter");
+  const draft = page.getByRole("textbox", { name: "Edit message" });
+  await draft.fill("雪");
+  assert.equal(await page.getByRole("button", { name: "Save" }).isEnabled(), true);
+  const checkKeys = async (marker: KeyboardEventInit) => {
+    for (const key of ["Enter", "Escape"]) {
+      await draft.dispatchEvent("keydown", { key, ...marker });
+      assert.ok(await draft.isVisible(), `${key} must not close the editor`);
+      assert.ok(await draft.isEditable(), `${key} must not start saving`);
+    }
+  };
+  await draft.dispatchEvent("compositionstart");
+  await checkKeys({});
+  await draft.dispatchEvent("compositionend");
+  await checkKeys({ isComposing: true });
+  await checkKeys({ keyCode: 229 });
+  assert.equal(await draft.inputValue(), "雪");
+  await draft.press("Shift+Enter");
+  assert.equal(await draft.inputValue(), "雪\n");
+  await draft.press("Enter");
+  await draft.waitFor({ state: "detached" });
+  assert.deepEqual(saves, ["雪\n"]);
+});
+
 void test("the edit action follows the prompt, not the empty transcript row", async (t) => {
   const url = await fixture.url();
   const page = await fixture.newPage(t, { viewport: { width: 1200, height: 400 } });

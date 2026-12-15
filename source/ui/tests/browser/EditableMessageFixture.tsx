@@ -35,18 +35,23 @@ function Fixture() {
   const [chat, setChat] = useState(() => newChat(null));
   const [mounted, setMounted] = useState(true);
   const uploads = useImageUploads("chat", entry, [], () => false);
-  const controller = new MessageEditing(
-    client,
-    {
-      read: () => ({ chats: { chat } }),
-      updateChat: (_id, update) => {
-        setChat(update);
-        return true;
+  const [controller] = useState(() => {
+    // Save reads its journal immediately, before the next render.
+    let current = chat;
+    return new MessageEditing(
+      client,
+      {
+        read: () => ({ chats: { chat: current } }),
+        updateChat: (_id, update) => {
+          current = update(current);
+          setChat(current);
+          return true;
+        },
+        canPersist: () => true,
       },
-      canPersist: () => true,
-    },
-    () => {},
-  );
+      () => {},
+    );
+  });
   return (
     <div style={{ position: "absolute", insetInline: 0, paddingBottom: 24 }}>
       <input aria-label="Outside editor" />

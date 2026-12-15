@@ -3,20 +3,31 @@ namespace Urd.Server;
 internal static class CommandLine {
   internal const string Usage = """
       Usage: urd <command>  (or Urd.Server --cli <command>)
-        build [--source <directory>]            Build the checkout, without activation
-        package [--source <directory>] [--target <rid>]  Archive all platforms or one target
-        test [--source <directory>]             Test the checkout (Linux x64)
-        setup [--master <absolute repo root>]   Register this command
-        remove                                  Remove the unchanged command and PATH entry
-      Running profile (Linux x64; append --data-root <absolute directory> to override):
+
+      Checkout (nearest Urd source tree, or add --source <root>):
+        build                     Stage local edits without activating them
+        test                      Run the full suite with installed dependencies (Linux x64)
+        package [--target <rid>]  Archive a clean Git commit, without publishing
+                                  All targets by default: linux-x64, win-x64, osx-arm64
+
+      Running profile (Linux x64; append --data-root <absolute directory> to select one):
         status | open | builds | logs | doctor | settings
         settings set alwaysAnimate|attentionSounds true|false
         settings set compactionTriggerTokenCount <positive integer>|default
         settings set workingDirectory <absolute directory>|default
-      Foreground Host.sh --standalone only:
-        stop | restart | switch <build-id> | keep | rollback
-      Exit: 0 success, 1 failure or unverified result, 2 invalid arguments or unavailable checkout.
-      Checkout commands pass through the child exit code. Do not retry an unconfirmed write without checking settings.
+
+        Use status for the verified URL, open to launch a browser, builds for trial details.
+        Use doctor for connectivity and log availability, logs for event names and times.
+
+      Foreground Host.sh --standalone only (Linux x64; same profile selection):
+        stop | restart | switch <build-id> | keep [attempt-id] | rollback [attempt-id]
+
+      Command registration:
+        setup [--master <absolute repo root>]   Register urd (--master is Unix only)
+        remove                                  Remove the unchanged command and PATH entry
+
+      Exit: 0 success, 1 failed or unverified, 2 invalid arguments or missing checkout.
+      Checkout scripts return their own exit codes. Check settings or builds before retrying a change.
       """;
 
   internal static async Task<int> RunAsync(string[] args) {

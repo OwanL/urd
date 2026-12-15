@@ -28,6 +28,46 @@ public sealed class SpillFileTests {
   }
 
   [Fact]
+  public void WindowsNewSpillIsPrivateBeforeWritingEvenWithPermissiveParentAcl() {
+    if (!OperatingSystem.IsWindows())
+      return;
+
+    VerifyWindowsSpill();
+  }
+
+  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+  private static void VerifyWindowsSpill() {
+    string directory = Directory.CreateTempSubdirectory("urd-spill-").FullName;
+    try {
+      using var identity = WindowsIdentity.GetCurrent();
+      SecurityIdentifier user = Assert.IsType<SecurityIdentifier>(identity.User);
+      var world = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
+      var inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+      var parentSecurity = new DirectorySecurity();
+      parentSecurity.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+      parentSecurity.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, inheritance,
+          PropagationFlags.None, AccessControlType.Allow));
+      parentSecurity.AddAccessRule(new FileSystemAccessRule(world, FileSystemRights.ReadAndExecute, inheritance,
+          PropagationFlags.None, AccessControlType.Allow));
+      new DirectoryInfo(directory).SetAccessControl(parentSecurity);
+
+      string inheritedProbe = Path.Combine(directory, "inherited-probe");
+      File.WriteAllBytes(inheritedProbe, []);
+      var inheritedRules = new FileInfo(inheritedProbe).GetAccessControl(AccessControlSections.Access)
+          .GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
+          .Cast<FileSystemAccessRule>();
+      Assert.Contains(inheritedRules, rule => rule.IsInherited && rule.IdentityReference == world &&
+          rule.AccessControlType == AccessControlType.Allow && rule.FileSystemRights.HasFlag(FileSystemRights.ReadData));
+
+      using var spill = new SpillFile(Path.Combine(directory, "spill"));
+      AssertPrivate(spill.Path);
+      Assert.Equal(0, spill.Stream.Length);
+    } finally {
+      Directory.Delete(directory, recursive: true);
+    }
+  }
+
+  [Fact]
   public async Task CancellationDiscardsOnlyTheUnpublishedFile() {
     string path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
     using var cancellation = new CancellationTokenSource();

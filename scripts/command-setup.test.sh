@@ -18,6 +18,41 @@ run() {
   env -i HOME="$home" SHELL="${shell:-/bin/bash}" PATH="$work/caller" DOTNET_ROOT="$runtime" \
     "$master/app/Urd.Server" --cli "$@"
 }
+# Exercise actual startup discovery, not `source` from an already running shell.
+verify_shell() (
+  local name=$1 startup probe shell
+  shell=$(type -P "$name" || true)
+  if [[ -z $shell && $name != bash ]]; then
+    printf 'SKIP fresh interactive %s: not on PATH\n' "$name"
+    return
+  fi
+  home="$work/home-$name"
+  local -a mode=(-l -i)
+  if [[ $name == fish ]]; then
+    startup="$home/.config/fish/config.fish"
+    mkdir -p "$(dirname "$startup")"
+    printf 'set -gx VISUAL nano\n' >"$startup"
+    probe='test "$VISUAL" = nano; and test (command -v urd) = "$HOME/.local/bin/urd"; and urd --help'
+  else
+    [[ $name != bash ]] || mode=(-i)
+    startup="$home/.${name}rc"
+    mkdir -p "$home"
+    printf 'export VISUAL=nano' >"$startup"
+    probe='test "$VISUAL" = nano && test "$(command -v urd)" = "$HOME/.local/bin/urd" && urd --help'
+  fi
+  cp "$startup" "$work/$name.original"
+  run setup
+  if ! env -i HOME="$home" SHELL="$shell" PATH="$work/caller" TERM=dumb DOTNET_ROOT="$runtime" \
+      "$shell" "${mode[@]}" -c "$probe" >"$work/stdout" 2>"$work/stderr" || ! grep -q '^Usage: urd ' "$work/stdout"; then
+    printf 'Fresh interactive %s did not find the registered command.\n' "$name" >&2
+    cat "$work/stderr" >&2
+    return 1
+  fi
+  run remove
+  cmp "$startup" "$work/$name.original"
+  [[ ! -e $home/.local/bin/urd ]]
+  printf 'PASS fresh interactive %s startup, lookup and removal\n' "$name"
+)
 reject() {
   local status=0
   run "$@" 2>"$work/error" || status=$?
@@ -45,8 +80,7 @@ rm "$bin/urd"
 run setup
 cmp "$bin/urd" "$work/shim"
 cmp "$home/.bashrc" "$work/installed"
-env -i HOME="$home" PATH=/usr/bin:/bin /bin/bash --norc -c \
-  'source "$HOME/.bashrc"; test "$(command -v urd)" = "$HOME/.local/bin/urd"'
+for name in bash zsh fish; do verify_shell "$name"; done
 echo change >>"$bin/urd"
 reject remove
 cmp "$home/.bashrc" "$work/installed"

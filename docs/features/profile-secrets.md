@@ -162,6 +162,9 @@ Default automated tests use owned temporary profiles and synthetic protectors or
 the user's vault. Native Linux acceptance was separately exercised with Latchkey 0.1.0, a
 private D-Bus session and a temporary GNOME keyring: byte round-trip, a separate application
 process reading the same key, locked-item null behavior, and unavailable-service failures.
-This was not a keyring-daemon restart test. Windows Credential Manager and macOS Keychain
-runtime acceptance require their respective operating systems; Linux and fake-vault tests do
-not establish those platform results.
+A separate Linux recovery check used a disposable home, private session bus and GNOME keyring.
+After enrollment and encryption, a second process with no reachable bus reported `KeyUnavailable`.
+A third process on a fresh bus with a restarted, unlocked keyring decrypted the original value.
+The profile ID, slot, backend and fingerprint were unchanged throughout. This checks reopening,
+not recovery inside a running server. Windows Credential Manager and macOS Keychain require
+separate native acceptance; use disposable OS accounts, not just temporary profile directories.

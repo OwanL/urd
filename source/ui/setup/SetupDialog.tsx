@@ -10,6 +10,7 @@ import {
 } from "preact/hooks";
 import { FolderPicker } from "../folder-browser/FolderPicker.tsx";
 import { requestJson } from "../http/Requests.ts";
+import { areModelBucketsConfigured } from "../preferences/ModelBucketSelection.ts";
 import { PreferencesClient } from "../preferences/PreferencesClient.ts";
 import { PreferencesContext, usePreferences } from "../preferences/usePreferences.ts";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
@@ -39,7 +40,6 @@ import "./setup.css";
 export type SetupState = "checking" | "required" | "complete";
 
 const endpoint = new URL("/api/setup", window.location.href);
-const buckets = ["small", "medium", "large"] as const;
 const titles = {
   directory: "Default working directory",
   provider: "Set up a provider",
@@ -307,7 +307,7 @@ function Setup({
   // The server validates each step again; this only avoids offering an action that must fail.
   const canContinue = {
     provider: readyProvider && !providers.uncertain && !providers.errors.connections,
-    models: buckets.every((bucket) => preferences.preferences?.modelChoices[bucket].length),
+    models: areModelBucketsConfigured(preferences.preferences?.modelChoices),
     sources: true,
   }[step];
   const layout = (

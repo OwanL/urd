@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   addBucketModel,
+  areModelBucketsConfigured,
   describeBucket,
-  missingModelBuckets,
+  modelBuckets,
   removeBucketModel,
   setBucketModelEffort,
 } from "../../preferences/ModelBucketSelection.ts";
@@ -35,11 +36,22 @@ void test("setting a bucket entry's effort replaces only that pair and skips red
   assert.equal(setBucketModelEffort(withEffort, first, "medium"), withEffort);
 });
 
-void test("only unassigned buckets are listed in the empty chat notice", () => {
+void test("setup requires preferences and a model in every bucket", () => {
+  assert.deepEqual(modelBuckets, ["small", "medium", "large"]);
+  assert.equal(areModelBucketsConfigured(undefined), false);
+  assert.equal(areModelBucketsConfigured(null), false);
+  for (const emptyBucket of modelBuckets) {
+    const choices = { small: [first], medium: [second], large: [another] };
+    choices[emptyBucket] = [];
+    assert.equal(areModelBucketsConfigured(choices), false, `${emptyBucket} is empty`);
+  }
+  assert.equal(
+    areModelBucketsConfigured({ small: [first], medium: [second], large: [another] }),
+    true,
+  );
+});
+
+void test("describes empty and populated buckets", () => {
   assert.equal(describeBucket([]), "Empty");
-  assert.deepEqual(missingModelBuckets({ small: [first], medium: [], large: [] }), [
-    "medium",
-    "large",
-  ]);
-  assert.deepEqual(missingModelBuckets({ small: [first], medium: [second], large: [another] }), []);
+  assert.equal(describeBucket([first]), "1 model");
 });

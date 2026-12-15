@@ -45,9 +45,10 @@ export function describeBucket(models: readonly ConfiguredModel[]): string {
   return models.length ? `${models.length} ${models.length === 1 ? "model" : "models"}` : "Empty";
 }
 
-export function missingModelBuckets(
-  choices: Pick<AuxiliaryModelPreferences, ModelBucket>,
-): ModelBucket[] {
-  const buckets: ModelBucket[] = ["small", "medium", "large"];
-  return buckets.filter((bucket) => choices[bucket].length === 0);
+export const modelBuckets = ["small", "medium", "large"] as const satisfies readonly ModelBucket[];
+
+export function areModelBucketsConfigured(
+  choices: Pick<AuxiliaryModelPreferences, ModelBucket> | null | undefined,
+): boolean {
+  return modelBuckets.every((bucket) => !!choices?.[bucket].length);
 }

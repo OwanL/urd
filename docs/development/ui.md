@@ -110,8 +110,8 @@ The shared `usePreferences` hook owns reads and saves. The trigger changes at th
 working-directory changes still apply only to new chats. Settings → Model buckets assigns the
 shared small/medium/large model mappings directly, even when a bucket is empty. Only adding a
 new provider in Settings → Providers can offer another preview, limited to its models for empty buckets. Preview never saves; only confirmation
-applies those exact assignments, and later catalog/provider changes do not rewrite them. An empty
-chat with bucket setup missing shows a warning with inline assignment controls. Settings → Prepass
+applies those exact assignments, and later catalog/provider changes do not rewrite them. Setup
+cannot finish until every model bucket has an assignment. Settings → Prepass
 configures the primary chat's tool/skill/instruction/title model choices. Subagent prepass instead
 uses the bucket assigned to the subagent. Protected resources load on expansion.
 General's subagent-depth slider offers Off, 1–8, and Unlimited. It saves on release or

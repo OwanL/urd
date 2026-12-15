@@ -5,7 +5,7 @@ import type { ModelPickerOption } from "../providers/models/ModelPicker.tsx";
 import type { ModelOption } from "../providers/models/ModelOptions.ts";
 import { preferredReasoningEffort } from "../providers/models/ReasoningEfforts.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
-import { describeBucket, modelKey } from "../preferences/ModelBucketSelection.ts";
+import { describeBucket, modelBuckets, modelKey } from "../preferences/ModelBucketSelection.ts";
 import { ModelBucketSetting } from "./ModelBucketSetting.tsx";
 import type {
   AuxiliaryModelPurpose,
@@ -17,7 +17,6 @@ import type { ProviderClient } from "../providers/ProviderClient.ts";
 import type { ProviderRoute } from "../providers/ProviderConnection.ts";
 import { providerLabel } from "../providers/ProviderLabel.ts";
 
-const buckets: readonly ModelBucket[] = ["small", "medium", "large"];
 const emptyBucket: readonly ConfiguredModel[] = [];
 const purposes: readonly AuxiliaryModelPurpose[] = ["tools", "skills", "instructions", "title"];
 const bucketNames: Record<ModelBucket, string> = {
@@ -209,7 +208,7 @@ export function ModelPreferencesSettings({
             </div>
           ) : (
             <div class="preference-model-group">
-              {buckets.map((bucket) => {
+              {modelBuckets.map((bucket) => {
                 const preferenceKey = `modelBucket:${bucket}` as const;
                 return (
                   <ModelBucketSetting
@@ -326,7 +325,7 @@ function AuxiliaryModelChoice({
       setDraftChoice(null);
       return;
     }
-    if (!buckets.includes(value as ModelBucket)) return;
+    if (!modelBuckets.includes(value as ModelBucket)) return;
     const bucket = value as ModelBucket;
     const next: ModelChoice = { bucket, connectionId: null, modelId: null };
     setSpecific(false);
@@ -356,7 +355,7 @@ function AuxiliaryModelChoice({
         disabled={busy}
         onChange={(event) => void chooseBucket(event.currentTarget.value)}
       >
-        {buckets.map((bucket) => (
+        {modelBuckets.map((bucket) => (
           <option key={bucket} value={bucket}>
             {bucketNames[bucket]}
           </option>

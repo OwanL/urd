@@ -1,6 +1,6 @@
 # Urd implementation plan
 
-**Open.** The Linux x64 suite passed at `5a4a0b72`. That verifies the [implemented commands](server.md#local-cli), not every acceptance criterion. The following work remains:
+**Open.** The Linux x64 suite passed at `57e2adb3`. That verifies the [implemented commands](server.md#local-cli), not every acceptance criterion. The following work remains:
 
 - **F4 — start and service control.** There is no `urd start`. Stop and restart require an opted-in foreground host. Rejecting an unverified service is necessary, but does not demonstrate manager-controlled start, stop or restart. Verify the owner of the profile separately from the choice of build.
 - **F1/F2 — native discovery and setup.** Windows and macOS have CLI registration, not verified running-profile discovery. The preview.6 native smoke checks covered PATH lookup and removal, not the Windows `Start.exe` path or package versus stage behaviour. Prove discovery for direct and supervised servers on each platform.
@@ -87,7 +87,7 @@ Follow the [targeting and lifecycle decisions](architecture-audit.md#launchers-c
 
 1. **Target selection and discovery.** Prove that `urd` from the master root finds the active build for status and open, even when invoked elsewhere. Test and build use the current checkout or explicit `--source`. Check mismatched roots in fixtures without requiring multiple installations. Identify who can launch the profile when stopped. Compare a CLI entry before server initialisation with a separate executable; avoid a duplicate runtime or daemon.
 
-   The [Windows launcher](../../source/hosting/launcher/Program.cs#L120-L142) deliberately rejects a different executable. Its pipe is optional and [supervised launches](../../source/hosting/server/build-management/BuildHost.cs#L263-L279) omit it. Prove same-user, profile-specific discovery in both modes without weakening `Start` checks or changing its output. A PID, port or `/health` alone is insufficient.
+   The [Windows launcher](../../source/hosting/launcher/Program.cs#L120-L142) deliberately rejects a different executable. Its pipe is optional and [supervised launches](../../source/hosting/server/build-management/BuildHost.cs#L269-L285) omit it. Prove same-user, profile-specific discovery in both modes without weakening `Start` checks or changing its output. A PID, port or `/health` alone is insufficient. Exercise the [proposed native lock checks](implementation-evidence.md#f-deliver-the-cli), peer exit and PID reuse, replaced lock files and long profile paths.
 2. **Install once.** Check the Linux x64 package-only marker in `scripts/package-target.mjs`. For native Windows qualification, test package versus stage output from `portable.ps1`; Linux registration is not a Windows implementation. Check collisions, opt-out, repeated launches, failed edits and uninstall preserving user changes. Verify fresh shells; existing shells may need a restart or reload. Set agent discovery before the environment snapshot. Skip automatic setup when the caller supplies `--data-root`, even for the default directory. Ensure smoke tests cannot change the real PATH. Qualify native Windows launch separately: release smoke bypasses `Start.exe`.
 3. **Useful operations.** Deliver separately:
    - Status, open and build inspection. Check unavailable instances and version skew. Gate activation, Keep and rollback on F4.
@@ -100,9 +100,9 @@ Follow the [targeting and lifecycle decisions](architecture-audit.md#launchers-c
    | --- | --- |
    | Start while stopped | Find the confirmed build even with a custom host state path and newer output. For unmanaged profiles, require a choice if the last success cannot be verified. Test missing or conflicting host state, a replaced build and an unverified later launch. No new launch history or second build catalogue. |
    | Agent restarts its own server | Hand off before interrupting sessions. Simulate loss of the [initiating shell](../../source/backend/harness/tools/shell/ShellProcess.cs#L73-L84) on acceptance. The operation must survive without waiting on itself. |
-   | Slow or failed shutdown | Reuse server shutdown and `SessionManager.ShutdownSessionsAsync`. Hold cleanup beyond [the host's five-second stop limit](../../source/hosting/server/build-management/BuildHost.cs#L328-L341). Neither timeout nor pipe loss proves safe drain or profile release. |
+   | Slow or failed shutdown | Reuse server shutdown and `SessionManager.ShutdownSessionsAsync`. Hold cleanup beyond [the host's five-second stop limit](../../source/hosting/server/build-management/BuildHost.cs#L344-L357). Neither timeout nor pipe loss proves safe drain or profile release. |
    | Supervised trial | Coordinate with Keep in the host. Test both race winners and a competing standalone start during restore. Reuse rollback for an unconfirmed trial; Stop must exit without relaunch, restart must reach readiness on the confirmed build. A failed restore is not success. |
-   | Managed service | Verify service/profile association and final state. Test automatic relaunch and forced termination with a fake manager. Reject unsupported policies; never bypass the manager. |
+   | Managed service | Prove the unit's configured profile and state path even while inactive, not just a running process's service membership. Check the manager's final state **and** successful drain and trial disposition. Test automatic relaunch and forced termination with a fake manager, including a host that returns zero after killing its child. Reject unsupported policies; never bypass the manager. |
 
 ### F5. Inspect a running profile with `urd sql`
 

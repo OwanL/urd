@@ -4,8 +4,8 @@ namespace ReleaseRepository;
 internal sealed class SourceCapture {
   private static readonly string[] directories = ["docs", "scripts", "source"];
   private static readonly string[] files = [
-    ".editorconfig", ".gitattributes", ".gitignore", "AGENTS.md", "Build.cmd", "Build.sh", "Host.sh", "LICENSE",
-    "Package.cmd", "Package.sh", "README.md", "Start.sh"
+    ".editorconfig", ".gitattributes", ".gitignore", "AGENTS.md", "Host.sh", "LICENSE",
+    "README.md", "Start.sh"
   ];
 
   public string Root { get; }

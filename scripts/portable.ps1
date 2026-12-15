@@ -1,18 +1,5 @@
-param(
-  [Parameter(Mandatory = $true)]
-  [ValidateSet('Build', 'Package', 'Help')]
-  [string]$Action
-)
-
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-
-if ($Action -eq 'Help') {
-  Write-Host 'Build: capture source and stage a Windows x64 build without changing app or data.'
-  Write-Host 'Package: build from a fresh capture and create a ZIP under builds.'
-  Write-Host 'Uses pinned build tools, fetching missing tools into the per-user cache.'
-  exit 0
-}
 
 function Invoke-Checked([string]$Command, [string[]]$Arguments) {
   # Windows PowerShell represents redirected native stderr as error records. Keep
@@ -73,7 +60,7 @@ function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools)
   } finally { Pop-Location }
 }
 
-$managed = $Action -eq 'Build' -and $env:URD_BUILD_OUTPUT_ROOT
+$managed = $env:URD_BUILD_OUTPUT_ROOT
 $builds = Join-Path $root 'builds'
 $tempRoot = [IO.Path]::GetTempPath()
 if ($managed) {
@@ -85,7 +72,7 @@ if ($managed) {
 }
 $temp = Join-Path $tempRoot ('.build-' + [guid]::NewGuid().ToString('N'))
 $logs = [IO.Directory]::CreateDirectory((Join-Path $builds 'logs'))
-$log = Join-Path $logs.FullName ('{0}-{1:yyyyMMdd-HHmmss-fff}-{2}.log' -f $Action, (Get-Date), $PID)
+$log = Join-Path $logs.FullName ('Build-{0:yyyyMMdd-HHmmss-fff}-{1}.log' -f (Get-Date), $PID)
 Start-Transcript -LiteralPath $log -NoClobber | Out-Null
 try {
   Write-Host "Log: $log"
@@ -93,13 +80,13 @@ try {
   $capture = Join-Path $temp 'capture'
   $output = Join-Path $temp 'output'
   . (Join-Path $PSScriptRoot 'windows-build-tools.ps1')
-  Write-Host "${Action}: resolving pinned build tools..."
+  Write-Host "Build: resolving pinned build tools..."
   $tools = Get-UrdBuildTools (Join-Path $root 'source')
   Write-Host 'Capturing editable source...'
   Invoke-Checked $tools.Node @((Join-Path $PSScriptRoot 'capture-source.mjs'), $capture)
   New-Item -ItemType Directory -Path $output | Out-Null
   Build-Capture $capture (Join-Path $temp 'work') $output $tools
-  if ($Action -eq 'Build' -and -not $managed) {
+  if (-not $managed) {
     Copy-Item -LiteralPath $capture -Destination (Join-Path $output 'snapshot') -Recurse -Force
     . (Join-Path $PSScriptRoot 'windows-stage.ps1')
     Replace-StagedBuild $root $output
@@ -111,24 +98,15 @@ try {
     }
     $now = [DateTime]::UtcNow
     $id = 'Urd-win-x64-' + $now.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
-    if ($managed) {
-      $schemaSource = Get-Content -Raw -LiteralPath (Join-Path $capture 'source/backend/harness/storage/DatabaseSchema.cs')
-      if ($schemaSource -notmatch '\bpublic\s+const\s+int\s+CurrentVersion\s*=\s*(\d+)\s*;') {
-        throw 'Cannot find DatabaseSchema.CurrentVersion.'
-      }
-      $manifest = @{ version = 1; buildId = $id; rid = 'win-x64'; builtAtUtc = $now.ToString('o'); schemaVersion = [int]$Matches[1] }
-      [IO.File]::WriteAllText((Join-Path $output 'build-manifest.json'), ($manifest | ConvertTo-Json))
-      $destination = Join-Path $builds $id
-      [IO.Directory]::Move($output, $destination)
-      Write-Host "Staged private copy: $destination"
-    } else {
-      $zip = Join-Path $builds "$id.zip"
-      # Compress-Archive may skip hidden inputs; preserve the entire staged tree.
-      Add-Type -AssemblyName System.IO.Compression.FileSystem
-      Write-Host 'Compressing the Windows ZIP...'
-      [IO.Compression.ZipFile]::CreateFromDirectory($output, $zip)
-      Write-Host "Package: $zip"
+    $schemaSource = Get-Content -Raw -LiteralPath (Join-Path $capture 'source/backend/harness/storage/DatabaseSchema.cs')
+    if ($schemaSource -notmatch '\bpublic\s+const\s+int\s+CurrentVersion\s*=\s*(\d+)\s*;') {
+      throw 'Cannot find DatabaseSchema.CurrentVersion.'
     }
+    $manifest = @{ version = 1; buildId = $id; rid = 'win-x64'; builtAtUtc = $now.ToString('o'); schemaVersion = [int]$Matches[1] }
+    [IO.File]::WriteAllText((Join-Path $output 'build-manifest.json'), ($manifest | ConvertTo-Json))
+    $destination = Join-Path $builds $id
+    [IO.Directory]::Move($output, $destination)
+    Write-Host "Staged private copy: $destination"
   }
 } catch {
   Write-Error $_ -ErrorAction Continue

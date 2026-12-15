@@ -59,8 +59,7 @@ export async function buildTarget({ target, capture, work, output, run, archiveD
     'wwwroot/index.html', `fd/${target}/${platform.fd}`, `.playwright/node/${platform.node}`,
     '.playwright/package/cli.js', '.playwright/package/browsers.json', ...platform.native];
   for (const file of files) await requireFile(app, file);
-  if (target === 'linux-x64')
-    await writeFile(path.join(app, 'portable'), '', { flag: 'wx' });
+  await writeFile(path.join(app, 'portable'), '', { flag: 'wx' });
 
   if (target === 'win-x64') {
     await mkdir(path.join(app, 'vscode'), { recursive: true });
@@ -71,7 +70,7 @@ export async function buildTarget({ target, capture, work, output, run, archiveD
   if (target !== 'win-x64' && process.platform !== 'win32') {
     for (const file of [platform.server, `fd/${target}/${platform.fd}`, `.playwright/node/${platform.node}`])
       await chmod(path.join(app, file), 0o755);
-    for (const file of ['Start.sh', 'Host.sh', 'Build.sh', 'Package.sh']) {
+    for (const file of ['Start.sh', 'Host.sh', 'scripts/build.sh']) {
       await requireFile(output, file);
       await chmod(path.join(output, file), 0o755);
     }

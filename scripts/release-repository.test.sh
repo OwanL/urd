@@ -12,12 +12,12 @@ export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
 cd "$work"; mkdir -p builder/source builder/docs builder/scripts; cd builder
 cp "$scripts/capture-source.mjs" "$scripts/release-git-exclude" scripts/
 cp "$scripts/../.gitattributes" "$scripts/../.gitignore" .
-for file in README.md LICENSE AGENTS.md .editorconfig Build.sh Start.sh Host.sh Package.sh \
+for file in README.md LICENSE AGENTS.md .editorconfig scripts/build.sh Start.sh Host.sh \
   source/edited source/deleted docs/guide; do printf 'original\n' > "$file"; done
-for file in Build.cmd Package.cmd; do printf 'echo original\r\n' > "$file"; done
+printf 'echo original\r\n' > scripts/build.cmd
 mkdir -p source/vendor/fd/linux-x64
 echo fd > source/vendor/fd/linux-x64/fd
-chmod +x Build.sh Start.sh Host.sh Package.sh source/vendor/fd/linux-x64/fd
+chmod +x scripts/build.sh Start.sh Host.sh source/vendor/fd/linux-x64/fd
 git init -q --initial-branch=main
 echo private > private-history; git add .; git commit -qm 'private builder history'
 private=$(git rev-parse HEAD:private-history); git rm -q private-history; git commit -qm release
@@ -30,25 +30,22 @@ seed() {
 }
 capture() { node scripts/capture-source.mjs "$1"; seed "$1"; }
 capture "$old"
-# A Windows ZIP loses executable bits. Its installer rebuild and a cross-host
-# Windows seed must have the same commit and local platform configuration.
+# Cross-host seeds must agree even when the filesystem loses executable bits.
+printf '%s\0' scripts/build.sh Start.sh Host.sh source/vendor/fd/linux-x64/fd > "$work/executables"
 node scripts/capture-source.mjs "$work/win-a"
 node scripts/capture-source.mjs "$work/win-b"
-chmod -x "$work/win-b/Build.sh" "$work/win-b/Package.sh" "$work/win-b/Start.sh" "$work/win-b/Host.sh"
-seed "$work/win-a" --target win-x64
-seed "$work/win-b" --target win-x64
+chmod -x "$work/win-b/scripts/build.sh" "$work/win-b/Start.sh" "$work/win-b/Host.sh"
+seed "$work/win-a" --target win-x64 --executables "$work/executables"
+seed "$work/win-b" --target win-x64 --executables "$work/executables"
 [ "$(git -C "$work/win-a" rev-parse HEAD)" = "$(git -C "$work/win-b" rev-parse HEAD)" ]
 [ "$(git -C "$work/win-a" config --local core.filemode)" = false ]
 [ "$(git -C "$work/win-a" config --local core.ignorecase)" = true ]
-[ "$(git -C "$work/win-a" ls-files -s Build.sh | cut -d' ' -f1)" = 100644 ]
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) [ "$(git -C "$old" rev-parse HEAD)" = "$(git -C "$work/win-a" rev-parse HEAD)" ] ;;
-esac
+[ "$(git -C "$work/win-a" ls-files -s scripts/build.sh | cut -d' ' -f1)" = 100755 ]
+[ -z "$(git -C "$work/win-b" status --porcelain)" ]
 node scripts/capture-source.mjs "$work/unix"
-printf '%s\0' Build.sh Package.sh Start.sh Host.sh source/vendor/fd/linux-x64/fd > "$work/executables"
 seed "$work/unix" --target linux-x64 --executables "$work/executables"
 [ "$(git -C "$work/unix" config --local core.filemode)" = true ]
-[ "$(git -C "$work/unix" ls-files -s Build.sh | cut -d' ' -f1)" = 100755 ]
+[ "$(git -C "$work/unix" ls-files -s scripts/build.sh | cut -d' ' -f1)" = 100755 ]
 [ "$(git -C "$work/unix" ls-files -s Host.sh | cut -d' ' -f1)" = 100755 ]
 [ "$(git -C "$work/unix" ls-files -s source/vendor/fd/linux-x64/fd | cut -d' ' -f1)" = 100755 ]
 if seed "$work/bad" --target unknown 2>/dev/null; then exit 1; fi

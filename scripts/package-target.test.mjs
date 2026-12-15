@@ -25,7 +25,7 @@ for (const [target, [server, fd, node, ...native]] of Object.entries(platforms))
       const output = path.join(root, 'output');
       const capture = path.join(root, 'capture');
       await put(work, 'source/ui/dist/index.html');
-      for (const script of ['Start.sh', 'Host.sh', 'Build.sh', 'Package.sh']) await put(output, script);
+      for (const script of ['Start.sh', 'Host.sh', 'scripts/build.sh']) await put(output, script);
       const commands = [];
       const run = async (command, args, options) => {
         commands.push({ command, args, options });
@@ -41,11 +41,7 @@ for (const [target, [server, fd, node, ...native]] of Object.entries(platforms))
         }
       };
       await buildTarget({ target, capture, work, output, run, archiveDll: 'archive.dll' });
-      const marker = path.join(output, 'app/portable');
-      if (target === 'linux-x64')
-        assert.ok((await stat(marker)).isFile());
-      else
-        await assert.rejects(stat(marker), { code: 'ENOENT' });
+      assert.ok((await stat(path.join(output, 'app/portable'))).isFile());
       if (target === 'win-x64')
         assert.equal(await readFile(path.join(output, 'app/vscode/urd.vsix'), 'utf8'), 'vsix');
       else

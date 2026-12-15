@@ -54,7 +54,7 @@ function Replace-StagedBuild([string]$Root, [string]$Output) {
     if ($replacing) {
       $volume = Get-Volume -FilePath $Root
       if ($volume.FileSystemType -ne 'NTFS' -or $volume.DriveType -ne 'Fixed') {
-        throw 'Replacing a stage requires a local fixed NTFS volume. Use Package.cmd on other volumes.'
+        throw 'Replacing a stage requires a local fixed NTFS volume. Use urd package on other volumes.'
       }
       $images = @(Get-StagedImages $staged)
     }

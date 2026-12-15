@@ -83,7 +83,7 @@ test('VSIX uses exact allowlist and keeps existing output on validation failures
 
 test('archives stream complete layout, preserve hidden baseline and control Unix modes', t => {
   const root = fixture(t), layout = join(root, 'layout');
-  file(join(layout, 'Build.sh'), '#!/bin/sh');
+  file(join(layout, 'scripts/build.sh'), '#!/bin/sh');
   file(join(layout, 'scripts/helper.sh'), '#!/bin/sh');
   file(join(layout, 'source/custom'), 'custom executable');
   file(join(layout, 'app/Urd.Server'));
@@ -91,20 +91,20 @@ test('archives stream complete layout, preserve hidden baseline and control Unix
   file(join(layout, 'app/fd/linux-x64/fd'));
   file(join(layout, 'app/.playwright/node/linux-x64/node'));
   git(layout, 'init', '-q');
-  git(layout, 'add', 'Build.sh', 'scripts/helper.sh', 'source/custom');
-  git(layout, 'update-index', '--chmod=+x', 'Build.sh', 'source/custom');
+  git(layout, 'add', 'scripts/build.sh', 'scripts/helper.sh', 'source/custom');
+  git(layout, 'update-index', '--chmod=+x', 'scripts/build.sh', 'source/custom');
   const zip = join(root, 'windows.zip');
   assert.equal(run('archive', 'win-x64', layout, zip).status, 0);
   const zipped = zipEntries(readFileSync(zip));
   assert.ok(zipped.has('.git/index'));
   assert.ok(zipped.has('app/.playwright/node/linux-x64/node'));
-  assert.ok(!zipped.has('windows/Build.sh'));
+  assert.ok(!zipped.has('windows/scripts/build.sh'));
   const tgz = join(root, 'Urd-linux-x64.tar.gz');
   const result = run('archive', 'linux-x64', layout, tgz);
   assert.equal(result.status, 0, result.stderr);
   const entries = tarEntries(readFileSync(tgz)), prefix = 'Urd-linux-x64/';
   assert.ok(entries.has(prefix + '.git/index'));
-  for (const name of ['Build.sh', 'source/custom', 'app/Urd.Server', 'app/createdump', 'app/fd/linux-x64/fd', 'app/.playwright/node/linux-x64/node'])
+  for (const name of ['scripts/build.sh', 'source/custom', 'app/Urd.Server', 'app/createdump', 'app/fd/linux-x64/fd', 'app/.playwright/node/linux-x64/node'])
     assert.equal(entries.get(prefix + name).mode & 0o777, 0o755, name);
   assert.equal(entries.get(prefix + 'scripts/helper.sh').mode & 0o777, 0o644);
   assert.equal(entries.get(prefix + 'source/custom').content.toString(), 'custom executable');

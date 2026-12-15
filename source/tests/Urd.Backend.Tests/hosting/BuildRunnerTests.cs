@@ -14,7 +14,8 @@ public sealed class BuildRunnerTests {
     using var profile = new TemporaryDatabase("urd-builds");
     string source = Path.GetDirectoryName(profile.Path)!;
     string builds = Path.Combine(source, "output with spaces");
-    await File.WriteAllTextAsync(Path.Combine(source, "Build.sh"), """
+    Directory.CreateDirectory(Path.Combine(source, "scripts"));
+    await File.WriteAllTextAsync(Path.Combine(source, "scripts", "build.sh"), """
         set -euo pipefail
         while [ ! -f go ]; do sleep .05; done
         copy="$URD_BUILD_OUTPUT_ROOT/test-build"

@@ -110,7 +110,7 @@ internal sealed class BuildRunner(string buildsRoot, string sourceRoot) : IAsync
       start.ArgumentList.Add("/d");
       start.ArgumentList.Add("/c");
     }
-    start.ArgumentList.Add(windows ? "Build.cmd" : "./Build.sh");
+    start.ArgumentList.Add(windows ? @".\scripts\build.cmd" : "./scripts/build.sh");
     start.Environment["URD_BUILD_OUTPUT_ROOT"] = buildsRoot;
     RemoveHostEnvironment(start);
     return start;

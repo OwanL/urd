@@ -42,10 +42,10 @@ internal static class ReleaseSeed {
       repository.Config.Set("core.excludesFile", empty.Replace('\\', '/'));
       foreach (string path in capture.Paths) {
         repository.Index.Add(path);
-        // Explicit targets have platform-appropriate modes even when produced on another OS.
-        if (windowsTarget.HasValue) {
+        // Preserve Git modes even in Windows ZIPs so their source can produce Unix packages.
+        if (executables is not null) {
           var entry = repository.Index[path];
-          var mode = executables?.Contains(path) == true ? Mode.ExecutableFile : Mode.NonExecutableFile;
+          var mode = executables.Contains(path) ? Mode.ExecutableFile : Mode.NonExecutableFile;
           if (entry.Mode != mode)
             repository.Index.Add(repository.Lookup<Blob>(entry.Id), path, mode);
         }

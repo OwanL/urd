@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 1 || ( $1 != build && $1 != package ) ]]; then
-  echo 'Usage: portable-unix.sh build|package' >&2
+if [[ $# != 0 ]]; then
+  echo 'Usage: scripts/build.sh' >&2
   exit 2
 fi
-action=$1
 case "$(uname -s):$(uname -m)" in
   Linux:x86_64) rid=linux-x64; driver=linux-x64; lib=so ;;
   Darwin:arm64) rid=osx-arm64; driver=darwin-arm64; lib=dylib ;;
@@ -17,7 +16,7 @@ use_build_tools "$root/source"
 
 # Prepare on the destination volume. Never publish over another build or its data.
 builds_root="$root/builds"
-if [[ $action == build && ${URD_BUILD_OUTPUT_ROOT+x} ]]; then
+if [[ ${URD_BUILD_OUTPUT_ROOT+x} ]]; then
   [[ $URD_BUILD_OUTPUT_ROOT == /* ]] || { echo 'URD_BUILD_OUTPUT_ROOT must be an absolute path.' >&2; exit 1; }
   builds_root=$URD_BUILD_OUTPUT_ROOT
 fi
@@ -27,7 +26,7 @@ trap 'rm -rf "$work"' EXIT
 name="Urd-$rid-$(date -u +%Y%m%d-%H%M%S)-${work##*.build-}"
 copy="$work/$name"
 node "$root/scripts/capture-source.mjs" "$copy"
-chmod +x "$copy/Start.sh" "$copy/Host.sh" "$copy/Build.sh" "$copy/Package.sh"
+chmod +x "$copy/Start.sh" "$copy/Host.sh" "$copy/scripts/build.sh"
 cp -R "$copy/source" "$work/source"
 cd "$work/source/ui"
 npm ci --ignore-scripts --no-audit --no-fund
@@ -66,16 +65,6 @@ if (fs.existsSync(`${root}/.git`)) {
 fs.writeFileSync(`${copy}/build-manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`);
 NODE
 cd "$builds_root"
-if [[ $action == build ]]; then
-  [[ ! -e "$name" ]]
-  mv "$copy" "$name"
-  printf 'Staged private copy: %s/%s\n' "$PWD" "$name"
-else
-  [[ ! -e "$name.tar.gz" ]]
-  if [[ $rid == linux-x64 ]]; then
-    touch "$copy/app/portable"
-  fi
-  tar -czf "$work/$name.tar.gz" -C "$work" "$name"
-  mv "$work/$name.tar.gz" .
-  printf 'Package: %s/%s.tar.gz\n' "$PWD" "$name"
-fi
+[[ ! -e "$name" ]]
+mv "$copy" "$name"
+printf 'Staged private copy: %s/%s\n' "$PWD" "$name"

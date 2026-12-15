@@ -32,8 +32,8 @@ On Linux x64, `urd doctor` checks the [running profile](docs/development/server.
 ## Start here
 
 - [Documentation](docs/README.md): the topic index.
-- [Customize Urd](source/backend/harness/context/skills/customize-urd/SKILL.md): edit, stage or
-  package your copy without switching the running application.
+- [Urd skill](source/backend/harness/context/skills/urd/SKILL.md): investigate sessions and tool
+  calls, or edit, test, build and package Urd.
 - [Build and release](docs/releases/guide.md): local builds and packages, maintainer release
   archives with `urd package`, platform targets, Windows installation and isolated trials.
 - [Carry your changes forward](docs/releases/customization.md): review the shipped source

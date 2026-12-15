@@ -222,9 +222,7 @@ public sealed class InstructionResourceDiscoveryTests : IDisposable {
     DiscoveredInstructionResources resources = await new InstructionResourceDiscovery(catalog, InstructionResourceDiscovery.PackagedDirectory)
         .FindAsync(Project, CancellationToken.None);
 
-    Assert.Contains(resources.Skills, skill => skill.Name == "diagnose");
-    Assert.Contains(resources.Skills, skill => skill.Name == "customize-urd");
-    Assert.Contains(resources.Skills, skill => skill.Name == "urd-cli");
+    Assert.Equal(["diagnose", "urd"], resources.Skills.Select(skill => skill.Name).Order());
   }
 
   [Theory]

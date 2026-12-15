@@ -119,7 +119,7 @@ public sealed class SourceIgnoreRoutesTests {
     Assert.Contains(empty.GetProperty("rules").GetProperty("skills").EnumerateArray(), path => path.GetString() == folder);
     Assert.Contains(empty.GetProperty("filenames").EnumerateArray(), name => name.GetString() == "AGENTS.md");
     Assert.Empty(empty.GetProperty("instructions").GetProperty("paths").EnumerateArray());
-    string packagedSkill = Path.Combine(packaged, "customize-urd", "SKILL.md");
+    string packagedSkill = Path.Combine(packaged, "urd", "SKILL.md");
     Assert.Contains(empty.GetProperty("skills").GetProperty("paths").EnumerateArray(), path => path.GetString() == packagedSkill);
 
     await File.WriteAllTextAsync(guidance, "Project instructions.");

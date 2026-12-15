@@ -1,7 +1,7 @@
 # Development workflow
 
 - Keep verification local. Do not add CI workflows or CI-only tooling unless the owner explicitly requests it.
-- See `urd --help` for builds, tests, packaging and profile diagnostics. The [urd-cli skill](source/backend/harness/context/skills/urd-cli/SKILL.md) covers investigating Urd sessions and tool calls.
+- See `urd --help` and the [Urd skill](source/backend/harness/context/skills/urd/SKILL.md) for working on Urd and investigating sessions and tool calls.
 
 Schema 36 is the durable-data baseline for Urd, including development builds. Every later durable database schema change must bump the version and include a migration from the previous supported version. Apply needed migrations automatically on startup before using the data. Keep the prior data recoverable if an upgrade fails; never fall back to a reset. Do not add migrations for schemas below 36 or attempt to downgrade a newer database. Verify upgrades and failure recovery with owned test profiles, not live data.
 

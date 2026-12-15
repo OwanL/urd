@@ -1,7 +1,13 @@
-export function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
+export function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((complete) => {
-    resolve = complete;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((accept, fail) => {
+    resolve = accept;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
+}
+
+export async function flush() {
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }

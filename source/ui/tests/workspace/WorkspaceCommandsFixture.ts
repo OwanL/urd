@@ -23,6 +23,8 @@ import type {
   UserMessageSubmission,
 } from "../../sessions/inputs/UserMessageSubmission.ts";
 
+type WorkspaceCommandClient = ConstructorParameters<typeof WorkspaceCommands>[0];
+
 export const sessionId = "10000000-0000-0000-0000-000000000001";
 export const firstExecutionId = "20000000-0000-0000-0000-000000000002";
 export const nextExecutionId = "20000000-0000-0000-0000-000000000003";
@@ -117,26 +119,7 @@ export function fixture(): {
 
 export function commands(
   access: WorkspaceCommandAccess,
-  client: Pick<
-    SessionClient,
-    | "closeSession"
-    | "submitMessage"
-    | "getMessageReceipt"
-    | "enqueuePrompt"
-    | "getPromptQueueReceipt"
-    | "continueSession"
-    | "getContinuationReceipt"
-    | "startCompaction"
-    | "cancelCompaction"
-    | "setSubagentProviders"
-    | "getCompactionOperation"
-    | "removePendingInput"
-    | "getSnapshot"
-    | "stopExecution"
-    | "interruptStart"
-    | "resumePromptQueue"
-    | "getPromptQueueResumeReceipt"
-  >,
+  client: WorkspaceCommandClient,
   onState: (state: WorkspaceCommandState) => void = () => {},
 ): WorkspaceCommands {
   return new WorkspaceCommands(client, access, onState, () => {});
@@ -186,26 +169,7 @@ export function emptyClient(
     action,
     interruptId: action === "interrupt" ? nextExecutionId : null,
   }),
-): Pick<
-  SessionClient,
-  | "closeSession"
-  | "submitMessage"
-  | "getMessageReceipt"
-  | "enqueuePrompt"
-  | "getPromptQueueReceipt"
-  | "continueSession"
-  | "getContinuationReceipt"
-  | "startCompaction"
-  | "cancelCompaction"
-  | "setSubagentProviders"
-  | "getCompactionOperation"
-  | "removePendingInput"
-  | "getSnapshot"
-  | "stopExecution"
-  | "interruptStart"
-  | "resumePromptQueue"
-  | "getPromptQueueResumeReceipt"
-> {
+): WorkspaceCommandClient {
   return {
     closeSession: async () => {
       throw new Error("Unexpected close");
@@ -239,15 +203,7 @@ export function emptyClient(
   };
 }
 
-export function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (cause: unknown) => void;
-  const promise = new Promise<T>((complete, fail) => {
-    resolve = complete;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
+export { deferred } from "../support/Deferred.ts";
 
 export async function withVisibleDocument<T>(action: () => Promise<T>): Promise<T> {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "document");

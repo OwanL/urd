@@ -27,7 +27,7 @@ public sealed class StartingContextPreparationTests {
 
       string answer = JsonSerializer.Serialize(new { keptIds = new[] { "i1", "i2" } });
       var auxiliary = new ScriptedChatClient(token => TextUpdates([answer], token));
-      await using RunningParent parent = await StartParentAsync();
+      await using RunningParent parent = await RunningParent.StartAsync();
       var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
       var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
       var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution), (status, _, _) => {
@@ -101,7 +101,7 @@ public sealed class StartingContextPreparationTests {
       }.OfType<string>().ToArray();
       string answer = JsonSerializer.Serialize(new { keptIds = kept });
       var auxiliary = new ScriptedChatClient(token => TextUpdates([answer], token));
-      await using RunningParent parent = await StartParentAsync();
+      await using RunningParent parent = await RunningParent.StartAsync();
       var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
       var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
       var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution), (status, _, _) => {
@@ -151,7 +151,7 @@ public sealed class StartingContextPreparationTests {
       string ignoredSkill = Write(packaged, "secret/SKILL.md", "---\nname: secret\ndescription: Ignored skill.\n---\n");
       string localSkill = Write(project, "local/SKILL.md", "---\nname: local\ndescription: Eligible skill.\n---\n");
       var auxiliary = new ScriptedChatClient(token => TextUpdates(["{\"keptIds\":[\"s1\"]}"], token));
-      await using RunningParent parent = await StartParentAsync();
+      await using RunningParent parent = await RunningParent.StartAsync();
       var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
       var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution),
           (_, _, _) => Task.CompletedTask, "Use the resources.");
@@ -203,7 +203,7 @@ public sealed class StartingContextPreparationTests {
       Write(project, "pending/AGENTS.md", "Unlisted optional rule.\n");
       string answer = JsonSerializer.Serialize(new { keptIds = new[] { "s1", "i1" } });
       var auxiliary = new ScriptedChatClient(token => TextUpdates([answer], token));
-      await using RunningParent parent = await StartParentAsync();
+      await using RunningParent parent = await RunningParent.StartAsync();
       var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
       var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
       var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution), (status, _, _) => {
@@ -271,7 +271,7 @@ public sealed class StartingContextPreparationTests {
       string nestedDocument = Write(project, Path.Combine("nested", "AGENTS.md"), "Nested rule.\n");
       string skill = Write(project, "skills/local/SKILL.md", "---\nname: local\ndescription: Local skill.\n---\n");
       var auxiliary = new ScriptedChatClient(token => TextUpdates(["{\"keptIds\":[\"s1\"]}"], token));
-      await using RunningParent parent = await StartParentAsync();
+      await using RunningParent parent = await RunningParent.StartAsync();
       var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
       var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
       var pruner = new StartingResourcePruner(runner, (_, _) => Task.FromResult(TestLlmSelection.DefaultResolution), (status, _, _) => {
@@ -321,24 +321,4 @@ public sealed class StartingContextPreparationTests {
   private static InstructionResourceCatalog Catalog(string root, string[] paths) =>
       new(Path.Combine(root, "catalog.db"), (_, _, _) => Task.FromResult(paths), (_, _, _) => null);
 
-  private static async Task<RunningParent> StartParentAsync() {
-    var mainWaiting = Signal();
-    var mainRelease = Signal();
-    var main = new ScriptedChatClient(token => Paused(mainWaiting, mainRelease, token));
-    var fixture = new ExecutionFixture(main);
-    Guid executionId = await fixture.StartExecutionAsync("main input");
-    await mainWaiting.Task.WaitAsync(TestTimeout);
-    return new(fixture, executionId, mainRelease);
-  }
-
-  private sealed class RunningParent(ExecutionFixture fixture, Guid executionId, TaskCompletionSource mainRelease)
-      : IAsyncDisposable {
-    internal ExecutionFixture Fixture => fixture;
-
-    public async ValueTask DisposeAsync() {
-      mainRelease.TrySetResult();
-      await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout);
-      await fixture.DisposeAsync();
-    }
-  }
 }

@@ -5,7 +5,7 @@ import type {
   MarkdownTextKind,
   MarkdownValueKind,
 } from "../../markdown-rendering/MarkdownRenderModel.ts";
-import type { ToolDraft } from "../SessionEvents.ts";
+import { isToolDraft, type ToolDraft } from "../ToolDraft.ts";
 import type { PrepassSummary } from "./Prepass.ts";
 import type { SessionMetricsValue } from "../SessionMetrics.ts";
 import type { SessionSnapshot } from "../SessionSnapshot.ts";
@@ -260,6 +260,10 @@ export function isTranscriptFrame(
 ): data is Record<string, unknown> & TranscriptFrame {
   return (
     typeof data.session === "string" &&
+    (data.drafts === undefined ||
+      data.drafts === null ||
+      (Array.isArray(data.drafts) &&
+        data.drafts.every((draft) => isToolDraft(draft) && draft.session === data.session))) &&
     typeof data.requestId === "string" &&
     typeof data.epoch === "string" &&
     isCounter(data.sequence) &&

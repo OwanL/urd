@@ -1,3 +1,4 @@
+import { errorMessage } from "../http/ErrorMessages.ts";
 import { SessionEventTimers, StreamTimeoutError } from "./SessionEventTimers.ts";
 import { postSessionEventRegistration } from "./SessionEventRegistration.ts";
 import { EventStreamParser, type SessionEventMessage } from "./EventStreamParser.ts";
@@ -7,23 +8,9 @@ import { isSessionMetricsValue, type SessionMetricsValue } from "./SessionMetric
 import { isBusySessionStatus } from "./SessionStatus.ts";
 import { isTranscriptEvent, isTranscriptFrame } from "./transcript/TranscriptProtocol.ts";
 import type { TranscriptEventName, TranscriptFrame } from "./transcript/TranscriptProtocol.ts";
+import { isToolDraft, type ToolDraft } from "./ToolDraft.ts";
 
-export interface ToolDraft {
-  session: string;
-  boot: string;
-  version: number;
-  executionId: string;
-  requestId: string;
-  callId: string;
-  entryId: string;
-  name: string;
-  order: number;
-  state: "drafting" | "drafted" | "promoted" | "discarded";
-  argumentBytes: number;
-  field?: string | null;
-  head: string;
-  tail: string;
-}
+export type { ToolDraft } from "./ToolDraft.ts";
 
 export type AttentionKind = "question" | "completion";
 
@@ -665,20 +652,6 @@ export class SessionEvents {
   }
 }
 
-function isToolDraft(event: Record<string, unknown>): event is Record<string, unknown> & ToolDraft {
-  return (
-    ["session", "boot", "executionId", "requestId", "callId", "entryId", "name"].every(
-      (key) => typeof event[key] === "string" && event[key] !== "",
-    ) &&
-    ["head", "tail"].every((key) => typeof event[key] === "string") &&
-    (event.field == null || typeof event.field === "string") &&
-    ["version", "order", "argumentBytes"].every(
-      (key) => Number.isSafeInteger(event[key]) && (event[key] as number) >= 0,
-    ) &&
-    ["drafting", "drafted", "promoted", "discarded"].includes(event.state as string)
-  );
-}
-
 function isWatermark(value: unknown, version: number): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= version;
 }
@@ -703,8 +676,4 @@ function sameSet(left: readonly string[], right: readonly string[]): boolean {
   if (left.length !== right.length) return false;
   const values = new Set(left);
   return right.every((value) => values.has(value));
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

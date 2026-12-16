@@ -15,7 +15,7 @@ public sealed class TranscriptFrameEncodingTests {
     for (int index = 0; index < frames.Length; index++) {
       var frame = frames[index];
       Assert.InRange(frame.Bytes, 1, TranscriptFrame.MaxBytes);
-        using var json = JsonDocument.Parse(frame.Body);
+      using var json = JsonDocument.Parse(frame.Body);
       var part = json.RootElement;
       Assert.Equal(index, part.GetProperty("partIndex").GetInt32());
       Assert.Equal(frames.Length, part.GetProperty("partCount").GetInt32());
@@ -44,10 +44,14 @@ public sealed class TranscriptFrameEncodingTests {
     Assert.Throws<InvalidDataException>(() => TranscriptFrameEncoding.Batch("transcriptDelta", input));
   }
 
-  private static TranscriptFrameData Data(TranscriptDraftFrame[] drafts) =>
-      new(Guid.NewGuid(), Guid.NewGuid(), 9, 1, 7, Drafts: drafts, PlacedInputIds: [Guid.NewGuid()],
-          BaseSequence: 6, Watermark: "1234");
+  private static TranscriptFrameData Data(TranscriptDraftFrame[] drafts) {
+    var session = Guid.NewGuid();
+    var boot = Guid.NewGuid();
+    return new(session, Guid.NewGuid(), 9, 1, 7,
+        Drafts: drafts.Select(draft => draft with { Session = session, Boot = boot }).ToArray(),
+        PlacedInputIds: [Guid.NewGuid()], BaseSequence: 6, Watermark: "1234");
+  }
 
   private static TranscriptDraftFrame Draft(int order, string head) => new(Guid.NewGuid(), Guid.NewGuid(), 1,
-      Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "call", "tool", order, "live", head.Length, head, "", null);
+      Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "call", "tool", order, "drafting", head.Length, head, "", null);
 }

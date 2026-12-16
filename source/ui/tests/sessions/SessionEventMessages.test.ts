@@ -182,6 +182,60 @@ void test("delivers valid tool drafts only for watched sessions", async (t) => {
   assert.equal(drafts.length, 4);
 });
 
+void test("validates nested tool drafts against their transcript session", async (t) => {
+  const frames: Array<{ drafts?: unknown }> = [];
+  let registered = false;
+  const { events, emit } = sessionEventStream(t, {
+    registered() {
+      registered = true;
+    },
+    transcript: (_name, frame) => frames.push(frame),
+  });
+  events.update(["s1"], ["s1"]);
+  events.start();
+  await waitFor(() => registered);
+
+  const draft = {
+    session: "s1",
+    boot: "b",
+    version: 1,
+    executionId: "e",
+    requestId: "r",
+    callId: "c",
+    entryId: "i",
+    name: "read",
+    order: 0,
+    state: "drafting",
+    argumentBytes: 3,
+    head: "{",
+    tail: "",
+  };
+  const frame = (drafts?: unknown) => ({
+    session: "s1",
+    requestId: "watch",
+    epoch: "epoch",
+    historyRevision: 1,
+    formatterVersion: 2,
+    sequence: 1,
+    ...(drafts === undefined ? {} : { drafts }),
+  });
+  emit("transcriptDelta", frame([draft]));
+  emit("transcriptDelta", frame([{ ...draft, state: "unknown" }]));
+  emit("transcriptDelta", frame([{ ...draft, order: -1 }]));
+  emit("transcriptDelta", frame([{ ...draft, field: 42 }]));
+  emit("transcriptDelta", frame([{ ...draft, session: "s2" }]));
+  emit("transcriptDelta", frame(42));
+  emit("transcriptDelta", frame(null));
+  emit("transcriptDelta", frame([]));
+  emit("transcriptDelta", frame());
+
+  await waitFor(() => frames.length >= 4);
+  assert.deepEqual(
+    frames.map(({ drafts }) => drafts),
+    [[draft], null, [], undefined],
+  );
+});
+
 void test("distinguishes per-session browser notices from host-wide provisioning", async (t) => {
   const browser: string[] = [];
   const provisioning: Array<[string, string | null]> = [];

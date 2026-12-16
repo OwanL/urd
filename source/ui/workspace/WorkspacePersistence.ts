@@ -1,4 +1,4 @@
-import { isUserImage } from "../chat/ChatState.ts";
+import { isRecord, isUserImage } from "../chat/ChatState.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
 import { decodeWorkspace, emptyWorkspace, encodeWorkspace } from "./WorkspaceState.ts";
 import { errorMessage } from "../http/ErrorMessages.ts";
@@ -183,8 +183,4 @@ function decodeDraft(raw: string): SavedDraft | null {
     draftImages: value.draftImages,
     draftImagesVersion: value.draftImagesVersion,
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

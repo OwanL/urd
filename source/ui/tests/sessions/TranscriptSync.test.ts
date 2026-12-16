@@ -13,6 +13,7 @@ import type {
 } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { adjacentCoverage } from "../../sessions/transcript/TranscriptCoverage.ts";
 import { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
+import type { ToolDraft } from "../../sessions/ToolDraft.ts";
 
 type Request = TranscriptWatch | TranscriptClear;
 
@@ -417,6 +418,79 @@ void test("Transcript multipart frames are atomic and duplicate batches cannot a
     assert.deepEqual(sync.read("chat").ready?.placedInputIds, placedInputIds);
     sync.receive("transcriptDelta", next, 100);
     assert.equal(sync.read("chat").ready?.cursor.sequence, 2);
+  } finally {
+    sync.select({ session: null, stream: null });
+  }
+});
+
+void test("transcript draft updates preserve omitted and null values but apply empty multipart drafts", () => {
+  const { sync, frame, apply } = fixture();
+  const draft = (callId: string): ToolDraft => ({
+    session: "chat",
+    boot: "boot",
+    version: 1,
+    executionId: "execution",
+    requestId: "request",
+    callId,
+    entryId: `entry-${callId}`,
+    name: "read",
+    order: 0,
+    state: "drafted",
+    argumentBytes: 1,
+    head: "{",
+    tail: "",
+  });
+  const first = draft("first");
+  const second = draft("second");
+  try {
+    sync.select({ session: "chat", stream: "stream" });
+    sync.receive("transcriptSnapshot", { ...frame(1), drafts: [first] }, 100);
+    apply("chat");
+
+    sync.receive("transcriptDelta", { ...frame(2), window: null }, 100);
+    assert.deepEqual(sync.read("chat").ready?.drafts, [first]);
+    sync.receive("transcriptDelta", { ...frame(3), window: null, drafts: null }, 100);
+    assert.deepEqual(sync.read("chat").ready?.drafts, [first]);
+
+    const batch = frame(4);
+    sync.receive(
+      "transcriptDelta",
+      { ...batch, window: null, partIndex: 0, partCount: 2, drafts: [] },
+      100,
+    );
+    assert.deepEqual(sync.read("chat").ready?.drafts, [first]);
+    sync.receive(
+      "transcriptDelta",
+      { ...batch, window: null, partIndex: 1, partCount: 2, drafts: [second] },
+      100,
+    );
+    assert.deepEqual(sync.read("chat").ready?.drafts, [second]);
+
+    const unchangedBatch = frame(5);
+    sync.receive(
+      "transcriptDelta",
+      { ...unchangedBatch, window: null, partIndex: 0, partCount: 2, drafts: null },
+      100,
+    );
+    sync.receive(
+      "transcriptDelta",
+      { ...unchangedBatch, window: null, partIndex: 1, partCount: 2 },
+      100,
+    );
+    assert.deepEqual(sync.read("chat").ready?.drafts, [second]);
+
+    const emptyBatch = frame(6);
+    sync.receive(
+      "transcriptDelta",
+      { ...emptyBatch, window: null, partIndex: 0, partCount: 2, drafts: [] },
+      100,
+    );
+    sync.receive(
+      "transcriptDelta",
+      { ...emptyBatch, window: null, partIndex: 1, partCount: 2, drafts: null },
+      100,
+    );
+    assert.deepEqual(sync.read("chat").ready?.drafts, []);
   } finally {
     sync.select({ session: null, stream: null });
   }

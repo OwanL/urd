@@ -210,11 +210,11 @@ Prefer improving an existing behavioral case over adding overlapping tests or fi
 machinery. Assert observable outcomes and durable state, not private helper calls or
 incidental execution order. Assertions on durable state read through the shared `support/`
 readers (`StoredExecutions`, `StoredSubmissions`, `StoredLlmResponses`, `StoredSessions`, `StoredDeliveries`, `StoredTools`),
-not ad-hoc SQL, so schema evolution
-touches one reader instead of every test. Raw `Scalar(...)` observation inside a `*Tests.cs`
-file needs a same-line `// raw-sql:` justification, which the pre-commit hook enforces on
-staged files; current-schema constraint checks and fixture-owned witness tables are the expected
-exceptions. Forging state the API would never produce (stale revisions, corrupt bytes,
+not ad-hoc SQL, so schema evolution touches one reader instead of every test. If a
+`*Tests.cs` file needs a raw `Scalar(...)` call, put `// raw-sql:` and the reason on the
+line with the opening `(`, even for a multiline query. The pre-commit hook checks each
+staged test file in full. Current-schema constraint checks and fixture-owned witness
+tables are the expected exceptions. Forging state the API would never produce (stale revisions, corrupt bytes,
 rollback witnesses) stays in arrangement code, shared where repeated (for example
 `TemporaryDatabase.ForceHistoryRevision`). Coverage helps find untested paths; it is not a quality score
 or a percentage target. For critical invariants, use small semantic mutations in an

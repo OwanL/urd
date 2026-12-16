@@ -2,21 +2,20 @@
 set -eu
 repo=$(git rev-parse --show-toplevel) || exit $?
 
-# Test-evidence rule: durable-state assertions read through the shared support
-# readers (StoredRuns/StoredInputs/StoredOutput/StoredSessions). Raw Scalar() observation in a
-# test file is allowed only with a same-line '// raw-sql:' justification.
-for file in $(git diff --staged --diff-filter=ACMR --name-only -- 'source/tests' || true); do
-    case $file in
-        *Tests.cs) ;;
-        *) continue ;;
-    esac
-    unmarked=$(git show ":$file" | grep -n '\.Scalar("' | grep -v '// raw-sql:' || true)
-    if [ -n "$unmarked" ]; then
-        echo "Staged $file observes state with unjustified raw SQL:" >&2
-        echo "$unmarked" >&2
-        echo "Assert through the support Stored* readers, or add a same-line '// raw-sql:' justification." >&2
-        exit 1
-    fi
+# Check the entire staged test file, including calls whose arguments start on the next line.
+git -c core.quotePath=false diff --staged --diff-filter=ACMR --name-only -- 'source/tests/*Tests.cs' |
+while IFS= read -r file; do
+  if unmarked=$(git --literal-pathspecs grep --cached -nE -e '\.[[:blank:]]*Scalar[[:blank:]]*\(' \
+      --and --not -e '// raw-sql:[[:blank:]]*[^[:space:]]' -- "$file"); then
+    echo "Staged $file observes state with unjustified raw SQL:" >&2
+    echo "$unmarked" >&2
+    echo "Assert through the support Stored* readers, or justify the call with '// raw-sql:' on its opening line." >&2
+    exit 1
+  else
+    # git grep returns 1 for no matches. Other failures must not silently pass.
+    status=$?
+    [ "$status" -eq 1 ] || exit "$status"
+  fi
 done
 
 scanner="$repo/.tools/gitleaks/gitleaks"

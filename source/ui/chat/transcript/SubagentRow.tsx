@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { HoverPopover } from "../../controls/HoverPopover.tsx";
+import { BackgroundCallIcon } from "../BackgroundCallIcon.tsx";
 import { Icon } from "../../controls/Icon.tsx";
 import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
@@ -303,16 +304,7 @@ export function SubagentRow({
             </span>
           )}
           <span class="subagent-elapsed">
-            {tool.background && (
-              <span
-                class="tool-row-background"
-                role="img"
-                aria-label="Background call"
-                title="Background call"
-              >
-                <Icon name="background" />
-              </span>
-            )}
+            {tool.background && <BackgroundCallIcon className="tool-row-background" />}
             <span class="subagent-elapsed-value" title={elapsed.description}>
               {elapsed.text}
             </span>

@@ -1,4 +1,5 @@
 import { Icon } from "../../controls/Icon.tsx";
+import { BackgroundCallIcon } from "../BackgroundCallIcon.tsx";
 import { toolCallIcons, toolCallKind } from "../ToolCallIcons.ts";
 import type { ActivityCall, ActivityNode, ActivityPhase } from "../../sessions/SessionActivity.ts";
 import { formatWorkingTime } from "./SessionWorkingTime.ts";
@@ -126,16 +127,7 @@ export function ActivityRows({ node, nested, ...props }: ActivityRowsProps) {
                   </span>
                 )}
               </span>
-              {call.isBackground && (
-                <span
-                  class="activity-background"
-                  role="img"
-                  aria-label="Background call"
-                  title="Background call"
-                >
-                  <Icon name="background" />
-                </span>
-              )}
+              {call.isBackground && <BackgroundCallIcon className="activity-background" />}
               <span class="activity-time">{formatElapsed(call.startedAt, props.now)}</span>
             </div>
             {call.agent && <ActivityRows {...props} node={call.agent} nested />}

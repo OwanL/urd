@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ToolCallLabel, TranscriptToolFacts } from "../../../sessions/transcript/Messages.ts";
 import type { ToolDraft } from "../../../sessions/SessionEvents.ts";
 import { Icon } from "../../../controls/Icon.tsx";
+import { BackgroundCallIcon } from "../../BackgroundCallIcon.tsx";
 import { prefersReducedMotion } from "../../../preferences/MotionPreference.ts";
 import { useToolRowInteractions } from "./ToolRowInteractions.tsx";
 import type { presentToolDraft } from "./ToolDraftPresentation.ts";
@@ -267,16 +268,7 @@ export function ToolRow({
               {statusLabels[status]}
             </span>
           )}
-          {showBackground && (
-            <span
-              class="tool-row-background"
-              role="img"
-              aria-label="Background call"
-              title="Background call"
-            >
-              <Icon name="background" />
-            </span>
-          )}
+          {showBackground && <BackgroundCallIcon className="tool-row-background" />}
           {timeText !== null && (
             <span class="tool-row-time" title={draftRow ? undefined : `Duration: ${timeText}`}>
               {timeText}

@@ -530,8 +530,15 @@ export class NewChatDraft {
       const raw = storage.getItem(storageKey);
       const restored = raw === null ? null : decodeNewChat(raw);
       if (raw !== null && restored === null) storage.removeItem(storageKey);
-      // The editable preference is separate from the immutable preparation and Send journal.
-      if (restored?.connectionIds) restored.connectionIds = uniqueProviders(restored.connectionIds);
+      // Repair only the editable choice. An inherited choice on a malformed attempt
+      // must not silently expand to today's default when the draft unlocks.
+      if (restored) {
+        const frozen = restored.attempt?.settings.connectionIds;
+        if (restored.connectionIds !== undefined)
+          restored.connectionIds = uniqueProviders(restored.connectionIds);
+        else if (frozen && hasDuplicateProviders(frozen))
+          restored.connectionIds = uniqueProviders(frozen);
+      }
       this.state = restored ?? emptyNewChat();
       this.status = this.state.attempt
         ? { kind: "unknown", message: "Checking the original first Send…" }

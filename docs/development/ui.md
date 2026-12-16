@@ -363,8 +363,9 @@ closed operation. Storage failures block dispatch until retry succeeds.
 
 For a new Send, repeated provider IDs in the editable selection are collapsed in first-seen
 order. `null` still means Automatic and `[]` means none. Never repair frozen requests in place.
-If Retry finds a duplicate in a pre-dispatch attempt, return it to editing; a malformed original
-preparation instead requires **Keep draft** before starting over. Once submission might have
+If Retry finds duplicates in a pre-dispatch attempt, return it to editing. When that choice
+was inherited, keep its distinct providers rather than reverting to a possibly wider default.
+A malformed original preparation requires **Keep draft** before starting over. Once submission might have
 occurred, check the exact receipt and allow only the original submission on explicit retry.
 Neither operation needs the provider list.
 

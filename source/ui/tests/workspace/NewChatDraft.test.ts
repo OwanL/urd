@@ -169,6 +169,17 @@ void test("a duplicate frozen provider list never dispatches with an extra provi
   assert.match(draft.view.status.message ?? "", /providers/i);
 });
 
+void test("a malformed attempt cannot fall back to Automatic when the editable choice was inherited", async () => {
+  const saved: NewChatState = savedSend("preparing", ["A", "A"]);
+  delete saved.connectionIds;
+  const env = fixture(saved);
+  const draft = env.draft();
+  await draft.retry();
+  assert.equal(env.submitted.length, 0);
+  assert.equal(draft.editable, true);
+  assert.deepEqual(env.draft().view.state.connectionIds, ["A"]);
+});
+
 void test("a malformed original preparation is kept until Keep draft and never replayed", async () => {
   const saved = savedSend("preparing", ["A"]);
   const original = { ...settings, connectionIds: ["A", "A"] };

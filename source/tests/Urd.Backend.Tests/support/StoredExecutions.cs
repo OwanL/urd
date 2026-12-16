@@ -9,10 +9,10 @@ internal static class StoredExecutions {
       storage.CreateRequest(execution, Guid.NewGuid(), question: null)?.Prepare();
 
   internal static List<StoredExecution> Read(TemporaryDatabase database) => database.ReadRows(
-      "SELECT session_id, run_id, input_id, stopping, outcome FROM execution_runs ORDER BY ordinal;",
+      "SELECT session_id, run_id, input_id, stopping, outcome, ordinal FROM execution_runs ORDER BY ordinal;",
       row => new StoredExecution(Guid.Parse(row.GetString(0)), Guid.Parse(row.GetString(1)),
           Guid.Parse(row.GetString(2)), row.GetInt64(3) != 0,
-          row.IsDBNull(4) ? null : (ExecutionOutcome)row.GetInt64(4)));
+          row.IsDBNull(4) ? null : (ExecutionOutcome)row.GetInt64(4), row.GetInt64(5)));
 
   internal static long? ReadWorkingMilliseconds(TemporaryDatabase database, Guid runId) => database.ReadRows(
       "SELECT run_id, working_ms FROM execution_runs;",
@@ -27,7 +27,8 @@ internal static class StoredExecutions {
 }
 
 // Persisted execution row: identity, Stop request plus retained settlement, if settled.
-internal sealed record StoredExecution(Guid SessionId, Guid ExecutionId, Guid SubmissionId, bool Stopping, ExecutionOutcome? Outcome);
+internal sealed record StoredExecution(Guid SessionId, Guid ExecutionId, Guid SubmissionId, bool Stopping,
+    ExecutionOutcome? Outcome, long Ordinal);
 
 // Persisted request row: identity, retained outcome and failure detail, once completed.
 internal sealed record StoredRequest(Guid RequestId, Guid ExecutionId, ExecutionOutcome? Outcome, string? Error);

@@ -14,7 +14,7 @@ public sealed class DatabaseSchemaImageTests {
     Assert.Null(database.SchemaObjectType("user_images"));
     database.Execute("ALTER TABLE input_decisions DROP COLUMN image_ids_json;");
     using UrdStore upgraded = database.OpenCurrent();
-    Assert.Equal(1L, database.Scalar($"SELECT COUNT(*) FROM sessions WHERE session_id = '{session:D}';"));
+    Assert.Single(StoredSessions.Read(database), row => row.Id == session);
     Assert.Equal("table", database.SchemaObjectType("user_images"));
   }
 

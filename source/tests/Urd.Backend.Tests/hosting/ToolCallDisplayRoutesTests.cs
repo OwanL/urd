@@ -119,11 +119,13 @@ public sealed class ToolCallDisplayRoutesTests {
       Assert.Equal(visible, body.RootElement.TryGetProperty("outputMarkdown", out _));
     }
 
-    Assert.Equal(1L, database.Scalar($"""
+    Assert.Equal(1L, database.Scalar( // raw-sql: inspection must leave the seeded completion both unpublished and unclaimed.
+        $"""
         SELECT COUNT(*) FROM execution_tool_completions
         WHERE completion_id = '{completionEntryId:D}' AND published = 0 AND claimed_request_id IS NULL;
         """));
-    Assert.Equal(0L, database.Scalar($"SELECT COUNT(*) FROM execution_messages WHERE message_id = '{completionEntryId:D}';"));
+    Assert.Equal(0L, database.Scalar( // raw-sql: inspection must not recreate the deleted completion message.
+        $"SELECT COUNT(*) FROM execution_messages WHERE message_id = '{completionEntryId:D}';"));
   }
 
   [Fact]

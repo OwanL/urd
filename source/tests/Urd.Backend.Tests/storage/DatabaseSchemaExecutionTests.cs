@@ -148,12 +148,12 @@ public sealed class DatabaseSchemaExecutionTests {
       database.RecreateSchema(schema, $"CREATE VIEW {secondIndex} AS SELECT 1;");
       database.AssertMigrationFails(schema, secondIndex);
       Assert.Null(database.SchemaObjectType(firstIndex));
-      Assert.Equal(expectedId.ToString("D"), database.Scalar(savedReference));
+      Assert.Equal(expectedId.ToString("D"), database.Scalar(savedReference)); // raw-sql: verify the original reference after rollback on the old schema.
       database.Execute($"DROP VIEW {secondIndex};");
     }
 
     using UrdStore reopened = database.OpenCurrent();
-    Assert.Equal(expectedId.ToString("D"), database.Scalar(savedReference));
+    Assert.Equal(expectedId.ToString("D"), database.Scalar(savedReference)); // raw-sql: compare the same reference across the migration.
     List<string> steps = schema == 49
         ? database.ExplainDelete("execution_requests", "request_id")
         : database.ExplainDelete("execution_runs", "session_id");

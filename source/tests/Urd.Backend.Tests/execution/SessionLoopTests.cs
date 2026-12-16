@@ -56,8 +56,8 @@ public sealed class SessionLoopTests {
     Assert.Equal("call-1", result.CallId);
     Assert.Equal("explored", result.Result);
 
-    Assert.Equal(1L, fixture.Database.Scalar(
-        "SELECT COUNT(*) FROM auxiliary_conversations WHERE purpose = 'examination';")); // raw-sql: auxiliary rows are the runner's durable scope
+    Assert.Equal(1L, fixture.Database.Scalar( // raw-sql: auxiliary rows are the runner's durable scope
+        "SELECT COUNT(*) FROM auxiliary_conversations WHERE purpose = 'examination';"));
     long[] outcomes = [.. fixture.Database.ReadRows(
         "SELECT outcome FROM auxiliary_requests ORDER BY request_index;", row => row.GetInt64(0))];
     Assert.Equal([0L, 0L], outcomes);
@@ -71,8 +71,8 @@ public sealed class SessionLoopTests {
     Assert.True(tool.Started);
     Assert.Equal(0L, tool.Outcome);
     Assert.Contains("explored", tool.ResultJson);
-    Assert.Equal(1L, fixture.Database.Scalar(
-        "SELECT COUNT(*) FROM auxiliary_observed_calls WHERE name = 'read_file';")); // raw-sql: observations are recorded before dispatch
+    Assert.Equal(1L, fixture.Database.Scalar( // raw-sql: observations are recorded before dispatch
+        "SELECT COUNT(*) FROM auxiliary_observed_calls WHERE name = 'read_file';"));
 
     // The caller's input is untouched and the main history stays free of auxiliary messages.
     Assert.Equal("explore", input[1].Text);
@@ -156,8 +156,8 @@ public sealed class SessionLoopTests {
       Assert.Equal(1, client.Calls);
       Assert.Equal(0, client.DisposeCalls);
       Assert.Equal(1L, fixture.Database.Scalar("SELECT COUNT(*) FROM auxiliary_requests;")); // raw-sql: the durable request stays unsettled
-      Assert.Equal(1L, fixture.Database.Scalar(
-          "SELECT COUNT(*) FROM auxiliary_requests WHERE outcome IS NULL;")); // raw-sql: no ordinary failed completion masks the save fault
+      Assert.Equal(1L, fixture.Database.Scalar( // raw-sql: no ordinary failed completion masks the save fault
+          "SELECT COUNT(*) FROM auxiliary_requests WHERE outcome IS NULL;"));
     } finally {
       mainRelease.TrySetResult();
     }

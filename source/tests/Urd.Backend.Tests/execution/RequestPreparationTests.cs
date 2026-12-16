@@ -196,8 +196,8 @@ public sealed class RequestPreparationTests {
       Assert.Single(StoredDeliveries.Read(database), delivery => delivery.SubmissionId == submission.SubmissionId);
 
   // Observe the attempt marker for this exact claim before/after provider contact.
-  private static long ReadAttempt(TemporaryDatabase database, Guid requestId) => Assert.IsType<long>(database.Scalar(
-      $"SELECT attempt FROM execution_requests WHERE request_id = '{requestId:D}';")); // raw-sql: verify attempt transition
+  private static long ReadAttempt(TemporaryDatabase database, Guid requestId) => Assert.IsType<long>(database.Scalar( // raw-sql: verify attempt transition
+      $"SELECT attempt FROM execution_requests WHERE request_id = '{requestId:D}';"));
 
   private static byte[] Png(int width) {
     using var bitmap = new SKBitmap(width, 6);

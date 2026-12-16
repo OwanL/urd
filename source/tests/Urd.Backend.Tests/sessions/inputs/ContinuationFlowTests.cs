@@ -93,12 +93,13 @@ public sealed class ContinuationFlowTests {
         failedSnapshot.LastSettlement.ExecutionId, selection, ResumePaused: false);
     ContinuationReceipt receipt = Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(submission));
     Assert.Equal(submission.OperationId, receipt.ExecutionId);
-    Assert.Equal(1L, fixture.Database.Scalar($"""
-      SELECT continuation_omitted_request_id = (
-          SELECT request_id FROM execution_requests WHERE run_id = '{laterFailedReceipt.ExecutionId.Value:D}'
-          ORDER BY request_index DESC LIMIT 1)
-      FROM execution_runs WHERE run_id = '{receipt.ExecutionId:D}';
-      """)); // raw-sql: Continue persists the exact failed assistant request identity.
+    Assert.Equal(1L, fixture.Database.Scalar( // raw-sql: Continue persists the exact failed assistant request identity.
+        $"""
+        SELECT continuation_omitted_request_id = (
+            SELECT request_id FROM execution_requests WHERE run_id = '{laterFailedReceipt.ExecutionId.Value:D}'
+            ORDER BY request_index DESC LIMIT 1)
+        FROM execution_runs WHERE run_id = '{receipt.ExecutionId:D}';
+        """));
     await continuationEntered.Task.WaitAsync(TestTimeout);
     Assert.Equal(0L, fixture.Database.Scalar( // raw-sql: a Continue run has no synthetic user input
         $"SELECT COUNT(*) FROM execution_inputs WHERE run_id = '{receipt.ExecutionId:D}';"));

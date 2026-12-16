@@ -200,7 +200,7 @@ public sealed class SessionSnapshotStorageTests {
     using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     (Guid execution, _) = RecordAttempt(store, session, new UsageDetails { InputTokenCount = 10, OutputTokenCount = 2 });
-    Guid input = Guid.Parse((string)database.Scalar($"SELECT input_id FROM execution_runs WHERE run_id = '{execution:D}';")!);
+    Guid input = Assert.Single(StoredExecutions.Read(database), run => run.ExecutionId == execution).SubmissionId;
     store.MessageEdits.Replace(session, new(Guid.NewGuid(), new(execution, input, MessageRole.User, 0),
         "replacement", TestLlmSelection.Default));
 
@@ -268,7 +268,7 @@ public sealed class SessionSnapshotStorageTests {
   private static void AddCompaction(TemporaryDatabase database, Guid session, Guid execution, Guid request,
       long tokensBefore, long tokensAfter) {
     Guid compactionId = Guid.NewGuid();
-    long runOrdinal = (long)database.Scalar($"SELECT ordinal FROM execution_runs WHERE run_id = '{execution:D}';")!;
+    long runOrdinal = Assert.Single(StoredExecutions.Read(database), run => run.ExecutionId == execution).Ordinal;
     DateTimeOffset created = DateTimeOffset.UtcNow;
     database.Execute($"""
       INSERT INTO session_compactions (compaction_id, session_id, history_revision, run_id,

@@ -172,9 +172,11 @@ public sealed class TranscriptHistoryTests {
 
     // The fixture stores invalid UTF-8 and malformed JSON in all body-bearing tables.
     // Reaching the descriptors above proves this metadata read never decodes those values.
-    Assert.Equal(3L, database.Scalar($"SELECT COUNT(*) FROM input_decisions WHERE session_id = '{session:D}' AND original_text_utf8 = X'FF';"));
-    Assert.Equal(4L, database.Scalar($"SELECT COUNT(*) FROM execution_output WHERE text_utf8 = X'FF';"));
-    Assert.Equal(2L, database.Scalar($"SELECT COUNT(*) FROM execution_tools WHERE arguments_json = 'not-json' AND result_json = 'not-json';"));
+    Assert.Equal(3L, database.Scalar( // raw-sql: confirm the invalid input bytes without decoding them.
+        $"SELECT COUNT(*) FROM input_decisions WHERE session_id = '{session:D}' AND original_text_utf8 = X'FF';"));
+    Assert.Equal(4L, database.Scalar( // raw-sql: confirm the invalid output bytes without decoding them.
+        "SELECT COUNT(*) FROM execution_output WHERE text_utf8 = X'FF';"));
+    Assert.Equal(2, StoredTools.Read(database).Count(tool => tool.ArgumentsJson == "not-json" && tool.ResultJson == "not-json"));
   }
 
   [Fact]
@@ -457,6 +459,7 @@ public sealed class TranscriptHistoryTests {
     string selection = JsonSerializer.Serialize(TestLlmSelection.Default);
     Guid firstExecution = Guid.NewGuid(), firstInput = Guid.NewGuid(), firstRequest = Guid.NewGuid();
     Guid firstOutput = Guid.NewGuid(), userMessage = firstInput, firstText = Guid.NewGuid(), secondText = Guid.NewGuid();
+    Guid firstTool = Guid.NewGuid();
     Guid toolOnlyExecution = Guid.NewGuid(), toolOnlyInput = Guid.NewGuid(), toolOnlyRequest = Guid.NewGuid();
     Guid toolOnlyText = Guid.NewGuid(), activeExecution = Guid.NewGuid(), activeInput = Guid.NewGuid();
     Guid activeRequest = Guid.NewGuid(), activeOutput = Guid.NewGuid(), activeText = Guid.NewGuid();
@@ -491,7 +494,7 @@ public sealed class TranscriptHistoryTests {
     database.Execute($"""
       INSERT INTO execution_messages
           (session_id, history_revision, run_id, role, message_id, request_id, call_id, tool_name, created_at)
-      VALUES ('{session:D}', {revision}, '{firstExecution:D}', 2, '{Guid.NewGuid():D}', '{firstRequest:D}',
+      VALUES ('{session:D}', {revision}, '{firstExecution:D}', 2, '{firstTool:D}', '{firstRequest:D}',
           'call-a', 'first-tool', '2026-11-09T12:00:00+00:00');
       INSERT INTO execution_messages
           (session_id, history_revision, run_id, role, message_id, request_id, first_chunk_index, end_chunk_index, created_at)
@@ -535,7 +538,7 @@ public sealed class TranscriptHistoryTests {
     TranscriptEntryRef[] entries = [
       new(firstExecution, userMessage, TranscriptEntryKind.User, revision),
       new(firstExecution, firstText, TranscriptEntryKind.Text, revision),
-      new(firstExecution, Guid.Parse((string)database.Scalar($"SELECT message_id FROM execution_messages WHERE session_id = '{session:D}' AND run_id = '{firstExecution:D}' AND role = 2;")!), TranscriptEntryKind.Tool, revision),
+      new(firstExecution, firstTool, TranscriptEntryKind.Tool, revision),
       new(firstExecution, secondText, TranscriptEntryKind.Text, revision),
       new(toolOnlyExecution, toolOnlyInput, TranscriptEntryKind.User, revision),
       new(toolOnlyExecution, toolOnlyText, TranscriptEntryKind.Tool, revision),

@@ -535,8 +535,9 @@ public sealed class ToolExecutionTests {
     StoredEntry reserved = Assert.Single(ReadEntries(fixture.Database), entry => entry.Role == 2);
     Assert.Equal("effect-call", reserved.Label);
     Assert.NotNull(reserved.CreatedAt);
-    Assert.Equal((long)ExecutionOutcome.Failed, fixture.Database.Scalar(
-        "SELECT outcome FROM execution_requests WHERE request_id = (SELECT request_id FROM execution_messages WHERE role = 2);"));
+    StoredRequest owner = Assert.Single(StoredExecutions.ReadRequests(fixture.Database),
+        request => request.RequestId == reserved.RequestId);
+    Assert.Equal(ExecutionOutcome.Failed, owner.Outcome);
 
     static async IAsyncEnumerable<ChatResponseUpdate> FailAfterCall([EnumeratorCancellation] CancellationToken token) {
       await Task.CompletedTask;
@@ -611,7 +612,7 @@ public sealed class ToolExecutionTests {
     using SqliteConnection connection = database.OpenReadOnlyConnection();
     using SqliteCommand command = connection.CreateCommand();
     command.CommandText = """
-      SELECT m.role, m.message_id, m.call_id, m.created_at,
+      SELECT m.role, m.message_id, m.request_id, m.created_at,
           CASE WHEN m.role = 1 THEN CAST((SELECT text_utf8 FROM execution_output
               WHERE request_id = m.request_id AND chunk_index = m.first_chunk_index) AS TEXT) ELSE m.call_id END
       FROM execution_messages m ORDER BY m.ordinal;
@@ -620,11 +621,12 @@ public sealed class ToolExecutionTests {
     var entries = new List<StoredEntry>();
     while (reader.Read())
       entries.Add(new(reader.GetInt32(0), Guid.Parse(reader.GetString(1)),
+          reader.IsDBNull(2) ? null : Guid.Parse(reader.GetString(2)),
           reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(3) ? null : reader.GetString(3)));
     return entries.ToArray();
   }
 
-  private sealed record StoredEntry(int Role, Guid MessageId, string? Label, string? CreatedAt);
+  private sealed record StoredEntry(int Role, Guid MessageId, Guid? RequestId, string? Label, string? CreatedAt);
 
   [Fact]
   public void AToolSettledWithoutStartingHasNoExecutionTimes() {

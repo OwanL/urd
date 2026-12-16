@@ -235,54 +235,28 @@ function PrepassRow({
 
 // Row icons are decorative; the status text carries the state aloud.
 function RowStatusMood({ mood }: { mood: PrepassRowModel["mood"] }) {
-  if (mood === "settled") {
-    return (
-      <svg
-        class="response-status-icon"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="m3 8.2 3.1 3.1L13 4.6" />
-      </svg>
-    );
-  }
-  if (mood === "stopped") {
-    return (
-      <svg
-        class="response-status-icon"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M6 6l4 4m0-4-4 4" />
-      </svg>
-    );
-  }
-  if (mood === "warned") {
-    return (
-      <svg
-        class="response-status-icon"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M8 3.3 14 12.9H2Z" />
-        <path d="M8 7.4v2.6m0 1.6v.01" />
-      </svg>
-    );
+  let shape: ComponentChildren;
+  switch (mood) {
+    case "settled":
+      shape = <path d="m3 8.2 3.1 3.1L13 4.6" />;
+      break;
+    case "stopped":
+      shape = <path d="M6 6l4 4m0-4-4 4" />;
+      break;
+    case "warned":
+      shape = (
+        <>
+          <path d="M8 3.3 14 12.9H2Z" />
+          <path d="M8 7.4v2.6m0 1.6v.01" />
+        </>
+      );
+      break;
+    case "running":
+    case "pending":
+      shape = (
+        <circle cx="8" cy="8" r="5.5" stroke-dasharray={mood === "running" ? "22 12" : "0 34"} />
+      );
+      break;
   }
   return (
     <svg
@@ -290,11 +264,12 @@ function RowStatusMood({ mood }: { mood: PrepassRowModel["mood"] }) {
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
+      stroke-width={mood === "warned" ? 1.7 : 1.8}
+      stroke-linecap="round"
+      stroke-linejoin="round"
       aria-hidden="true"
     >
-      <circle cx="8" cy="8" r="5.5" stroke-dasharray={mood === "running" ? "22 12" : "0 34"} />
+      {shape}
     </svg>
   );
 }

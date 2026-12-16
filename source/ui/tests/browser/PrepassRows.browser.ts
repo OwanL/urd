@@ -1,22 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Page } from "playwright";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("PrepassRowsFixture");
 
+function showPrepass(page: Page, state: string, key: string, length = 0) {
+  return page.evaluate(
+    ([state, length, key]) => {
+      (
+        window as unknown as { showPrepass: (state: string, length: number, key: string) => void }
+      ).showPrepass(state, length, key);
+    },
+    [state, length, key] as const,
+  );
+}
+
 void test("preparation closes without moving the reading anchor and inspects details on demand", async (t) => {
   const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
   await page.goto(await fixture.url());
-  const show = (state: string, key: string) =>
-    page.evaluate(
-      ([state, key]) => {
-        (
-          window as unknown as { showPrepass: (state: string, length: number, key: string) => void }
-        ).showPrepass(state, 100, key);
-      },
-      [state, key] as const,
-    );
-  await show("running", "live");
+  await showPrepass(page, "running", "live", 100);
   const toggle = page.locator(".response-status-toggle");
   const disclosure = page.locator(".response-status-disclosure");
   assert.equal(await toggle.getAttribute("aria-expanded"), "true");
@@ -34,7 +37,7 @@ void test("preparation closes without moving the reading anchor and inspects det
         element.setAttribute("data-test-closed", "");
     }),
   );
-  await show("completed", "live");
+  await showPrepass(page, "completed", "live", 100);
   await disclosure.and(page.locator("[data-test-closed]")).waitFor({ state: "attached" });
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   const offset = await following.evaluate((element) => element.getBoundingClientRect().top);
@@ -55,4 +58,42 @@ void test("preparation closes without moving the reading anchor and inspects det
   await details.waitFor();
   await toggle.evaluate((element: HTMLButtonElement) => element.click());
   assert.equal(await details.count(), 0);
+});
+
+void test("preparation mood icons preserve their geometry and reduced-motion behavior", async (t) => {
+  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  await page.goto(await fixture.url());
+  const shapes = {
+    completed: ["m3 8.2 3.1 3.1L13 4.6"],
+    fallback: ["M8 3.3 14 12.9H2Z", "M8 7.4v2.6m0 1.6v.01"],
+    running: ["22 12"],
+    pending: ["0 34"],
+    cancelled: ["M6 6l4 4m0-4-4 4"],
+  };
+  const icon = page.locator(".response-status-icon").first();
+  for (const [state, shape] of Object.entries(shapes)) {
+    await showPrepass(page, state, state);
+    assert.deepEqual(
+      await icon.evaluate((svg) => ({
+        viewBox: svg.getAttribute("viewBox"),
+        hidden: svg.getAttribute("aria-hidden"),
+        stroke: Number.parseFloat(getComputedStyle(svg).strokeWidth),
+        shape: [...svg.children].map(
+          (item) => item.getAttribute("d") ?? item.getAttribute("stroke-dasharray"),
+        ),
+        animation: getComputedStyle(svg).animationName,
+      })),
+      {
+        viewBox: "0 0 16 16",
+        hidden: "true",
+        stroke: state === "fallback" ? 1.7 : 1.8,
+        shape,
+        animation: state === "running" ? "response-status-spin" : "none",
+      },
+      state,
+    );
+  }
+  await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
+  await showPrepass(page, "running", "reduced-motion");
+  assert.equal(await icon.evaluate((svg) => getComputedStyle(svg).animationName), "none");
 });

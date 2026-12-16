@@ -517,6 +517,19 @@ npm run build
 | `npm run test:integration` | Test-server and SDK-to-loopback-provider test; requires built UI assets and the Release backend test assembly. |
 | `npm run dev:browser:host` | Explicit temporary test-server fixture host plus a credential-free loopback model fixture, never saved accounts. |
 
+For an isolated UI fixture, run `node --test tests/browser/EditableMessage.cases.ts`.
+To share the fixture server and Chromium across Node's isolated file workers, use:
+
+```sh
+node --test --test-global-setup=./tests/support/BrowserSuite.ts tests/browser/EditableMessage.cases.ts tests/browser/SubagentView.cases.ts
+```
+
+`BrowserSuite.ts` passes the fixture origin (`URD_UI_TEST_FIXTURES`) and Chromium WebSocket
+endpoint (`URD_UI_TEST_CHROMIUM`) to the workers and closes both resources on teardown.
+Each worker still owns its contexts. Custom launch options start a separate browser. Without
+these variables the fixtures start and close their own resources. This optional runner does
+not replace `npm run test:browser`.
+
 Cross-process fixtures use the synthetic-secret test entrypoint, not production `Main` or the
 native vault. Build `tests/Urd.Backend.Tests/Urd.Backend.Tests.csproj` in Release after building
 UI assets; `URD_TEST_SERVER_ASSEMBLY` may select an isolated `Urd.Backend.Tests.dll` output.

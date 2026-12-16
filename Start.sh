@@ -50,7 +50,8 @@ elif [[ $seen_data_root == no ]]; then
       data_root="$HOME/Library/Application Support/Urd/profile"
       ;;
     Linux)
-      data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+      data_home=${XDG_DATA_HOME:-}
+      [[ $data_home == /* ]] || data_home="$HOME/.local/share"
       data_root="$data_home/urd/profile"
       ;;
     *)

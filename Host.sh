@@ -9,7 +9,12 @@ usage() {
 root=$(cd "$(dirname "$0")" && pwd -P)
 case "$(uname -s)" in
   Darwin) data_root="$HOME/Library/Application Support/Urd/profile"; driver=darwin-arm64 ;;
-  Linux) data_root="${XDG_DATA_HOME:-$HOME/.local/share}/urd/profile"; driver=linux-x64 ;;
+  Linux)
+    data_home=${XDG_DATA_HOME:-}
+    [[ $data_home == /* ]] || data_home="$HOME/.local/share"
+    data_root="$data_home/urd/profile"
+    driver=linux-x64
+    ;;
   *) echo 'Unsupported operating system.' >&2; exit 1 ;;
 esac
 builds_root="$root/builds"

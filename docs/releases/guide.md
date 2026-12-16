@@ -9,7 +9,7 @@ The portable release workflow publishes public GitHub releases. Prereleases are 
 The runnable app, editable source, generated builds and durable profile are separate. Normal launches from every copy use the same per-user profile:
 
 - Windows: `%LOCALAPPDATA%\Urd\profile`
-- Linux: `${XDG_DATA_HOME:-$HOME/.local/share}/urd/profile`
+- Linux: `$XDG_DATA_HOME/urd/profile` if `XDG_DATA_HOME` is absolute; otherwise `$HOME/.local/share/urd/profile`.
 - macOS: `$HOME/Library/Application Support/Urd/profile`
 
 A copy's `data/` is ignored; no command imports, migrates or merges it. Use `--isolated-profile` for a fresh temporary profile on each invocation, or `--data-root <absolute-path>` to choose or reuse a test profile. These options cannot be combined. Never launch a test against real data; use an owned synthetic profile and local provider stub.

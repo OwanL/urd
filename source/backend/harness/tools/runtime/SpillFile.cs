@@ -8,11 +8,13 @@ internal sealed class SpillFile : IDisposable {
   private bool published;
   private bool disposed;
   public FileStream Stream { get; }
-  public string Path => Stream.Name;
+  public string Path { get; }
 
   public SpillFile(string path, FileOptions options = FileOptions.Asynchronous) {
+    // Windows ACL creation returns a handle-backed stream without a usable Name.
+    Path = System.IO.Path.GetFullPath(path);
     if (!OperatingSystem.IsWindows()) {
-      Stream = new FileStream(path, new FileStreamOptions {
+      Stream = new FileStream(Path, new FileStreamOptions {
         Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.Read, Options = options,
         UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
       });
@@ -23,7 +25,7 @@ internal sealed class SpillFile : IDisposable {
     var security = new FileSecurity();
     security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
     security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
-    Stream = new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.Write | FileSystemRights.Synchronize,
+    Stream = new FileInfo(Path).Create(FileMode.CreateNew, FileSystemRights.Write | FileSystemRights.Synchronize,
         FileShare.Read, 4096, options, security);
   }
 
@@ -33,18 +35,18 @@ internal sealed class SpillFile : IDisposable {
     if (disposed)
       return;
     disposed = true;
-    Close(Stream, published);
+    Close(Stream, Path, published);
   }
 
   // A failed final flush prevents BashCommand from returning even a partial result.
-  internal static void Close(FileStream stream, bool published) {
+  internal static void Close(FileStream stream, string path, bool published) {
     bool keep = false;
     try {
       stream.Dispose();
       keep = published;
     } finally {
       if (!keep)
-        File.Delete(stream.Name);
+        File.Delete(path);
     }
   }
 }

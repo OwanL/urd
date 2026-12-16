@@ -8,9 +8,7 @@ const forwardLead = 320;
 export function transcriptViewportGeometry(
   root: HTMLElement,
   height: number,
-): { top: number; bottom: number } | null {
-  // A hidden viewport is not evidence that its targets left the retention window.
-  if (!height) return null;
+): { top: number; bottom: number } {
   const top = root.getBoundingClientRect().top + root.clientTop;
   return { top, bottom: top + height };
 }

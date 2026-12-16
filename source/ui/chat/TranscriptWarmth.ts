@@ -125,17 +125,20 @@ class TranscriptWarmth {
 
   private measure() {
     const { root, nearby } = this;
-    const height = this.area.clientHeight;
-    if (!height) return;
+    // Keep the last geometry and direction while the scrollport is hidden.
+    const viewportHeight = this.area.clientHeight;
+    if (!viewportHeight) return;
     const movement = root.scrollTop - this.top;
     this.top = root.scrollTop;
     if (movement !== 0) this.direction = movement > 0 ? "forward" : "backward";
     if (!nearby.size) return;
-    const viewport = transcriptViewportGeometry(root, height);
-    if (!viewport) return;
+    const viewport = transcriptViewportGeometry(root, viewportHeight);
     for (const [target, intersects] of nearby) {
-      const geometry = transcriptTargetGeometry(viewport, target, this.direction);
-      const { distance, height, region } = geometry;
+      const { distance, height, region } = transcriptTargetGeometry(
+        viewport,
+        target,
+        this.direction,
+      );
       if (region === "outside" && !intersects) nearby.delete(target);
       this.targets.get(target)?.(
         region === "near" ? Warmth.warm : Warmth[region],

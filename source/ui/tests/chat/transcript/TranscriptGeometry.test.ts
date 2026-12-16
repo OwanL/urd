@@ -19,10 +19,6 @@ function root() {
   } as HTMLElement;
 }
 
-function area(clientHeight = viewportHeight) {
-  return { clientHeight } as HTMLElement;
-}
-
 function targetAt(edge: "before" | "after", distance: number) {
   const height = 10;
   const top = edge === "after" ? viewportBottom + distance : viewportTop - distance - height;
@@ -36,8 +32,7 @@ function geometry(
   distance: number,
   direction: "forward" | "backward" | null,
 ) {
-  const viewport = transcriptViewportGeometry(root(), area().clientHeight);
-  assert.ok(viewport);
+  const viewport = transcriptViewportGeometry(root(), viewportHeight);
   return transcriptTargetGeometry(viewport, targetAt(edge, distance), direction);
 }
 
@@ -46,40 +41,39 @@ void test("transcript and image distance bands agree at symmetric and directiona
   for (const edge of ["before", "after"] as const) {
     const againstTravel = edge === "after" ? "backward" : "forward";
     assert.deepEqual(
-      [143, 144, 145].map((distance) => geometry(edge, distance, null)?.region),
+      [143, 144, 145].map((distance) => geometry(edge, distance, null).region),
       ["near", "near", "retained"],
     );
     assert.deepEqual(
-      [143, 144, 145].map((distance) => geometry(edge, distance, againstTravel)?.region),
+      [143, 144, 145].map((distance) => geometry(edge, distance, againstTravel).region),
       ["near", "near", "retained"],
     );
     assert.deepEqual(
-      [447, 448, 449].map((distance) => geometry(edge, distance, null)?.region),
+      [447, 448, 449].map((distance) => geometry(edge, distance, null).region),
       ["retained", "outside", "outside"],
     );
   }
 
   assert.deepEqual(
-    [319, 320, 321].map((distance) => geometry("after", distance, "forward")?.region),
+    [319, 320, 321].map((distance) => geometry("after", distance, "forward").region),
     ["near", "near", "retained"],
   );
   assert.deepEqual(
-    [319, 320, 321].map((distance) => geometry("before", distance, "backward")?.region),
+    [319, 320, 321].map((distance) => geometry("before", distance, "backward").region),
     ["near", "near", "retained"],
   );
 });
 
 void test("reversing direction changes the extended lead at the next measurement", () => {
-  assert.equal(geometry("after", 200, "forward")?.region, "near");
-  assert.equal(geometry("after", 200, "backward")?.region, "retained");
-  assert.equal(geometry("before", 200, "backward")?.region, "near");
-  assert.equal(geometry("before", 200, "forward")?.region, "retained");
+  assert.equal(geometry("after", 200, "forward").region, "near");
+  assert.equal(geometry("after", 200, "backward").region, "retained");
+  assert.equal(geometry("before", 200, "backward").region, "near");
+  assert.equal(geometry("before", 200, "forward").region, "retained");
 });
 
-void test("zero-height transcript areas defer geometry until the area is visible", () => {
-  assert.equal(transcriptViewportGeometry(root(), area(0).clientHeight), null);
-  const viewport = transcriptViewportGeometry(root(), area().clientHeight);
-  assert.ok(viewport);
+void test("the visible area starts inside the scrollport border and includes touching targets", () => {
+  const viewport = transcriptViewportGeometry(root(), viewportHeight);
+  assert.deepEqual(viewport, { top: viewportTop, bottom: viewportBottom });
   const visible = transcriptTargetGeometry(viewport, targetAt("after", 0), null);
   assert.deepEqual(visible, { distance: 0, height: 10, region: "visible" });
 });

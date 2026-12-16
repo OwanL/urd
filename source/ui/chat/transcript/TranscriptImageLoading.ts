@@ -417,16 +417,15 @@ class ImageWindow {
   };
 
   private measure() {
-    const height = this.area.clientHeight;
-    if (!height) return;
+    // Keep the last geometry and direction while the scrollport is hidden.
+    const viewportHeight = this.area.clientHeight;
+    if (!viewportHeight) return;
     const movement = this.root.scrollTop - this.top;
     this.top = this.root.scrollTop;
     if (movement) this.direction = movement > 0 ? "forward" : "backward";
-    const viewport = transcriptViewportGeometry(this.root, height);
-    if (!viewport) return;
+    const viewport = transcriptViewportGeometry(this.root, viewportHeight);
     for (const [target, intersects] of this.nearby) {
-      const geometry = transcriptTargetGeometry(viewport, target, this.direction);
-      const { distance, region } = geometry;
+      const { distance, region } = transcriptTargetGeometry(viewport, target, this.direction);
       if (region === "outside" && !intersects) this.nearby.delete(target);
       this.targets.get(target)?.(region, distance);
     }

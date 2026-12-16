@@ -162,9 +162,4 @@ public sealed class ToolHostCrashTests {
     return client;
   }
 
-  private static async Task WaitUntilAsync(Func<bool> condition) {
-    using var timeout = new CancellationTokenSource(TestTimeout);
-    while (!condition())
-      await Task.Delay(10, timeout.Token);
-  }
 }

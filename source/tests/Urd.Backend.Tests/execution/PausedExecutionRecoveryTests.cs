@@ -216,10 +216,10 @@ public sealed class PausedExecutionRecoveryTests {
         await tree.ResumeAsync();
         CancellationToken invocation = await registered.Task.WaitAsync(TestTimeout);
         if (cancelPending) {
-          await WaitUntilAsync(() => Task.FromResult(StoredTools.Read(tree.Database)
-              .Any(tool => tool.CallId == "cancel" && tool.Outcome is not null)));
+          await WaitUntilAsync(() => StoredTools.Read(tree.Database)
+              .Any(tool => tool.CallId == "cancel" && tool.Outcome is not null));
           // The saved result acknowledges the request, not delivery to the child invocation.
-          await WaitUntilAsync(() => Task.FromResult(invocation.IsCancellationRequested));
+          await WaitUntilAsync(() => invocation.IsCancellationRequested);
         } else {
           await tree.CancelFirstChildAsync();
         }
@@ -492,12 +492,6 @@ public sealed class PausedExecutionRecoveryTests {
       new(id, "subagent", new Dictionary<string, object?> {
         ["bucket"] = "small", ["includeUserInput"] = false, ["task"] = task, ["background"] = background
       });
-
-  private static async Task WaitUntilAsync(Func<Task<bool>> condition) {
-    using var timeout = new CancellationTokenSource(TestTimeout);
-    while (!await condition())
-      await Task.Delay(10, timeout.Token);
-  }
 
   private sealed record PausedTree(TemporaryDatabase Database, SessionManager Manager, PrimarySession Primary, Guid RunId,
       LlmSelection Selection, UserMessageReceipt QueuedInput, StoredTool CompletedEffect, ScriptedChatClient Client, Func<int> ProviderSends,

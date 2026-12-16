@@ -395,7 +395,7 @@ public sealed class RateLimitSessionExecutionTests {
 
       UserMessageReceipt primaryReceipt = await primary.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, primaryTask, selection));
       UserMessageReceipt otherReceipt = await otherPrimary.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, primaryTask, selection));
-      await WaitUntilAsync(() => Task.FromResult(providers.ReadHealth(connection.Id).WaitingCount == 3));
+      await WaitUntilAsync(() => providers.ReadHealth(connection.Id).WaitingCount == 3);
       var waiting = providers.ReadHealth(connection.Id);
       Assert.Equal(3, waiting.WaitingByAgent.Count);
       Assert.Contains(primary.Id, waiting.WaitingByAgent.Keys);
@@ -593,12 +593,6 @@ public sealed class RateLimitSessionExecutionTests {
         ["bucket"] = "small", ["includeUserInput"] = false, ["task"] = childTask
       }));
     }
-  }
-
-  private static async Task WaitUntilAsync(Func<Task<bool>> condition) {
-    using var timeout = new CancellationTokenSource(TestTimeout);
-    while (!await condition())
-      await Task.Delay(10, timeout.Token);
   }
 
   private static HttpResponseMessage QuotaRejected(HttpRequestMessage request) => new(HttpStatusCode.TooManyRequests) {

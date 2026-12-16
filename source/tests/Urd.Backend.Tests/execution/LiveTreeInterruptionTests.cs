@@ -279,12 +279,12 @@ public sealed class LiveTreeInterruptionTests {
     try {
       await initial.Task.WaitAsync(TestTimeout);
       Guid childId = Assert.Single(StoredExecutions.Read(database), saved => saved.SessionId != root.Id).SessionId;
-      await WaitUntilAsync(() => Task.FromResult(store.Sessions.ReadAgentTitle(childId).Title is not null));
+      await WaitUntilAsync(() => store.Sessions.ReadAgentTitle(childId).Title is not null);
       string title = store.Sessions.ReadAgentTitle(childId).Title!;
       var original = Assert.IsType<SubagentSession>(await manager.Registry.FindOpenAsync(childId));
       Task<AgentQuestionResult> oldAsk = ((IAgentQuestions)manager).AskAgentAsync(Caller("old"), title, oldPrompt,
           wake: true, deadline.Token);
-      await WaitUntilAsync(() => Task.FromResult(manager.Questions.Queued(childId).Count == 1));
+      await WaitUntilAsync(() => manager.Questions.Queued(childId).Count == 1);
       Assert.Equal(StopStatus.Requested, (await root.RequestStopAsync(run)).Status);
       SessionSnapshot paused = await WaitForPauseAsync(root, run);
       Assert.Equal(AgentQuestions.RecipientFinished, (await oldAsk.WaitAsync(TestTimeout)).Error);
@@ -303,7 +303,7 @@ public sealed class LiveTreeInterruptionTests {
       Assert.Contains("not accepting work", stale.Error, StringComparison.Ordinal);
       Task<AgentQuestionResult> ask = ((IAgentQuestions)manager).AskAgentAsync(Caller("new"), title, newPrompt,
           wake: true, deadline.Token);
-      await WaitUntilAsync(() => Task.FromResult(ask.IsCompleted || manager.Questions.Queued(childId).Count != 0));
+      await WaitUntilAsync(() => ask.IsCompleted || manager.Questions.Queued(childId).Count != 0);
       Assert.Equal(newPrompt, Assert.Single(manager.Questions.Queued(childId)).Prompt);
       release.TrySetResult();
       Assert.Equal(new AgentQuestionResult(answer, null), await ask.WaitAsync(TestTimeout));
@@ -385,9 +385,4 @@ public sealed class LiveTreeInterruptionTests {
             new("small", false, "healthy sibling"), separateCancellation));
   }
 
-  private static async Task WaitUntilAsync(Func<Task<bool>> ready) {
-    using var timeout = new CancellationTokenSource(TestTimeout);
-    while (!await ready())
-      await Task.Delay(10, timeout.Token);
-  }
 }

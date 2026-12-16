@@ -264,12 +264,6 @@ public sealed class AgentWaitCycleTests {
           || message.Text.Contains($" call, ID: {callId} (failed)\n", StringComparison.Ordinal)
           || message.Text.Contains($" call, ID: {callId} (cancelled)\n", StringComparison.Ordinal)));
 
-  private static async Task WaitUntilAsync(Func<bool> ready) {
-    using var timeout = new CancellationTokenSource(TestTimeout);
-    while (!ready())
-      await Task.Delay(10, timeout.Token);
-  }
-
   private static async Task<Guid> WaitForRunAsync(PrimarySession session, Guid afterRun) {
     using var timeout = new CancellationTokenSource(TestTimeout);
     while (true) {

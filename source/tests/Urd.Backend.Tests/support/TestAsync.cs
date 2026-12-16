@@ -10,6 +10,14 @@ internal static class TestAsync {
 
   internal static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+  internal static Task WaitUntilAsync(Func<bool> ready) => WaitUntilAsync(() => Task.FromResult(ready()));
+
+  internal static async Task WaitUntilAsync(Func<Task<bool>> ready) {
+    using var timeout = new CancellationTokenSource(TestTimeout);
+    while (!await ready())
+      await Task.Delay(10, timeout.Token);
+  }
+
   internal static async Task AssertExecutionOutcomeAsync(SessionBase session, Guid execution, ExecutionOutcome expected) {
     SessionExecutionResult result = await session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout);
     Assert.Equal(expected, result.Outcome);

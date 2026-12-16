@@ -6,7 +6,7 @@ import { Composer } from "./composer/Composer.tsx";
 import { SubagentProviderControl } from "./composer/SubagentProviderControl.tsx";
 import { SessionIndicators } from "./composer/SessionIndicators.tsx";
 import { usePromptCache } from "./composer/usePromptCache.ts";
-import type { LlmSelection } from "../providers/LlmSelection.ts";
+import { sameContextModel, type LlmSelection } from "../providers/LlmSelection.ts";
 import { composerModelPresentation } from "./ComposerModelPresentation.ts";
 import type { SessionClient } from "../sessions/SessionClient.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";

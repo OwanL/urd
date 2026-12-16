@@ -93,12 +93,6 @@ function snapshot(mode: Stage): TranscriptWindow {
             ...baseEntry.entry,
             tool: { ...baseEntry.entry.tool!, isClosed: true, outcome: "completed" as const },
           },
-          toolLabel: {
-            icon: "terminal",
-            title: "printf abcdefg…",
-            detail: null,
-            path: null,
-          },
         }
       : baseEntry;
   const baseOther = row("other", 2);

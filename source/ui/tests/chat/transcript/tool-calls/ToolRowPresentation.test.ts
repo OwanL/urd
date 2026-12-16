@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type {
-  ToolCallLabel,
-  TranscriptToolFacts,
-} from "../../../../sessions/transcript/Messages.ts";
+import type { TranscriptToolFacts } from "../../../../sessions/transcript/Messages.ts";
 import {
   commandArguments,
   formatElapsedTime,
   isToolCallFailed,
-  toolCallLabel,
+  toolCallDisplay,
   toolElapsedMilliseconds,
   toolRowStatus,
 } from "../../../../chat/transcript/tool-calls/ToolRowPresentation.ts";
@@ -27,13 +24,6 @@ const tool: TranscriptToolFacts = {
   startedAt: "1970-01-01T00:00:00.000Z",
   endedAt: null,
 };
-const label: ToolCallLabel = {
-  icon: "read",
-  title: "Messages.ts",
-  detail: "from line 20",
-  path: "C:/source/Messages.ts",
-};
-
 void test("formats elapsed time at the five-second threshold in whole units", () => {
   assert.equal(formatElapsedTime(4_999), null);
   assert.equal(formatElapsedTime(5_999), "5s");
@@ -98,7 +88,15 @@ void test("mutes the suffix of a simple command without rewriting the label", ()
   assert.equal(commandArguments("GIT_PAGER=cat git status"), "");
 });
 
-void test("looks up call labels by request and call id", () => {
-  assert.equal(toolCallLabel(tool, { "request-a/call-b": label }), label);
-  assert.equal(toolCallLabel(tool, {}), null);
+void test("keeps tool rows renderable when their projected label is missing", () => {
+  const call = toolCallDisplay("read", null);
+  assert.equal(call.kind, "read");
+  assert.equal(call.title, "");
+  assert.equal(call.detail, null);
+  assert.equal(call.iconName, "file-read");
+
+  const completion = toolCallDisplay("read", null, { completion: true });
+  assert.equal(completion.title, "");
+  assert.equal(completion.iconName, "return");
+  assert.equal(completion.iconLabel, "Returned tool output");
 });

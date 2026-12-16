@@ -1,10 +1,12 @@
 using System.Text;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
+using Urd.Core.Tools;
 using Urd.Core.TranscriptProjection;
 using Xunit;
 
@@ -232,6 +234,38 @@ public sealed class TranscriptProjectionTests {
       Assert.DoesNotContain((await Read(projection, session)).Rows, row => row.Entry.Entry.EntryId == reply);
     } finally {
       release.Set();
+    }
+  }
+
+  [Fact]
+  public async Task ProjectedReadLabelsResolvePathsOnStartAndReturnedRows() {
+    using var database = new TemporaryDatabase();
+    string workingDirectory = Path.Combine(Path.GetTempPath(), "urd-projected-read-labels");
+    using var store = TestStore.Open(database);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid(), workingDirectory).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    const string callId = "read-call";
+    Guid reply = Guid.NewGuid();
+    Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, "Reading file", true)));
+    Assert.True(store.LlmResponses.CompleteRequest(run, new(request, ExecutionOutcome.Completed, ToolCalls: [
+      new(callId, "read", JsonSerializer.SerializeToElement(new { path = "src/Transcript.cs" }))
+    ])));
+    Assert.True(store.Tools.TryStart(run, request, callId, background: true));
+    Assert.True(store.Tools.Complete(run, request,
+        new(callId, ExecutionOutcome.Completed, new ToolOutput("file contents", []))));
+    TranscriptWorkFixture.StartRequest(store, run);
+
+    await using var projection = TranscriptProjectionReader.Open(store);
+    var rows = (await Read(projection, session, open: [run.ExecutionId])).Rows
+        .Where(row => row.Entry.Tool?.RequestId == request).ToArray();
+    Assert.Collection(rows,
+        row => Assert.Equal(TranscriptEntryKind.Tool, row.Entry.Entry.Kind),
+        row => Assert.Equal(TranscriptEntryKind.ToolCompletion, row.Entry.Entry.Kind));
+    string expectedPath = Path.GetFullPath(Path.Combine(workingDirectory, "src/Transcript.cs"));
+    foreach (var row in rows) {
+      Assert.Equal("Transcript.cs", row.ToolLabel!.Title);
+      Assert.Equal(expectedPath, row.ToolLabel.Path);
     }
   }
 

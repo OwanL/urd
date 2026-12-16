@@ -105,3 +105,29 @@ void test("only the tool icon opens inspection, and late previews keep its attac
   await card.waitFor({ state: "detached" });
   assert.ok(await inspect.evaluate((button) => button.matches(":focus")));
 });
+
+void test("transcript rows use only exact draft matches when projected labels are absent", async (t) => {
+  const page = await fixture.newPage(t);
+  await page.goto(await fixture.url("?labels"));
+  const row = (entryId: string) =>
+    page.locator(`[data-transcript-row="${entryId}"] [data-tool-row-kind="call"]`);
+  const title = (entryId: string) => row(entryId).locator("[data-tool-title]");
+
+  await title("missing-label").waitFor();
+  assert.equal(await title("missing-label").innerText(), "custom_tool");
+  assert.equal(await title("matched-draft").innerText(), "matched-draft.txt");
+  assert.equal(await title("stored-label").innerText(), "file.txt");
+  assert.equal(await title("empty-label").innerText(), "empty-label.txt");
+
+  for (const entryId of [
+    "request-mismatch",
+    "execution-mismatch",
+    "entry-mismatch",
+    "call-mismatch",
+    "name-mismatch",
+    "discarded",
+  ]) {
+    assert.equal(await row(entryId).count(), 1, entryId);
+    assert.equal(await title(entryId).count(), 0, `${entryId} must not borrow a draft label`);
+  }
+});

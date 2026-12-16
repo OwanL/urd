@@ -113,17 +113,84 @@ const subagentRows = (
   },
   toolLabel: null,
 }));
-const subagentWindow: TranscriptWindow = {
-  ...window,
-  rows: subagentRows,
-  blocks: subagentRows.map((item) => ({
-    id: item.entry.entry.entryId,
-    contentStamp: "1",
-    entryOrder: item.entryOrder,
-    kind: item.entry.entry.kind as "tool" | "toolCompletion",
-  })),
-};
-const subagentItems = transcriptItems(subagentWindow);
+function projectedRows(rows: TranscriptRow[], drafts?: ToolDraft[]) {
+  const projection: TranscriptWindow = {
+    ...window,
+    rows,
+    blocks: rows.map((item) => ({
+      id: item.entry.entry.entryId,
+      contentStamp: "1",
+      entryOrder: item.entryOrder,
+      kind: item.entry.entry.kind as "tool" | "toolCompletion",
+    })),
+  };
+  const items = transcriptItems(projection);
+  return (
+    <TranscriptRows
+      window={projection}
+      drafts={drafts}
+      items={items}
+      range={{ start: 0, end: items.length }}
+      editTarget={undefined}
+      client={client}
+      sessionId="session"
+      viewport={viewport}
+      onToggleFold={undefined}
+      pinnedWork={undefined}
+      responseStatusContext={undefined}
+    />
+  );
+}
+
+function labelFallbacks() {
+  const rows: TranscriptRow[] = [];
+  const promoted: ToolDraft[] = [];
+  function add(entryId: string, label: TranscriptRow["toolLabel"], overrides?: Partial<ToolDraft>) {
+    const identity = {
+      executionId: `execution-${entryId}`,
+      requestId: `request-${entryId}`,
+      callId: entryId,
+    };
+    rows.push({
+      ...row,
+      entryOrder: rows.length,
+      entry: {
+        ...row.entry,
+        entry: { ...row.entry.entry, entryId, executionId: identity.executionId },
+        tool: {
+          ...tool,
+          requestId: identity.requestId,
+          callId: identity.callId,
+          name: overrides ? "read" : "custom_tool",
+          isClosed: false,
+          outcome: null,
+        },
+      },
+      toolLabel: label,
+    });
+    if (overrides) {
+      const head = JSON.stringify({ path: `src/${entryId}.txt` });
+      promoted.push({
+        ...draft(entryId, identity.executionId, identity.requestId, promoted.length, "promoted"),
+        head,
+        argumentBytes: head.length,
+        ...overrides,
+      });
+    }
+  }
+  add("missing-label", null);
+  add("matched-draft", null, {});
+  add("stored-label", row.toolLabel, {});
+  add("empty-label", { icon: "read", title: "", detail: null, path: null }, {});
+  add("request-mismatch", null, { requestId: "other" });
+  add("execution-mismatch", null, { executionId: "other" });
+  add("entry-mismatch", null, { entryId: "other" });
+  add("call-mismatch", null, { callId: "other" });
+  add("name-mismatch", null, { name: "write" });
+  add("discarded", null, { state: "discarded" });
+  return projectedRows(rows, promoted);
+}
+
 render(
   <ToolRowInteractionsProvider client={client} sessionId="session" historyRevision={7} root={null}>
     <BlockContent
@@ -170,20 +237,8 @@ render(
       root={null}
       paused
     />
-    <section aria-label="Subagent grouping">
-      <TranscriptRows
-        window={subagentWindow}
-        items={subagentItems}
-        range={{ start: 0, end: subagentItems.length }}
-        editTarget={undefined}
-        client={client}
-        sessionId="session"
-        viewport={viewport}
-        onToggleFold={undefined}
-        pinnedWork={undefined}
-        responseStatusContext={undefined}
-      />
-    </section>
+    <section aria-label="Subagent grouping">{projectedRows(subagentRows)}</section>
+    {new URLSearchParams(location.search).has("labels") && labelFallbacks()}
   </ToolRowInteractionsProvider>,
   document.body,
 );

@@ -35,17 +35,6 @@ export function commandArguments(title: string): string {
   return title.match(/^[\w./~+-]+(\s+.*)$/)?.[1] ?? "";
 }
 
-export function toolCallLabelKey(tool: Pick<TranscriptToolFacts, "requestId" | "callId">): string {
-  return `${tool.requestId}/${tool.callId}`;
-}
-
-export function toolCallLabel(
-  tool: Pick<TranscriptToolFacts, "requestId" | "callId">,
-  labels: Readonly<Record<string, ToolCallLabel>>,
-): ToolCallLabel | null {
-  return labels[toolCallLabelKey(tool)] ?? null;
-}
-
 export function isToolCallFailed(
   tool: Pick<TranscriptToolFacts, "outcome" | "started" | "interrupted">,
 ): boolean {

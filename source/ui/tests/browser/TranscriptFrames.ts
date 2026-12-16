@@ -183,18 +183,3 @@ export function assertStableRows(frames: FrameRecord[], committedVersion: number
     if (index > 1) compare(frames[index - 1]!, frames[index]!);
   }
 }
-
-export function assertStableAnchor(frames: FrameRecord[], marker: string) {
-  const first = frames[0]?.rows.find((row) => row.text.includes(marker));
-  assert.ok(first, `Initial frame does not show ${marker}`);
-  assert.ok(frames.length > 2, "expected several frames while the stream advances");
-  for (const { rows } of frames) {
-    const current = rows.find((row) => row.id === first.id);
-    assert.ok(current, `Reading anchor disappeared: ${marker}`);
-    assert.ok(current.text.includes(marker), `Anchor text changed: ${marker}`);
-    assert.ok(
-      Math.abs(current.top - first.top) <= 1,
-      `Reading anchor shifted: ${current.top - first.top}px`,
-    );
-  }
-}

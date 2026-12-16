@@ -2,8 +2,6 @@ import type { LlmSelection } from "../../providers/LlmSelection.ts";
 import type {
   MessageContentCursor,
   MessageContentPage,
-  TranscriptEntryRef,
-  TranscriptPositionSummary,
 } from "../../sessions/transcript/Messages.ts";
 import type {
   CompactionReceipt,
@@ -100,19 +98,6 @@ export const content: MessageContentPage = {
   hasMore: false,
   isClosed: false,
   finalOutputCommitted: false,
-};
-export const promptRef: TranscriptEntryRef = {
-  executionId,
-  entryId: submissionId,
-  kind: "user",
-  historyRevision: 7,
-};
-export const positionSummary: TranscriptPositionSummary = {
-  sessionId,
-  historyRevision: 7,
-  positionVersion: 12,
-  entryCount: 8,
-  totalWeight: 2300,
 };
 export const prepassDetails = {
   executionId,

@@ -7,6 +7,7 @@ import type {
   TranscriptRow,
   TranscriptWindow,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { promptBlock, promptRow, transcriptWindow } from "./TranscriptFixtureData.ts";
 import "../../base.css";
 
 const client = new SessionClient(new URL(location.origin));
@@ -59,74 +60,25 @@ function row(entryId: string, order: number): TranscriptRow {
     },
   };
 }
-const seed: TranscriptRow = {
-  entryOrder: 0,
-  entry: {
-    entry: { executionId: "execution", entryId: "seed", kind: "user", historyRevision: 1 },
-    createdAt: null,
-    text: null,
-    tool: null,
-  },
-  child: null,
-  fold: null,
-  managedImages: [],
-  toolLabel: null,
-};
-const prompt = "Please read file.txt";
-const source = { start: 0, end: prompt.length };
-const seedBlock = {
-  id: "seed",
-  contentStamp: "1",
-  entryOrder: 0,
-  kind: "markdown" as const,
-  markdown: {
-    id: "seed",
-    representationVersion: 1,
-    identity: { entryId: "seed", messageId: "seed", entryOrder: 0 },
-    order: 0,
-    kind: "markdown" as const,
-    source,
-    contentStamp: "1",
-    geometry: { textUtf8Bytes: prompt.length, lineBreaks: 0 },
-    contexts: [{ kind: "paragraph" as const, sourceStart: 0 }],
-    text: [{ context: 1, kind: "text" as const, text: prompt, source }],
-    values: [],
-  },
-};
 function snapshot(mode: string): TranscriptWindow {
   const rows =
     mode === "draft" || mode === "multi-draft"
-      ? [seed]
+      ? [promptRow]
       : mode === "moved"
-        ? [seed, row("other", 1), row("entry", 2)]
+        ? [promptRow, row("other", 1), row("entry", 2)]
         : mode === "multi-promoted"
-          ? [seed, row("entry", 1), row("entry2", 2)]
-          : [seed, row("entry", 1)];
-  return {
-    state: {
-      sessionId: "session",
-      historyRevision: 1,
-      positionVersion: mode === "draft" ? 1 : 2,
-      entryCount: rows.length,
-      totalWeight: rows.length,
-    },
-    formatterVersion: 2,
-    rows,
-    blocks: [
-      seedBlock,
-      ...rows.slice(1).map((item) => ({
-        id: item.entry.entry.entryId,
-        contentStamp: "1",
-        entryOrder: item.entryOrder,
-        kind: "tool" as const,
-      })),
-    ],
-    hasBefore: false,
-    hasAfter: false,
-    anchor: null,
-    beforeCursor: null,
-    afterCursor: null,
-  };
+          ? [promptRow, row("entry", 1), row("entry2", 2)]
+          : [promptRow, row("entry", 1)];
+  const blocks = [
+    promptBlock,
+    ...rows.slice(1).map((item) => ({
+      id: item.entry.entry.entryId,
+      contentStamp: "1",
+      entryOrder: item.entryOrder,
+      kind: "tool" as const,
+    })),
+  ];
+  return transcriptWindow(rows, blocks, mode === "draft" ? 1 : 2);
 }
 function Fixture() {
   const [mode, setMode] = useState("draft");

@@ -8,6 +8,7 @@ import type {
   TranscriptRow,
   TranscriptWindow,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { promptBlock, promptRow, transcriptWindow } from "./TranscriptFixtureData.ts";
 import "../../base.css";
 
 const client = new SessionClient(new URL(location.origin));
@@ -82,40 +83,6 @@ function row(entryId: string, order: number): TranscriptRow {
     },
   };
 }
-const seed: TranscriptRow = {
-  entryOrder: 0,
-  entry: {
-    entry: { executionId: "execution", entryId: "seed", kind: "user", historyRevision: 1 },
-    createdAt: null,
-    text: null,
-    tool: null,
-  },
-  child: null,
-  fold: null,
-  managedImages: [],
-  toolLabel: null,
-};
-const prompt = "Please read file.txt";
-const source = { start: 0, end: prompt.length };
-const seedBlock = {
-  id: "seed",
-  contentStamp: "1",
-  entryOrder: 0,
-  kind: "markdown" as const,
-  markdown: {
-    id: "seed",
-    representationVersion: 1,
-    identity: { entryId: "seed", messageId: "seed", entryOrder: 0 },
-    order: 0,
-    kind: "markdown" as const,
-    source,
-    contentStamp: "1",
-    geometry: { textUtf8Bytes: prompt.length, lineBreaks: 0 },
-    contexts: [{ kind: "paragraph" as const, sourceStart: 0 }],
-    text: [{ context: 1, kind: "text" as const, text: prompt, source }],
-    values: [],
-  },
-};
 function snapshot(mode: Stage): TranscriptWindow {
   const baseEntry = row("entry", 1);
   const entry =
@@ -126,10 +93,12 @@ function snapshot(mode: Stage): TranscriptWindow {
             ...baseEntry.entry,
             tool: { ...baseEntry.entry.tool!, isClosed: true, outcome: "completed" as const },
           },
-          toolLabel:
-            mode === "closed-labeled"
-              ? { icon: "terminal" as const, title: "printf abcdefg…", detail: null, path: null }
-              : baseEntry.toolLabel,
+          toolLabel: {
+            icon: "terminal",
+            title: "printf abcdefg…",
+            detail: null,
+            path: null,
+          },
         }
       : baseEntry;
   const baseOther = row("other", 2);
@@ -143,37 +112,23 @@ function snapshot(mode: Stage): TranscriptWindow {
   };
   const rows =
     mode === "chunk1" || mode === "chunk2" || mode === "drafted"
-      ? [seed]
+      ? [promptRow]
       : [
-          seed,
+          promptRow,
           mode === "labeled" || mode === "closed-labeled" ? entry : { ...entry, toolLabel: null },
           other,
         ];
-  return {
-    state: {
-      sessionId: "session",
-      historyRevision: 1,
-      positionVersion: mode === "labeled" ? 3 : mode === "unlabeled" ? 2 : 1,
-      entryCount: rows.length,
-      totalWeight: rows.length,
-    },
-    formatterVersion: 2,
-    rows,
-    blocks: [
-      seedBlock,
-      ...rows.slice(1).map((item) => ({
-        id: item.entry.entry.entryId,
-        contentStamp: mode === "labeled" && item.entry.entry.entryId === "entry" ? "2" : "1",
-        entryOrder: item.entryOrder,
-        kind: "tool" as const,
-      })),
-    ],
-    hasBefore: false,
-    hasAfter: false,
-    anchor: null,
-    beforeCursor: null,
-    afterCursor: null,
-  };
+  const blocks = [
+    promptBlock,
+    ...rows.slice(1).map((item) => ({
+      id: item.entry.entry.entryId,
+      contentStamp: mode === "labeled" && item.entry.entry.entryId === "entry" ? "2" : "1",
+      entryOrder: item.entryOrder,
+      kind: "tool" as const,
+    })),
+  ];
+  const positionVersion = mode === "labeled" ? 3 : mode === "unlabeled" ? 2 : 1;
+  return transcriptWindow(rows, blocks, positionVersion);
 }
 function Fixture() {
   const [mode, setMode] = useState<Stage>("chunk1");

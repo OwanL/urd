@@ -1,7 +1,8 @@
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 import { Tooltip } from "../../controls/Tooltip.tsx";
-import { BrowserIconButton } from "./BrowserIconButton.tsx";
+import { IconButton } from "../../controls/IconButton.tsx";
+import type { BrowserIconName } from "./BrowserIconName.ts";
 import { pageTitle, type BrowserPage } from "./BrowserPage.ts";
 import { dividerEdge, useBrowserWindow, type ResizeEdge } from "./useBrowserWindow.ts";
 
@@ -52,6 +53,8 @@ export function BrowserWindow({
   if (!open) return null;
   const showTabs = pages.length > 1;
   const docked = mode !== "floating" && mode !== "maximized";
+  const minimizeIcon: BrowserIconName = "minimize";
+  const maximizeIcon: BrowserIconName = mode === "maximized" ? "restore" : "maximize";
 
   const moveTabFocus = (event: KeyboardEvent) => {
     if (!selected) return;
@@ -132,9 +135,9 @@ export function BrowserWindow({
           )}
           {savedLoginControl}
           {audioControl}
-          <BrowserIconButton icon="minimize" label="Minimize viewer" onClick={onMinimize} />
-          <BrowserIconButton
-            icon={mode === "maximized" ? "restore" : "maximize"}
+          <IconButton icon={minimizeIcon} label="Minimize viewer" onClick={onMinimize} />
+          <IconButton
+            icon={maximizeIcon}
             label={mode === "maximized" ? "Restore viewer" : "Maximize viewer"}
             onClick={() => place(mode === "maximized" ? "floating" : "maximized")}
           />

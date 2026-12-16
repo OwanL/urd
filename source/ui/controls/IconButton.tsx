@@ -13,11 +13,11 @@ type IconButtonProps = Omit<
   hint?: ComponentChildren;
   placement?: PopoverPlacement;
   buttonRef?: Ref<HTMLButtonElement>;
-} & ({ icon: IconName; glyph?: never } | { icon?: never; glyph: ComponentChildren });
+  icon: IconName;
+};
 
 export function IconButton({
   icon,
-  glyph,
   label,
   hint,
   placement = "above",
@@ -34,7 +34,7 @@ export function IconButton({
         class={`icon-button ${className ?? ""}`}
         aria-label={label}
       >
-        {icon !== undefined ? <Icon name={icon} /> : glyph}
+        <Icon name={icon} />
       </button>
     </Tooltip>
   );

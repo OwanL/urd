@@ -281,6 +281,26 @@ void test("frame fits in narrow docked, maximized and restored layouts", async (
   await assertChatContentsFit(page);
 });
 
+void test("viewer controls keep their glyphs and accessible names", async () => {
+  const page = await newPage();
+  await navigate(page, `${url}#saved-login`);
+  await page.getByRole("button", { name: "Join browser" }).click();
+  await page.waitForFunction(() => document.querySelector("canvas")?.width === 1280);
+  const glyph = (label: string) => page.getByRole("button", { name: label }).locator("svg path");
+  assert.equal(
+    await glyph("Saved login").getAttribute("d"),
+    "M14 3a6 6 0 0 0-5.7 7.9L3 16.2V21h4.8l1.9-1.9v-2.8h2.8l1.6-1.6A6 6 0 0 0 14 3ZM15.5 8.5h.01",
+  );
+  assert.equal(await glyph("Minimize viewer").getAttribute("d"), "M5 16h14");
+  assert.equal(await glyph("Maximize viewer").getAttribute("d"), "M5 5h14v14H5Z");
+  await page.getByRole("button", { name: "Maximize viewer" }).click();
+  await page.getByRole("button", { name: "Restore viewer" }).waitFor();
+  assert.equal(await glyph("Restore viewer").getAttribute("d"), "M4 8h12v12H4ZM8 8V4h12v12h-4");
+  await page.getByRole("button", { name: "Restore viewer" }).click();
+  await page.getByRole("button", { name: "Maximize viewer" }).waitFor();
+  assert.equal(await glyph("Maximize viewer").getAttribute("d"), "M5 5h14v14H5Z");
+});
+
 void test("a save prompt follows navigation and sends the prompt origin and id", async () => {
   const page = await newPage();
   await navigate(page, `${url}#login-prompt-save-before`);

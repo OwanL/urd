@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { requestJson } from "../../http/Requests.ts";
-import { BrowserIconButton } from "./BrowserIconButton.tsx";
+import { IconButton } from "../../controls/IconButton.tsx";
+import type { BrowserIconName } from "./BrowserIconName.ts";
 import { browserPagesUrl, type BrowserPage } from "./BrowserPage.ts";
 
 type LoginAction = "fill" | "save" | "forget" | "save-prompt" | "dismiss-prompt";
@@ -15,6 +16,8 @@ type LoginStatus =
   | "prompt-expired"
   | "dismissed"
   | "unavailable";
+
+const savedLoginIcon: BrowserIconName = "key";
 
 const messages: Record<LoginStatus, string> = {
   saved: "Login saved.",
@@ -115,8 +118,8 @@ export function SavedLogin({
         }
       }}
     >
-      <BrowserIconButton
-        icon="key"
+      <IconButton
+        icon={savedLoginIcon}
         label="Saved login"
         disabled={!origin}
         aria-expanded={open}

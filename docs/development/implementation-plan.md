@@ -2,7 +2,7 @@
 
 **Open.** The Linux x64 suite passed at `57e2adb3`. That verifies the [implemented commands](server.md#local-cli), not every acceptance criterion. The following work remains:
 
-- **F4 — start and service control.** There is no `urd start`. Stop and restart require an opted-in foreground host. Rejecting an unverified service is necessary, but does not demonstrate manager-controlled start, stop or restart. Verify the owner of the profile separately from the choice of build.
+- **F4 — service control.** [Foreground start](server.md#host-control) selects the newest runnable build after the operator declares the profile unmanaged. Stop and restart require a cooperating foreground host. Rejecting known manager markers is not service integration. Manager-controlled start, stop and restart still require independent proof of profile ownership.
 - **F1/F2 — native discovery and setup.** Windows and macOS have CLI registration, not verified running-profile discovery. The preview.6 native smoke checks covered PATH lookup and removal, not the Windows `Start.exe` path or package versus stage behaviour. Prove discovery for direct and supervised servers on each platform.
 - **[F5 — read-only SQL](#f5-inspect-a-running-profile-with-urd-sql).** The Linux x64 command and its separate agent guidance are now on `main`.
 - **A/F — native verification.** Check Windows spill-file permissions at creation, macOS behaviour and Windows and macOS [native vault recovery](../features/profile-secrets.md#verification-scope). Fresh Bash, Zsh and fish sessions have been checked on Linux; sourcing a startup file manually on macOS is not equivalent.
@@ -98,7 +98,7 @@ Follow the [targeting and lifecycle decisions](architecture-audit.md#launchers-c
 
    | Case | Required result |
    | --- | --- |
-   | Start while stopped | Find the confirmed build even with a custom host state path and newer output. For unmanaged profiles, require a choice if the last success cannot be verified. Test missing or conflicting host state, a replaced build and an unverified later launch. No new launch history or second build catalogue. |
+   | Start while stopped | `urd start` selects the newest runnable build in the master’s catalogue, even when an older build is confirmed or the newest has never run. Test missing builds, incompatible output, an interrupted trial with a custom state path and an already running profile. Do not change restart or bypass a service manager. |
    | Agent restarts its own server | Hand off before interrupting sessions. Simulate loss of the [initiating shell](../../source/backend/harness/tools/shell/ShellProcess.cs#L73-L84) on acceptance. The operation must survive without waiting on itself. |
    | Slow or failed shutdown | Reuse server shutdown and `SessionManager.ShutdownSessionsAsync`. Hold cleanup beyond [the host's five-second stop limit](../../source/hosting/server/build-management/BuildHost.cs#L344-L357). Neither timeout nor pipe loss proves safe drain or profile release. |
    | Supervised trial | Coordinate with Keep in the host. Test both race winners and a competing standalone start during restore. Reuse rollback for an unconfirmed trial; Stop must exit without relaunch, restart must reach readiness on the confirmed build. A failed restore is not success. |

@@ -275,14 +275,32 @@ changes for a launch, set `URD_SKIP_CLI_SETUP=1`.
 
 ### Host control
 
+`urd start [--unmanaged] [--state-file <absolute path>] [--data-root <absolute directory>]`
+runs the build host in the foreground, without the tray. Use it **only for a stopped,
+unmanaged profile**. Confirm that in the terminal each time, or make the same assertion
+with `--unmanaged` (required without a terminal). The command rejects known manager
+environment markers and occupied leases. It cannot identify an inactive service from
+a free lock. Use the service manager for managed profiles.
+
+The host picks the newest compatible native build in the command master’s `builds/`,
+including builds never run or kept. Trust that directory: the command runs its code.
+It does not search the working directory, start the CLI copy as a fallback, or retry
+an older build on startup failure. Watch for the child's `urd-ready` record on stdout.
+Building, switching, Keep, rollback and restart retain their existing behaviour.
+
+Use the profile's original state file (default: `<profile>/host-state.json`). If a
+previous trial was interrupted before confirmation, the host restores the backup before
+selecting the newest build, even if that selects the same candidate again. A failed
+restore prevents launch.
+
 In host state, `currentBuildId` selects the build even before startup. `currentBuildReadyAtUtc`
 records when the host saw that child's `urd-ready` event. It clears before the next ordinary
 launch. A trial uses its own readiness time until Keep promotes it. Missing or null means
 no evidence of readiness. A timestamp does **not** verify the files on disk, another launch
 outside the host, or who controls a stopped profile.
 
-Only a cooperating `Host.sh --standalone` accepts lifecycle commands. This is a foreground
-Linux x64 launch directly from an interactive Bash session leader in a user session scope.
+`urd start` and `Host.sh --standalone` accept CLI lifecycle commands only on Linux x64
+when launched in the foreground directly by an interactive Bash session leader in a user session scope.
 A direct server, ordinary host, wrapper, managed service or unrecognised launch cannot opt in
 through discovery. The host and the selected build must both support the protocol.
 
@@ -297,9 +315,8 @@ through discovery. The host and the selected build must both support the protoco
 A timeout, disconnect or error can mean the result is unknown. Check `status` and `builds`
 before taking another action. An accepted shutdown can outlive the shell that requested it.
 An unsuccessful drain or restore may require recovery with the original host and state file.
-Do not substitute a newer build or bypass the service manager. There is no automatic stopped-profile
-start: only if you independently know the profile is stopped and unmanaged, choose the appropriate
-existing launcher explicitly. No CLI command controls managed services.
+Do not substitute a newer build during recovery or bypass the service manager.
+No CLI command controls managed services.
 
 ## HTTP and local access
 

@@ -4,6 +4,7 @@ internal sealed record BuildHostOptions(
     string DataRoot, int Port, string BuildsRoot, string? SourceRoot, string StatePath,
     TimeSpan StartupTimeout, TimeSpan TrialTimeout, bool NoTray, string? GitBash) {
   internal bool Standalone { get; init; }
+  internal bool StartLatest { get; init; }
   internal TimeSpan ProfileLeaseTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
   public static BuildHostOptions Parse(string[] args) {

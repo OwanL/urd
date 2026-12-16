@@ -96,7 +96,7 @@ internal sealed class BuildManagement : IAsyncDisposable {
       if (entry is null || !entry.SchemaCompatible)
         return Error(400, "The selected build is not compatible with this profile.");
       string id = Guid.NewGuid().ToString("N");
-      string backupPath = Path.Combine(dataRoot, "host-backups", id + ".sqlite");
+      string backupPath = BuildHostRestore.DatabaseBackupPath(dataRoot, id);
       pending = new BuildTrialState(id, target, state.CurrentBuildId, DateTimeOffset.UtcNow, null, null, null,
           BuildHostProtocol.Pending, backupPath);
       stopping = true;

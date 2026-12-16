@@ -9,6 +9,17 @@ internal static class BuildHostRestore {
   private const UnixFileMode OwnerOnlyFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
   private const UnixFileMode OwnerOnlyDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
+  internal static string DatabaseBackupPath(string dataRoot, string attemptId) =>
+      Path.Combine(dataRoot, "host-backups", attemptId + ".sqlite");
+
+  // A custom host state file can point at a different profile. Never consume its backups.
+  internal static void CheckTrialProfile(string dataRoot, BuildTrialState trial) {
+    if (string.IsNullOrEmpty(trial.AttemptId) || Path.GetFileName(trial.AttemptId) != trial.AttemptId ||
+        trial.DbBackupPath != DatabaseBackupPath(dataRoot, trial.AttemptId) ||
+        trial.CookieBackup?.BackupPath is { } cookies && cookies != CookieBackupPath(trial.DbBackupPath))
+      throw new InvalidOperationException("Trial backups do not match this profile. Check --state-file and --data-root.");
+  }
+
   internal static string CookieBackupPath(string dbBackupPath) =>
       dbBackupPath.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase)
           ? dbBackupPath[..^".sqlite".Length] + ".cookies.json"

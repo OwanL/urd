@@ -12,6 +12,8 @@ internal static class ProfileCommand {
       args = command;
       root = path;
     }
+    if (args is ["start", ..])
+      return await StartCommand.RunAsync(args, root, error, Console.IsInputRedirected ? null : Console.In);
     if (sql)
       return await SqlCommand.RunAsync(args[1..], root, output, error, Console.IsInputRedirected ? Console.In : null);
     bool write = args is ["settings", "set", _, _];

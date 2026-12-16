@@ -97,6 +97,48 @@ master="$master/builds/child" reject setup
 master="$master/builds/child" run setup --master "$master"
 [[ -x $bin/urd ]]
 
+# A registered CLI inside an older build starts the newest native build, never one in the caller's tree.
+profile="$work/start profile"
+state="$work/custom state.json"
+latest=Urd-linux-x64-20260201-000000-test
+mkdir -p "$master/builds/$latest/app/wwwroot"
+touch "$master/builds/$latest/app/wwwroot/index.html"
+cat >"$master/builds/$latest/app/Urd.Server" <<'CHILD'
+#!/bin/sh
+printf '%s\n' "$URD_HOST_BUILD_ID" "$URD_HOST_STATE" "$URD_HOST_SOURCE_ROOT" "$@"
+exit 37
+CHILD
+chmod +x "$master/builds/$latest/app/Urd.Server"
+start() {
+  env -i HOME="$home" PATH=/usr/bin:/bin DOTNET_ROOT="$runtime" "${manager[@]}" "$bin/urd" start "$@" --data-root "$profile" </dev/null
+}
+manager=(INVOCATION_ID=test)
+if start --unmanaged 2>/dev/null; then exit 1; else [[ $? == 1 ]]; fi
+manager=()
+if start 2>/dev/null; then exit 1; else [[ $? == 1 ]]; fi
+if start --unmanaged --state-file relative 2>/dev/null; then exit 1; else [[ $? == 2 ]]; fi
+[[ ! -e $profile ]]
+printf '{"currentBuildId":"child"}' >"$state"
+if start --unmanaged --state-file "$state" >"$work/start.out"; then exit 1; else [[ $? == 37 ]]; fi
+printf '%s\n' "$latest" "$state" "$master" --data-root "$profile" --port 8765 --no-tray | cmp - "$work/start.out"
+[[ ! -e $profile/host-state.json ]]
+# A clean exit before readiness isn't a successful start.
+printf '#!/bin/sh\nexit 0\n' >"$master/builds/$latest/app/Urd.Server"
+if start --unmanaged --state-file "$state" 2>/dev/null; then exit 1; else [[ $? == 1 ]]; fi
+
+# The foreground host relays readiness, handles interruption and stops its own child.
+cat >"$master/builds/$latest/app/Urd.Server" <<'CHILD'
+#!/bin/sh
+trap 'touch stopped; exit 0' TERM
+echo '{"event":"urd-ready","origin":"http://127.0.0.1:45678"}'
+kill -INT "$URD_HOST_PID"
+for i in 1 2 3 4 5; do sleep 1; done
+exit 17
+CHILD
+start --unmanaged --state-file "$state" >"$work/start.out"
+grep -q '"event":"urd-ready"' "$work/start.out"
+[[ -e $master/builds/$latest/app/stopped ]]
+
 # Check the launcher's intent separately, without opening a profile or starting a server.
 cd "$master"
 mkdir app

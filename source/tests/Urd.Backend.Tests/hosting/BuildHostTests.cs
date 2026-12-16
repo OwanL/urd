@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Urd.Server;
 using Xunit;
@@ -21,6 +23,95 @@ public sealed class BuildHostTests {
     fixture.Build("old", "echo '{\"event\":\"other\"}'; exit 17");
     Assert.Equal(17, await BuildHost.RunAsync(fixture.Options));
     Assert.Null(fixture.Store.Read().CurrentBuildReadyAtUtc);
+  }
+
+  [Fact]
+  public async Task StartLatestChoosesNewestCompatibleNativeBuildOverExistingState() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    fixture.Build("old", "exit 17", RuntimeInformation.RuntimeIdentifier, DateTimeOffset.UnixEpoch);
+    fixture.Build("compatible", "touch launched; echo '{\"event\":\"urd-ready\",\"origin\":\"http://127.0.0.1:44444\"}'",
+        RuntimeInformation.RuntimeIdentifier,
+        new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    fixture.Build("foreign", "touch launched", "win-x64", new DateTimeOffset(2026, 1, 3, 0, 0, 0, TimeSpan.Zero));
+    fixture.Build("incompatible", "touch launched", RuntimeInformation.RuntimeIdentifier,
+        new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero), 35);
+    fixture.InitialState();
+
+    Assert.Equal(0, await BuildHost.RunAsync(fixture.Options with { StartLatest = true }));
+    Assert.Equal("compatible", fixture.Store.Read().CurrentBuildId);
+    Assert.NotNull(fixture.Store.Read().CurrentBuildReadyAtUtc);
+    Assert.Equal("old", fixture.Store.Read().PreviousBuildId);
+    Assert.True(File.Exists(Path.Combine(fixture.Options.BuildsRoot, "compatible", "app", "launched")));
+    Assert.False(File.Exists(Path.Combine(fixture.Options.BuildsRoot, "foreign", "app", "launched")));
+    Assert.False(File.Exists(Path.Combine(fixture.Options.BuildsRoot, "incompatible", "app", "launched")));
+  }
+
+  [Fact]
+  public async Task StartLatestFailsWhenNoCompatibleNativeBuildExists() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    fixture.Build("old", "exit 0", "win-x64", DateTimeOffset.UtcNow);
+    fixture.Build("newer", "touch launched", RuntimeInformation.RuntimeIdentifier, DateTimeOffset.UtcNow, 35);
+    fixture.InitialState();
+
+    await Assert.ThrowsAsync<InvalidOperationException>(() => BuildHost.RunAsync(fixture.Options with { StartLatest = true }));
+    Assert.Equal("old", fixture.Store.Read().CurrentBuildId);
+    Assert.False(File.Exists(Path.Combine(fixture.Options.BuildsRoot, "newer", "app", "launched")));
+  }
+
+  [Fact]
+  public async Task StartLatestWithHeldProfileLeaseDoesNotLaunchOrMutateState() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    fixture.Build("old", "exit 0");
+    fixture.Build("newest", "touch launched", RuntimeInformation.RuntimeIdentifier);
+    fixture.InitialState();
+    byte[] before = await File.ReadAllBytesAsync(fixture.Options.StatePath);
+    using var lease = new FileStream(Path.Combine(fixture.Options.DataRoot, "urd.lock"), FileMode.OpenOrCreate,
+        FileAccess.ReadWrite, FileShare.None);
+
+    await Assert.ThrowsAsync<IOException>(() => BuildHost.RunAsync(fixture.Options with {
+      StartLatest = true, ProfileLeaseTimeout = TimeSpan.Zero
+    }));
+    Assert.Equal(before, await File.ReadAllBytesAsync(fixture.Options.StatePath));
+    Assert.False(File.Exists(Path.Combine(fixture.Options.BuildsRoot, "newest", "app", "launched")));
+  }
+
+  [Fact]
+  public async Task StartLatestRejectsAnotherProfilesTrialBeforeRestoringOrDeletingBackups() {
+    using var fixture = new HostFixture();
+    using var other = new HostFixture();
+    other.Trial(BuildHostProtocol.AwaitingConfirmation);
+    var options = fixture.Options with { StatePath = other.Options.StatePath, StartLatest = true };
+
+    await Assert.ThrowsAsync<InvalidOperationException>(() => BuildHost.RunAsync(options));
+    Assert.Equal(37, fixture.DatabaseVersion());
+    Assert.True(File.Exists(other.Backup));
+    Assert.Equal(BuildHostProtocol.AwaitingConfirmation, other.Store.Read().ActiveTrial?.Phase);
+  }
+
+  [Fact]
+  public async Task StartLatestRestoresInterruptedTrialBeforeLaunchingTheNewestBuildEvenIfItWasTheCandidate() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    fixture.Build("candidate", """
+        test ! -e "$2/host-backups/attempt.sqlite" || exit 17
+        echo '{"event":"urd-ready","origin":"http://127.0.0.1:44444"}'
+        """, RuntimeInformation.RuntimeIdentifier);
+    var options = fixture.Options with { StatePath = Path.Combine(fixture.Options.BuildsRoot, "custom.json"), StartLatest = true };
+    var state = new BuildHostStateStore(options.StatePath);
+    fixture.Trial(BuildHostProtocol.AwaitingConfirmation);
+    File.Move(fixture.Options.StatePath, options.StatePath);
+
+    Assert.Equal(0, await BuildHost.RunAsync(options));
+    Assert.Equal(36, fixture.DatabaseVersion());
+    BuildHostState result = state.Read();
+    Assert.Null(result.ActiveTrial);
+    Assert.Equal("rolled-back", result.LastOutcome?.Status);
+    Assert.Equal("old", result.PreviousBuildId);
+    Assert.Equal("candidate", result.CurrentBuildId);
+    Assert.NotNull(result.CurrentBuildReadyAtUtc);
   }
 
   [Fact]
@@ -195,15 +286,17 @@ public sealed class BuildHostTests {
     Assert.False(File.Exists(fixture.CookieBackup));
   }
 
-  [Fact]
-  public async Task MissingCookieBackupFailsClosedBeforeRestoringDatabase() {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task MissingCookieBackupFailsClosedBeforeRestoringDatabase(bool startLatest) {
     if (OperatingSystem.IsWindows()) return;
     using var fixture = new HostFixture();
     await File.WriteAllTextAsync(fixture.Cookies, "urd-secret-v1:candidate");
     fixture.Build("old", "exit 0");
     fixture.InitialState();
     fixture.Trial("starting", new BuildCookieBackup(true, fixture.CookieBackup));
-    await Assert.ThrowsAsync<FileNotFoundException>(() => BuildHost.RunAsync(fixture.Options));
+    await Assert.ThrowsAsync<FileNotFoundException>(() => BuildHost.RunAsync(fixture.Options with { StartLatest = startLatest }));
     Assert.Equal(37, fixture.DatabaseVersion());
     Assert.Equal("urd-secret-v1:candidate", await File.ReadAllTextAsync(fixture.Cookies));
     Assert.NotNull(fixture.Store.Read().ActiveTrial);
@@ -227,7 +320,7 @@ public sealed class BuildHostTests {
 
   private sealed class HostFixture : IDisposable {
     private readonly string root = Path.Combine(Path.GetTempPath(), "urd-host-test-" + Guid.NewGuid().ToString("N"));
-    internal string Backup => Path.Combine(root, "backup");
+    internal string Backup => Path.Combine(Options.DataRoot, "host-backups", "attempt.sqlite");
     internal string CookieBackup => BuildHostRestore.CookieBackupPath(Backup);
     internal string Database => Path.Combine(root, "profile", "urd.sqlite");
     internal string Cookies => Path.Combine(root, "profile", BuildHostRestore.CookieFileName);
@@ -240,6 +333,7 @@ public sealed class BuildHostTests {
       CreateDatabase(Database, 37);
       File.WriteAllText(Database + "-wal", "candidate wal");
       File.WriteAllText(Database + "-shm", "candidate shm");
+      Directory.CreateDirectory(Path.GetDirectoryName(Backup)!);
       CreateDatabase(Backup, 36);
     }
 
@@ -261,19 +355,23 @@ public sealed class BuildHostTests {
       return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    internal void Build(string id, string script) {
-      string app = Path.Combine(Options.BuildsRoot, id, "app");
+    internal void Build(string id, string script, string? rid = null, DateTimeOffset? builtAtUtc = null, int? schemaVersion = null) {
+      string directory = Path.Combine(Options.BuildsRoot, id);
+      string app = Path.Combine(directory, "app");
       Directory.CreateDirectory(Path.Combine(app, "wwwroot"));
       File.WriteAllText(Path.Combine(app, "wwwroot", "index.html"), "ok");
       string executable = Path.Combine(app, "Urd.Server");
       File.WriteAllText(executable, "#!/bin/sh\n" + script + "\n");
       if (!OperatingSystem.IsWindows())
         File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+      if (rid is not null)
+        File.WriteAllText(Path.Combine(directory, "build-manifest.json"), JsonSerializer.Serialize(
+            new BuildManifest(1, id, rid, builtAtUtc ?? DateTimeOffset.UtcNow, schemaVersion, null, null, null), JsonSerializerOptions.Web));
     }
 
     internal void InitialState() => Store.Update(_ => new BuildHostState(CurrentBuildId: "old"));
     internal void Trial(string phase, BuildCookieBackup? cookies = null) => Store.Update(state => state with { ActiveTrial = new("attempt", "candidate", "old",
-        DateTimeOffset.UtcNow, null, null, null, phase, Path.Combine(root, "backup"), cookies) });
+        DateTimeOffset.UtcNow, null, null, null, phase, Backup, cookies) });
     internal async Task ReleaseTrialAsync() {
       string switched = Options.StatePath + ".switched";
       for (int i = 0; i < 200 && !File.Exists(switched); i++)

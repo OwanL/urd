@@ -10,6 +10,10 @@ internal static class CommandLine {
         package [--target <rid>]  Archive a clean Git commit, without publishing
                                   All targets by default: linux-x64, win-x64, osx-arm64
 
+      Start the newest compatible build in the foreground with build switching:
+        start [--unmanaged] [--state-file <absolute path>] [--data-root <absolute directory>]
+        Confirm that no service manages this profile, or use --unmanaged to declare it.
+
       Running profile (Linux x64; append --data-root <absolute directory> to select one):
         status | open | builds | logs | doctor | settings
         sql --help                Inspect profile databases with read-only SQL
@@ -20,7 +24,7 @@ internal static class CommandLine {
         Use status for the verified URL, open to launch a browser, builds for trial details.
         Use doctor for connectivity and log availability, logs for event names and times.
 
-      Foreground Host.sh --standalone only (Linux x64; same profile selection):
+      Interactive foreground host (Linux x64; same profile selection):
         stop | restart | switch <build-id> | keep [attempt-id] | rollback [attempt-id]
 
       Command registration:

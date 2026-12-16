@@ -12,33 +12,36 @@ internal static class BuildHost {
     if (args.Length == 0 || args[0] != "--host")
       return false;
     try {
-      var options = BuildHostOptions.Parse(args);
-      using var stopping = new CancellationTokenSource();
-      using var terminate = OperatingSystem.IsWindows() ? null : PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => {
-        context.Cancel = true;
-        stopping.Cancel();
-      });
-      using var interrupt = OperatingSystem.IsWindows() ? null : PosixSignalRegistration.Create(PosixSignal.SIGINT, context => {
-        context.Cancel = true;
-        stopping.Cancel();
-      });
-      void StopOnConsoleInterrupt(object? sender, ConsoleCancelEventArgs e) {
-        e.Cancel = true;
-        stopping.Cancel();
-      }
-      if (OperatingSystem.IsWindows())
-        Console.CancelKeyPress += StopOnConsoleInterrupt;
-      try {
-        exitCode = RunAsync(options, stopping.Token).GetAwaiter().GetResult();
-      } finally {
-        if (OperatingSystem.IsWindows())
-          Console.CancelKeyPress -= StopOnConsoleInterrupt;
-      }
+      exitCode = RunForegroundAsync(BuildHostOptions.Parse(args)).GetAwaiter().GetResult();
     } catch (Exception failure) {
       Console.Error.WriteLine($"Build host: {failure.Message}");
       exitCode = 1;
     }
     return true;
+  }
+
+  internal static async Task<int> RunForegroundAsync(BuildHostOptions options) {
+    using var stopping = new CancellationTokenSource();
+    using var terminate = OperatingSystem.IsWindows() ? null : PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => {
+      context.Cancel = true;
+      stopping.Cancel();
+    });
+    using var interrupt = OperatingSystem.IsWindows() ? null : PosixSignalRegistration.Create(PosixSignal.SIGINT, context => {
+      context.Cancel = true;
+      stopping.Cancel();
+    });
+    void StopOnConsoleInterrupt(object? sender, ConsoleCancelEventArgs e) {
+      e.Cancel = true;
+      stopping.Cancel();
+    }
+    if (OperatingSystem.IsWindows())
+      Console.CancelKeyPress += StopOnConsoleInterrupt;
+    try {
+      return await RunAsync(options, stopping.Token);
+    } finally {
+      if (OperatingSystem.IsWindows())
+        Console.CancelKeyPress -= StopOnConsoleInterrupt;
+    }
   }
 
   internal static async Task<int> RunAsync(BuildHostOptions options, CancellationToken stopping = default) {
@@ -51,21 +54,7 @@ internal static class BuildHost {
     var store = new BuildHostStateStore(options.StatePath);
     using var control = options.Standalone ? new HostControl(options.DataRoot, hostLease, store) : null;
     string? hostId = HostBuildId(options.BuildsRoot);
-    IReadOnlyList<BuildEntry> builds = BuildCatalog.ListBuilds(options.BuildsRoot);
-    string? fallbackBuildId = hostId ?? (builds.Count > 0 ? builds[0].BuildId : null);
-    store.Update(state => state.CurrentBuildId is not null ? state : state with {
-      CurrentBuildId = fallbackBuildId ?? throw new InvalidOperationException("No valid build is available.")
-    });
-    BuildTrialState? interrupted = store.Read().ActiveTrial;
-    if (interrupted is not null) {
-      string attempt = interrupted.AttemptId;
-      BuildHostState reconciled = store.Update(state => state.ActiveTrial?.AttemptId == attempt && state.ActiveTrial.Phase != BuildHostProtocol.Confirmed
-          ? state with { ActiveTrial = state.ActiveTrial with { Phase = BuildHostProtocol.RollingBack } } : state);
-      if (reconciled.ActiveTrial?.AttemptId == attempt && reconciled.ActiveTrial.Phase == BuildHostProtocol.Confirmed)
-        FinishConfirmed(store, reconciled.ActiveTrial);
-      else if (reconciled.ActiveTrial?.AttemptId == attempt && reconciled.ActiveTrial.Phase == BuildHostProtocol.RollingBack)
-        RollBack(options, store, reconciled.ActiveTrial, RestartReason, null);
-    }
+    SelectInitialBuild(options, store, hostId);
 
     string? launchedAttempt = null;
     while (!stopping.IsCancellationRequested) {
@@ -249,6 +238,8 @@ internal static class BuildHost {
           await Console.Error.WriteLineAsync("Build host: switch requested without a valid pending trial.");
           return 1;
         }
+        if (options.StartLatest && code == 0 && !ready.Task.IsCompleted)
+          throw new InvalidOperationException($"Build '{id}' exited before reporting readiness.");
         return code;
       } finally {
         if (!child.HasExited)
@@ -256,6 +247,52 @@ internal static class BuildHost {
       }
     }
     return 0;
+  }
+
+  private static void SelectInitialBuild(BuildHostOptions options, BuildHostStateStore store, string? hostId) {
+    if (!options.StartLatest) {
+      IReadOnlyList<BuildEntry> builds = BuildCatalog.ListBuilds(options.BuildsRoot);
+      string? fallback = hostId ?? (builds.Count > 0 ? builds[0].BuildId : null);
+      store.Update(state => state.CurrentBuildId is not null ? state : state with {
+        CurrentBuildId = fallback ?? throw new InvalidOperationException("No valid build is available.")
+      });
+    }
+    BuildTrialState? interrupted = store.Read().ActiveTrial;
+    if (!options.StartLatest && interrupted is null)
+      return;
+    using var lease = AcquireProfileLease(options.DataRoot, options.StartLatest ? TimeSpan.Zero : options.ProfileLeaseTimeout);
+    if (interrupted is not null)
+      RecoverTrial(options, store, interrupted.AttemptId);
+
+    // Only the initial start selects latest. Restarts and trial decisions keep using host state.
+    if (!options.StartLatest)
+      return;
+    string latest = BuildCatalog.LatestRunnable(options.BuildsRoot);
+    store.Update(state => {
+      if (state.ActiveTrial is not null)
+        throw new InvalidOperationException("Build trial in progress.");
+      return state with {
+        CurrentBuildId = latest, CurrentBuildReadyAtUtc = null,
+        PreviousBuildId = latest == state.CurrentBuildId ? state.PreviousBuildId : state.CurrentBuildId
+      };
+    });
+  }
+
+  private static void RecoverTrial(BuildHostOptions options, BuildHostStateStore store, string attempt) {
+    BuildHostState reconciled = store.Update(state => {
+      if (state.ActiveTrial is not { } trial || trial.AttemptId != attempt)
+        return state;
+      if (options.StartLatest)
+        BuildHostRestore.CheckTrialProfile(options.DataRoot, trial);
+      return trial.Phase == BuildHostProtocol.Confirmed ? state
+          : state with { ActiveTrial = trial with { Phase = BuildHostProtocol.RollingBack } };
+    });
+    if (reconciled.ActiveTrial is not { } trial || trial.AttemptId != attempt)
+      return;
+    if (trial.Phase == BuildHostProtocol.Confirmed)
+      FinishConfirmed(store, trial);
+    else
+      RestoreTrial(options, store, trial, RestartReason, null);
   }
 
   private static string? HostBuildId(string root) {
@@ -320,6 +357,11 @@ internal static class BuildHost {
 
   private static void RollBack(BuildHostOptions options, BuildHostStateStore store, BuildTrialState trial, string reason, string? tail) {
     using var lease = AcquireProfileLease(options.DataRoot, options.ProfileLeaseTimeout);
+    RestoreTrial(options, store, trial, reason, tail);
+  }
+
+  // The caller holds the profile lease through both restoration and the state update.
+  private static void RestoreTrial(BuildHostOptions options, BuildHostStateStore store, BuildTrialState trial, string reason, string? tail) {
     BuildHostRestore.Profile(options.DataRoot, trial.DbBackupPath, trial.CookieBackup);
     BuildHostState result = store.Update(state => state.ActiveTrial?.AttemptId == trial.AttemptId
         ? state with { CurrentBuildId = trial.PreviousBuildId, ActiveTrial = null,

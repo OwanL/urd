@@ -4,8 +4,8 @@ namespace Urd.Server;
 
 internal static class StandaloneLaunch {
   // Only an explicitly selected foreground terminal launch. Never infer ownership from a free lock.
-  internal static bool IsInteractive() {
-    if (!ProfileDiscovery.Supported || !HasLaunchOwner())
+  internal static bool IsInteractive(bool fromCommand = false) {
+    if (!ProfileDiscovery.Supported || !HasLaunchOwner(fromCommand))
       return false;
     try {
       return IsUserSession(File.ReadAllLines("/proc/self/cgroup"), Environment.GetEnvironmentVariables().Keys.Cast<string>());
@@ -14,16 +14,17 @@ internal static class StandaloneLaunch {
     }
   }
 
-  // Limit enrollment to Host.sh exec'd as a foreground job directly by an interactive
-  // Bash session leader. A wrapper, command script or supervisor in that session is not the owner.
-  internal static bool HasLaunchOwner() {
+  // Require a foreground job launched directly by an interactive Bash session leader.
+  private static bool HasLaunchOwner(bool fromCommand) {
     int parent = getppid();
     if (parent <= 1 || getsid(0) != parent || ForegroundProcessGroup(0) != Environment.ProcessId)
       return false;
     try {
-      string? launcher = new FileInfo("/proc/self/fd/9").LinkTarget;
-      if (launcher is null || !Path.IsPathFullyQualified(launcher) || Path.GetFileName(launcher) != "Host.sh" || !File.Exists(launcher))
-        return false;
+      if (!fromCommand) {
+        string? launcher = new FileInfo("/proc/self/fd/9").LinkTarget;
+        if (launcher is null || !Path.IsPathFullyQualified(launcher) || Path.GetFileName(launcher) != "Host.sh" || !File.Exists(launcher))
+          return false;
+      }
       string proc = $"/proc/{parent}";
       if (new FileInfo(Path.Combine(proc, "exe")).LinkTarget is not ("/usr/bin/bash" or "/bin/bash"))
         return false;
@@ -45,10 +46,13 @@ internal static class StandaloneLaunch {
         !user.StartsWith("user-", StringComparison.Ordinal) || !user.EndsWith(".slice", StringComparison.Ordinal) ||
         !scope.StartsWith("session-", StringComparison.Ordinal) || !scope.EndsWith(".scope", StringComparison.Ordinal))
       return false;
-    return !environment.Any(key => key.StartsWith("URD_HOST_", StringComparison.Ordinal) ||
+    return !HasManagerEnvironment(environment);
+  }
+
+  internal static bool HasManagerEnvironment(IEnumerable<string> environment) =>
+      environment.Any(key => key.StartsWith("URD_HOST_", StringComparison.Ordinal) ||
         key.StartsWith("SUPERVISOR_", StringComparison.Ordinal) || key is "INVOCATION_ID" or "NOTIFY_SOCKET" or
         "SYSTEMD_EXEC_PID" or "WATCHDOG_PID" or "LISTEN_PID" or "URD_SYSTEMD_PROFILE_KEY");
-  }
 
   [DllImport("libc", EntryPoint = "tcgetpgrp")]
   private static extern int ForegroundProcessGroup(int descriptor);

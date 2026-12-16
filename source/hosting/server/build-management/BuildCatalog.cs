@@ -56,6 +56,17 @@ internal static partial class BuildCatalog {
     return entries;
   }
 
+  internal static string LatestRunnable(string buildsRoot) {
+    string runtime = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
+    foreach (BuildEntry entry in ListBuilds(buildsRoot)) {
+      if (!entry.SchemaCompatible || entry.Rid != runtime)
+        continue;
+      if (OperatingSystem.IsWindows() || UnixCommandFiles.IsExecutable(Path.Combine(buildsRoot, entry.BuildId, "app", "Urd.Server")))
+        return entry.BuildId;
+    }
+    throw new InvalidOperationException($"No compatible {runtime} build found in {buildsRoot}.");
+  }
+
   private static BuildEntry? ReadEntry(string buildsRoot, string id, string? current, string? previous, string? host) {
     if (ResolveBuildDirectory(buildsRoot, id) is not { } directory)
       return null;

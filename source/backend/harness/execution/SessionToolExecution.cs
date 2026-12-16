@@ -18,14 +18,13 @@ internal sealed class SessionToolExecution {
   private readonly CancellationToken stopToken; // Borrowed; SessionExecution owns cancellation and disposal.
   private readonly bool supportsImages;
   private readonly ToolCatalog catalog;
-  private readonly SessionWorkingTimer? timing;
+  private readonly SessionWorkingTimer timing;
   private readonly ActiveToolCalls activeCalls;
   private readonly SubagentActivity? subagentActivity;
-  private int runningBackgroundTools;
 
   internal SessionToolExecution(SessionBase session, SessionExecutionRecorder recorder,
       IReadOnlyList<AgentTool> tools, PendingToolCalls pendingToolCalls, bool supportsImages,
-      ToolCatalog catalog, SessionWorkingTimer? timing, CancellationToken stopToken, SubagentActivity? subagentActivity = null) {
+      ToolCatalog catalog, SessionWorkingTimer timing, CancellationToken stopToken, SubagentActivity? subagentActivity = null) {
     this.session = session;
     this.subagentActivity = subagentActivity;
     this.recorder = recorder;
@@ -42,7 +41,7 @@ internal sealed class SessionToolExecution {
 
   private Guid ExecutionId => recorder.Identity.ExecutionId;
   private bool IsStopping => stopToken.IsCancellationRequested;
-  internal bool HasRunningBackgroundTools => timing?.HasBackgroundTools ?? Volatile.Read(ref runningBackgroundTools) != 0;
+  internal bool HasRunningBackgroundTools => timing.HasBackgroundTools;
   internal void CancelBackgroundTools() => pendingToolCalls.RequestCancelExecution(ExecutionId);
   internal Task JoinAsync() => pendingToolCalls.JoinExecutionAsync(ExecutionId);
 
@@ -68,7 +67,7 @@ internal sealed class SessionToolExecution {
     HarnessToolContext CreateHarnessContext(string callId, bool background) =>
         new(recorder.Identity.SessionId, ExecutionId, callId, session.ToolServices) {
           Background = background,
-          SetWaitingForUser = timing is null ? null : waiting => timing.SetUserWait(requestId, callId, waiting)
+          SetWaitingForUser = waiting => timing.SetUserWait(requestId, callId, waiting)
         };
     try {
       foreach (LlmToolCall call in calls) {
@@ -153,15 +152,12 @@ internal sealed class SessionToolExecution {
     // The registry owns background cancellation and joins the invocation's cleanup and save.
     var cancellation = new CancellationTokenSource();
     var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    if (timing is null)
-      Interlocked.Increment(ref runningBackgroundTools);
-    else
-      timing.StartBackground(requestId, call.CallId, ReadToolKind(call.Name));
+    timing.StartBackground(requestId, call.CallId, ReadToolKind(call.Name));
     try {
       pendingToolCalls.Add(ExecutionId, requestId, call, completion.Task, cancellation,
           recorder.RecheckReadinessAsync);
     } catch {
-      FinishBackgroundTool(requestId, call.CallId);
+      timing.FinishBackground(requestId, call.CallId);
       cancellation.Dispose();
       throw;
     }
@@ -184,7 +180,7 @@ internal sealed class SessionToolExecution {
     // Update the live list and wait predicate before signalling under the session gate.
     // The registry still owns this task and cleanup, which settlement joins outside the gate.
     pendingToolCalls.MarkInvocationFinished(requestId, call.CallId);
-    FinishBackgroundTool(requestId, call.CallId);
+    timing.FinishBackground(requestId, call.CallId);
     try {
       await recorder.RecheckReadinessAsync(failure);
     } catch (Exception error) {
@@ -194,13 +190,6 @@ internal sealed class SessionToolExecution {
       completion.TrySetResult();
     else
       completion.TrySetException(failure);
-  }
-
-  private void FinishBackgroundTool(Guid requestId, string callId) {
-    if (timing is null)
-      Interlocked.Decrement(ref runningBackgroundTools);
-    else
-      timing.FinishBackground(requestId, callId);
   }
 
   private string ReadToolKind(string name) {
@@ -242,7 +231,7 @@ internal sealed class SessionToolExecution {
         if (Volatile.Read(ref reportedProgress) != 0)
           recorder.ClearToolProgress(requestId, call.CallId);
         if (!background)
-          timing?.FinishForeground(requestId, call.CallId);
+          timing.FinishForeground(requestId, call.CallId);
       } finally {
         activeCalls.Remove(activity);
       }
@@ -257,7 +246,7 @@ internal sealed class SessionToolExecution {
       if (call.IsBackground)
         pendingToolCalls.MarkInvocationStarted(call.RequestId, call.CallId, activity.Token);
       else
-        timing?.StartForeground(call.RequestId, call.CallId, ReadToolKind(call.Name));
+        timing.StartForeground(call.RequestId, call.CallId, ReadToolKind(call.Name));
       activity.SetInvoking(true);
       subagentActivity?.ObserveTool(call.Name, activity.ToolLabel);
       try {

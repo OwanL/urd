@@ -21,7 +21,7 @@ import {
 } from "./NewChatState.ts";
 
 export type NewChatSendStatus = {
-  kind: "idle" | "pending" | "unknown" | "refused" | "closed";
+  kind: "idle" | "pending" | "unknown" | "refused" | "closed" | "invalid";
   message?: string;
 };
 
@@ -197,7 +197,8 @@ export class NewChatDraft {
   }
 
   selectProviders(connectionIds: SubagentProviderConnectionIds): void {
-    if (this.editable) this.save({ ...this.state, connectionIds }, true);
+    if (this.editable)
+      this.save({ ...this.state, connectionIds: uniqueProviders(connectionIds) }, true);
   }
 
   addImage(id: string): boolean {
@@ -228,7 +229,7 @@ export class NewChatDraft {
       submissionTextError(text)
     )
       return;
-    const frozenSettings = structuredClone(settings);
+    const frozenSettings = { ...settings, connectionIds: uniqueProviders(settings.connectionIds) };
     const preparation = this.state.preparation ?? {
       sessionId: newUuid(),
       original: frozenSettings,
@@ -258,7 +259,7 @@ export class NewChatDraft {
   }
 
   keepDraft(): void {
-    if (this.running || this.status.kind !== "closed") return;
+    if (this.running || (this.status.kind !== "closed" && this.status.kind !== "invalid")) return;
     const previous = this.status;
     this.status = { kind: "idle" };
     if (!this.save({ ...this.state, preparation: null, attempt: null })) {
@@ -274,7 +275,8 @@ export class NewChatDraft {
       !preparation ||
       this.running ||
       this.storageIssue ||
-      this.status.kind === "closed"
+      this.status.kind === "closed" ||
+      this.status.kind === "invalid"
     )
       return;
     const { sessionId } = preparation;
@@ -349,6 +351,19 @@ export class NewChatDraft {
     run: FirstSendRun,
   ): Promise<void> {
     const { sessionId } = preparation;
+    // Only a preparing attempt reaches here. Never repair or repeat a malformed PUT.
+    if (hasDuplicateProviders(preparation.original.connectionIds)) {
+      this.setStatus({
+        kind: "invalid",
+        message:
+          "The saved chat preparation has duplicate providers. Keep the draft to start again.",
+      });
+      return;
+    }
+    if (hasDuplicateProviders(attempt.settings.connectionIds)) {
+      this.reject("No Send was dispatched. Review the duplicate providers and send again.", true);
+      return;
+    }
     try {
       const images = await Promise.all(
         (attempt.original.imageIds ?? []).map(async (id) => {
@@ -425,6 +440,7 @@ export class NewChatDraft {
     )
       throw new Error("The prepared conversation is no longer empty.");
     const { workingDirectory, connectionIds } = settings;
+    const changeProviders = !sameProviders(providers.connectionIds, connectionIds);
     if (workingDirectory !== null && workingDirectory !== snapshot.workingDirectory) {
       const saving = this.client.setWorkingDirectory(sessionId, workingDirectory);
       run.settingsWrite = saving;
@@ -434,7 +450,7 @@ export class NewChatDraft {
       if (saved !== workingDirectory)
         throw new Error("The expected working directory was not confirmed.");
     }
-    if (!sameProviders(providers.connectionIds, connectionIds)) {
+    if (changeProviders) {
       const saving = this.client.setSubagentProviders(sessionId, connectionIds);
       run.settingsWrite = saving;
       const saved = await saving;
@@ -514,6 +530,8 @@ export class NewChatDraft {
       const raw = storage.getItem(storageKey);
       const restored = raw === null ? null : decodeNewChat(raw);
       if (raw !== null && restored === null) storage.removeItem(storageKey);
+      // The editable preference is separate from the immutable preparation and Send journal.
+      if (restored?.connectionIds) restored.connectionIds = uniqueProviders(restored.connectionIds);
       this.state = restored ?? emptyNewChat();
       this.status = this.state.attempt
         ? { kind: "unknown", message: "Checking the original first Send…" }
@@ -555,11 +573,21 @@ export class NewChatDraft {
   }
 }
 
+function uniqueProviders(ids: SubagentProviderConnectionIds): SubagentProviderConnectionIds {
+  return ids === null ? null : [...new Set(ids)];
+}
+
+function hasDuplicateProviders(ids: SubagentProviderConnectionIds): boolean {
+  return ids !== null && new Set(ids).size !== ids.length;
+}
+
 function sameProviders(
   existing: SubagentProviderConnectionIds,
   expected: SubagentProviderConnectionIds,
 ): boolean {
-  return existing === null || expected === null
-    ? existing === expected
-    : existing.length === expected.length && expected.every((id) => existing.includes(id));
+  if (hasDuplicateProviders(existing) || hasDuplicateProviders(expected))
+    throw new Error("The subagent provider list contains duplicate providers.");
+  if (existing === null || expected === null) return existing === expected;
+  const current = new Set(existing);
+  return current.size === expected.length && expected.every((id) => current.has(id));
 }

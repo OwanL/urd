@@ -10,13 +10,14 @@ import type {
   SessionPreparationReceipt,
 } from "../../sessions/SessionPreparation.ts";
 import { NewChatDraft } from "../../workspace/NewChatDraft.ts";
+import { emptyNewChat, type NewChatState } from "../../workspace/NewChatState.ts";
 import { deferred, selection, snapshot } from "./WorkspaceCommandsFixture.ts";
 
 const settings = { workingDirectory: "/chosen", connectionIds: [] };
 const model = { ...selection, reasoningEffort: "low", supportsImages: true };
 
-function fixture() {
-  let record: string | null = null;
+function fixture(saved?: NewChatState) {
+  let record = saved ? JSON.stringify(saved) : null;
   const storage = {
     getItem: () => record,
     setItem: (_key: string, value: string) => {
@@ -33,7 +34,9 @@ function fixture() {
   const uploads: string[] = [];
   const closed: string[] = [];
   const image = new Blob(["draft image"], { type: "image/png" });
-  let preparation: SessionPreparationReceipt | null = null;
+  let preparation: SessionPreparationReceipt | null = saved?.preparation?.confirmed
+    ? { sessionId: saved.preparation.sessionId, status: "prepared" }
+    : null;
   let receipt: UserMessageReceipt | null = null;
   const client = {
     async prepareSession(id: string, body: SessionPreparation) {
@@ -71,7 +74,7 @@ function fixture() {
     async setWorkingDirectory(_id: string, path: string) {
       return path;
     },
-    async getSubagentProviders() {
+    async getSubagentProviders(): Promise<Pick<SessionPreparation, "connectionIds">> {
       return { connectionIds: [] };
     },
     async setSubagentProviders(_id: string, connectionIds: SessionPreparation["connectionIds"]) {
@@ -121,6 +124,123 @@ function accept(sessionId: string, submission: UserMessageSubmission): UserMessa
     executionId: "execution",
   };
 }
+
+function savedSend(
+  phase: "preparing" | "submitting",
+  connectionIds: SessionPreparation["connectionIds"],
+) {
+  const original = {
+    submissionId: "send",
+    text: "hello",
+    expectedHistoryRevision: 0,
+    llmSelection: model,
+  };
+  return {
+    ...emptyNewChat(),
+    text: original.text,
+    connectionIds,
+    preparation: { sessionId: "chat", original: settings, confirmed: true },
+    attempt: { original, settings: { ...settings, connectionIds }, phase, textVersion: 0 },
+  };
+}
+
+void test("an editable provider list is deduplicated before first Send freezes it", async () => {
+  const env = fixture({ ...emptyNewChat(), text: "draft", connectionIds: ["B", "A", "B"] });
+  const draft = env.draft();
+  assert.deepEqual(draft.view.state.connectionIds, ["B", "A"]);
+  await draft.send(model, { ...settings, connectionIds: ["B", "A", "B"] });
+  assert.deepEqual(env.prepared[0]?.body.connectionIds, ["B", "A"]);
+  assert.equal(env.accepted.length, 1);
+});
+
+void test("a duplicate frozen provider list never dispatches with an extra provider", async () => {
+  const saved = savedSend("preparing", ["A", "A"]);
+  const env = fixture(saved);
+  env.client.getSubagentProviders = async () => ({ connectionIds: ["A", "B"] });
+  const draft = env.draft();
+  await draft.check();
+  assert.deepEqual(draft.view.state.attempt, saved.attempt);
+  await draft.retry();
+  assert.equal(env.submitted.length, 0);
+  assert.equal(env.prepared.length, 0);
+  assert.equal(draft.editable, true);
+  assert.equal(draft.view.state.text, "hello");
+  assert.deepEqual(draft.view.state.connectionIds, ["A"]);
+  assert.match(draft.view.status.message ?? "", /providers/i);
+});
+
+void test("a malformed original preparation is kept until Keep draft and never replayed", async () => {
+  const saved = savedSend("preparing", ["A"]);
+  const original = { ...settings, connectionIds: ["A", "A"] };
+  const env = fixture({
+    ...saved,
+    preparation: { ...saved.preparation, original, confirmed: false },
+  });
+  const draft = env.draft();
+  await draft.retry();
+  assert.equal(draft.view.status.kind, "invalid");
+  assert.deepEqual(env.draft().view.state.preparation?.original, original);
+  assert.deepEqual(draft.view.state.attempt, saved.attempt);
+  assert.equal(env.prepared.length, 0);
+  assert.equal(env.submitted.length, 0);
+  draft.keepDraft();
+  assert.equal(draft.editable, true);
+  assert.equal(draft.view.state.text, "hello");
+  assert.equal(draft.view.state.preparation, null);
+});
+
+void test("invalid provider readback blocks dispatch until a valid read", async () => {
+  const env = fixture(savedSend("preparing", ["A", "B"]));
+  env.client.getSubagentProviders = async () => ({ connectionIds: ["A", "A"] });
+  const draft = env.draft();
+  await draft.retry();
+  assert.equal(env.submitted.length, 0);
+  assert.equal(draft.view.status.kind, "unknown");
+  env.client.getSubagentProviders = async () => ({ connectionIds: ["A", "B"] });
+  await draft.retry();
+  assert.equal(env.accepted.length, 1);
+});
+
+void test("provider order is immaterial, but explicit subsets, Automatic and none require a write", async () => {
+  for (const ids of [["B", "A"], ["A"], null, []]) {
+    const env = fixture(savedSend("preparing", ids));
+    const writes: SessionPreparation["connectionIds"][] = [];
+    env.client.getSubagentProviders = async () => ({ connectionIds: ["A", "B"] });
+    env.client.setSubagentProviders = async (_id, connectionIds) => {
+      writes.push(connectionIds);
+      return { connectionIds };
+    };
+    await env.draft().retry();
+    assert.deepEqual(writes, ids?.length === 2 ? [] : [ids]);
+    assert.equal(env.accepted.length, 1);
+  }
+});
+
+void test("duplicate settings cannot prevent exact receipt recovery after dispatch", async () => {
+  const saved = savedSend("submitting", ["A", "A"]);
+  const env = fixture(saved);
+  const draft = env.draft();
+  await draft.check();
+  assert.deepEqual(draft.view.state.attempt, saved.attempt);
+  const receipt = accept("chat", saved.attempt.original);
+  env.setReceipt(receipt);
+  await draft.check();
+  assert.deepEqual(env.accepted, [receipt]);
+  assert.deepEqual(env.reads, [
+    ["chat", "send"],
+    ["chat", "send"],
+  ]);
+  assert.equal(env.submitted.length, 0);
+});
+
+void test("Retry after dispatch repeats only the exact submission even with duplicate settings", async () => {
+  const saved = savedSend("submitting", ["A", "A"]);
+  const env = fixture(saved);
+  await env.draft().retry();
+  assert.deepEqual(env.reads, [["chat", "send"]]);
+  assert.deepEqual(env.submitted, [{ id: "chat", body: saved.attempt.original }]);
+  assert.equal(env.prepared.length, 0);
+});
 
 void test("first Send after a 500 checks the exact receipt on reload without resubmitting", async () => {
   const env = fixture();

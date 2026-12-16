@@ -361,6 +361,13 @@ An explicit retry uses the original preparation and submission identities. If th
 was closed and its outcome cannot be checked, **Keep draft** retains the content and abandons the
 closed operation. Storage failures block dispatch until retry succeeds.
 
+For a new Send, repeated provider IDs in the editable selection are collapsed in first-seen
+order. `null` still means Automatic and `[]` means none. Never repair frozen requests in place.
+If Retry finds a duplicate in a pre-dispatch attempt, return it to editing; a malformed original
+preparation instead requires **Keep draft** before starting over. Once submission might have
+occurred, check the exact receipt and allow only the original submission on explicit retry.
+Neither operation needs the provider list.
+
 Browser state is separate from the backend database: incompatible or malformed saved workspace
 shapes are discarded, not migrated. With a valid workspace, a malformed draft record affects
 only its chat. The workspace names the chat and restores its last full snapshot. A malformed

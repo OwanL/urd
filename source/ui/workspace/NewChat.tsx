@@ -119,7 +119,7 @@ export function NewChat(props: NewChatProps) {
             </button>
           </>
         )}
-        {status.kind === "closed" && (
+        {(status.kind === "closed" || status.kind === "invalid") && (
           <button type="button" onClick={props.onKeepDraft}>
             Keep draft
           </button>

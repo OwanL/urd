@@ -166,5 +166,11 @@ A separate Linux recovery check used a disposable home, private session bus and 
 After enrollment and encryption, a second process with no reachable bus reported `KeyUnavailable`.
 A third process on a fresh bus with a restarted, unlocked keyring decrypted the original value.
 The profile ID, slot, backend and fingerprint were unchanged throughout. This checks reopening,
-not recovery inside a running server. Windows Credential Manager and macOS Keychain require
-separate native acceptance; use disposable OS accounts, not just temporary profile directories.
+not recovery inside a running server.
+
+On disposable Windows Server 2025 x64 and macOS 26 arm64 VMs, separate processes enrolled a
+native key in Credential Manager or Keychain, checked a database copy pointing to a nonexistent
+slot, then reopened the original twice and decrypted the synthetic value. The copy reported
+`KeyUnavailable` without rebinding. The original retained its profile ID, slot, backend and
+fingerprint. This was not a locked-vault or in-process recovery test. Use disposable OS
+accounts for native checks; temporary profile directories do not isolate the vault.

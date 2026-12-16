@@ -6,7 +6,8 @@ import { Composer } from "./composer/Composer.tsx";
 import { SubagentProviderControl } from "./composer/SubagentProviderControl.tsx";
 import { SessionIndicators } from "./composer/SessionIndicators.tsx";
 import { usePromptCache } from "./composer/usePromptCache.ts";
-import { sameContextModel, type LlmSelection } from "../providers/LlmSelection.ts";
+import type { LlmSelection } from "../providers/LlmSelection.ts";
+import { composerModelPresentation } from "./ComposerModelPresentation.ts";
 import type { SessionClient } from "../sessions/SessionClient.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import type { StartOperation } from "../sessions/inputs/StartOperation.ts";
@@ -35,10 +36,6 @@ import {
 } from "./ChatState.ts";
 import type { ModelOptionsState } from "../providers/models/useModelOptions.ts";
 import { selectModelOption } from "../providers/models/ModelOptions.ts";
-import {
-  preferredReasoningEffort,
-  reasoningEffortOptions,
-} from "../providers/models/ReasoningEfforts.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
 import { TranscriptNotice } from "../sessions/transcript/TranscriptNotice.tsx";
 import { DraftImagePreviews } from "./user-images/DraftImagePreviews.tsx";
@@ -587,20 +584,11 @@ export function Chat({
     postPrompt,
     setDeferredPrompt,
   ]);
-  const modelKey = composerSelection
-    ? `${composerSelection.connection.id}/${composerSelection.modelId}`
-    : null;
-  const modelOption = models.options.find(({ key }) => key === modelKey);
-  // A catalog refresh cannot give a frozen selection capabilities from a different API.
-  const catalogEfforts =
-    modelOption && sameContextModel(selection, modelOption.selection)
-      ? modelOption.reasoningEfforts
-      : undefined;
-  const copilot = selection?.connection.route === "gitHubCopilot";
-  const reasoningOptions = state.selectedProviderUnavailable
-    ? []
-    : (catalogEfforts ?? (copilot ? [] : reasoningEffortOptions));
-  const reasoningEffort = preferredReasoningEffort(reasoningOptions, selection?.reasoningEffort);
+  const modelPresentation = composerModelPresentation(
+    composerSelection,
+    models.options,
+    !state.selectedProviderUnavailable,
+  );
   const error = chat.error || stop?.error || startInterrupt?.error;
   const canEdit = Boolean(
     ready &&
@@ -904,14 +892,14 @@ export function Chat({
           editDraft(sessionId, text);
         }}
         models={models.options}
-        modelKey={modelKey}
-        modelLabel={modelOption?.modelLabel ?? composerSelection?.modelId ?? "Select model"}
+        modelKey={modelPresentation.modelKey}
+        modelLabel={modelPresentation.modelLabel}
         onModelChange={(key) => {
           const option = models.options.find((model) => model.key === key);
           if (option) choose(selectModelOption(option, selection?.reasoningEffort));
         }}
-        reasoningEffort={reasoningEffort}
-        reasoningOptions={reasoningOptions}
+        reasoningEffort={modelPresentation.reasoningEffort}
+        reasoningOptions={modelPresentation.reasoningOptions}
         onReasoningChange={(effort) => {
           if (selection) choose({ ...selection, reasoningEffort: effort });
         }}

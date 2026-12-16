@@ -5,12 +5,9 @@ import { LocalSubagentProviderControl } from "../chat/composer/SubagentProviderC
 import { LocalEmptyChatOverview } from "../chat/EmptyChatOverview.tsx";
 import { DraftImagePreviews } from "../chat/user-images/DraftImagePreviews.tsx";
 import { imageModelError, pasteTarget, pastedImages } from "../chat/user-images/ImagePaste.ts";
-import { sameContextModel, type LlmSelection } from "../providers/LlmSelection.ts";
+import type { LlmSelection } from "../providers/LlmSelection.ts";
+import { composerModelPresentation } from "../chat/ComposerModelPresentation.ts";
 import { selectModelOption } from "../providers/models/ModelOptions.ts";
-import {
-  preferredReasoningEffort,
-  reasoningEffortOptions,
-} from "../providers/models/ReasoningEfforts.ts";
 import type { ModelOptionsState } from "../providers/models/useModelOptions.ts";
 import type { ProviderConnection } from "../providers/ProviderConnection.ts";
 import type { SubagentProviderConnectionIds } from "../providers/subagents/SubagentProviderSelection.ts";
@@ -80,16 +77,11 @@ export function NewChat(props: NewChatProps) {
   }, [props.pasteEnabled]);
 
   const selected = props.selectedProviderUnavailable ? null : selection;
-  const modelKey = selected ? `${selected.connection.id}/${selected.modelId}` : null;
-  const model = models.options.find(({ key }) => key === modelKey);
-  const catalogEfforts =
-    selected && model && sameContextModel(selected, model.selection)
-      ? model.reasoningEfforts
-      : undefined;
-  const reasoning = !selected
-    ? []
-    : (catalogEfforts ??
-      (selected.connection.route === "gitHubCopilot" ? [] : reasoningEffortOptions));
+  const modelPresentation = composerModelPresentation(
+    selected,
+    models.options,
+    !props.selectedProviderUnavailable,
+  );
 
   return (
     <section id="chat-view" class="chat-view" aria-label="New chat">
@@ -158,8 +150,8 @@ export function NewChat(props: NewChatProps) {
         }
         onTextChange={props.onTextChange}
         models={models.options}
-        modelKey={modelKey}
-        modelLabel={model?.modelLabel ?? selected?.modelId ?? "Select model"}
+        modelKey={modelPresentation.modelKey}
+        modelLabel={modelPresentation.modelLabel}
         onModelChange={(key) => {
           const option = models.options.find((item) => item.key === key);
           if (option)
@@ -171,8 +163,8 @@ export function NewChat(props: NewChatProps) {
         modelsError={models.error}
         onRetryModels={models.canRetry ? () => void models.retry() : undefined}
         onSetUpProvider={props.onSetUpProvider}
-        reasoningEffort={preferredReasoningEffort(reasoning, selection?.reasoningEffort)}
-        reasoningOptions={reasoning}
+        reasoningEffort={modelPresentation.reasoningEffort}
+        reasoningOptions={modelPresentation.reasoningOptions}
         onReasoningChange={(reasoningEffort) => {
           if (selected) props.onSelectionChange({ ...selected, reasoningEffort });
         }}

@@ -15,6 +15,29 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class SubmissionRoutesTests {
   [Theory]
+  [InlineData("")]
+  [InlineData(" \t")]
+  public async Task OnlyDirectSendAcceptsBlankTextWithoutImages(string text) {
+    using var database = new TemporaryDatabase();
+    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));
+    await server.WaitForReadyAsync();
+    Guid sessionId = await CreateSessionAsync(server.Client);
+    var submission = new UserMessageSubmission(Guid.NewGuid(), 0, text, TestLlmSelection.Default);
+    string path = $"/api/sessions/{sessionId}";
+    await AssertStatusAsync(server.Client, HttpMethod.Post, $"{path}/prompt-queue",
+        HttpStatusCode.BadRequest, JsonContent.Create(submission, options: JsonOptions));
+    await AssertStatusAsync(server.Client, HttpMethod.Get, $"{path}/prompt-queue/{submission.SubmissionId}",
+        HttpStatusCode.NotFound);
+
+    Task<UserMessageReceipt> SendAsync() => ReadJsonAsync<UserMessageReceipt>(server.Client, HttpMethod.Post,
+        $"{path}/message-submissions", JsonContent.Create(submission, options: JsonOptions));
+    UserMessageReceipt receipt = await SendAsync();
+    Assert.Equal(MessageAcceptance.Accepted, receipt.Acceptance);
+    Assert.Equal(submission, receipt.Submission);
+    Assert.Equal(receipt, await SendAsync());
+  }
+
+  [Theory]
   [InlineData("message-submissions")]
   [InlineData("prompt-queue")]
   public async Task OnlyInvalidSubmissionsAreBadRequests(string route) {

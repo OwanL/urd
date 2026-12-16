@@ -421,6 +421,13 @@ original PUT under the same ID. Never fall back to legacy create to retry an unc
 
 ### Session commands and reads
 
+Direct Send (`message-submissions`) accepts empty or whitespace-only text even without
+images. It can start a run. A new `prompt-queue` entry requires non-whitespace text or at
+least one image; otherwise it returns 400 without a receipt. Both routes require a non-null
+text string and allow image-only input with valid attachments and an image-capable model.
+The browser requires text or images even on first Send. Retry with the original ID and exact
+input, including whitespace.
+
 Stop requires the action observed by the caller: `interrupt` for owned work, or the legacy
 `endPaused` action for a drained saved run. The UI uses Interrupt/Resume only. Ending a cold,
 explicitly interrupted run also requires `expectedInterruptId`; a delayed command cannot end a
@@ -550,6 +557,14 @@ an initial `change` hint for consumers of the bounded read APIs. The browser tra
 registers open tabs for status, and uses a separate transcript watch on the same stream for ordered
 transcript data. Later `status` events update tabs when execution status, the published title, or the presence of
 pending user questions changes, even for unwatched tabs. Question text is not included.
+
+Watched sessions also support standalone `tool-draft` events for clients without transcript
+watches. Each carries `session`, `boot`, `version`, `executionId`, `requestId`, `callId`,
+`entryId`, `name`, `order`, `state`, `argumentBytes`, `head`, `tail` and an optional nullable
+`field`. Track each call by execution, request and call ID. `drafting` and `drafted` are live;
+`promoted` and `discarded` remove the draft. The current browser uses transcript frame
+`drafts` instead, not both streams. Drafts belong to the frame's session. An omitted or null
+list leaves drafts unchanged; an empty list clears them after frame assembly.
 
 The optional `metrics` registration set is a subset of `open` and cannot overlap `watched`.
 It identifies background tabs eligible for the Working sessions menu. A candidate receives

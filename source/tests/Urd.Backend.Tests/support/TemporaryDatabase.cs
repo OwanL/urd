@@ -112,13 +112,6 @@ internal sealed class TemporaryDatabase : IDisposable {
       DROP TABLE IF EXISTS session_usage_rollups;
       """);
 
-  // Removes current fold facts and timing before reconstructing a schema 60 or earlier fixture.
-  internal void RemoveFoldSchema() {
-    Execute("DROP TABLE IF EXISTS transcript_fold_positions; DROP TABLE IF EXISTS transcript_folds;");
-    if (Scalar("SELECT 1 FROM pragma_table_info('execution_runs') WHERE name = 'working_ms';") is not null)
-      Execute("ALTER TABLE execution_runs DROP COLUMN working_ms;");
-  }
-
   // Simulates history advanced by a peer store, for stale-revision fencing tests.
   internal void ForceHistoryRevision(long revision) =>
       Execute($"UPDATE sessions SET history_revision = {revision};");

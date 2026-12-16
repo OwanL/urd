@@ -232,9 +232,6 @@ public sealed class ProviderOperationException : Exception {
         || text.Equals("Invalid content type. image_url is only supported by certain models", StringComparison.OrdinalIgnoreCase));
   }
 
-  internal static bool IsContextWindowExceeded(ClientResultException error) =>
-      IsContextWindowExceededCode(ReadErrorDetails(error).Code);
-
   internal static bool IsContextWindowExceededCode(string? code) => code == "context_length_exceeded";
 
   private static string FormatMessage(ProviderFailure failure, string? message, string? code, string? param,

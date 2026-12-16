@@ -59,7 +59,9 @@ public sealed class SpillFileTests {
       Assert.Contains(inheritedRules, rule => rule.IsInherited && rule.IdentityReference == world &&
           rule.AccessControlType == AccessControlType.Allow && rule.FileSystemRights.HasFlag(FileSystemRights.ReadData));
 
-      using var spill = new SpillFile(Path.Combine(directory, "spill"));
+      string path = Path.Combine(directory, "spill");
+      using var spill = new SpillFile(path);
+      Assert.Equal(path, spill.Path);
       AssertPrivate(spill.Path);
       Assert.Equal(0, spill.Stream.Length);
     } finally {
@@ -87,7 +89,7 @@ public sealed class SpillFileTests {
     string path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
     using var file = new FailedFlushFile(path);
     file.WriteByte(42);
-    Assert.Throws<IOException>(() => SpillFile.Close(file, published: true));
+    Assert.Throws<IOException>(() => SpillFile.Close(file, path, published: true));
     Assert.False(File.Exists(path));
   }
 

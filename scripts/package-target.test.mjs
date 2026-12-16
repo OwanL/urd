@@ -17,7 +17,16 @@ async function put(root, file, content = '') {
   await writeFile(full, content);
 }
 
-for (const [target, [server, fd, node, ...native]] of Object.entries(platforms)) {
+async function publish(target, args, missing) {
+  const [server, fd, node, ...native] = platforms[target];
+  const dest = args[args.indexOf('-o') + 1];
+  const files = args[1].includes('Launcher') ? ['Start.exe'] : [server, 'agent-bin/urd', 'Urd.Server.dll',
+    'Urd.Server.runtimeconfig.json', 'wwwroot/index.html', `fd/${target}/${fd}`,
+    `.playwright/node/${node}`, '.playwright/package/cli.js', '.playwright/package/browsers.json', ...native];
+  for (const file of files) if (file !== missing) await put(dest, file);
+}
+
+for (const [target, [server]] of Object.entries(platforms)) {
   test(`publishes and validates ${target}`, async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'urd-target-'));
     try {
@@ -30,11 +39,7 @@ for (const [target, [server, fd, node, ...native]] of Object.entries(platforms))
       const run = async (command, args, options) => {
         commands.push({ command, args, options });
         if (args[0] === 'publish') {
-          const dest = args[args.indexOf('-o') + 1];
-          const files = args[1].includes('Launcher') ? ['Start.exe'] : [server, 'agent-bin/urd', 'Urd.Server.dll',
-            'Urd.Server.runtimeconfig.json', 'wwwroot/index.html', `fd/${target}/${fd}`,
-            `.playwright/node/${node}`, '.playwright/package/cli.js', '.playwright/package/browsers.json', ...native];
-          for (const file of files) await put(dest, file);
+          await publish(target, args);
         } else if (args[1] === 'vsix') {
           assert.equal(args[2], path.join(capture, 'source/vscode'));
           await put(path.dirname(args[3]), path.basename(args[3]), 'vsix');
@@ -77,13 +82,38 @@ test('refuses existing output', async () => {
   }
 });
 
-test('rejects incomplete published payload', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'urd-target-'));
-  try {
-    await put(root, 'work/source/ui/dist/index.html');
-    await assert.rejects(buildTarget({ target: 'linux-x64', work: path.join(root, 'work'),
-      output: path.join(root, 'output'), run: async () => {} }), /Missing published file/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
+const localChecks = {
+  'linux-x64': ['Urd.Server.dll', 'Urd.Server.runtimeconfig.json', '.playwright/package/browsers.json'],
+  'win-x64': ['e_sqlite3.dll', 'libSkiaSharp.dll', 'agent-bin/urd'],
+};
+
+for (const [target, files] of Object.entries(localChecks)) {
+  for (const missing of files) {
+    test(`rejects ${target} without ${missing}`, async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), 'urd-target-'));
+      try {
+        const work = path.join(root, 'work');
+        const output = path.join(root, 'output');
+        await put(work, 'source/ui/dist/index.html');
+        const run = async (_command, args) => {
+          if (args[0] === 'publish') await publish(target, args, missing);
+        };
+        await assert.rejects(buildTarget({ target, work, output, run, archiveDll: 'archive.dll' }),
+          error => error.message === `Missing published file: ${path.join(output, 'app', missing)}`);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
   }
+}
+
+test('local wrappers check their additional runtime files before staging', async () => {
+  const [unix, windows] = await Promise.all([
+    readFile(new URL('./build.sh', import.meta.url), 'utf8'),
+    readFile(new URL('./portable.ps1', import.meta.url), 'utf8'),
+  ]);
+  for (const file of localChecks['linux-x64'])
+    assert.ok(unix.includes(` ${file}`), `Unix local check omits ${file}`);
+  for (const file of localChecks['win-x64'])
+    assert.ok(windows.includes(`Require-File (Join-Path $app '${file}')`), `Windows local check omits ${file}`);
 });

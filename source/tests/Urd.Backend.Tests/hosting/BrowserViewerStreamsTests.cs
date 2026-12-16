@@ -82,8 +82,7 @@ public sealed class BrowserViewerStreamsTests {
       await browser.ExpectAsync("InsertTextAsync:after resize");
     } finally {
       pressed.TrySetResult();
-      await end.CancelAsync();
-      await DrainAsync(firstWatch, secondWatch);
+      await CancelAndDrainAsync(end, firstWatch, secondWatch);
     }
   }
 
@@ -107,8 +106,7 @@ public sealed class BrowserViewerStreamsTests {
       Assert.False(first.TextReplies.Reader.TryRead(out _));
       Assert.False(second.TextReplies.Reader.TryRead(out _));
     } finally {
-      await end.CancelAsync();
-      await DrainAsync(firstWatch, secondWatch);
+      await CancelAndDrainAsync(end, firstWatch, secondWatch);
     }
   }
 
@@ -157,8 +155,7 @@ public sealed class BrowserViewerStreamsTests {
       await watching.WaitAsync(TestTimeout);
       Assert.True(rejoined.Stopped.Task.IsCompletedSuccessfully);
     } finally {
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -196,8 +193,7 @@ public sealed class BrowserViewerStreamsTests {
       Assert.Equal(7, failed.RootElement.GetProperty("requestId").GetInt32());
     } finally {
       held.TrySetResult();
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -246,8 +242,7 @@ public sealed class BrowserViewerStreamsTests {
       socket.CloseFromClient();
       await watching.WaitAsync(TestTimeout);
     } finally {
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -285,8 +280,7 @@ public sealed class BrowserViewerStreamsTests {
     } finally {
       pressed.TrySetResult();
       await browser.Interaction.RespondDialogAsync(accept: true, promptText: null);
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -312,8 +306,7 @@ public sealed class BrowserViewerStreamsTests {
     } finally {
       sent.TrySetResult();
       await browser.Interaction.RespondDialogAsync(accept: true, promptText: null);
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -369,8 +362,7 @@ public sealed class BrowserViewerStreamsTests {
       await browser.ExpectAsync("1280x800");
     } finally {
       stalled.TrySetResult();
-      await end.CancelAsync();
-      await DrainAsync(firstWatch, secondWatch);
+      await CancelAndDrainAsync(end, firstWatch, secondWatch);
     }
   }
 
@@ -400,8 +392,7 @@ public sealed class BrowserViewerStreamsTests {
       await browser.ExpectAsync("Page.startScreencast");
     } finally {
       resize.TrySetResult();
-      await end.CancelAsync();
-      await DrainAsync(firstWatch, secondWatch);
+      await CancelAndDrainAsync(end, firstWatch, secondWatch);
     }
   }
 
@@ -461,8 +452,7 @@ public sealed class BrowserViewerStreamsTests {
     } finally {
       held.TrySetResult();
       await browser.Interaction.RespondDialogAsync(accept: true, promptText: null);
-      await end.CancelAsync();
-      await DrainAsync(firstWatch, secondWatch);
+      await CancelAndDrainAsync(end, firstWatch, secondWatch);
     }
   }
 
@@ -517,8 +507,7 @@ public sealed class BrowserViewerStreamsTests {
     } finally {
       click.TrySetResult();
       restore.TrySetResult();
-      await end.CancelAsync();
-      await DrainAsync(firstWatch, secondWatch, thirdWatch);
+      await CancelAndDrainAsync(end, firstWatch, secondWatch, thirdWatch);
     }
   }
 
@@ -544,8 +533,7 @@ public sealed class BrowserViewerStreamsTests {
       await browser.ExpectAsync("1280x800");
     } finally {
       await browser.Interaction.RespondDialogAsync(accept: true, promptText: null);
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -580,8 +568,7 @@ public sealed class BrowserViewerStreamsTests {
       clock.Advance(ActivityInterval);
       Assert.Equal(other, browser.Host.Pages.List(other.OwnerId)[^1]);
     } finally {
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -608,8 +595,7 @@ public sealed class BrowserViewerStreamsTests {
       Assert.Equal(WebSocketCloseStatus.InternalServerError, socket.CloseStatus);
     } finally {
       stalled.TrySetResult();
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -635,8 +621,7 @@ public sealed class BrowserViewerStreamsTests {
       await browser.ExpectNoCommandAsync();
       Assert.False(socket.Frames.Reader.TryRead(out _));
     } finally {
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -659,8 +644,7 @@ public sealed class BrowserViewerStreamsTests {
       await browser.ExpectNoCommandAsync();
       Assert.False(socket.Frames.Reader.TryRead(out _));
     } finally {
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -688,8 +672,7 @@ public sealed class BrowserViewerStreamsTests {
       Assert.False(socket.Frames.Reader.TryRead(out _));
     } finally {
       held.TrySetResult();
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -714,8 +697,7 @@ public sealed class BrowserViewerStreamsTests {
       Assert.False(socket.Frames.Reader.TryRead(out _));
     } finally {
       await browser.Interaction.RespondDialogAsync(accept: true, promptText: null);
-      await end.CancelAsync();
-      await DrainAsync(watching);
+      await CancelAndDrainAsync(end, watching);
     }
   }
 
@@ -758,13 +740,14 @@ public sealed class BrowserViewerStreamsTests {
       Assert.Equal(2, browser.SessionCount);
     } finally {
       held.TrySetResult();
-      await end.CancelAsync();
-      await DrainAsync(firstWatch, secondWatch);
+      await CancelAndDrainAsync(end, firstWatch, secondWatch);
     }
   }
 
-  private static async Task DrainAsync(params Task[] watching) =>
-      await Task.WhenAll(watching).WaitAsync(TestTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+  private static async Task CancelAndDrainAsync(CancellationTokenSource end, params Task[] watching) {
+    await end.CancelAsync();
+    await Task.WhenAll(watching).WaitAsync(TestTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+  }
 
   private sealed class ViewerPage : IAsyncDisposable {
     private readonly BrowserViewerStreams streams;

@@ -52,17 +52,31 @@ internal sealed class SessionStatus(long historyRevision) {
     };
   }
 
+  internal SubagentView WithLiveSubagentView(SubagentView stored, Guid? unsettledExecutionId, bool stopRequested,
+      bool acceptingUserMessages, SessionExecution? execution) {
+    var (ownsExecution, fenced, stopping) = LiveState(unsettledExecutionId, stored.HistoryRevision,
+        stopRequested, acceptingUserMessages, execution, paused: false);
+    return stored with {
+      AdmissionFenced = fenced,
+      WorkingTime = ReadWorkingTime(stored.WorkingTime, ownsExecution ? execution : null),
+      ContextUsage = WithLiveContextUsage(stored.ContextUsage, fenced, stopping, execution)
+    };
+  }
+
   internal SessionMetrics WithLiveMetrics(StoredSessionMetrics stored, bool acceptingUserMessages,
       SessionExecution? execution, bool paused) {
     var (ownsExecution, fenced, stopping) = LiveState(stored.UnsettledExecutionId, stored.HistoryRevision,
         stored.StopRequested, acceptingUserMessages, execution, paused);
     SessionMetricsTime time = ownsExecution && execution!.WorkingTime is { } timing
         ? timing.OverlayMetrics(stored.WorkingTime) : stored.WorkingTime;
-    SessionContextUsage? context = !fenced && !stopping
-        && execution is { IsCompacting: false, ContextEstimate.UsedTokens: long tokens }
-        ? new(tokens, SessionContextUsageSource.Estimated) : stored.ContextUsage;
+    SessionContextUsage? context = WithLiveContextUsage(stored.ContextUsage, fenced, stopping, execution);
     return new(fenced, time, context, stored.ContextWindow);
   }
+
+  internal static SessionContextUsage? WithLiveContextUsage(SessionContextUsage? stored, bool fenced, bool stopping,
+      SessionExecution? execution) => !fenced && !stopping
+          && execution is { IsCompacting: false, ContextEstimate.UsedTokens: long tokens }
+      ? new(tokens, SessionContextUsageSource.Estimated) : stored;
 
   private (bool OwnsExecution, bool Fenced, bool Stopping) LiveState(Guid? unsettledExecutionId, long revision,
       bool stopRequested, bool acceptingUserMessages, SessionExecution? execution, bool paused) {

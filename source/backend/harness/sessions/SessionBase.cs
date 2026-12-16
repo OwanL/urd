@@ -281,9 +281,8 @@ public abstract partial class SessionBase {
       QueuedCompactionId = manualCompaction.QueuedId,
       ManualCompactionId = CurrentExecution is { IsManualCompaction: true } manual ? manual.ExecutionId : null,
       CompactionUnavailableReason = compactionReason,
-      ContextUsage = !snapshot.AdmissionFenced && !snapshot.StopRequested
-          && CurrentExecution is { IsCompacting: false, ContextEstimate.UsedTokens: long liveTokens }
-          ? new(liveTokens, SessionContextUsageSource.Estimated) : snapshot.ContextUsage,
+      ContextUsage = SessionStatus.WithLiveContextUsage(snapshot.ContextUsage, snapshot.AdmissionFenced,
+          snapshot.StopRequested, CurrentExecution),
       WorkingDirectory = WorkingDirectory,
       CanChangeWorkingDirectory = CanChangeWorkingDirectory(snapshot),
       CanContinue = (snapshot.CanContinue && locallyIdle) || CanResume(snapshot, interrupt),
@@ -529,18 +528,7 @@ public abstract partial class SessionBase {
   // Caller holds the session lock. Reuse the normal live fence and estimate without reading a full snapshot.
   internal SubagentView? ReadSubagentView() {
     var (view, unsettled, stopping) = store.Snapshots.ReadSubagentView(Id, live: true);
-    if (view is null)
-      return null;
-    var stored = new SessionSnapshot(Id, view.HistoryRevision, true, false, unsettled, stopping,
-        null, null, [], WorkingTime: view.WorkingTime, ContextUsage: view.ContextUsage);
-    SessionSnapshot current = status.WithLiveState(stored, IsAcceptingWork, CurrentExecution);
-    return view with {
-      AdmissionFenced = current.AdmissionFenced,
-      WorkingTime = current.WorkingTime,
-      ContextUsage = !current.AdmissionFenced && !current.StopRequested
-          && CurrentExecution is { IsCompacting: false, ContextEstimate.UsedTokens: long tokens }
-          ? new(tokens, SessionContextUsageSource.Estimated) : view.ContextUsage
-    };
+    return view is null ? null : status.WithLiveSubagentView(view, unsettled, stopping, IsAcceptingWork, CurrentExecution);
   }
 
   // Caller holds the session lock. LastMeasured describes an older context and cannot gate work.

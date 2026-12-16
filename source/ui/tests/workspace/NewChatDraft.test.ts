@@ -16,7 +16,7 @@ import { deferred, selection, snapshot } from "./WorkspaceCommandsFixture.ts";
 const settings = { workingDirectory: "/chosen", connectionIds: [] };
 const model = { ...selection, reasoningEffort: "low", supportsImages: true };
 
-function fixture(saved?: NewChatState) {
+function fixture(saved?: NewChatState, { preparedOnHost = saved?.preparation?.confirmed } = {}) {
   let record = saved ? JSON.stringify(saved) : null;
   const storage = {
     getItem: () => record,
@@ -34,9 +34,10 @@ function fixture(saved?: NewChatState) {
   const uploads: string[] = [];
   const closed: string[] = [];
   const image = new Blob(["draft image"], { type: "image/png" });
-  let preparation: SessionPreparationReceipt | null = saved?.preparation?.confirmed
-    ? { sessionId: saved.preparation.sessionId, status: "prepared" }
-    : null;
+  let preparation: SessionPreparationReceipt | null =
+    preparedOnHost && saved?.preparation
+      ? { sessionId: saved.preparation.sessionId, status: "prepared" }
+      : null;
   let receipt: UserMessageReceipt | null = null;
   const client = {
     async prepareSession(id: string, body: SessionPreparation) {
@@ -180,7 +181,78 @@ void test("a malformed attempt cannot fall back to Automatic when the editable c
   assert.deepEqual(env.draft().view.state.connectionIds, ["A"]);
 });
 
-void test("a malformed original preparation is kept until Keep draft and never replayed", async () => {
+for (const confirmed of [true, false]) {
+  void test(`a damaged PUT does not abandon a prepared chat (locally confirmed: ${confirmed})`, async () => {
+    const saved = savedSend("preparing", ["A"]);
+    const original = { ...settings, connectionIds: ["A", "A"] };
+    const preparation = { ...saved.preparation, original, confirmed };
+    const inherited: NewChatState = { ...saved, preparation };
+    delete inherited.connectionIds;
+    const env = fixture(inherited, { preparedOnHost: true });
+    const draft = env.draft();
+    await draft.retry();
+    assert.equal(env.submitted.length, 0);
+    assert.equal(draft.editable, true);
+    const restored = env.draft();
+    assert.deepEqual(restored.view.state.preparation, { ...preparation, confirmed: true });
+    assert.deepEqual(restored.view.state.connectionIds, ["A"]);
+
+    const writes: SessionPreparation["connectionIds"][] = [];
+    env.client.getSubagentProviders = async () => ({ connectionIds: ["A", "B"] });
+    env.client.setSubagentProviders = async (_id, ids) => {
+      writes.push(ids);
+      return { connectionIds: ids };
+    };
+    await restored.send(model, {
+      ...settings,
+      connectionIds: restored.view.state.connectionIds ?? null,
+    });
+    assert.deepEqual(writes, [["A"]]);
+    assert.deepEqual(env.closed, []);
+    assert.deepEqual(env.prepared, []);
+    assert.equal(env.accepted[0]?.sessionId, preparation.sessionId);
+  });
+}
+
+void test("a fresh Send checks for a prepared chat after an interrupted damaged PUT", async () => {
+  const saved = savedSend("preparing", ["A", "A"]);
+  const preparation = { ...saved.preparation, original: saved.attempt.settings, confirmed: false };
+  const env = fixture({ ...saved, preparation, attempt: null }, { preparedOnHost: true });
+  await env.draft().send(model, { ...settings, connectionIds: ["A"] });
+  assert.equal(env.accepted[0]?.sessionId, preparation.sessionId);
+  assert.deepEqual(env.prepared, []);
+});
+
+void test("Check must save a recovered preparation before a damaged draft can unlock", async () => {
+  const saved = savedSend("preparing", ["A", "A"]);
+  const original = saved.attempt.settings;
+  const preparation = { ...saved.preparation, original, confirmed: false };
+  const env = fixture({ ...saved, preparation }, { preparedOnHost: true });
+  const draft = env.draft();
+  const write = env.storage.setItem;
+  env.storage.setItem = () => {
+    throw new Error("Storage full");
+  };
+  await draft.check();
+  assert.ok(draft.view.storageIssue);
+  assert.equal(draft.editable, false);
+  assert.deepEqual(env.draft().view.state.preparation, preparation);
+  env.storage.setItem = write;
+  draft.retryStorage();
+  await draft.check();
+  assert.deepEqual(env.draft().view.state.preparation, { ...preparation, confirmed: true });
+  assert.deepEqual(draft.view.state.attempt, saved.attempt);
+
+  env.client.getSessionPreparation = async () => null;
+  await draft.retry();
+  assert.equal(draft.view.status.kind, "unknown");
+  draft.keepDraft();
+  assert.equal(draft.editable, false);
+  assert.deepEqual(env.prepared, []);
+  assert.deepEqual(env.submitted, []);
+});
+
+void test("an unconfirmed malformed preparation is kept until Keep draft and never replayed", async () => {
   const saved = savedSend("preparing", ["A"]);
   const original = { ...settings, connectionIds: ["A", "A"] };
   const env = fixture({

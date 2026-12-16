@@ -16,6 +16,7 @@ import { newUuid } from "../Uuid.ts";
 import {
   decodeNewChat,
   emptyNewChat,
+  type DraftPreparation,
   type FirstSendAttempt,
   type NewChatState,
 } from "./NewChatState.ts";
@@ -287,8 +288,10 @@ export class NewChatDraft {
       message: action === "check" ? "Checking first Send…" : "Starting chat…",
     });
     try {
+      const damagedPreparation =
+        attempt.phase === "preparing" && hasDuplicateProviders(preparation.original.connectionIds);
       const observed =
-        action !== "send" || preparation.confirmed
+        action !== "send" || preparation.confirmed || damagedPreparation
           ? await this.client.getSessionPreparation(sessionId, readDeadline(run, 10_000))
           : null;
       if (this.running !== run) return;
@@ -308,6 +311,12 @@ export class NewChatDraft {
         throw new Error("The chat opened, but this Send could not be confirmed.");
       if (!observed && (attempt.phase === "submitting" || preparation.confirmed))
         throw new Error("The previously prepared chat could not be found.");
+      // A damaged original cannot be replayed to recover a lost PUT acknowledgement.
+      // Remember a prepared chat even on Check, before allowing the attempt to unlock.
+      const current =
+        damagedPreparation && observed && !preparation.confirmed
+          ? this.confirmPreparation(preparation)
+          : preparation;
       if (action === "check") {
         this.setStatus({
           kind: "unknown",
@@ -319,7 +328,22 @@ export class NewChatDraft {
         await this.submit(sessionId, attempt, run, false);
         return;
       }
-      await this.prepareAndSubmit(attempt, preparation, observed !== null, run);
+      if (damagedPreparation && !observed) {
+        this.setStatus({
+          kind: "invalid",
+          message:
+            "The saved chat preparation has duplicate providers. Keep the draft to start again.",
+        });
+        return;
+      }
+      if (
+        (damagedPreparation && action === "retry") ||
+        hasDuplicateProviders(attempt.settings.connectionIds)
+      ) {
+        this.reject("No Send was dispatched. Review the duplicate providers and send again.", true);
+        return;
+      }
+      await this.prepareAndSubmit(attempt, current, observed !== null, run);
     } catch (cause) {
       if (this.running !== run) return;
       if (cause instanceof RequestError && cause.status === 410) {
@@ -344,26 +368,20 @@ export class NewChatDraft {
     }
   }
 
+  private confirmPreparation(preparation: DraftPreparation): DraftPreparation {
+    const confirmed = { ...preparation, confirmed: true };
+    if (!this.save({ ...this.state, preparation: confirmed }))
+      throw new Error("Chat preparation could not be saved locally. No Send was dispatched.");
+    return confirmed;
+  }
+
   private async prepareAndSubmit(
     attempt: FirstSendAttempt,
-    preparation: NonNullable<NewChatState["preparation"]>,
+    preparation: DraftPreparation,
     alreadyPrepared: boolean,
     run: FirstSendRun,
   ): Promise<void> {
     const { sessionId } = preparation;
-    // Only a preparing attempt reaches here. Never repair or repeat a malformed PUT.
-    if (hasDuplicateProviders(preparation.original.connectionIds)) {
-      this.setStatus({
-        kind: "invalid",
-        message:
-          "The saved chat preparation has duplicate providers. Keep the draft to start again.",
-      });
-      return;
-    }
-    if (hasDuplicateProviders(attempt.settings.connectionIds)) {
-      this.reject("No Send was dispatched. Review the duplicate providers and send again.", true);
-      return;
-    }
     try {
       const images = await Promise.all(
         (attempt.original.imageIds ?? []).map(async (id) => {
@@ -379,7 +397,7 @@ export class NewChatDraft {
         );
         return;
       }
-      if (!alreadyPrepared || !preparation.confirmed) {
+      if (!preparation.confirmed) {
         try {
           const receipt = await this.client.prepareSession(sessionId, preparation.original);
           if (this.running !== run) return;
@@ -392,8 +410,7 @@ export class NewChatDraft {
           return;
         }
       }
-      if (!this.save({ ...this.state, preparation: { ...preparation, confirmed: true } }))
-        throw new Error("Chat preparation could not be saved locally. No Send was dispatched.");
+      this.confirmPreparation(preparation);
       if (
         preparation.confirmed ||
         preparation.original.workingDirectory !== attempt.settings.workingDirectory ||
@@ -536,7 +553,12 @@ export class NewChatDraft {
         const frozen = restored.attempt?.settings.connectionIds;
         if (restored.connectionIds !== undefined)
           restored.connectionIds = uniqueProviders(restored.connectionIds);
-        else if (frozen && hasDuplicateProviders(frozen))
+        else if (
+          frozen &&
+          (hasDuplicateProviders(frozen) ||
+            (restored.preparation &&
+              hasDuplicateProviders(restored.preparation.original.connectionIds)))
+        )
           restored.connectionIds = uniqueProviders(frozen);
       }
       this.state = restored ?? emptyNewChat();

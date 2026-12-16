@@ -365,9 +365,13 @@ For a new Send, repeated provider IDs in the editable selection are collapsed in
 order. `null` still means Automatic and `[]` means none. Never repair frozen requests in place.
 If Retry finds duplicates in a pre-dispatch attempt, return it to editing. When that choice
 was inherited, keep its distinct providers rather than reverting to a possibly wider default.
-A malformed original preparation requires **Keep draft** before starting over. Once submission might have
-occurred, check the exact receipt and allow only the original submission on explicit retry.
-Neither operation needs the provider list.
+If the original PUT contains duplicates, never replay it. When the host reports a prepared chat,
+keep its ID even if the PUT acknowledgement was lost. A fresh Send checks the live directory and
+providers before reusing it. For a malformed PUT, offer **Keep draft** on 404 only if the
+preparation was never confirmed.
+
+Once submission might have occurred, check the exact receipt and allow only the original
+submission on explicit retry. Neither operation needs the provider list.
 
 Browser state is separate from the backend database: incompatible or malformed saved workspace
 shapes are discarded, not migrated. With a valid workspace, a malformed draft record affects

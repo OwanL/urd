@@ -171,7 +171,19 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     const calls = () => page.evaluate(() => window.composerFixture.calls());
 
     assert.equal(await action.isDisabled(), true);
+    assert.equal(await action.getAttribute("data-state"), "idle");
+    assert.equal(
+      await action.locator(".composer-action-shape").getAttribute("d"),
+      "M6 4 L20 12 L6 20 L6 12 Z",
+    );
     const reasoning = page.getByRole("button", { name: /^Reasoning effort:/ });
+    assert.deepEqual(
+      await reasoning.locator("span").evaluate((element) => {
+        const style = getComputedStyle(element);
+        return [style.fontSize, style.fontWeight, style.textTransform];
+      }),
+      ["11px", "300", "lowercase"],
+    );
     await reasoning.press("ArrowDown");
     const menu = page.getByRole("listbox", { name: "Reasoning effort" });
     await menu.getByRole("option", { name: "Low", exact: true }).click();

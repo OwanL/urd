@@ -1,5 +1,6 @@
 import { useCallback, useRef } from "preact/hooks";
-import { IconButton } from "../../controls/IconButton.tsx";
+import { Tooltip } from "../../controls/Tooltip.tsx";
+import { ComposerActionGlyph } from "../composer/ComposerActionGlyph.tsx";
 import { ComposerControls } from "../composer/ComposerControls.tsx";
 import { effortLabel } from "../composer/ReasoningPicker.tsx";
 import { usePromptCache } from "../composer/usePromptCache.ts";
@@ -42,18 +43,35 @@ export function SubagentComposer({
         selections={
           <>
             {model && (
-              <span class="subagent-model-label" title={model}>
+              <span class="composer-model-label" title={model}>
                 {model}
               </span>
             )}
             {effort && (
-              <span class="subagent-effort-label" title="Reasoning effort">
-                {effortLabel(effort)}
-              </span>
+              <>
+                <span class="composer-selection-separator" aria-hidden="true">
+                  ·
+                </span>
+                <span class="composer-effort-label" title="Reasoning effort">
+                  {effortLabel(effort)}
+                </span>
+              </>
             )}
           </>
         }
-        actions={<IconButton icon="send" label="Send" class="composer-send" disabled />}
+        actions={
+          <Tooltip content="Send">
+            <button
+              type="button"
+              class="icon-button composer-action"
+              aria-label="Send"
+              data-state="idle"
+              disabled
+            >
+              <ComposerActionGlyph idle />
+            </button>
+          </Tooltip>
+        }
         indicators={
           <SessionIndicators
             contextUsage={snapshot?.contextUsage ?? null}

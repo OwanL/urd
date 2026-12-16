@@ -4,6 +4,7 @@ import { Tooltip } from "../../controls/Tooltip.tsx";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
 import { ActivityPopover } from "./ActivityPopover.tsx";
+import { ComposerActionGlyph } from "./ComposerActionGlyph.tsx";
 import "../../controls/icon-button.css";
 
 export type ComposerActionState = "idle" | "starting" | "working" | "background" | "stopping";
@@ -64,8 +65,6 @@ export function ComposerAction({
   const leaveTimer = useRef<number | undefined>(undefined);
   const available = activityEnabled && state !== "idle";
   const visible = open && available;
-  const shape =
-    state === "idle" ? "M6 4 L20 12 L6 20 L6 12 Z" : "M4.5 4.5 L19.5 4.5 L19.5 19.5 L4.5 19.5 Z";
 
   useLayoutEffect(() => {
     if (pressedAction.current !== undefined && pressedAction.current !== actionIdentity)
@@ -185,14 +184,7 @@ export function ComposerAction({
               onActivate();
           }}
         >
-          <svg
-            class="composer-action-icon"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path class="composer-action-shape" d={shape} />
-          </svg>
+          <ComposerActionGlyph idle={state === "idle"} />
         </button>
       </Tooltip>
       {state !== "idle" && (

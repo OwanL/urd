@@ -89,7 +89,9 @@
   opacity: 0.65;
   pointer-events: none;
 }
-.composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) {
+.composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger),
+.composer-model-label,
+.composer-effort-label {
   min-width: 24px;
   padding-inline: 4px;
   border: 0;
@@ -97,15 +99,32 @@
 .composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) > .icon {
   display: none;
 }
-.composer-selections .model-picker-trigger {
+.composer-selections .model-picker-trigger,
+.composer-model-label {
   color: #bcbcbc;
 }
-.composer-selections .reasoning-picker-trigger {
+.composer-selections .reasoning-picker-trigger,
+.composer-effort-label {
   font-size: 11px;
   font-weight: 300;
 }
-.composer-selections .reasoning-picker-trigger > span {
+.composer-selections .reasoning-picker-trigger > span,
+.composer-effort-label {
   text-transform: lowercase;
+}
+.composer-model-label,
+.composer-effort-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-model-label {
+  max-width: min(24rem, 46vw);
+  font-size: 12px;
+}
+.composer-effort-label {
+  flex: none;
+  color: var(--text-secondary);
 }
 .composer-selections
   :is(.model-picker-trigger, .reasoning-picker-trigger):is(
@@ -286,10 +305,10 @@
   border-radius: var(--radius-7);
   color: var(--text-primary);
 }
-.composer .composer-action:hover:not([aria-disabled="true"]) {
+.composer .composer-action:hover:not(:disabled, [aria-disabled="true"]) {
   background: #353535;
 }
-.composer-action[aria-disabled="true"] {
+.composer-action:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.45;
 }
 .composer-action-icon {
@@ -321,22 +340,6 @@
   .composer-action-shape {
     transition: none;
   }
-}
-.composer .composer-send {
-  background: var(--surface-hover);
-  border-color: #3e3e3e;
-  color: var(--text-primary);
-  border-radius: var(--radius-7);
-}
-.composer .composer-send:hover:not(:disabled) {
-  background: #353535;
-  color: var(--text-primary);
-}
-.composer .composer-send:disabled {
-  background: #232323;
-  border-color: transparent;
-  color: var(--text-secondary);
-  opacity: 0.6;
 }
 .composer-add-provider {
   flex: none;

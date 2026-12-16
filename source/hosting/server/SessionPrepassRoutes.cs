@@ -26,7 +26,7 @@ internal static class SessionPrepassRoutes {
     long historyRevision = query.HistoryRevision!.Value;
     int candidateOffset = query.CandidateOffset ?? 0;
     int resultOffset = query.ResultOffset ?? 0;
-    return WithTranscriptAsync(http, sessions, sessionId, async (transcript, _) => {
+    return WithTranscriptAsync(http, sessions, sessionId, async transcript => {
       PrepassDetails? details = await transcript.ReadPrepassDetailsAsync(boundaryId, category,
           historyRevision, candidateOffset, resultOffset, http.RequestAborted);
       return details is null ? Results.NotFound() : Results.Ok(details);

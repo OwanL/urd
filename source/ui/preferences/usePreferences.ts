@@ -1,5 +1,6 @@
 import { createContext } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { requestErrorDescription } from "../http/ErrorMessages.ts";
 import { RequestError } from "../http/RequestError.ts";
 import type { SubagentProviderConnectionIds } from "../providers/subagents/SubagentProviderSelection.ts";
 import type {
@@ -311,8 +312,5 @@ export function preferenceSaveBlocks(
 }
 
 function failureMessage(cause: unknown, fallback: string): string {
-  if (!(cause instanceof RequestError)) return fallback;
-  const body = cause.responseBody as { error?: unknown } | null;
-  if (typeof body?.error === "string" && body.error.trim()) return body.error;
-  return `Request failed (HTTP ${cause.status}).`;
+  return cause instanceof RequestError ? requestErrorDescription(cause) : fallback;
 }

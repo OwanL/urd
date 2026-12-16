@@ -137,90 +137,64 @@ export class PreferencesClient {
   }
 
   setSourceSelection(selection: SourceSelection): Promise<Preferences> {
-    return requestJson(
-      new URL("/api/preferences/source-selection", this.origin),
-      "POST",
-      selection,
-    );
+    return this.post("source-selection", selection);
   }
 
   setSourceFilename(filename: string, ignored: boolean): Promise<Preferences> {
-    return requestJson(new URL("/api/preferences/source-filename", this.origin), "POST", {
-      filename,
-      ignored,
-    });
+    return this.post("source-filename", { filename, ignored });
   }
 
   removeSourcePathRule(rule: SavedSourcePathRule): Promise<Preferences> {
-    return requestJson(
-      new URL("/api/preferences/source-path-rule/remove", this.origin),
-      "POST",
-      rule,
-    );
+    return this.post("source-path-rule/remove", rule);
   }
 
   setWorkingDirectory(workingDirectory: string | null): Promise<Preferences> {
-    return requestJson(new URL("/api/preferences/working-directory", this.origin), "POST", {
-      workingDirectory,
-    });
+    return this.post("working-directory", { workingDirectory });
   }
 
   setCompactionTriggerTokenCount(compactionTriggerTokenCount: number | null): Promise<Preferences> {
-    return requestJson(new URL("/api/preferences/compaction-trigger", this.origin), "POST", {
-      compactionTriggerTokenCount,
-    });
+    return this.post("compaction-trigger", { compactionTriggerTokenCount });
   }
 
   setModelChoice(purpose: AuxiliaryModelPurpose, choice: ModelChoice): Promise<Preferences> {
-    return requestJson(new URL("/api/preferences/model-choice", this.origin), "POST", {
-      purpose,
-      choice,
-    });
+    return this.post("model-choice", { purpose, choice });
   }
 
   setBucketModels(bucket: ModelBucket, models: readonly ConfiguredModel[]): Promise<Preferences> {
-    return requestJson(new URL("/api/preferences/model-bucket", this.origin), "POST", {
-      bucket,
-      models,
-    });
+    return this.post("model-bucket", { bucket, models });
   }
 
   setSubagentProviders(connectionIds: SubagentProviderConnectionIds): Promise<Preferences> {
-    return requestJson(new URL("/api/preferences/subagent-providers", this.origin), "POST", {
-      connectionIds,
-    });
+    return this.post("subagent-providers", { connectionIds });
   }
 
   setModelFavorites(favorites: readonly ModelFavorite[]): Promise<Preferences> {
-    return requestJson(new URL("/api/preferences/model-favorites", this.origin), "POST", {
-      favorites,
-    });
+    return this.post("model-favorites", { favorites });
   }
 
   setHiddenModels(models: readonly ModelIdentity[], hidden: boolean): Promise<Preferences> {
-    return requestJson(new URL("/api/preferences/hidden-models", this.origin), "POST", {
+    return this.post("hidden-models", {
       models: models.map(({ connectionId, modelId }) => ({ connectionId, modelId })),
       hidden,
     });
   }
 
   setUiPreferences(patch: UiPreferencePatch): Promise<Preferences> {
-    return requestJson(new URL("/api/preferences/ui", this.origin), "POST", patch);
+    return this.post("ui", patch);
   }
 
   setMaxSubagentDepth(maxSubagentDepth: number): Promise<Preferences> {
-    return requestJson(new URL("/api/preferences/subagent-depth", this.origin), "POST", {
-      maxSubagentDepth,
-    });
+    return this.post("subagent-depth", { maxSubagentDepth });
   }
 
   setProtectedItems(
     category: ProtectedResourceCategory,
     items: readonly string[],
   ): Promise<Preferences> {
-    return requestJson(new URL("/api/preferences/protected-resources", this.origin), "POST", {
-      category,
-      items,
-    });
+    return this.post("protected-resources", { category, items });
+  }
+
+  private post(path: string, body: unknown): Promise<Preferences> {
+    return requestJson(new URL(`/api/preferences/${path}`, this.origin), "POST", body);
   }
 }

@@ -17,21 +17,36 @@ internal static class PreferencesRoutes {
         Results.Ok(await sessions.ReadStartingResourcesAsync(http.RequestAborted))));
     routes.MapPost("/working-directory", (Delegate)((HttpContext http) => SetWorkingDirectoryAsync(http, preferences, store)));
     routes.MapPost("/ui", (Delegate)((HttpContext http) => SetUiAsync(http, preferences)));
-    routes.MapPost("/compaction-trigger",
-        (Delegate)((HttpContext http) => SetCompactionTriggerTokenCountAsync(http, preferences)));
-    routes.MapPost("/model-choice", (Delegate)((HttpContext http) => SetModelChoiceAsync(http, preferences)));
-    routes.MapPost("/model-bucket", (Delegate)((HttpContext http) => SetBucketModelsAsync(http, preferences)));
+    MapUpdate<CompactionTriggerRequest>("/compaction-trigger",
+        body => preferences.SetCompactionTriggerTokenCount(body.CompactionTriggerTokenCount));
+    MapUpdate<ModelChoiceRequest>("/model-choice",
+        body => preferences.SetModelChoice(body.Purpose, body.Choice));
+    MapUpdate<ModelBucketRequest>("/model-bucket",
+        body => preferences.SetBucketModels(body.Bucket, body.Models));
     routes.MapPost("/model-favorites", (Delegate)((HttpContext http) => SetModelFavoritesAsync(http, preferences)));
     routes.MapPost("/hidden-models", (Delegate)((HttpContext http) => SetHiddenModelsAsync(http, preferences)));
-    routes.MapPost("/subagent-depth", (Delegate)((HttpContext http) => SetMaxSubagentDepthAsync(http, preferences)));
-    routes.MapPost("/subagent-providers", (Delegate)((HttpContext http) => SetSubagentProvidersAsync(http, preferences)));
-    routes.MapPost("/protected-resources", (Delegate)((HttpContext http) => SetProtectedItemsAsync(http, preferences)));
+    MapUpdate<SubagentDepthRequest>("/subagent-depth",
+        body => preferences.SetMaxSubagentDepth(body.MaxSubagentDepth));
+    MapUpdate<SubagentProvidersRequest>("/subagent-providers",
+        body => preferences.SetSubagentProviders(body.ConnectionIds));
+    MapUpdate<ProtectedItemsRequest>("/protected-resources",
+        body => preferences.SetProtectedItems(body.Category, body.Items));
     routes.MapPost("/source-preview", (Delegate)((HttpContext http) => PreviewSourcesAsync(http, sessions)));
     routes.MapPost("/source-ignores", (Delegate)((HttpContext http) => SetSourceIgnoresAsync(http, preferences)));
     routes.MapGet("/sources", (Delegate)((HttpContext http) => ReadSourcesAsync(http, sessions)));
     routes.MapPost("/source-selection", (Delegate)((HttpContext http) => SetSourceSelectionAsync(http, preferences)));
     routes.MapPost("/source-filename", (Delegate)((HttpContext http) => SetSourceFilenameAsync(http, preferences)));
     routes.MapPost("/source-path-rule/remove", (Delegate)((HttpContext http) => RemoveSourcePathRuleAsync(http, preferences)));
+
+    void MapUpdate<T>(string path, Action<T> update) where T : class =>
+        routes.MapPost(path, (Delegate)(async (HttpContext http) => {
+          T? body = await http.Request.ReadFromJsonAsync<T>(http.RequestAborted);
+          if (body is null)
+            return Results.BadRequest();
+
+          update(body);
+          return Results.Ok(preferences.Read());
+        }));
   }
 
   private static async Task<IResult> SetWorkingDirectoryAsync(HttpContext http, PreferenceManager preferences, UrdStore store) {
@@ -54,33 +69,6 @@ internal static class PreferencesRoutes {
     return Results.Ok(preferences.Read());
   }
 
-  private static async Task<IResult> SetCompactionTriggerTokenCountAsync(
-      HttpContext http, PreferenceManager preferences) {
-    CompactionTriggerRequest? body = await http.Request.ReadFromJsonAsync<CompactionTriggerRequest>(http.RequestAborted);
-    if (body is null) return Results.BadRequest();
-
-    preferences.SetCompactionTriggerTokenCount(body.CompactionTriggerTokenCount);
-    return Results.Ok(preferences.Read());
-  }
-
-  private static async Task<IResult> SetModelChoiceAsync(HttpContext http, PreferenceManager preferences) {
-    ModelChoiceRequest? body = await http.Request.ReadFromJsonAsync<ModelChoiceRequest>(http.RequestAborted);
-    if (body is null)
-      return Results.BadRequest();
-
-    preferences.SetModelChoice(body.Purpose, body.Choice);
-    return Results.Ok(preferences.Read());
-  }
-
-  private static async Task<IResult> SetBucketModelsAsync(HttpContext http, PreferenceManager preferences) {
-    ModelBucketRequest? body = await http.Request.ReadFromJsonAsync<ModelBucketRequest>(http.RequestAborted);
-    if (body is null)
-      return Results.BadRequest();
-
-    preferences.SetBucketModels(body.Bucket, body.Models);
-    return Results.Ok(preferences.Read());
-  }
-
   private static async Task<IResult> SetModelFavoritesAsync(HttpContext http, PreferenceManager preferences) {
     ModelFavoritesRequest? body = await http.Request.ReadFromJsonAsync<ModelFavoritesRequest>(http.RequestAborted);
     if (body?.Favorites is null)
@@ -96,33 +84,6 @@ internal static class PreferencesRoutes {
       return Results.BadRequest();
 
     preferences.SetHiddenModels(body.Models, body.Hidden);
-    return Results.Ok(preferences.Read());
-  }
-
-  private static async Task<IResult> SetMaxSubagentDepthAsync(HttpContext http, PreferenceManager preferences) {
-    SubagentDepthRequest? body = await http.Request.ReadFromJsonAsync<SubagentDepthRequest>(http.RequestAborted);
-    if (body is null)
-      return Results.BadRequest();
-
-    preferences.SetMaxSubagentDepth(body.MaxSubagentDepth);
-    return Results.Ok(preferences.Read());
-  }
-
-  private static async Task<IResult> SetSubagentProvidersAsync(HttpContext http, PreferenceManager preferences) {
-    SubagentProvidersRequest? body = await http.Request.ReadFromJsonAsync<SubagentProvidersRequest>(http.RequestAborted);
-    if (body is null)
-      return Results.BadRequest();
-
-    preferences.SetSubagentProviders(body.ConnectionIds);
-    return Results.Ok(preferences.Read());
-  }
-
-  private static async Task<IResult> SetProtectedItemsAsync(HttpContext http, PreferenceManager preferences) {
-    ProtectedItemsRequest? body = await http.Request.ReadFromJsonAsync<ProtectedItemsRequest>(http.RequestAborted);
-    if (body is null)
-      return Results.BadRequest();
-
-    preferences.SetProtectedItems(body.Category, body.Items);
     return Results.Ok(preferences.Read());
   }
 

@@ -18,7 +18,7 @@ internal static class SessionTranscriptRoutes {
         ReadContentAsync(http, sessions, sessionId, query));
     routes.MapGetWithQuery("/{sessionId}/compactions/{compactionId}", (HttpContext http, Guid sessionId,
         Guid compactionId, long expectedHistoryRevision) =>
-        WithTranscriptAsync(http, sessions, sessionId, async (transcript, _) => {
+        WithTranscriptAsync(http, sessions, sessionId, async transcript => {
           CompactionSummary? summary = await transcript.ReadCompactionAsync(compactionId,
               expectedHistoryRevision, http.RequestAborted);
           return summary is null ? Results.NotFound() : Results.Ok(summary);
@@ -36,12 +36,12 @@ internal static class SessionTranscriptRoutes {
   }
 
   internal static async Task<IResult> WithTranscriptAsync(HttpContext http, SessionManager sessions, Guid sessionId,
-      Func<SessionTranscript, string?, Task<IResult>> read) {
+      Func<SessionTranscript, Task<IResult>> read) {
     if (sessionId == Guid.Empty)
       return Results.BadRequest();
 
-    var (transcript, workingDirectory) = await sessions.GetTranscriptAsync(sessionId, http.RequestAborted);
-    return await read(transcript, workingDirectory);
+    SessionTranscript transcript = (await sessions.GetTranscriptAsync(sessionId, http.RequestAborted)).Transcript;
+    return await read(transcript);
   }
 
   private static Task<IResult> ReadToolCallTranscriptAsync(HttpContext http, SessionManager sessions,
@@ -51,7 +51,7 @@ internal static class SessionTranscriptRoutes {
         || query.ExpectedHistoryRevision < 0 || query.Returned is null || query.Full is null)
       return Task.FromResult<IResult>(Results.BadRequest());
 
-    return WithTranscriptAsync(http, sessions, sessionId, async (reader, _) => {
+    return WithTranscriptAsync(http, sessions, sessionId, async reader => {
       ToolCallTranscript? transcript = await reader.ReadToolCallTranscriptAsync(
           query.ExpectedHistoryRevision, requestId, callId, query.Returned.Value,
           query.Full.Value ? null : MaxToolCallTranscriptCharacters, http.RequestAborted);
@@ -64,7 +64,7 @@ internal static class SessionTranscriptRoutes {
     if (executionId == Guid.Empty || messageId == Guid.Empty || historyRevision < 0)
       return Task.FromResult<IResult>(Results.BadRequest());
     var message = new MessageRef(executionId, messageId, MessageRole.Assistant, historyRevision);
-    return WithTranscriptAsync(http, sessions, sessionId, async (transcript, _) => {
+    return WithTranscriptAsync(http, sessions, sessionId, async transcript => {
       var image = await transcript.ReadMarkdownImageAsync(message, key, http.RequestAborted);
       return image is null ? Results.NotFound() : Results.Bytes(image.Data, image.MediaType);
     });
@@ -83,7 +83,7 @@ internal static class SessionTranscriptRoutes {
 
     var message = new MessageRef(query.ExecutionId, query.MessageId, role.Value, query.HistoryRevision);
     var cursor = new MessageContentCursor(message, query.SegmentIndex, query.Utf8Offset);
-    return WithTranscriptAsync(http, sessions, sessionId, async (transcript, _) =>
+    return WithTranscriptAsync(http, sessions, sessionId, async transcript =>
         Results.Ok(await transcript.ReadContentAsync(cursor, http.RequestAborted)));
   }
 

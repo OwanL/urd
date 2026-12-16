@@ -20,8 +20,9 @@ internal static class TitleGenerator {
   // result has no title and the attempt stays failed. Cancellation is settled by the caller with
   // this same publication.
   internal static string? CreateFallback(string prompt) {
-    var collapsed = new StringBuilder(prompt.Length);
+    var collapsed = new StringBuilder(Math.Min(prompt.Length, MaximumCharacters));
     bool pendingSpace = false;
+    int scalarCount = 0;
     foreach (Rune rune in prompt.EnumerateRunes()) {
       if (Rune.IsWhiteSpace(rune) || Rune.IsControl(rune)) {
         pendingSpace = collapsed.Length > 0;
@@ -30,10 +31,14 @@ internal static class TitleGenerator {
       if (pendingSpace) {
         collapsed.Append(' ');
         pendingSpace = false;
+        if (++scalarCount == MaximumCharacters)
+          return collapsed.ToString().TrimEnd();
       }
       collapsed.Append(rune.ToString());
+      if (++scalarCount == MaximumCharacters)
+        return collapsed.ToString();
     }
-    return collapsed.Length == 0 ? null : LimitScalars(collapsed.ToString(), MaximumCharacters).TrimEnd();
+    return collapsed.Length == 0 ? null : collapsed.ToString();
   }
 
   // Keeps the leading Unicode scalars, dropping any partial trailing surrogate pair with them.

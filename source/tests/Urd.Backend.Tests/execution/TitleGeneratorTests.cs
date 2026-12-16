@@ -29,6 +29,13 @@ public sealed class TitleGeneratorTests {
     Assert.Equal(new string('a', 29) + "🧭", TitleGenerator.CreateFallback(new string('a', 29) + "🧭🧭🧭"));
   }
 
+  [Fact]
+  public void FallbackStopsAtThirtyScalarsBeforeLongSuffixes() {
+    string prefix = new string('a', 29);
+    Assert.Equal(prefix, TitleGenerator.CreateFallback(prefix + " \t" + new string('b', 120_000)));
+    Assert.Equal(prefix + "🧭", TitleGenerator.CreateFallback(prefix + "🧭" + new string('b', 120_000)));
+  }
+
   [Theory]
   [InlineData("Browser Slot Timeout Audit", null, "Browser Slot Timeout Audit")]
   [InlineData("Invalid\ntitle", "Title Repair", "Title Repair")]

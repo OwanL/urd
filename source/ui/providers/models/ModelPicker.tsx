@@ -318,14 +318,30 @@ export function ModelPicker({
     [],
   );
 
-  function optionRow(model: ModelPickerOption, index: number) {
-    const active = index === activeIndex;
+  function rowContents(model: ModelPickerOption) {
     const selected = model.key === modelKey;
     const visibleIdentity = `${model.modelLabel} ${model.providerLabel}`;
     const showModelId =
       term &&
       !visibleIdentity.toLocaleLowerCase().includes(term) &&
       model.modelId.toLocaleLowerCase().includes(term);
+    return (
+      <>
+        <span class="model-picker-selection" aria-hidden="true">
+          {selected && <Icon name="check" />}
+        </span>
+        <span class="model-picker-option-identity">
+          <span class="model-picker-label">{model.modelLabel}</span>
+          {showModelId && <span class="model-picker-model-id">{model.modelId}</span>}
+        </span>
+        <span class="model-picker-provider">{model.providerLabel}</span>
+      </>
+    );
+  }
+
+  function optionRow(model: ModelPickerOption, index: number) {
+    const active = index === activeIndex;
+    const selected = model.key === modelKey;
     return (
       <div
         key={model.key}
@@ -341,14 +357,7 @@ export function ModelPicker({
           if (active) activeRow.current = row;
         }}
       >
-        <span class="model-picker-selection" aria-hidden="true">
-          {selected && <Icon name="check" />}
-        </span>
-        <span class="model-picker-option-identity">
-          <span class="model-picker-label">{model.modelLabel}</span>
-          {showModelId && <span class="model-picker-model-id">{model.modelId}</span>}
-        </span>
-        <span class="model-picker-provider">{model.providerLabel}</span>
+        {rowContents(model)}
       </div>
     );
   }
@@ -517,43 +526,25 @@ export function ModelPicker({
                   aria-label="Hidden models"
                   onScroll={scrollRows}
                 >
-                  {hiddenResults.map((model) => {
-                    const visibleIdentity = `${model.modelLabel} ${model.providerLabel}`;
-                    const showModelId =
-                      term &&
-                      !visibleIdentity.toLocaleLowerCase().includes(term) &&
-                      model.modelId.toLocaleLowerCase().includes(term);
-                    return (
-                      <li key={model.key}>
-                        <div
-                          class={`model-picker-row model-picker-hidden-row${
-                            details?.key === model.key || context?.key === model.key
-                              ? " is-active"
-                              : ""
-                          }`}
-                          role="button"
-                          aria-label={`${model.modelLabel}, ${model.providerLabel}/${model.modelId}`}
-                          aria-pressed={model.key === modelKey}
-                          aria-description="Select model. Press Shift+F10 for actions."
-                          aria-describedby={
-                            details?.key === model.key ? `${id}-details` : undefined
-                          }
-                          {...rowEvents(model, true)}
-                        >
-                          <span class="model-picker-selection" aria-hidden="true">
-                            {model.key === modelKey && <Icon name="check" />}
-                          </span>
-                          <span class="model-picker-option-identity">
-                            <span class="model-picker-label">{model.modelLabel}</span>
-                            {showModelId && (
-                              <span class="model-picker-model-id">{model.modelId}</span>
-                            )}
-                          </span>
-                          <span class="model-picker-provider">{model.providerLabel}</span>
-                        </div>
-                      </li>
-                    );
-                  })}
+                  {hiddenResults.map((model) => (
+                    <li key={model.key}>
+                      <div
+                        class={`model-picker-row model-picker-hidden-row${
+                          details?.key === model.key || context?.key === model.key
+                            ? " is-active"
+                            : ""
+                        }`}
+                        role="button"
+                        aria-label={`${model.modelLabel}, ${model.providerLabel}/${model.modelId}`}
+                        aria-pressed={model.key === modelKey}
+                        aria-description="Select model. Press Shift+F10 for actions."
+                        aria-describedby={details?.key === model.key ? `${id}-details` : undefined}
+                        {...rowEvents(model, true)}
+                      >
+                        {rowContents(model)}
+                      </div>
+                    </li>
+                  ))}
                 </ul>
               )}
             </>

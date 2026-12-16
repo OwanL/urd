@@ -81,16 +81,11 @@
   justify-self: start;
 }
 
-.provider-settings .provider-settings-actions,
-.provider-settings .provider-settings-group-heading {
+.provider-settings .provider-settings-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-
-.provider-settings .provider-settings-group-heading {
-  justify-content: space-between;
 }
 
 .provider-settings .provider-settings-connections {

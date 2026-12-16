@@ -91,11 +91,32 @@ void describe("model picker", { concurrency: false }, () => {
     assert.equal(await model(/Model A, Provider Two/).getAttribute("aria-selected"), "true");
     await search().fill("model-a");
     assert.equal(await page.getByRole("option").count(), 1);
+    assert.equal(
+      await model(/Model A, Provider Two/)
+        .locator(".model-picker-model-id")
+        .textContent(),
+      "model-a",
+    );
+    assert.equal(
+      await page.locator(".model-picker-hidden-row .model-picker-model-id").textContent(),
+      "model-a",
+    );
     assert.equal(await hidden().count(), 0);
     assert.equal(
       await page.getByRole("list", { name: "Hidden models" }).getByRole("listitem").count(),
       1,
     );
+    await search().fill("Model A");
+    assert.equal(
+      await model(/Model A, Provider Two/)
+        .locator(".model-picker-model-id")
+        .count(),
+      0,
+    );
+    assert.equal(await page.locator(".model-picker-hidden-row .model-picker-model-id").count(), 0);
+    assert.equal(await page.getByRole("option", { name: /Model A, Provider Two/ }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: /Model A, Provider One/ }).count(), 1);
+    await search().fill("model-a");
 
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Model: Another model" }).click();

@@ -1,17 +1,23 @@
 # Urd maintenance plan
 
-**34 items remain.** All 13 scheduled fixes and two related fixture cleanups (FT2, FT3) are complete.
+**All 49 findings are closed.** The 13 scheduled fixes, 24 related changes and two fixture cleanups are complete. The ten decisions below include explicit choices to retain compatible behaviour.
 
-| When | Count | Findings |
-| --- | ---: | --- |
-| **Alongside** — when changing the same code | 24 | D13, SE1, MA10, MA14, CH1, XR1, MA1, MA11, UI5, UI6, UI3, WS1, UI2, MA12, XR2, FX1, FX2, MA6, DX1, MA8, BT3, BT4, BT1, EX1 |
-| **Decide** — settle the question when implementing that item | 10 | D2, D4, D7, D10, MA4, MA7, FX6, LG1, XR3, FT1 |
+| Finding | Decision |
+| --- | --- |
+| D2 | The compact child row and full meter warn at 70% and become critical at 85%. Missing capacity has no severity. |
+| D4 | Hide reasoning effort without an effective model. Keep paused and queued selections distinct. |
+| D7 | Direct Send still accepts empty or whitespace-only text. The queue and browser require text or images. |
+| D10 | Deduplicate editable provider choices. Do not replay a malformed preparation or submit with duplicate choices. After possible dispatch, keep exact receipt checks and explicit retries independent of provider settings. |
+| MA4 | Retain the public label lookup and its deduplication test. The browser uses projected labels and matching drafts, not a dictionary. |
+| MA7 | Keep the public `MessagePreview` record. Remove only the unused internal exception wrapper. |
+| LG1 | Retain the public position records and raw reader. Independent tests need absolute offsets, raw versus folded weights, query plans and atomic reads during writes. |
+| XR3 | Retain standalone `tool-draft` events. Validate drafts in frames against the same shape and the containing session. |
+| FX6 | Keep the editable setup previews and [mounting instructions](../mockups/setup-sources/README.md). |
+| FT1 | Keep the optional shared Chromium runner. The standard browser command remains the default. |
 
-**Decide case by case, not in a separate design phase.** Ask about warning thresholds (D2), missing-model display (D4), blank submissions (D7) or malformed journal recovery (D10) when that work comes up. For the remaining decisions, establish which APIs, clients, runners or editable assets must stay supported before removing anything. Missing references alone are not permission to break a contract.
+**Assembly compatibility (MA4, MA7, LG1).** All four tags from `v0.1.0-preview.1` to `.4` declare `ToolCallLabelSet`, `MessagePreview`, `TranscriptPositionedEntry` and `TranscriptPositionWindow` public. The server references `Urd.Core` directly (`source/hosting/server/Urd.Server.csproj:8`); `scripts/package-target.mjs` publishes a portable application, not a standalone SDK. These are previews, not supported desktop releases (`docs/releases/guide.md:3`). This shows exposure in tagged code, not a support promise or a census of clients. The decisions above preserve those public types.
 
-**Assembly compatibility (MA4, MA7, LG1).** All four tags from `v0.1.0-preview.1` to `.4` declare `ToolCallLabelSet`, `MessagePreview`, `TranscriptPositionedEntry` and `TranscriptPositionWindow` public. The server references `Urd.Core` directly (`source/hosting/server/Urd.Server.csproj:8`); `scripts/package-target.mjs` publishes a portable application, not a standalone SDK. These are previews, not supported desktop releases (`docs/releases/guide.md:3`). This shows exposure in tagged code, not a support promise or a census of clients. Keep these types unless the relevant compatibility decision permits removal.
-
-IDs are stable across revisions. The [original audit and triage](#coverage-and-limits) explain the baseline; `21d42c85` retains the full historical list. The targeted evidence below is from `b256fedc`. Completed entries retain the original findings and recommendations, not a description of current behaviour. Recheck affected paths at implementation time. Line savings are historical estimates, not targets; do not add them across overlapping proposals. Paths are repository-relative or share the nearest stated directory.
+IDs are stable across revisions. The [original audit and triage](#coverage-and-limits) explain the baseline; `21d42c85` retains the full historical list. The targeted evidence below is from `b256fedc`. The entries below retain the original findings and recommendations as historical context, not current behaviour or open work. Line savings are historical estimates, not targets; do not add them across overlapping proposals. Paths are repository-relative or share the nearest stated directory.
 
 ## Duplication and drift
 
@@ -28,7 +34,7 @@ Before `8e6160ab`, both composers rendered `IconButton` with `icon="send"` and `
 
 ### D2 · Compare the child’s context warning before and after opening it · policy divergence
 
-**Decide.** Should a compact row and the full meter use the same severity? The 75% versus 70%/85% difference is real; no contract establishes which policy to apply.
+**Completed** (`0f551544`). Original question: Should a compact row and the full meter use the same severity? The 75% versus 70%/85% difference is real; no contract establishes which policy to apply.
 
 Under `source/ui/chat`, `transcript/SubagentRow.tsx:386–409` and `composer/SessionIndicators.tsx:58–65,100–108,158` independently derive the token label, usage qualifier and warning level. At a fixed **72%** the parent’s child row is neutral but the opened child composer warns. At **90%** the row warns while the composer is critical. The row uses one 75% cutoff; the composer uses 70% and 85%. See `transcript/tool-calls/subagent-row.css:199–201`, `composer/composer.css:160–165` and `subagents/SubagentComposer.tsx:58–69`.
 
@@ -44,7 +50,7 @@ Use the same composition guard in all three fields, keeping each field’s send,
 
 ### D4 · Resolve composer model and reasoning choices once · duplicated policy
 
-**Decide.** Should either composer show effort when no model is selected? A disabled picker is not proof either fallback is wrong. Paused and frozen selections must remain distinct.
+**Completed** (`689708e0`, `f4f739de`). Original question: Should either composer show effort when no model is selected? A disabled picker is not proof either fallback is wrong. Paused and frozen selections must remain distinct.
 
 `source/ui/workspace/NewChat.tsx:82–92,160–178` and `source/ui/chat/Chat.tsx:590–603,906–917,990–995` both build the model key, search the catalog, check API identity, select reasoning options, apply the Copilot fallback and wire model changes. They differ when there is no selection: New chat supplies no efforts; an existing chat with no selection and no unavailable-provider flag falls back to the legacy effort list. With providers present, `chat/composer/Composer.tsx:248–259` can then show a disabled effort picker without a model.
 
@@ -74,7 +80,7 @@ Review `chat/ChatStatus.ts:38,41,127–151,185–186`, `chat/ChatCommands.ts:136
 
 ### D7 · Decide whether direct Send permits blank user messages · API contract difference
 
-**Decide.** Should the public direct-Send route accept blank text without images? Neither UI path sends one, and the storage test deliberately covers zero-text weight.
+**Completed** (`ef6d0538`). Original question: Should the public direct-Send route accept blank text without images? Neither UI path sends one, and the storage test deliberately covers zero-text weight.
 
 An otherwise valid new `POST /api/sessions/{sessionId}/message-submissions` with `text: " "` and no images can obtain an accepted receipt and start work in an idle, accepting session at the current revision. The route rejects null, not blank text (`source/hosting/server/SessionRoutes.cs:40–42,175–189`). Under `source/backend/harness`, `sessions/inputs/SessionInputs.cs:286–312` calls `storage/messages/SessionInputStorage.cs:17–36`. `UserMessageStorage.cs:38–51,65–99,189–196,249–284` checks UTF-8 and attachments but does not require content. By contrast, `PromptQueueStorage.cs:36–39`, `MessageEditStorage.cs:91–92` and the actual first-send UI (`source/ui/workspace/NewChatDraft.ts:221–230`) require text or images.
 
@@ -94,7 +100,7 @@ Under `source/ui`, `tests/preferences/ModelBucketSelection.test.ts:38–45` clai
 
 ### D10 · Check the provider set restored for first Send · malformed saved state
 
-**Decide.** How should a malformed provider list be repaired before a new Send without locking out receipt recovery? In a local `NewChatDraft` probe with a fake client, reloading a confirmed `preparing` attempt and invoking Retry sent without updating `[A,B]` for requested `[A,A]`. Reordering to `[B,A]` correctly skipped the write; `[A]`, `null` and `[]` each caused a write. With the same duplicate list in `submitting`, Check recovered a matching accepted receipt without a second Send. Rejecting the whole journal at load would block that check (`NewChatDraft.ts:270–317,511–526`).
+**Completed** (`11818592`, `f103420e`). Original question: How should a malformed provider list be repaired before a new Send without locking out receipt recovery? In a local `NewChatDraft` probe with a fake client, reloading a confirmed `preparing` attempt and invoking Retry sent without updating `[A,B]` for requested `[A,A]`. Reordering to `[B,A]` correctly skipped the write; `[A]`, `null` and `[]` each caused a write. With the same duplicate list in `submitting`, Check recovered a matching accepted receipt without a second Send. Rejecting the whole journal at load would block that check (`NewChatDraft.ts:270–317,511–526`).
 
 Under `source/ui/workspace`, `NewChatState.ts:49–78,85–103` checks image ID uniqueness but accepts duplicate provider IDs, including in preparation and attempt settings. `WorkspaceNewChat.tsx:49–53,100` passes these through. With a confirmed preparation, `NewChatDraft.ts:382–387,437–444,558–565` treats existing `[A,B]` and requested `[A,A]` as equal: both lists have two items and each requested ID appears in the existing set. That skips the update. Fresh preparation instead rejects duplicates (`source/backend/harness/sessions/SessionManager.Preparation.cs:12`, `preferences/PreferenceManager.cs:226–235`).
 
@@ -114,7 +120,7 @@ This needs malformed saved state; the normal toggle avoids duplicates (`source/u
 
 ### D13 · Check the same runtime files in local packages and releases · validation gap
 
-**Alongside.** Align local build validation only. Both package wrappers already use `scripts/package.mjs` → `package-target.mjs:58–61`. Under `scripts`, Windows `portable.ps1:44–52` omits `e_sqlite3.dll`, `libSkiaSharp.dll` and `agent-bin/urd`. Unix `build.sh:42–47` checks the CLI but omits `Urd.Server.dll`, `Urd.Server.runtimeconfig.json` and `.playwright/package/browsers.json`.
+**Completed** (`37a699ce`). Original recommendation: Align local build validation only. Both package wrappers already use `scripts/package.mjs` → `package-target.mjs:58–61`. Under `scripts`, Windows `portable.ps1:44–52` omits `e_sqlite3.dll`, `libSkiaSharp.dll` and `agent-bin/urd`. Unix `build.sh:42–47` checks the CLI but omits `Urd.Server.dll`, `Urd.Server.runtimeconfig.json` and `.playwright/package/browsers.json`.
 
 Check these files before staging. Preserve executable checks, target-specific paths, VSIX packaging and archive formats. Use missing-file cases alongside `package-target.test.mjs:8–11,34–37`. This is inconsistent validation, not evidence of incomplete packages.
 
@@ -134,7 +140,7 @@ Under `source/backend/harness/providers`, `ProviderManager.cs:36–44` deliberat
 
 ### MA4 · Review the old tool-label dictionary separately from projected rows
 
-**Decide.** Is the public `ToolCallLabelSet.CreateLookup` contract still supported? The prior route consumer is gone (`6e2da2e3`). Keep the lookup and its deduplication test if supported. Retiring the private UI lookup need not depend on the assembly decision.
+**Completed** (`c75ea03b`). Original question: Is the public `ToolCallLabelSet.CreateLookup` contract still supported? The prior route consumer is gone (`6e2da2e3`). Keep the lookup and its deduplication test if supported. Retiring the private UI lookup need not depend on the assembly decision.
 
 `source/backend/transcript-projection/TranscriptWindowBuilder.cs:100,147–152` creates per-row labels. `source/ui/chat/transcript/BlockContent.tsx:242–263` uses those labels or a matching nonempty draft title. Only tests call the old dictionary helpers. Before deleting either:
 
@@ -149,25 +155,25 @@ Under `source/ui`, neither `chat/TranscriptWarmth.ts:59` (`adjustTranscriptWarmt
 
 ### MA7 · Review the public preview record separately from the internal exception helper
 
-**Decide.** Can the public `MessagePreview` record be retired? Slim snapshots replaced the old preview path (`315b5d2f`). In `source/backend/harness`, `sessions/state/SessionState.cs:21` has a first-user string and pending inputs. No tracked construction, reference or serializer registration for the record remains. If approved, drop the record and its execution import in `sessions/transcript/Messages.cs:12–17`, not the content cursor/page used by `SessionTranscriptRoutes.cs:85`.
+**Completed** (`6441c2a6`). Original question: Can the public `MessagePreview` record be retired? Slim snapshots replaced the old preview path (`315b5d2f`). In `source/backend/harness`, `sessions/state/SessionState.cs:21` has a first-user string and pending inputs. No tracked construction, reference or serializer registration for the record remains. If approved, drop the record and its execution import in `sessions/transcript/Messages.cs:12–17`, not the content cursor/page used by `SessionTranscriptRoutes.cs:85`.
 
 Independently, remove the uncalled internal `IsContextWindowExceeded(ClientResultException)` wrapper at `providers/ProviderOperationException.cs:235` during provider cleanup. Keep `IsContextWindowExceededCode`: `FromProviderError` already reads the details once and checks that predicate. Check snapshot/content contracts and overflow classification separately.
 
 ### SE1 · Require the execution timer for tool tracking · 6–8 LOC saved
 
-**Alongside.** Make the timer required at the existing construction site. Remove the fallback counter, not the cancellation registry. Do not extend the change to every nullable `WorkingTime` read.
+**Completed** (`5f6f652b`). Original recommendation: Make the timer required at the existing construction site. Remove the fallback counter, not the cancellation registry. Do not extend the change to every nullable `WorkingTime` read.
 
 `source/backend/harness/execution/SessionToolExecution.cs:21-28,45,152-159,199-203` and `source/backend/harness/execution/SessionExecution.cs:56-59` — the nullable timer and `runningBackgroundTools` fallback duplicate the timer’s own background-call map. The sole tracked construction creates `WorkingTime` unconditionally and passes it, so require the timer and use its `HasBackgroundTools`, `StartBackground` and `FinishBackground` directly. Keep `PendingToolCalls`: it owns cancellation and joins, unlike timing. The estimate removes the fallback field and conditional branches without replacement code. Before implementation, recheck tests or reflective construction beyond tracked callers.
 
 ### MA10 · Remove the obsolete provider group heading selector · 5 LOC saved
 
-**Alongside.** Drop the stale heading selector next time provider styles change. The shared action layout is still active.
+**Completed** (`492b0e98`). Original recommendation: Drop the stale heading selector next time provider styles change. The shared action layout is still active.
 
 `source/ui/providers/settings/provider-settings.css:84–95` groups `.provider-settings-group-heading` with `.provider-settings-actions`, then separately justifies the heading. No tracked component or dynamic class builder emits that heading class. `ProviderChooser.tsx:86` and `ProviderBucketSuggestions.tsx:32` use a plain `h4` in `.provider-settings-group`. Drop the heading branch and its standalone rule, not the shared action layout. Check the unfinished and suggested-provider groups and their action rows.
 
 ### MA14 · Remove the former Reveal menu’s client method · 4 LOC saved
 
-**Alongside.** Remove the unused browser wrapper on the next client edit. The documented Windows HTTP operation is a separate contract.
+**Completed** (`bc42c43c`). Original recommendation: Remove the unused browser wrapper on the next client edit. The documented Windows HTTP operation is a separate contract.
 
 `f5365924` removed the tool menu’s call to `client.revealPath`. The private UI package has no remaining reference to `source/ui/sessions/SessionClient.ts:266–269`, including tests. Remove only that method and its separator; `requestEmpty` still has callers at 391 and 400. Keep `source/hosting/server/FileRoutes.cs:8–14,68–79`, the documented Windows operation (`docs/development/server.md:512`) and `ToolCallDisplayRoutesTests.cs:233–238`. A vanished menu does not retire an HTTP endpoint.
 
@@ -175,7 +181,7 @@ Independently, remove the uncalled internal `IsContextWindowExceeded(ClientResul
 
 ### CH1 · Share transcript and image geometry without sharing scroll history
 
-**Alongside.** Share geometry, not scroll history. In a temporary Node probe, detaching the last image observer reset its direction. On remount, an image 200 px ahead was **retained** while the still-live warmth observer reported **warm**. Sharing that observer would start image work earlier. Keep independent lifetimes, direction and cleanup. Do not merge request or decode budgets.
+**Completed** (`11c4999e`, `842e0391`). Original recommendation: Share geometry, not scroll history. In a temporary Node probe, detaching the last image observer reset its direction. On remount, an image 200 px ahead was **retained** while the still-live warmth observer reported **warm**. Sharing that observer would start image work earlier. Keep independent lifetimes, direction and cleanup. Do not merge request or decode budgets.
 
 The probe imported `observeTranscriptWarmth` and `observeImage` from `source/ui/chat/TranscriptWarmth.ts:32–163` and `transcript/TranscriptImageLoading.ts:340–432`. With matching scroll history they agreed on both sides of the viewport:
 
@@ -189,49 +195,49 @@ At 200 px, reversing direction switched the extended lead on the next measuremen
 
 ### XR1 · Bind simple preference updates once on each side · 48–65 LOC saved
 
-**Alongside.** Share the six identical read/check/update/respond steps when adding a preference. Keep specialized validators explicit; a client helper need not be coupled to the server refactor.
+**Completed** (`0b48c109`). Original recommendation: Share the six identical read/check/update/respond steps when adding a preference. Keep specialized validators explicit; a client helper need not be coupled to the server refactor.
 
 `source/hosting/server/PreferencesRoutes.cs:20–28,57–127` repeats POST registration, abortable JSON read, null check, manager call and `Read()` for six straightforward setters (compaction, choice, bucket, depth, providers, protected items). Replace those handlers with a local `MapUpdate<T>(path, Action<T>)` capturing the group and manager. Keep typed request records, filters and fallback-aware `Read()` (`source/backend/harness/preferences/PreferenceManager.cs:15`). Reject a null body, not every null field: `ConnectionIds` is required but nullable (`PreferencesRoutes.cs:198`, `PreferenceManager.cs:146`). Leave special guards, warming and source operations explicit. In `source/ui/preferences/PreferencesClient.ts:139–225` use a private `post(path, body): Promise<Preferences>` behind existing methods, preserving hidden-model projection. Roughly 36–43 server lines plus 12–22 client lines net. Check missing/null fields, strict numbers and response defaults.
 
 ### MA1 · Put four viewer glyphs in the shared icon set · 40–44 LOC saved
 
-**Alongside.** Move viewer glyphs into the existing icon set when editing those controls. This removes a second renderer. Retain the four-name restriction where viewer controls select a glyph; role tests alone cannot verify its shape.
+**Completed** (`8d90009b`). Original recommendation: Move viewer glyphs into the existing icon set when editing those controls. This removes a second renderer. Retain the four-name restriction where viewer controls select a glyph; role tests alone cannot verify its shape.
 
 Under `source/ui`, `chat/browser/BrowserIcon.tsx:11` duplicates the SVG renderer in `controls/Icon.tsx:88` down to its accessibility attributes. `BrowserIconButton.tsx:14` wraps `IconButton` and is its only `glyph` caller. Add the four names and paths to `Icon`, use `IconButton` directly at `BrowserWindow.tsx:135` and `SavedLogin.tsx:118`, and drop the `glyph` alternative in `controls/IconButton.tsx:16`. Two files (~52 lines) disappear for eight added entries. Keep labels, button classes, tooltips and the restore/maximize switch. Check the viewer controls in both window states.
 
 ### MA11 · Give prepass status icons one SVG frame · 28–35 LOC saved
 
-**Alongside.** Use one local SVG frame when changing prepass moods. The shared frame can prevent accessibility drift; geometry and animation stay local.
+**Completed** (`143f2b41`). Original recommendation: Use one local SVG frame when changing prepass moods. The shared frame can prevent accessibility drift; geometry and animation stay local.
 
 `source/ui/chat/prepass/PrepassRows.tsx:237–300` repeats nearly identical SVG markup four times in `RowStatusMood`. Render one local 16×16 SVG, choose its contents with a short switch on the five moods from `PrepassPresentation.ts:12`, keeping the warning stroke at 1.7 and the others at 1.8. Preserve both warning paths, the running class, the two different dash patterns and `aria-hidden`. This replaces ~64 lines with ~29–36, without folding a special-purpose spinner into the shared 24×24 icon library. Check all five moods, including the reduced-motion rule in `response-status.css:239`.
 
 ### UI5 · Share the accessible Background call indicator · 11–15 LOC saved
 
-**Alongside.** Keep one accessible label and icon for background work when touching these rows. Visibility, sizing and placement belong to each surface.
+**Completed** (`7a56106d`). Original recommendation: Keep one accessible label and icon for background work when touching these rows. Visibility, sizing and placement belong to each surface.
 
 Under `source/ui/chat`, `composer/ActivityRows.tsx:129–138`, `transcript/SubagentRow.tsx:306–315` and `transcript/tool-calls/ToolRow.tsx:270–279` repeat the same icon, `role="img"`, label and title. Share a small `BackgroundCallIcon` accepting the class name. Keep visibility at the call sites, including the completion exclusion at `ToolRow.tsx:182`. Preserve the activity grid’s 13px icon, the transcript’s 14px icon before the time and the narrow subagent rule hiding it (`subagent-row.css:344–346`). Replace 30 lines with 15–19 including imports and calls. Check `source/ui/tests/browser/TranscriptToolRows.cases.ts:30–37`, `SubagentTitle.browser.ts:183–208` and nested Activity rows.
 
 ### UI6 · Share the optional-read 404 policy · 9–13 LOC saved
 
-**Alongside.** Use a named, opt-in 404 handler for the four optional reads. Queue-receipt tests expect `null` but close must still reject 404. Keep malformed successes and timeouts distinct.
+**Completed** (`bc42c43c`). Original recommendation: Use a named, opt-in 404 handler for the four optional reads. Queue-receipt tests expect `null` but close must still reject 404. Keep malformed successes and timeouts distinct.
 
 `source/ui/sessions/SessionClient.ts:87–98,199–204,258–263,377–387` repeats four identical error decisions. Use a local rejection handler that returns `null` only for `RequestError` 404 and rethrows everything else. Opt in on those four reads only; keep typed results, signals and the prompt receipt deadline. Validate successful preparation responses **before** mapping failures so a 200 with JSON `null` still fails `checkPreparationReceipt` at 569. Check 404, other failures, malformed success and cancellation. Do not change the transport default: `tests/sessions/SessionClient.test.ts:80–109` requires close to reject 404. Estimate allows for the handler and typed call sites.
 
 ### UI3 · Render model identity once for visible and hidden results · 7–9 LOC saved
 
-**Alongside.** Share the identity and ID-only search display when editing the picker. A visible option and a hidden button must retain different keyboard and selection semantics.
+**Completed** (`492b0e98`). Original recommendation: Share the identity and ID-only search display when editing the picker. A visible option and a hidden button must retain different keyboard and selection semantics.
 
 `source/ui/providers/models/ModelPicker.tsx:324–328,344–351,520–526,543–556` repeats the ID-only search match, checkmark, model label, optional ID and provider. Move just these contents into a local `rowContents(model)` fragment and use an expression for the hidden results map. Keep the outer listbox option and hidden button distinct: selected versus pressed, active-row refs, focus, details and context actions differ. About 32 lines become 23–25 including both calls. Check ID-only and label matches in both groups, including unhide and restored focus (`source/ui/tests/browser/ModelPicker.cases.ts:82–128`).
 
 ### WS1 · Reuse the existing validation and error helpers · 4–5 LOC saved
 
-**Alongside.** Reuse the two existing helpers where their fallback behaviour matches. Do not create another validation module or change saved-state acceptance.
+**Completed** (`c5d4f3d2`). Original recommendation: Reuse the two existing helpers where their fallback behaviour matches. Do not create another validation module or change saved-state acceptance.
 
 `source/ui/workspace/WorkspacePersistence.ts:1,188–190` defines `isRecord` with the same non-null, non-array object check as `chat/ChatState.ts:341–343`; it already imports `isUserImage` from that module, so reuse the guard and remove the local copy. `source/ui/sessions/SessionEvents.ts:708–710` likewise duplicates `http/ErrorMessages.ts:5–8`; its three call sites (212, 557, 655) use the same one-argument formatting. Keep draft-field/version validation and event error handling intact. Net estimate includes the new `SessionEvents` import. Later, grep for remaining duplicate definitions and confirm non-Error fallbacks match.
 
 ### UI2 · Reuse the shared request-error formatter in preferences · 2 LOC saved
 
-**Alongside.** Delegate HTTP errors to the existing formatter on the next preferences edit. The request constructor supplies the same fallback; unrelated failures still need preference-specific wording.
+**Completed** (`0b48c109`). Original recommendation: Delegate HTTP errors to the existing formatter on the next preferences edit. The request constructor supplies the same fallback; unrelated failures still need preference-specific wording.
 
 `source/ui/preferences/usePreferences.ts:313–318` duplicates the `RequestError` body extraction and HTTP fallback already implemented by `requestErrorDescription` in `source/ui/http/ErrorMessages.ts:11–18` (also used in `build-management/useBuilds.ts:322` and `mcp/McpSettingsController.ts:186`). Keep the preference-specific fallback for non-`RequestError` causes, but delegate HTTP formatting to the shared helper. `RequestError.ts:7` constructs the same HTTP fallback; both use a nonblank `body.error` string when present. The six-line local implementation becomes a three-line wrapper, offset by one import: about 2 net LOC. Check server error envelopes and generic failures.
 
@@ -239,13 +245,13 @@ Under `source/ui/chat`, `composer/ActivityRows.tsx:129–138`, `transcript/Subag
 
 ### MA12 · Stop fabricating a session snapshot for a child view · neutral to 5 LOC added
 
-**Alongside.** The visible live child polls every second (`SubagentView.tsx:29,77`). Avoiding dummy snapshots and unrelated background-tool reads is worthwhile when changing metrics. Reuse the live fence calculation.
+**Completed** (`dc9c0fd3`). Original recommendation: The visible live child polls every second (`SubagentView.tsx:29,77`). Avoiding dummy snapshots and unrelated background-tool reads is worthwhile when changing metrics. Reuse the live fence calculation.
 
 Under `source/backend/harness/sessions`, `SessionBase.cs:530–544` fills a `SessionSnapshot` with dummy arguments just to call `SessionStatus.WithLiveState`, which copies it and computes unused background-tool and retry fields. Give `state/SessionStatus.cs:40–82` a small `WithLiveSubagentView` using the existing `LiveState` and `ReadWorkingTime` directly. Preserve `paused: false` (the dummy snapshot has empty pauses), ownership, revision and stopping checks. Share the estimate-or-stored choice with `WithLiveMetrics` and the snapshot at `SessionBase.cs:284`, not the different compaction eligibility check. Keep the child lock and retained-child fallback in `SessionManager.Transcript.cs:77–80`. Compare fenced, stopping, compacting and retained views. Worth a few lines to remove two unnecessary snapshot objects per live poll.
 
 ### XR2 · Stop threading working directories through transcript route callbacks · neutral
 
-**Alongside.** Narrow the HTTP callback on the next route change. All six ignore the directory; the core return value is independently tested and should stay.
+**Completed** (`0b48c109`). Original recommendation: Narrow the HTTP callback on the next route change. All six ignore the directory; the core return value is independently tested and should stay.
 
 `source/hosting/server/SessionTranscriptRoutes.cs:38–44` deconstructs `GetTranscriptAsync` solely to forward both values; every callback discards the directory (lines 21, 54, 67, 86, plus adjacent `SessionPrepassRoutes.cs:29` and `SessionUserImageRoutes.cs:17`). Change the delegate to `Func<SessionTranscript, Task<IResult>>`, pass only the result’s `Transcript`, and take one argument everywhere. Keep `source/backend/harness/sessions/SessionManager.Transcript.cs:7` returning both: `source/tests/Urd.Backend.Tests/sessions/agents/SubagentRunTests.cs:82,118` explicitly verifies directory resolution for live and retained children. This narrows the HTTP adapter without weakening that contract. Check all six routes including retained-child reads.
 
@@ -253,13 +259,13 @@ Under `source/backend/harness/sessions`, `SessionBase.cs:530–544` fills a `Ses
 
 ### FX1 · Share the streaming and handoff transcript seed · 35–44 test LOC saved
 
-**Alongside.** Extract only the identical seed records if they impede a future fixture change. The two fixtures model different handoffs; do not combine their controls or transitions.
+**Completed** (`115ce7c2`, `f4f739de`). Original recommendation: Extract only the identical seed records if they impede a future fixture change. The two fixtures model different handoffs; do not combine their controls or transitions.
 
 `source/ui/tests/browser/BashStreamingFixture.tsx:85–118,152–177` and `ToolHandoffFixture.tsx:62–95,105–129` independently construct the same prompt row/Markdown block and tail `TranscriptWindow` metadata. Put those exact shared records plus a small window builder in a data-only browser-fixture helper; pass each fixture's rows, blocks and position version. Keep their tool-row builders and stage controls separate: Bash exercises chunking, label mismatches and closure; handoff exercises movement, reduced motion and simultaneous promotions. Keep Bash’s label-dependent block stamp, but drop the redundant inner `closed-labeled` check at 129–132. Allow for new imports and builder calls. Later check the seed stays first and both fixtures retain their distinct transitions.
 
 ### FX2 · Reuse the synthetic text-history records · 34–42 test LOC saved
 
-**Alongside.** Share the text records at the next transcript schema change. Row revisions and append behaviour are part of what these tests exercise.
+**Completed** (`115ce7c2`). Original recommendation: Share the text records at the next transcript schema change. Row revisions and append behaviour are part of what these tests exercise.
 
 `source/ui/tests/browser/TranscriptViewportFixture.tsx:13–69` and `UserQuestionsFixture.tsx:26–83` duplicate the text `TranscriptRow`/Markdown `TranscriptBlock` construction and identical window envelope. Add narrow `textRowAndBlock(index, text, rowRevision)` and `textWindow(count, rows, blocks)` helpers, rather than merging fixture components. Keep TranscriptViewport’s 320 precomputed revision-1 rows and slice-on-append behavior, and pass `count` as the row revision for UserQuestions; its counts and message text remain fixture-specific. Estimated net test-only reduction includes helpers and call sites, with no assertions or scenarios removed. Later check append anchors and question paging/older-history cases.
 
@@ -271,7 +277,7 @@ Under `source/backend/harness/sessions`, `SessionBase.cs:530–544` fills a `Ses
 
 ### MA6 · Remove unused test fixtures and an orphan mockup helper · 27–30 test LOC and 52 mockup LOC saved
 
-**Alongside.** Remove the unreferenced fixture exports and unmounted fold helper with fixture cleanup. Do not trim active frame assertions or the demo entry point.
+**Completed** (`115ce7c2`). Original recommendation: Remove the unreferenced fixture exports and unmounted fold helper with fixture cleanup. Do not trim active frame assertions or the demo entry point.
 
 Under `source/ui/tests`, `sessions/SessionClientFixtures.ts:104–116` exports unused `promptRef` and `positionSummary`. `browser/TranscriptFrames.ts:187` exports `assertStableAnchor` but no test invokes it. Remove those declarations and any now-unused type imports; keep `assertStableRows`, frame recording and marker readers. Separately, `mockups/session-fold/main.tsx` mounts `mountFoldPreview` without ever importing `holdWorkPosition.ts`. Its 52-line observer helper has no tracked consumer or registration side effect. Delete just that file. Browser discovery loads `*.browser.ts`, not arbitrary helpers (`support/BrowserTests.ts:14`). Check type resolution and the fold demo. No executed assertions removed.
 
@@ -283,31 +289,31 @@ Under `source/ui/tests`, `sessions/SessionClientFixtures.ts:104–116` exports u
 
 ### DX1 · Combine viewer cancellation with the existing drain helper · 16–17 test LOC saved
 
-**Alongside.** Make cancellation before draining explicit in one helper when updating viewer tests. All 19 pairs agree. Keep per-test gate releases and lifetime assertions outside it.
+**Completed** (`fc040e61`). Original recommendation: Make cancellation before draining explicit in one helper when updating viewer tests. All 19 pairs agree. Keep per-test gate releases and lifetime assertions outside it.
 
 `source/tests/Urd.Backend.Tests/hosting/BrowserViewerStreamsTests.cs:85–762` has 19 identical `end.CancelAsync()` then `DrainAsync(…)` pairs. Every call to the private helper at 766 has that prefix. Change it to `CancelAndDrainAsync(CancellationTokenSource end, params Task[] watching)` and await cancellation first. This saves one line per site less two or three extra helper lines. No new lifetime object or task registration needed. Keep socket creation, gate and dialog releases, `finally` blocks, explicit lifecycle assertions, timeout and suppressed cleanup failures in their existing order. Check single viewer, three viewers and reopen after retirement.
 
 ### MA8 · Keep polling deadlines in TestAsync · 15–19 test LOC saved
 
-**Alongside.** Consolidate the five matching polling loops when changing test deadlines. Preserve the immediate probe and cancellation semantics; do not absorb custom deadlines.
+**Completed** (`6f8c98fa`). Original recommendation: Consolidate the five matching polling loops when changing test deadlines. Preserve the immediate probe and cancellation semantics; do not absorb custom deadlines.
 
 Under `source/tests/Urd.Backend.Tests`, five local `WaitUntilAsync` implementations already import `support/TestAsync.cs` statically. `execution/{LiveTreeInterruptionTests:388,PausedExecutionRecoveryTests:496,RateLimitSessionExecutionTests:598}.cs` use async predicates; `execution/AgentWaitCycleTests.cs:267` and `hosting/ToolHostCrashTests.cs:165` use synchronous ones. Same `TestTimeout`, immediate first probe and 10 ms cancellation-aware delay. Replace five loops with one async loop and a synchronous overload, then drop `Task.FromResult` at synchronous call sites such as `LiveTreeInterruptionTests.cs:282`. Preserve exceptions and timeouts; don’t fold in `LinuxChatProcessesTests` with its own deadline. Check both predicate types and timeout cleanup.
 
 ### BT3 · Start and release a held parent execution once · 10–14 test LOC saved
 
-**Alongside.** Share parent startup and release when changing context tests. The fenced case must still assert failure twice: at settlement and in `support/ExecutionFixture.cs:68–75`, which also checks the admission fence.
+**Completed** (`135aaec8`). Original recommendation: Share parent startup and release when changing context tests. The fenced case must still assert failure twice: at settlement and in `support/ExecutionFixture.cs:68–75`, which also checks the admission fence.
 
 Under `source/tests/Urd.Backend.Tests/context`, `StartingContextPreparationTests.cs:324–343` and `StartingResourcePrunerTests.cs:559–581` repeat the same two signals, paused client, execution start, timeout and asynchronous cleanup. Move the latter version to one `RunningParent` fixture with a `StartAsync` factory. Preserve the fenced case at `StartingResourcePrunerTests.cs:165`: only that path expects an `AggregateException` at settlement. Keep release before waiting, disposal and per-scenario catalog and child assertions. Estimate includes a separate file and imports.
 
 ### BT4 · Share only the synthetic ChatGPT sign-in step · 8–10 test LOC saved
 
-**Alongside.** There are now seven sign-ins, including `ProviderSessionExecutionTests.cs:821–824`. Share the sequence when editing these tests; retain the pending assertion, fresh identities and completion timeout.
+**Completed** (`80d941bf`). Original recommendation: There are now seven sign-ins, including `ProviderSessionExecutionTests.cs:821–824`. Share the sequence when editing these tests; retain the pending assertion, fresh identities and completion timeout.
 
 `source/tests/Urd.Backend.Tests/execution/ProviderSessionExecutionTests.cs:223–227,357–360,415–418,502–505,663–666,744–747` repeats the same connection, sign-in, fake callback and completion sequence. Pass the configured manager and fake identity to a local helper returning the connection. Keep the pending-state assertion at 225 and the completion timeout. Leave socket injection, clocks, stalled and healthy streams, diagnostics, cleanup and their assertions separate. About 25 lines become six calls plus a 9–11 line helper.
 
 ### BT1 · Remove unreferenced fold-schema teardown · 5 test LOC saved
 
-**Alongside.** Drop the unused teardown when updating the database fixture. Do not touch independent historical schema setup.
+**Completed** (`6441c2a6`). Original recommendation: Drop the unused teardown when updating the database fixture. Do not touch independent historical schema setup.
 
 `source/tests/Urd.Backend.Tests/support/TemporaryDatabase.cs:115–120` — `RemoveFoldSchema` has no baseline caller; `git grep` finds only its declaration. Its drops of `transcript_folds`, `transcript_fold_positions`, and `execution_runs.working_ms` are not needed by current fixtures, which use narrower schema-removal helpers or direct SQL to preserve the fold data under test. Delete the unused helper, keeping those distinct reconstruction paths intact. Net saving is its five-line body/declaration with no replacement; no scenario or isolation changes. Recheck callers if a later legacy-schema fixture is added.
 
@@ -315,13 +321,13 @@ Under `source/tests/Urd.Backend.Tests/context`, `StartingContextPreparationTests
 
 ### FX6 · Decide whether to preserve the editable setup previews
 
-**Decide.** Should the setup screenshots remain editable? `7f234090` replaced the SVGs with PNGs and added `docs/mockups/setup-sources/SourceIgnorePreview.tsx`. No tracked command mounts it. Rendering its `instructions` and `skills` variants in a temporary Preact host reproduced the tree content and estimates in `project-instructions.png` (12.4k → 9.4k, 7/10 eligible) and `skills.png` (1.4k → 1.2k, 5/6). The component supplies the body, not the surrounding setup dialog. This is evidence for preserving the source, not a pixel-identical regeneration recipe.
+**Completed** (`f2f963c4`). Original question: Should the setup screenshots remain editable? `7f234090` replaced the SVGs with PNGs and added `docs/mockups/setup-sources/SourceIgnorePreview.tsx`. No tracked command mounts it. Rendering its `instructions` and `skills` variants in a temporary Preact host reproduced the tree content and estimates in `project-instructions.png` (12.4k → 9.4k, 7/10 eligible) and `skills.png` (1.4k → 1.2k, 5/6). The component supplies the body, not the surrounding setup dialog. This is evidence for preserving the source, not a pixel-identical regeneration recipe.
 
 If editable, document mounting each variant inside the matching setup step and capturing at 1440×1080. If the PNGs alone are the intended historical record, retire only the prototype. The live picker is `source/ui/setup/SourceIgnorePicker.tsx`, used by `SetupDialog.tsx` and `settings/SourceSettings.tsx`.
 
 ### EX1 · Bound fallback title allocation once the prefix is fixed
 
-**Alongside.** Bound fallback allocation when working on titles. The cost is measurable for long prompts but occurs only if a claimed first-run title attempt falls back (`PrepassStorage.cs:21–34`, `SessionExecution.cs:252–259,280–299`). The 128 KiB HTTP limit covers the entire encoded request, not just the text (`source/hosting/server/Program.cs:317`).
+**Completed** (`b1e4f7ab`). Original recommendation: Bound fallback allocation when working on titles. The cost is measurable for long prompts but occurs only if a claimed first-run title attempt falls back (`PrepassStorage.cs:21–34`, `SessionExecution.cs:252–259,280–299`). The 128 KiB HTTP limit covers the entire encoded request, not just the text (`source/hosting/server/Program.cs:317`).
 
 A temporary Release probe copied `CreateFallback` and `LimitScalars` unchanged from `source/backend/harness/execution/TitleGenerator.cs:22–44`. On .NET 10.0.16, `GC.GetAllocatedBytesForCurrentThread` after 10 warmups, three batches of 20 calls each, excluded prompt construction. Repeated ASCII `a` allocated **1,064 B at 30 characters, 29,872 B at 1 KiB, 459,952 B at 16 KiB and about 3.28 MiB at 120 KiB**, all for the same 30-character result. All spaces at 120 KiB returned null but still allocated 245,832 B. These are allocations per call, not retained memory, frequency or elapsed time.
 
@@ -329,7 +335,7 @@ Cap initial capacity and stop after 30 normalized Unicode scalars, counting a co
 
 ### LG1 · Decide the future of raw position windows without losing independent checks
 
-**Decide.** Are the public window records still supported, and which raw navigation behaviours must remain testable? `6e2da2e3` removed the public navigation methods. `UrdStore.Positions` is internal. The 75 direct calls across 14 files at `b256fedc` are all in tests: 11 `Summary`, 19 `Locate`, 19 `LocateFraction`, 26 `LocateEntry`. **Do not replace them wholesale with projected reads.**
+**Completed** (retained by design). Original question: Are the public window records still supported, and which raw navigation behaviours must remain testable? `6e2da2e3` removed the public navigation methods. `UrdStore.Positions` is internal. The 75 direct calls across 14 files at `b256fedc` are all in tests: 11 `Summary`, 19 `Locate`, 19 `LocateFraction`, 26 `LocateEntry`. **Do not replace them wholesale with projected reads.**
 
 `source/backend/harness/storage/transcript/TranscriptProjectionStorage.cs:20–37` still needs `State`, `AnchorSql`, `Position` and folded `ReadRows`. It seeks by fraction or anchor in a visible sequence. Separate the following checks under `source/tests/Urd.Backend.Tests` before considering removal:
 
@@ -343,7 +349,7 @@ Keep migration, history, settlement and rollback coverage. If equivalent checks 
 
 ### XR3 · Set the support boundary for the parallel tool-draft SSE event
 
-**Decide.** Must the server still support clients that consume `tool-draft` separately from transcript frames? `333c63dc^:source/ui/workspace/useSessionEvents.ts:154` applied drafts directly. `333c63dc` removed that consumer. All four tagged previews and the current UI still parse the event but supply no callback. They use `frame.drafts` instead. Current `useSessionEvents.ts:164–172` also passes `[]` as the watched list, so this UI does not request the parallel draft stream. Do not assume bandwidth savings. `docs/development/server.md:527–545` describes registration but not this payload; `SessionEventRoutesTests.cs:205,224` explicitly checks SSE replay.
+**Completed** (`ef6d0538`, `c5d4f3d2`). Original question: Must the server still support clients that consume `tool-draft` separately from transcript frames? `333c63dc^:source/ui/workspace/useSessionEvents.ts:154` applied drafts directly. `333c63dc` removed that consumer. All four tagged previews and the current UI still parse the event but supply no callback. They use `frame.drafts` instead. Current `useSessionEvents.ts:164–172` also passes `[]` as the watched list, so this UI does not request the parallel draft stream. Do not assume bandwidth savings. `docs/development/server.md:527–545` describes registration but not this payload; `SessionEventRoutesTests.cs:205,224` explicitly checks SSE replay.
 
 **Validation is a separate issue.** A local `sessionEventStream` probe sent the same five cases separately and nested in `transcriptDelta` for a watched session. Only the valid standalone draft reached the callback. The frame callback received all five, including unknown state, negative order, numeric field and a draft for another session. This tests the parser, not rendering. Under `source/ui/sessions`, apply `SessionEvents.ts:668–681` checks to nested drafts in `transcript/TranscriptProtocol.ts:258` and require matching frame sessions. Preserve omitted/null versus empty arrays through multipart assembly and replacement (`TranscriptFrames.ts:78–89`, `TranscriptSync.ts:702`). The server encoding test generates draft and frame session IDs independently (`TranscriptFrameEncodingTests.cs:47–53`); it checks byte limits and order, not client acceptance.
 
@@ -351,7 +357,7 @@ If retirement is approved, remove the standalone callback and dispatch, not `Too
 
 ### FT1 · Decide whether to support the alternate Chromium runner
 
-**Decide.** Should the alternate Node runner remain supported? A temporary Node 24.16.0 test opened `EditableMessageFixture` and read the prompt via `viteBrowserFixture` in both modes. From `source/ui`, `node --test --test-global-setup=./tests/support/BrowserSuite.ts <probe>` passed both `URD_UI_TEST_*` values to the worker. Without global setup or environment overrides, the fixture started its own resources.
+**Completed** (`f2f963c4`). Original question: Should the alternate Node runner remain supported? A temporary Node 24.16.0 test opened `EditableMessageFixture` and read the prompt via `viteBrowserFixture` in both modes. From `source/ui`, `node --test --test-global-setup=./tests/support/BrowserSuite.ts <probe>` passed both `URD_UI_TEST_*` values to the worker. Without global setup or environment overrides, the fixture started its own resources.
 
 `06a0b169` added the optional setup without selecting it in `test:browser`. No tracked command or guide selects it. `scripts/test.sh:87` invokes `source/ui/package.json`’s browser script, which runs `tests/support/BrowserTests.ts` and separate FirstSend files. If external test invocations are supported, document the handoff. Otherwise retire `tests/support/BrowserSuite.ts` and just the environment branches in `ChromiumFixture.ts:6–7` and `ViteBrowserFixture.ts:15–23`. Keep standalone setup and teardown. The smoke probe cannot identify private runners.
 
@@ -420,4 +426,4 @@ Cross-checks used repeated blocks, declaration and caller searches, import paths
 - Keep `ToolDraftRow.tsx:71`’s dynamically generated added/removed styles and the browser fixtures discovered by `BrowserFixtureServer.ts:23,48–59`. Do not infer dead files from a static import graph alone.
 - Keep the schema-36 SQL fixture independent of current schema writers. Conversely, the manual `source/ui/tests/support/transcript-baseline/DatabaseFixture.ts:11–15` requires schema 16 after `TranscriptBaselineRun.ts:67–76` initializes the current database (74 at `DatabaseSchema.cs:7`). As `docs/development/ui.md:561` warns, this cannot supply current performance evidence. Requalify the seed, not just its guard.
 
-The evidence pass at `b256fedc` checked specific findings, not the whole tree again. Temporary probes used isolated fixtures and synthetic inputs, not live profiles. They did not run the full suites, measure production frequency or establish external usage. Recheck the evidence for each remaining item when implementing it.
+The evidence pass at `b256fedc` checked specific findings, not the whole tree again. Temporary probes used isolated fixtures and synthetic inputs, not live profiles. They did not run the full suites, measure production frequency or establish external usage. Implementation checks were also focused: isolated Node and Chromium cases, UI type checking, script checks, and selected .NET tests and compiler checks against existing dependencies. These are not full builds, live-server checks or full-suite results.

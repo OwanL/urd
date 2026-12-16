@@ -80,22 +80,18 @@ export class SessionClient {
     return checkPreparationReceipt(sessionId, receipt);
   }
 
-  async getSessionPreparation(
+  getSessionPreparation(
     sessionId: string,
     signal?: AbortSignal,
   ): Promise<SessionPreparationReceipt | null> {
-    try {
-      const receipt = await requestJson<SessionPreparationReceipt>(
-        this.url(`/${encodeURIComponent(sessionId)}/preparation`),
-        "GET",
-        undefined,
-        signal,
-      );
-      return checkPreparationReceipt(sessionId, receipt);
-    } catch (cause) {
-      if (cause instanceof RequestError && cause.status === 404) return null;
-      throw cause;
-    }
+    return requestJson<SessionPreparationReceipt>(
+      this.url(`/${encodeURIComponent(sessionId)}/preparation`),
+      "GET",
+      undefined,
+      signal,
+    )
+      .then((receipt) => checkPreparationReceipt(sessionId, receipt))
+      .catch(optionalRead404);
   }
 
   async closeSession(sessionId: string): Promise<CloseTally | void> {
@@ -189,19 +185,16 @@ export class SessionClient {
     );
   }
 
-  async getSubagentForCall(
+  getSubagentForCall(
     parentId: string,
     requestId: string,
     callId: string,
     signal?: AbortSignal,
   ): Promise<SubagentCall | null> {
     const path = `/${encodeURIComponent(parentId)}/subagents/by-call/${encodeURIComponent(requestId)}/${encodeURIComponent(callId)}`;
-    try {
-      return await requestJson(this.url(path), "GET", undefined, signal);
-    } catch (failure) {
-      if (failure instanceof RequestError && failure.status === 404) return null;
-      throw failure;
-    }
+    return requestJson<SubagentCall>(this.url(path), "GET", undefined, signal).catch(
+      optionalRead404,
+    );
   }
 
   getSubagentProviders(sessionId: string, signal?: AbortSignal): Promise<SubagentProviders> {
@@ -239,7 +232,7 @@ export class SessionClient {
     return requestJson(url, "GET", undefined, signal);
   }
 
-  async readToolCallTranscript(
+  readToolCallTranscript(
     sessionId: string,
     requestId: string,
     callId: string,
@@ -255,16 +248,7 @@ export class SessionClient {
       returned: String(options.returned),
       full: String(options.full),
     }).toString();
-    try {
-      return await requestJson(url, "GET", undefined, signal);
-    } catch (failure) {
-      if (failure instanceof RequestError && failure.status === 404) return null;
-      throw failure;
-    }
-  }
-
-  revealPath(path: string): Promise<void> {
-    return requestEmpty(new URL("/api/files/reveal", this.origin), "POST", { path });
+    return requestJson<ToolCallTranscript>(url, "GET", undefined, signal).catch(optionalRead404);
   }
 
   getMessageContent(
@@ -368,23 +352,18 @@ export class SessionClient {
     );
   }
 
-  async getPromptQueueReceipt(
+  getPromptQueueReceipt(
     sessionId: string,
     submissionId: string,
     signal?: AbortSignal,
   ): Promise<PromptQueueReceipt | null> {
     const deadline = AbortSignal.timeout(sendRequestTimeout);
-    try {
-      return await requestJson(
-        this.promptQueueUrl(sessionId, submissionId),
-        "GET",
-        undefined,
-        signal ? AbortSignal.any([signal, deadline]) : deadline,
-      );
-    } catch (cause) {
-      if (cause instanceof RequestError && cause.status === 404) return null;
-      throw cause;
-    }
+    return requestJson<PromptQueueReceipt>(
+      this.promptQueueUrl(sessionId, submissionId),
+      "GET",
+      undefined,
+      signal ? AbortSignal.any([signal, deadline]) : deadline,
+    ).catch(optionalRead404);
   }
 
   removeQueuedPrompt(sessionId: string, submissionId: string): Promise<void> {
@@ -564,6 +543,11 @@ export class SessionClient {
   private url(path: string): URL {
     return new URL(`/api/sessions${path}`, this.origin);
   }
+}
+
+function optionalRead404(cause: unknown): null {
+  if (cause instanceof RequestError && cause.status === 404) return null;
+  throw cause;
 }
 
 function checkPreparationReceipt(

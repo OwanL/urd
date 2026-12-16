@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { SessionClient } from "../../sessions/SessionClient.ts";
 import { RequestError } from "../../http/RequestError.ts";
+import { deferred } from "../support/Deferred.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 import { testSessionMappings, type MappingCase } from "./SessionClientMapping.ts";
 import { sessionId, snapshot, page, notSentPage } from "./SessionClientFixtures.ts";
@@ -162,6 +163,74 @@ void test("durable queue maps exact submissions, receipt checks and empty remova
   );
 });
 
+void test("optional reads map only 404 responses to null", { timeout: 5_000 }, async (t) => {
+  let status = 404;
+  let body: unknown = { error: "missing" };
+  const server = await startHttpServer((_request, response) => {
+    response.writeHead(status, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(body));
+  });
+  t.after(() => server.close());
+  const client = new SessionClient(server.origin);
+  const reads = [
+    () => client.getSessionPreparation(sessionId),
+    () => client.getSubagentForCall(sessionId, sessionId, "call"),
+    () =>
+      client.readToolCallTranscript(sessionId, sessionId, "call", {
+        expectedHistoryRevision: 4,
+        returned: true,
+        full: false,
+      }),
+    () => client.getPromptQueueReceipt(sessionId, sessionId),
+  ];
+
+  for (const read of reads) assert.equal(await read(), null);
+  status = 503;
+  for (const read of reads)
+    await assert.rejects(read(), (cause) => cause instanceof RequestError && cause.status === 503);
+  status = 200;
+  body = { sessionId, status: "prepared" };
+  assert.deepEqual(await client.getSessionPreparation(sessionId), body);
+  body = null;
+  await assert.rejects(client.getSessionPreparation(sessionId), TypeError);
+  assert.equal(server.requests.length, reads.length * 2 + 2);
+});
+
+void test("optional reads still reject cancellation", { timeout: 5_000 }, async (t) => {
+  const received = deferred<void>();
+  const server = await startHttpServer(() => received.resolve());
+  t.after(() => server.close());
+  const controller = new AbortController();
+  const pending = new SessionClient(server.origin).getSessionPreparation(
+    sessionId,
+    controller.signal,
+  );
+  const rejected = assert.rejects(pending, { name: "AbortError" });
+  await received.promise;
+  controller.abort();
+  await rejected;
+  assert.equal(server.requests.length, 1);
+});
+
+void test(
+  "prompt queue receipt lookup keeps its request deadline",
+  { timeout: 5_000 },
+  async (t) => {
+    const deadline = new AbortController();
+    const timeout = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+    const received = deferred<void>();
+    const server = await startHttpServer(() => received.resolve());
+    t.after(() => server.close());
+    const pending = new SessionClient(server.origin).getPromptQueueReceipt(sessionId, sessionId);
+    const rejected = assert.rejects(pending, { name: "TimeoutError" });
+    await received.promise;
+    assert.equal(timeout.mock.callCount(), 1);
+    deadline.abort(new DOMException("Deadline expired", "TimeoutError"));
+    await rejected;
+    assert.equal(server.requests.length, 1);
+  },
+);
+
 void test("construction does no I/O", (t) => {
   const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("null"));
   new SessionClient(new URL("https://server.example"));
@@ -180,17 +249,14 @@ void test("create rejects an invalid session identity", { timeout: 5_000 }, asyn
 });
 
 void test("cancelling a read never sends Stop", { timeout: 5_000 }, async (t) => {
-  let received!: () => void;
-  const requestReceived = new Promise<void>((resolve) => {
-    received = resolve;
-  });
-  const server = await startHttpServer(() => received());
+  const received = deferred<void>();
+  const server = await startHttpServer(() => received.resolve());
   t.after(() => server.close());
   const controller = new AbortController();
   t.after(() => controller.abort());
   const pending = new SessionClient(server.origin).list(undefined, controller.signal);
   const rejected = assert.rejects(pending, { name: "AbortError" });
-  await requestReceived;
+  await received.promise;
   controller.abort();
   await rejected;
 

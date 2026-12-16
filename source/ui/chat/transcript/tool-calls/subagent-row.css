@@ -183,8 +183,12 @@ button.subagent-title:hover .subagent-title-text {
   color: var(--text-primary);
 }
 
-.subagent-context[data-high-context="true"] {
+.subagent-context[data-context-level="warning"] {
   color: var(--warning);
+}
+
+.subagent-context[data-context-level="critical"] {
+  color: var(--danger);
 }
 
 .subagent-surface[data-subagent-state="failed"] :is(.subagent-call-icon, .subagent-preview) {

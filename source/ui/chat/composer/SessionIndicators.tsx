@@ -3,7 +3,7 @@ import { UsageControl } from "../../usage/UsageControl.tsx";
 import type { SessionContextUsage, SessionWorkingTime } from "../../sessions/SessionSnapshot.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { SessionMetricsValue } from "../../sessions/SessionMetrics.ts";
-import { formatTokenCount } from "../TokenCountFormatting.ts";
+import { contextMeter } from "../TokenCountFormatting.ts";
 import type { PromptCacheState } from "./usePromptCache.ts";
 import { PromptCacheDetails } from "./PromptCacheDetails.tsx";
 import { PromptCacheWarning } from "./PromptCacheWarning.tsx";
@@ -55,14 +55,7 @@ export function SessionIndicators({
       ? promptCache.summary?.warning
       : null;
 
-  const source = contextUsage?.source;
-  const contextLabel = `${source === "estimated" ? "~" : ""}${formatTokenCount(contextUsage?.usedTokens)}/${formatTokenCount(contextWindow)}`;
-  const contextDetail =
-    source === "estimated"
-      ? "Estimated usage"
-      : source === "lastMeasured"
-        ? "Last measured usage"
-        : null;
+  const context = contextMeter(contextUsage, contextWindow);
   const {
     status: compactionStatus = null,
     message: compactionMessage,
@@ -98,14 +91,12 @@ export function SessionIndicators({
       ? compactionUnavailableReason
       : null;
   const accessibleLabel = [
-    `Context window: ${contextLabel}`,
-    contextDetail?.toLowerCase(),
+    context.label,
     compactStatus,
     showCompactionAction && (actionLabel === "Compact" ? actionLabel : `${actionLabel} compaction`),
   ]
     .filter(Boolean)
     .join(", ");
-  const ratio = contextUsage && contextWindow ? contextUsage.usedTokens / contextWindow : 0;
 
   return (
     <div class="session-indicators">
@@ -155,13 +146,14 @@ export function SessionIndicators({
           >
             <button
               type="button"
-              class={`session-indicator session-context-indicator ${showCompactionAction ? "has-compaction-action" : ""} ${ratio >= 0.85 ? "is-critical" : ratio >= 0.7 ? "is-warning" : ""}`}
+              class={`session-indicator session-context-indicator ${showCompactionAction ? "has-compaction-action" : ""}`}
+              data-context-level={context.level}
               aria-label={accessibleLabel}
               aria-disabled={compaction ? !onCompactionAction : undefined}
               onClick={onCompactionAction}
             >
               <span class="session-context-value" aria-hidden="true">
-                {contextLabel}
+                {context.value}
                 {compactStatus && <span class="session-context-status">{compactStatus}</span>}
               </span>
               {showCompactionAction && (

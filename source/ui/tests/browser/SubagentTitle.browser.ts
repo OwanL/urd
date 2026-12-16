@@ -68,6 +68,28 @@ void describe("subagent title", { concurrency: 2 }, () => {
     assert.equal(reads, settledReads, "polling stops after the call is no longer live");
   });
 
+  void test("child context warns at the same levels as the open meter", async (t) => {
+    const { page, url } = await setup(t);
+    page.setDefaultTimeout(3_000);
+    let contextUsage = { usedTokens: 72, source: "estimated" };
+    await page.route(callUrl, (route) =>
+      route.fulfill({ json: { ...subagentCall("Child"), contextUsage, contextWindow: 100 } }),
+    );
+    await page.goto(url);
+    const context = page.locator(".subagent-context");
+    await context.getByText("~72/100").waitFor();
+    assert.equal(await context.getAttribute("data-context-level"), "warning");
+    await context
+      .getByRole("button", { name: "Context window: ~72/100, estimated usage, warning" })
+      .waitFor();
+    contextUsage = { usedTokens: 90, source: "lastMeasured" };
+    await page.clock.runFor(2_000);
+    await context
+      .getByRole("button", { name: "Context window: 90/100, last measured usage, critical" })
+      .waitFor();
+    assert.equal(await context.getAttribute("data-context-level"), "critical");
+  });
+
   void test("collapsed surface stays stable across widths and completion, with navigable report and cost", async (t) => {
     const { page, url } = await setup(t);
     const title = "A long subagent title to truncate on a narrow pane";

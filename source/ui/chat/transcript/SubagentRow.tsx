@@ -6,7 +6,7 @@ import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { SubagentCall } from "../../sessions/SubagentCall.ts";
 import type { TranscriptRow } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { toolCallIcons } from "../ToolCallIcons.ts";
-import { formatTokenCount } from "../TokenCountFormatting.ts";
+import { contextMeter } from "../TokenCountFormatting.ts";
 import { modelDisplayName } from "../prepass/PrepassPresentation.ts";
 import {
   shortSubagentModel,
@@ -386,26 +386,11 @@ function SubagentContext({
   const usage = details.contextUsage;
   const capacity = details.contextWindow;
   if (usage == null && capacity == null) return null;
-  const estimated = usage?.source === "estimated";
-  const source = estimated
-    ? "Estimated"
-    : usage?.source === "lastMeasured"
-      ? "Last measured"
-      : "Measured";
-  const value = `${estimated ? "~" : ""}${formatTokenCount(usage?.usedTokens)}/${formatTokenCount(capacity)}`;
+  const { value, source, level, label } = contextMeter(usage, capacity);
   return (
-    <span
-      class="subagent-context"
-      data-high-context={
-        (usage != null &&
-          capacity != null &&
-          capacity > 0 &&
-          usage.usedTokens / capacity >= 0.75) ||
-        undefined
-      }
-    >
+    <span class="subagent-context" data-context-level={level}>
       <HoverPopover
-        label={`Context window: ${value}${estimated ? ", estimated" : ""}`}
+        label={label}
         surfaceLabel="Subagent context window"
         class="subagent-metric-control"
         surfaceClass="detail-card detail-card-text subagent-cost-popover"

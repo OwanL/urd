@@ -176,10 +176,10 @@
   background: var(--surface-hover);
   color: var(--text-primary);
 }
-.session-indicator.is-warning {
-  color: #d5b77d;
+.session-indicator[data-context-level="warning"] {
+  color: var(--warning);
 }
-.session-indicator.is-critical {
+.session-indicator[data-context-level="critical"] {
   color: var(--danger);
 }
 .session-context-details {

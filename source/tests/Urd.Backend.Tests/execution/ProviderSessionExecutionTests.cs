@@ -28,6 +28,15 @@ public sealed class ProviderSessionExecutionTests {
   private const string ToolDetailsMarker = "PRIVATE_TOOL_DETAILS";
   private const string ImageOmissionLabel = "[Images omitted because the current model does not support images.]";
 
+  private static async Task<ProviderConnection> SignInChatGptAsync(ProviderManager manager, FakeOpenAIIdentity identity) {
+    ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
+    ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
+    Assert.Equal(ProviderSignInStatus.Pending, signIn.Status);
+    Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
+    await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
+    return connection;
+  }
+
   [Theory]
   [InlineData(LlmApi.OpenAIResponses, false)]
   [InlineData(LlmApi.OpenAIChatCompletions, true)]
@@ -220,11 +229,7 @@ public sealed class ProviderSessionExecutionTests {
     PrimarySession? session = null;
     SubagentSession? child = null;
     try {
-      ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
-      ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
-      Assert.Equal(ProviderSignInStatus.Pending, signIn.Status);
-      Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
-      await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
+      ProviderConnection connection = await SignInChatGptAsync(manager, identity);
       int effects = 0;
       var lookup = new TestAgentTool("lookup", (arguments, context, cancellation) => {
         Assert.Equal("abc", arguments.GetProperty("key").GetString());
@@ -354,10 +359,7 @@ public sealed class ProviderSessionExecutionTests {
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
         connectSocket: (_, _, _) => Task.FromResult<WebSocket>(++handshakes == 1 ? slow : resumed),
         diagnose: diagnostics.Add, readClock: clock);
-    ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
-    ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
-    Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
-    await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
+    ProviderConnection connection = await SignInChatGptAsync(manager, identity);
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
         store, manager.GetModel, new ToolCatalog([]));
     try {
@@ -412,10 +414,7 @@ public sealed class ProviderSessionExecutionTests {
     List<ProviderDiagnostic> diagnostics = [];
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
         diagnose: diagnostics.Add, readClock: clock);
-    ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
-    ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
-    Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
-    await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
+    ProviderConnection connection = await SignInChatGptAsync(manager, identity);
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
         store, manager.GetModel, new ToolCatalog([]));
     try {
@@ -499,10 +498,7 @@ public sealed class ProviderSessionExecutionTests {
     PrimarySession? session = null;
     LlmSelection selection = null!;
     try {
-      ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
-      ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
-      Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
-      await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
+      ProviderConnection connection = await SignInChatGptAsync(manager, identity);
       int effects = 0;
       var tools = new ToolCatalog([new TestAgentTool("lookup", (arguments, _, _) => {
         Assert.Equal("abc", arguments.GetProperty("key").GetString());
@@ -657,10 +653,7 @@ public sealed class ProviderSessionExecutionTests {
     List<ProviderDiagnostic> diagnostics = [];
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
         diagnose: diagnostics.Add);
-    ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
-    ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
-    Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
-    await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
+    ProviderConnection connection = await SignInChatGptAsync(manager, identity);
     var tools = new ToolCatalog([new TestAgentTool("lookup", async (_, _, cancellation) => {
       await releaseTool.Task.WaitAsync(cancellation);
       return new ToolOutput(ToolOutputText, []);
@@ -737,10 +730,7 @@ public sealed class ProviderSessionExecutionTests {
     }
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
         connectSocket: Connect);
-    ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
-    ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
-    Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
-    await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
+    ProviderConnection connection = await SignInChatGptAsync(manager, identity);
     TaskCompletionSource releaseTool = Signal();
     TaskCompletionSource waiting = Signal();
     int effects = 0;
@@ -818,10 +808,7 @@ public sealed class ProviderSessionExecutionTests {
     }
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
         connectSocket: Connect);
-    ProviderConnection connection = await manager.AddChatGptAsync("Synthetic ChatGPT");
-    ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id);
-    Uri callback = new(await identity.AuthorizeAsync(signIn.AuthorizationUrl!));
-    await manager.CompleteSignInAsync(FakeOpenAIIdentity.Parse(callback.Query)["state"], callback.AbsoluteUri).WaitAsync(TestTimeout);
+    ProviderConnection connection = await SignInChatGptAsync(manager, identity);
     int effects = 0;
     var tools = new ToolCatalog([new TestAgentTool("lookup", (_, _, _) => {
       Interlocked.Increment(ref effects);

@@ -7,7 +7,7 @@
 | D2 | The compact child row and full meter warn at 70% and become critical at 85%. Missing capacity has no severity. |
 | D4 | Hide reasoning effort without an effective model. Keep paused and queued selections distinct. |
 | D7 | Direct Send still accepts empty or whitespace-only text. The queue and browser require text or images. |
-| D10 | Deduplicate editable provider choices. Do not replay a malformed preparation or submit with duplicate choices. After possible dispatch, keep exact receipt checks and explicit retries independent of provider settings. |
+| D10 | Deduplicate editable choices. Never replay a malformed preparation or submit duplicate choices. If the host already prepared the chat, keep its ID and check live settings on a fresh Send. After possible dispatch, keep exact receipt checks and explicit retries independent of provider settings. |
 | MA4 | Retain the public label lookup and its deduplication test. The browser uses projected labels and matching drafts, not a dictionary. |
 | MA7 | Keep the public `MessagePreview` record. Remove only the unused internal exception wrapper. |
 | LG1 | Retain the public position records and raw reader. Independent tests need absolute offsets, raw versus folded weights, query plans and atomic reads during writes. |
@@ -100,7 +100,7 @@ Under `source/ui`, `tests/preferences/ModelBucketSelection.test.ts:38–45` clai
 
 ### D10 · Check the provider set restored for first Send · malformed saved state
 
-**Completed** (`11818592`, `f103420e`). Original question: How should a malformed provider list be repaired before a new Send without locking out receipt recovery? In a local `NewChatDraft` probe with a fake client, reloading a confirmed `preparing` attempt and invoking Retry sent without updating `[A,B]` for requested `[A,A]`. Reordering to `[B,A]` correctly skipped the write; `[A]`, `null` and `[]` each caused a write. With the same duplicate list in `submitting`, Check recovered a matching accepted receipt without a second Send. Rejecting the whole journal at load would block that check (`NewChatDraft.ts:270–317,511–526`).
+**Completed** (`11818592`, `f103420e`, `79d76b40`). Original question: How should a malformed provider list be repaired before a new Send without locking out receipt recovery? In a local `NewChatDraft` probe with a fake client, reloading a confirmed `preparing` attempt and invoking Retry sent without updating `[A,B]` for requested `[A,A]`. Reordering to `[B,A]` correctly skipped the write; `[A]`, `null` and `[]` each caused a write. With the same duplicate list in `submitting`, Check recovered a matching accepted receipt without a second Send. Rejecting the whole journal at load would block that check (`NewChatDraft.ts:270–317,511–526`).
 
 Under `source/ui/workspace`, `NewChatState.ts:49–78,85–103` checks image ID uniqueness but accepts duplicate provider IDs, including in preparation and attempt settings. `WorkspaceNewChat.tsx:49–53,100` passes these through. With a confirmed preparation, `NewChatDraft.ts:382–387,437–444,558–565` treats existing `[A,B]` and requested `[A,A]` as equal: both lists have two items and each requested ID appears in the existing set. That skips the update. Fresh preparation instead rejects duplicates (`source/backend/harness/sessions/SessionManager.Preparation.cs:12`, `preferences/PreferenceManager.cs:226–235`).
 

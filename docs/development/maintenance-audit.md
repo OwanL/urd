@@ -1,26 +1,23 @@
 # Urd maintenance plan
 
-**49 items remain.** Start with failed message reads (UI7), composition keys in the editor (D3) and test coverage for the existing-chat queue (D6). Protect the queue before retiring any direct-Send tests. Keep first Send and receipt recovery covered independently.
+**34 items remain.** All 13 scheduled fixes and two related fixture cleanups (FT2, FT3) are complete.
 
 | When | Count | Findings |
 | --- | ---: | --- |
-| **Do** — schedule directly | 13 | UI7, D3, D6, D8, D9, D11, D12, D1, PK1, MA2, PR2, MA5, MA3 |
-| **Alongside** — when changing the same code | 26 | D13, SE1, MA10, MA14, CH1, XR1, MA1, MA11, UI5, UI6, UI3, WS1, UI2, MA12, XR2, FX1, FX2, FT2, MA6, FT3, DX1, MA8, BT3, BT4, BT1, EX1 |
+| **Alongside** — when changing the same code | 24 | D13, SE1, MA10, MA14, CH1, XR1, MA1, MA11, UI5, UI6, UI3, WS1, UI2, MA12, XR2, FX1, FX2, MA6, DX1, MA8, BT3, BT4, BT1, EX1 |
 | **Decide** — settle the question when implementing that item | 10 | D2, D4, D7, D10, MA4, MA7, FX6, LG1, XR3, FT1 |
-
-After the first three, cover setup readiness and tool-label handoffs (D8–D9), correct the HTTP and migration guides (D11–D12), and align the two composers (D1). Review the Linux default profile change (PK1) separately. The three deletions (MA2, PR2, MA5) do not retire public APIs. Reconcile existing SQL assertions before changing the hook (MA3).
 
 **Decide case by case, not in a separate design phase.** Ask about warning thresholds (D2), missing-model display (D4), blank submissions (D7) or malformed journal recovery (D10) when that work comes up. For the remaining decisions, establish which APIs, clients, runners or editable assets must stay supported before removing anything. Missing references alone are not permission to break a contract.
 
 **Assembly compatibility (MA4, MA7, LG1).** All four tags from `v0.1.0-preview.1` to `.4` declare `ToolCallLabelSet`, `MessagePreview`, `TranscriptPositionedEntry` and `TranscriptPositionWindow` public. The server references `Urd.Core` directly (`source/hosting/server/Urd.Server.csproj:8`); `scripts/package-target.mjs` publishes a portable application, not a standalone SDK. These are previews, not supported desktop releases (`docs/releases/guide.md:3`). This shows exposure in tagged code, not a support promise or a census of clients. Keep these types unless the relevant compatibility decision permits removal.
 
-IDs are stable across revisions. The [original audit and triage](#coverage-and-limits) explain the baseline; `21d42c85` retains the full historical list. The targeted evidence below is from `b256fedc`. Recheck affected paths at implementation time. Line savings are historical estimates, not targets; do not add them across overlapping proposals. Paths are repository-relative or share the nearest stated directory.
+IDs are stable across revisions. The [original audit and triage](#coverage-and-limits) explain the baseline; `21d42c85` retains the full historical list. The targeted evidence below is from `b256fedc`. Completed entries retain the original findings and recommendations, not a description of current behaviour. Recheck affected paths at implementation time. Line savings are historical estimates, not targets; do not add them across overlapping proposals. Paths are repository-relative or share the nearest stated directory.
 
 ## Duplication and drift
 
 ### D1 · Give both composers one visual definition · confirmed drift
 
-**Do.** Align the idle glyph and styling for known effort values. Keep the child visibly read-only; it has a model ID, not necessarily a display label. Never invent an effort when none is reported.
+**Completed** (`01b7aa10`). Original recommendation: Align the idle glyph and styling for known effort values. Keep the child visibly read-only; it has a model ID, not necessarily a display label. Never invent an effort when none is reported.
 
 Before `8e6160ab`, both composers rendered `IconButton` with `icon="send"` and `class="composer-send"`. That change introduced the main play/stop control but left the child on the paper plane. `f3a4cfcf` then refined model and effort styling for the interactive pickers. At `3f83415d`, the same effort `high` renders as lowercase 11px text after a dot in the main composer, but as `High` at 12px without the separator in the child.
 
@@ -39,7 +36,7 @@ Share the calculation from usage and capacity, not the popovers or polling. Deci
 
 ### D3 · Keep text composition guards consistent across editors · input guard divergence
 
-**Do.** Guard edit Enter and Escape during composition. A local Chromium probe mounted `InlineMessageEditor` with a valid draft and recorded Save and Cancel callbacks. After synthetic `compositionstart`, an unmarked Enter called Save and an unmarked Escape called Cancel. Key code 229 blocked Enter but not Escape. `isComposing` blocked both. Shift+Enter did not save; Enter after `compositionend` did. This reproduces the event-handling gap, not a specific OS input method failure.
+**Completed** (`ea25a68b`). Original recommendation: Guard edit Enter and Escape during composition. A local Chromium probe mounted `InlineMessageEditor` with a valid draft and recorded Save and Cancel callbacks. After synthetic `compositionstart`, an unmarked Enter called Save and an unmarked Escape called Cancel. Key code 229 blocked Enter but not Escape. `isComposing` blocked both. Shift+Enter did not save; Enter after `compositionend` did. This reproduces the event-handling gap, not a specific OS input method failure.
 
 Under `source/ui/chat`, `composer/Composer.tsx:172–183,211–216` and `ask-user/QuestionPrompt.tsx:118–134` both track composition start/end and also check `isComposing` and key code 229. `message-editing/EditableMessage.tsx:196–201,224–230` uses only the event checks for Enter and only `isComposing` for Escape. With a valid edit, an Enter between composition start and end that lacks both event markers can reach `save()` where the other fields would ignore it. `source/ui/tests/browser/ChromeControls.browser.ts:227–233` already models that sequence for the main composer.
 
@@ -55,7 +52,7 @@ Extract one pure presentation function taking the effective selection, catalog a
 
 ### D6 · Test the Send path the composer actually uses · retired UI paths still under test
 
-**Do.** Cover existing-chat enqueue first, especially a failed journal write, deferred images and uncertain retry. The browser test checks a successful journal write, not those failures. Keep first Send and receipt recovery. Correct the stale browser resend claim at `docs/development/server.md:742–744`.
+**Completed** (`0c607b1e`, `f6c6861b`). Original recommendation: Cover existing-chat enqueue first, especially a failed journal write, deferred images and uncertain retry. The browser test checks a successful journal write, not those failures. Keep first Send and receipt recovery. Correct the stale browser resend claim at `docs/development/server.md:742–744`.
 
 **Observed with `WorkspaceCommandsFixture` and a fake client:** `setWritable(false)` on an idle enqueue left the draft and queue error, cleared `pendingPrompt` and `queueStart`, and called neither the journal callback nor the client. With writable storage, two captured image IDs reached the client in order; nine IDs or one with a text-only model did not. These are behaviours to preserve, not evidence of a queue bug. This probe bypassed upload timing and the browser button.
 
@@ -85,13 +82,13 @@ This is not a demonstrated UI bug. Under `source/tests/Urd.Backend.Tests`, `host
 
 ### D8 · Test model-bucket readiness where setup uses it · stale test target
 
-**Do.** Test the setup gate with missing preferences and each bucket empty. The test and `docs/development/ui.md:113–114` still describe a removed empty-chat notice. Replace the stale assertion and wording; do not introduce a helper solely to make the test easier.
+**Completed** (`4829aaf9`). Original recommendation: Test the setup gate with missing preferences and each bucket empty. The test and `docs/development/ui.md:113–114` still describe a removed empty-chat notice. Replace the stale assertion and wording; do not introduce a helper solely to make the test easier.
 
 Under `source/ui`, `tests/preferences/ModelBucketSelection.test.ts:38–45` claims to check an empty-chat notice. `afbb1ee0` removed that caller. Only the test uses `missingModelBuckets` (`preferences/ModelBucketSelection.ts:48–53`); changing it cannot break the actual setup gate. `setup/SetupDialog.tsx:42,307–312` checks three nonempty buckets independently, and `settings/ModelPreferencesSettings.tsx:20,212,329,359` lists the same keys. Share the ordered keys and test the readiness predicate setup actually calls. Keep missing preferences blocked, each empty-bucket case, all assigned, the separate `describeBucket` assertion and server validation. Do not restore the old notice just to satisfy the test name.
 
 ### D9 · Exercise the two mismatched handoffs already in the fixture · untested branches
 
-**Do.** Use both existing mismatch buttons. Each isolates a different condition that stops the wrong command appearing on a row; the unrelated-row assertion can pass with either guard missing.
+**Completed** (`45d27bd5`). Original recommendation: Use both existing mismatch buttons. Each isolates a different condition that stops the wrong command appearing on a row; the unrelated-row assertion can pass with either guard missing.
 
 `source/ui/chat/transcript/TranscriptRows.tsx:64–78,90` borrows a draft label only when entry, execution, request, call and tool name all match. Under `source/ui/tests/browser`, `BashStreaming.browser.ts:39–61` checks a match and an unrelated row that differs in several fields. That would not catch dropping just the request or execution comparison. `BashStreamingFixture.tsx:37–62,184–199,216–225` already has buttons that change just one ID on a promoted draft. Neither is exercised. Start each case separately, wait for the applied promotion and assert the open, unlabeled `entry` did not inherit the command. Keep the positive match. The fixture’s `?write` draft is not a matching control: the durable row still says `bash`.
 
@@ -105,13 +102,13 @@ This needs malformed saved state; the normal toggle avoids duplicates (`source/u
 
 ### D11 · Document the live pending-message preview · missing HTTP contract
 
-**Do.** Document the preview endpoint alongside receipts. A caller must distinguish missing preview (404) from missing receipt (200 with `null`); no endpoint change.
+**Completed** (`669a38d5`). Original recommendation: Document the preview endpoint alongside receipts. A caller must distinguish missing preview (404) from missing receipt (200 with `null`); no endpoint change.
 
 `docs/development/server.md:356–357` lists the submission and receipt but not `GET /api/sessions/{sessionId}/message-submissions/{submissionId}/presentation`. `source/ui/chat/transcript/ClaimedUserMessage.tsx:23–41` requests it through `sessions/SessionClient.ts:433–440`. Document the bounded Markdown, images and truncation flag, not a second authoritative transcript. A missing receipt returns JSON `null`. The preview returns 404 for both missing and refused submissions. See `source/hosting/server/SessionRoutes.cs:43–46,312–330`, `source/backend/harness/sessions/inputs/UserMessagePresentation.cs:7–33` and `source/tests/Urd.Backend.Tests/hosting/SessionRoutesTests.cs:25–56`. No route change needed.
 
 ### D12 · Record the 73 → 74 fold-position rebuild · missing migration note
 
-**Do.** Record the selective schema-74 rebuild and recovery coverage. Otherwise the guide omits why some position versions advance. No new migration.
+**Completed** (`669a38d5`). Original recommendation: Record the selective schema-74 rebuild and recovery coverage. Otherwise the guide omits why some position versions advance. No new migration.
 
 `docs/development/backend.md:7–17` starts its recent migration notes at 73. `source/backend/harness/storage/DatabaseSchema.cs:7,435` already upgrades to 74. `transcript/TranscriptFoldPositions.cs:61–80` rebuilds fold positions and advances `position_version` for sessions with agent questions inside current-history folds. Document that selective invalidation and point to `source/tests/Urd.Backend.Tests/storage/transcript/TranscriptFoldPositionMigrationTests.cs:120–168` for failure recovery. This is a gap in the guide, not a missing migration or a reason to bump the schema.
 
@@ -125,13 +122,13 @@ Check these files before staging. Preserve executable checks, target-specific pa
 
 ### MA2 · Delete selectors for the former transcript row wrappers · 55–62 LOC saved
 
-**Do.** Remove only the obsolete app selectors. The wrappers are gone, but `.agent-exchange`, `.subagent-preview` and the independent mockup selector at `source/ui/tests/mockups/work-studies/sidecar.css:229` must stay.
+**Completed** (`97979d29`). Original recommendation: Remove only the obsolete app selectors. The wrappers are gone, but `.agent-exchange`, `.subagent-preview` and the independent mockup selector at `source/ui/tests/mockups/work-studies/sidecar.css:229` must stay.
 
 Under `source/ui/chat`, `transcript/BlockContent.tsx:96,219` renders `.transcript-block-content`; neither current wrappers nor dynamically assigned classes create `.transcript-entry`, `.transcript-tool-entry`, `.agent-exchange-entry` or `.transcript-work-content`. Remove the orphan rules in `message-editing/message-editing.css:29`, `transcript/work-disclosure.css:41–54` and `transcript/tool-calls/{agent-exchange.css:5–22,tool-row.css:347–353,subagent-row.css:1–9}`. `transcript/SubagentRow.tsx:266,334` uses a title and preview, not `.subagent-preview-toggle`; trim just that selector at lines 120, 125, 136 and its disabled rule at 295. Keep shared focus rules and dynamically generated draft styles. Check folded work, adjacent exchanges and keyboard focus.
 
 ### PR2 · Remove the disconnected socket opener and its private wrapper · 40–41 LOC saved
 
-**Do.** Remove the unreferenced real socket opener and its ownership wrapper. Production deliberately uses HTTPS. Keeping a second real connection path suggests support that no production caller provides. Keep the injected test adapter.
+**Completed** (`e238745e`). Original recommendation: Remove the unreferenced real socket opener and its ownership wrapper. Production deliberately uses HTTPS. Keeping a second real connection path suggests support that no production caller provides. Keep the injected test adapter.
 
 Under `source/backend/harness/providers`, `ProviderManager.cs:36–44` deliberately uses HTTPS; `ee6cc3a8` removed the production method-group binding. No baseline caller or test uses `openai/ChatGptSocketRun.cs:30–45` (`ConnectAsync`). Its only `OwnedSocket` construction is at 39, so the private forwarding class at 184–207 also goes. Keep `OpenTurnAsync`, injected sockets, continuation, recovery and tests: `openai/OpenAIInferenceClient.cs:114` still exercises the adapter when supplied a connector. Check HTTPS inference and the scripted socket suite; this is not a proposal to retire a transport contract.
 
@@ -146,7 +143,7 @@ Under `source/backend/harness/providers`, `ProviderManager.cs:36–44` deliberat
 
 ### MA5 · Drop unused scroll and blob helpers · 22–24 LOC saved
 
-**Do.** Remove the two unused UI exports without waiting for CH1. The live image loader has its own read path; `StoredUserImage.tsx:120` needs the refresh helper, not scroll adjustment.
+**Completed** (`ec18915a`). Original recommendation: Remove the two unused UI exports without waiting for CH1. The live image loader has its own read path; `StoredUserImage.tsx:120` needs the refresh helper, not scroll adjustment.
 
 Under `source/ui`, neither `chat/TranscriptWarmth.ts:59` (`adjustTranscriptWarmthScroll`) nor `http/Requests.ts:20` (`requestBlob`) has any importer, direct call or string-key reference in the tracked tree. The former is the sole caller of the private viewport class’s `adjustScroll` at 114; keep `refreshTranscriptWarmth` and normal scroll tracking. The latter is the only caller overriding `request`’s Accept header: keep `application/json` directly for both remaining callers. `chat/transcript/TranscriptImageLoading.ts:237` independently handles the image read, retry and type checks. Check scrolling, media and JSON/204 requests.
 
@@ -256,7 +253,7 @@ Under `source/backend/harness/sessions`, `SessionBase.cs:530–544` fills a `Ses
 
 ### FX1 · Share the streaming and handoff transcript seed · 35–44 test LOC saved
 
-**Alongside.** With D9, extract only the identical seed records if they impede the test change. The two fixtures model different handoffs; do not combine their controls or transitions.
+**Alongside.** Extract only the identical seed records if they impede a future fixture change. The two fixtures model different handoffs; do not combine their controls or transitions.
 
 `source/ui/tests/browser/BashStreamingFixture.tsx:85–118,152–177` and `ToolHandoffFixture.tsx:62–95,105–129` independently construct the same prompt row/Markdown block and tail `TranscriptWindow` metadata. Put those exact shared records plus a small window builder in a data-only browser-fixture helper; pass each fixture's rows, blocks and position version. Keep their tool-row builders and stage controls separate: Bash exercises chunking, label mismatches and closure; handoff exercises movement, reduced motion and simultaneous promotions. Keep Bash’s label-dependent block stamp, but drop the redundant inner `closed-labeled` check at 129–132. Allow for new imports and builder calls. Later check the seed stays first and both fixtures retain their distinct transitions.
 
@@ -268,7 +265,7 @@ Under `source/backend/harness/sessions`, `SessionBase.cs:530–544` fills a `Ses
 
 ### FT2 · Reuse the command client contract in tests · 34–37 test LOC saved
 
-**Alongside.** With D6, use the existing client type or derive it from the constructor instead of copying the same 17 members twice. Keep throwing defaults so unexpected calls still fail the tests.
+**Completed** (`b08df468`). Original recommendation: With D6, use the existing client type or derive it from the constructor instead of copying the same 17 members twice. Keep throwing defaults so unexpected calls still fail the tests.
 
 `source/ui/tests/workspace/WorkspaceCommandsFixture.ts:118–140,189–208` repeats the same 17-member `Pick<SessionClient, …>` for `commands` and `emptyClient`. `source/ui/workspace/WorkspaceCommands.ts:104–122,150` already names exactly those 15 methods plus the two from `PromptQueueClient`. Export that existing `WorkspaceCommandClient` type and import it in the fixture instead of declaring a third list. Keep `SessionClient` for individual method signatures and retain the throwing defaults that catch unexpected calls. Check the fixture against the real constructor after replacing both lists; no runtime change.
 
@@ -280,7 +277,7 @@ Under `source/ui/tests`, `sessions/SessionClientFixtures.ts:104–116` exports u
 
 ### FT3 · Reuse the existing deferred test helper · 20–25 test LOC saved
 
-**Alongside.** Share deferred promises on the next fixture edit. Reject support is reusable; the longer SSE flush has different timing and must remain separate.
+**Completed** (`b08df468`). Original recommendation: Share deferred promises on the next fixture edit. Reject support is reusable; the longer SSE flush has different timing and must remain separate.
 
 `source/ui/tests/support/Deferred.ts:1-7` already provides the shared resolver-only primitive, while `tests/mcp/McpSettingsFixtures.ts:19-31`, `tests/providers/settings/ProviderSettingsFixtures.ts:36-48`, and `tests/workspace/WorkspaceCommandsFixture.ts:242-250` each reimplement deferred promises with rejection; MCP and provider fixtures also duplicate the same one-turn `setImmediate` flush. Extend the support helper to expose `reject` and a one-turn flush, then re-export the needed helpers from the three fixtures to preserve their existing callers. Keep `SessionEventFixtures.flush()`'s intentional eight-turn SSE drain separate. Test-only refactor, with scenarios and assertions unchanged; net savings should be about 20–25 LOC including the added shared helper.
 
@@ -362,7 +359,7 @@ If retirement is approved, remove the standalone callback and dispatch, not `Too
 
 ### UI7 · Stop reporting an edit as loading after the read fails · incorrect status
 
-**Do.** Fix the failed edit read. The controller is gone but the editor still says “Loading message…” next to the error. Keep Save disabled until a complete read.
+**Completed** (`8181ea4f`). Original recommendation: Fix the failed edit read. The controller is gone but the editor still says “Loading message…” next to the error. Keep Save disabled until a complete read.
 
 A temporary `MessageEditing` probe using the existing test fixture rejected page two or returned a non-advancing first cursor. Both left `status: "loading"`, empty text and an error after `open()` settled. Cancel and a successful reopen restored editing. Separately, Chromium rendered that failed state in `InlineMessageEditor` with both messages, a read-only textarea and disabled Save.
 
@@ -370,7 +367,7 @@ Under `source/ui/chat/message-editing`, open a user message with text facts (`Ed
 
 ### MA3 · Enforce the documented raw SQL rule beyond literal strings · bug
 
-**Do.** Reconcile existing calls first, then enforce the opening-line `// raw-sql:` rule in staged `*Tests.cs` files. `docs/development/backend.md:202–214` requires shared readers for durable assertions. The filter at `.githooks/pre-commit:13` caught only the unmarked literal in a local sample with literal, interpolated, variable, multiline and marked literal arguments. It inspects the whole staged file, not just additions.
+**Completed** (`9538ebe9`, `385616e3`). Original recommendation: Reconcile existing calls first, then enforce the opening-line `// raw-sql:` rule in staged `*Tests.cs` files. `docs/development/backend.md:202–214` requires shared readers for durable assertions. The filter at `.githooks/pre-commit:13` caught only the unmarked literal in a local sample with literal, interpolated, variable, multiline and marked literal arguments. It inspects the whole staged file, not just additions.
 
 Of 199 `.Scalar(` calls in 42 test files at `b256fedc`, **17 in nine files** lacked a marker on the opening line. All 17 escape the current filter. Under `source/tests/Urd.Backend.Tests`:
 
@@ -385,7 +382,7 @@ Exercise the staged hook with marked and unmarked forms, including whitespace an
 
 ### PK1 · Relative XDG data paths break Linux default startup · standards mismatch
 
-**Do.** Correct the three Linux default paths together. A relative environment value currently prevents startup or discovery. Keep explicit relative roots invalid and test only disposable profiles.
+**Completed** (`099fb059`). Original recommendation: Correct the three Linux default paths together. A relative environment value currently prevents startup or discovery. Keep explicit relative roots invalid and test only disposable profiles.
 
 With an absolute `HOME`, `XDG_DATA_HOME=relative` and no explicit root, `Start.sh:52–55,92` passes a relative profile. `source/hosting/server/ServerOptions.cs:15–16` rejects it and `source/hosting/server/Program.cs:33–39` exits 2. `Host.sh:12,49` exits at its own guard; `source/hosting/server/cli/ProfileCommand.cs:8–22,57–67` gets null and prints usage for `status`. Preserve SQL’s separate `URD_SQL_ROOT` override and explicit `--data-root` precedence. The [XDG Base Directory specification, §3](https://specifications.freedesktop.org/basedir-spec/latest/) says to ignore relative environment paths. Apply the existing unset-variable fallback consistently to all three defaults; still reject an explicit relative `--data-root`. Check unset, absolute, relative and isolated cases on disposable profiles. This changes profile selection; review separately, not as a cleanup.
 
@@ -423,4 +420,4 @@ Cross-checks used repeated blocks, declaration and caller searches, import paths
 - Keep `ToolDraftRow.tsx:71`’s dynamically generated added/removed styles and the browser fixtures discovered by `BrowserFixtureServer.ts:23,48–59`. Do not infer dead files from a static import graph alone.
 - Keep the schema-36 SQL fixture independent of current schema writers. Conversely, the manual `source/ui/tests/support/transcript-baseline/DatabaseFixture.ts:11–15` requires schema 16 after `TranscriptBaselineRun.ts:67–76` initializes the current database (74 at `DatabaseSchema.cs:7`). As `docs/development/ui.md:561` warns, this cannot supply current performance evidence. Requalify the seed, not just its guard.
 
-The evidence pass at `b256fedc` checked specific findings, not the whole tree again. Temporary probes used isolated fixtures and synthetic inputs, not live profiles. They did not run the full suites, measure production frequency or establish external usage. The implementation checks in each item still apply.
+The evidence pass at `b256fedc` checked specific findings, not the whole tree again. Temporary probes used isolated fixtures and synthetic inputs, not live profiles. They did not run the full suites, measure production frequency or establish external usage. Recheck the evidence for each remaining item when implementing it.

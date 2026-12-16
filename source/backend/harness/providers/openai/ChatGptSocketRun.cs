@@ -27,23 +27,6 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGp
 
   internal bool ReusedConnection { get; private set; }
 
-  internal static async Task<WebSocket> ConnectAsync(string accessToken, Guid sessionId, CancellationToken ct) {
-    var client = new ClientWebSocket();
-    var invoker = new HttpMessageInvoker(new SocketsHttpHandler { AllowAutoRedirect = false });
-    try {
-      client.Options.SetRequestHeader("Authorization", $"Bearer {accessToken}");
-      client.Options.SetRequestHeader("session-id", sessionId.ToString("D"));
-#pragma warning disable S1075 // The ChatGPT WebSocket endpoint is fixed, not user-configurable.
-      await client.ConnectAsync(new Uri("wss://api.openai.com/v1/responses"), invoker, ct).ConfigureAwait(false);
-#pragma warning restore S1075
-      return new OwnedSocket(client, invoker);
-    } catch {
-      client.Dispose();
-      invoker.Dispose();
-      throw;
-    }
-  }
-
   internal async Task<HttpClient?> OpenTurnAsync(ProviderState state, Guid sessionId,
       Func<string, Guid, CancellationToken, Task<WebSocket>> connect, CancellationToken ct,
       Action<Exception>? handshakeFailed = null, Action<ProviderStreamTerminal>? observeTerminal = null) {
@@ -178,31 +161,6 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGp
         run.Reset();
         throw new HttpRequestException("Responses WebSocket request failed.", failure);
       }
-    }
-  }
-
-  // The handshake invoker must outlive the upgraded connection.
-  private sealed class OwnedSocket(ClientWebSocket socket, HttpMessageInvoker invoker) : WebSocket {
-    public override WebSocketCloseStatus? CloseStatus => socket.CloseStatus;
-    public override string? CloseStatusDescription => socket.CloseStatusDescription;
-    public override WebSocketState State => socket.State;
-    public override string? SubProtocol => socket.SubProtocol;
-    public override void Abort() => socket.Abort();
-    public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) =>
-        socket.CloseAsync(closeStatus, statusDescription, cancellationToken);
-    public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) =>
-        socket.CloseOutputAsync(closeStatus, statusDescription, cancellationToken);
-    public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) =>
-        socket.ReceiveAsync(buffer, cancellationToken);
-    public override ValueTask<ValueWebSocketReceiveResult> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken) =>
-        socket.ReceiveAsync(buffer, cancellationToken);
-    public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) =>
-        socket.SendAsync(buffer, messageType, endOfMessage, cancellationToken);
-    public override ValueTask SendAsync(ReadOnlyMemory<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) =>
-        socket.SendAsync(buffer, messageType, endOfMessage, cancellationToken);
-    public override void Dispose() {
-      socket.Dispose();
-      invoker.Dispose();
     }
   }
 }

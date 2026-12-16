@@ -1,6 +1,13 @@
+import {
+  transcriptRetentionMargin,
+  transcriptTargetGeometry,
+  transcriptViewportGeometry,
+  type TranscriptScrollDirection,
+  type TranscriptRegion,
+} from "./TranscriptGeometry.ts";
 import { visibleTranscriptArea } from "./TranscriptVisibleArea.ts";
 
-type Priority = "outside" | "retained" | "near" | "visible";
+type Priority = TranscriptRegion;
 export type ImageActionState = "pending" | "busy" | "pinned" | null;
 
 type ImageWork = {
@@ -358,7 +365,7 @@ class ImageWindow {
   private resize: ResizeObserver;
   private frame = 0;
   private top: number;
-  private direction: "forward" | "backward" | null = null;
+  private direction: TranscriptScrollDirection | null = null;
 
   private root: HTMLElement;
   private area: HTMLElement;
@@ -376,7 +383,7 @@ class ImageWindow {
         }
         this.schedule();
       },
-      { root, rootMargin: "448px 0px" },
+      { root, rootMargin: `${transcriptRetentionMargin}px 0px` },
     );
     this.resize = new ResizeObserver(this.schedule);
     this.resize.observe(this.area);
@@ -410,23 +417,18 @@ class ImageWindow {
   };
 
   private measure() {
-    if (!this.area.clientHeight) return;
+    const height = this.area.clientHeight;
+    if (!height) return;
     const movement = this.root.scrollTop - this.top;
     this.top = this.root.scrollTop;
     if (movement) this.direction = movement > 0 ? "forward" : "backward";
-    const top = this.root.getBoundingClientRect().top + this.root.clientTop;
-    const bottom = top + this.area.clientHeight;
+    const viewport = transcriptViewportGeometry(this.root, height);
+    if (!viewport) return;
     for (const [target, intersects] of this.nearby) {
-      const rect = target.getBoundingClientRect();
-      const distance = Math.max(top - rect.bottom, rect.top - bottom, 0);
-      const side = rect.top >= bottom ? "forward" : "backward";
-      const lead = side === this.direction ? 320 : 144;
-      const outside = distance >= 448;
-      if (outside && !intersects) this.nearby.delete(target);
-      this.targets.get(target)?.(
-        outside ? "outside" : distance === 0 ? "visible" : distance <= lead ? "near" : "retained",
-        distance,
-      );
+      const geometry = transcriptTargetGeometry(viewport, target, this.direction);
+      const { distance, region } = geometry;
+      if (region === "outside" && !intersects) this.nearby.delete(target);
+      this.targets.get(target)?.(region, distance);
     }
   }
 }

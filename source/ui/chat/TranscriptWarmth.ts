@@ -1,3 +1,9 @@
+import {
+  transcriptRetentionMargin,
+  transcriptTargetGeometry,
+  transcriptViewportGeometry,
+  type TranscriptScrollDirection,
+} from "./transcript/TranscriptGeometry.ts";
 import { visibleTranscriptArea } from "./transcript/TranscriptVisibleArea.ts";
 
 export const Warmth = {
@@ -10,7 +16,7 @@ export const Warmth = {
 } as const;
 
 export type WarmthPriority = (typeof Warmth)[keyof typeof Warmth];
-export type ScrollDirection = "forward" | "backward";
+export type ScrollDirection = TranscriptScrollDirection;
 type Observer = (
   priority: WarmthPriority,
   distance: number,
@@ -29,9 +35,6 @@ export function hasTranscriptPin(element: HTMLElement): boolean {
   );
 }
 
-const symmetricLead = 144;
-const forwardLead = 320;
-const retentionMargin = 448;
 const viewports = new WeakMap<HTMLElement, TranscriptWarmth>();
 
 export function observeTranscriptWarmth(
@@ -81,7 +84,7 @@ class TranscriptWarmth {
         }
         this.schedule();
       },
-      { root, rootMargin: `${retentionMargin}px 0px` },
+      { root, rootMargin: `${transcriptRetentionMargin}px 0px` },
     );
     this.resize = new ResizeObserver(this.schedule);
     this.resize.observe(this.area);
@@ -121,35 +124,24 @@ class TranscriptWarmth {
   };
 
   private measure() {
-    const { root, area, nearby } = this;
-    // Display:none has no geometry and is not evidence of leaving the warm window.
-    // Keep the last layout until the scrollport has a box again.
-    if (!area.clientHeight) return;
+    const { root, nearby } = this;
+    const height = this.area.clientHeight;
+    if (!height) return;
     const movement = root.scrollTop - this.top;
     this.top = root.scrollTop;
     if (movement !== 0) this.direction = movement > 0 ? "forward" : "backward";
     if (!nearby.size) return;
-    const port = root.getBoundingClientRect();
-    const top = port.top + root.clientTop;
-    const bottom = top + area.clientHeight;
+    const viewport = transcriptViewportGeometry(root, height);
+    if (!viewport) return;
     for (const [target, intersects] of nearby) {
-      const rect = target.getBoundingClientRect();
-      const distance = Math.max(top - rect.bottom, rect.top - bottom, 0);
-      const side = rect.top >= bottom ? "forward" : "backward";
-      const lead = this.direction === side ? forwardLead : symmetricLead;
-      const outside = distance >= retentionMargin;
-      if (outside && !intersects) nearby.delete(target);
+      const geometry = transcriptTargetGeometry(viewport, target, this.direction);
+      const { distance, height, region } = geometry;
+      if (region === "outside" && !intersects) nearby.delete(target);
       this.targets.get(target)?.(
-        outside
-          ? Warmth.outside
-          : distance === 0
-            ? Warmth.visible
-            : distance <= lead
-              ? Warmth.warm
-              : Warmth.retained,
+        region === "near" ? Warmth.warm : Warmth[region],
         distance,
         this.direction,
-        rect.height,
+        height,
       );
     }
   }

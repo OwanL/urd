@@ -1,12 +1,7 @@
 import { RequestError } from "../http/RequestError.ts";
 import { errorMessage, requestErrorDescription } from "../http/ErrorMessages.ts";
 import { newUuid } from "../Uuid.ts";
-import {
-  applyContinuationReceipt,
-  applyReceipt,
-  beginContinuation,
-  idleChatSelection,
-} from "../chat/ChatState.ts";
+import { applyReceipt, beginContinuation, idleChatSelection } from "../chat/ChatState.ts";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { SessionClient } from "../sessions/SessionClient.ts";
 import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
@@ -35,6 +30,7 @@ type SubmissionCoordinator = {
     operationId: string,
     controller: AbortController | null,
   ): void;
+  acceptContinuation(id: string, operationId: string, receipt: ContinuationReceipt): void;
   endContinuationReceiptRead(id: string, operationId: string): void;
   refreshSnapshot(): void;
 };
@@ -150,115 +146,58 @@ export class SubmissionCommands {
     )
       return null;
 
+    const { operationId } = original;
     const controller = retry ? null : new AbortController();
-    this.coordinator.beginContinuationReceiptRead(id, original.operationId, controller);
+    const current = () =>
+      !controller?.signal.aborted &&
+      this.access.read().chats[id]?.pendingContinuation?.original.operationId === operationId;
+    const update = (status: "sending" | "uncertain" | null, error: string | null) =>
+      this.access.updateChat(id, (chat) => ({
+        ...chat,
+        pendingContinuation: status ? { original, status } : null,
+        error,
+      }));
+    this.coordinator.beginContinuationReceiptRead(id, operationId, controller);
+    let conflict: RequestError | undefined;
     try {
-      if (
-        retry &&
-        !this.access.updateChat(id, (previous) =>
-          previous.pendingContinuation?.original.operationId === original.operationId
-            ? {
-                ...previous,
-                pendingContinuation: { ...previous.pendingContinuation, status: "sending" },
-                error: null,
-              }
-            : previous,
-        )
-      )
+      if (!current()) return null;
+      if (retry && !update("sending", null))
         throw new Error("The original Continue could not be journaled; it was not dispatched.");
-      const receipt = retry
-        ? await this.client.continueSession(id, original)
-        : await this.client.getContinuationReceipt(id, original.operationId, controller?.signal);
-      if (receipt === null) throw new Error("No receipt found. Continue remains uncertain.");
-      this.resolveContinuation(id, original, receipt);
+      let receipt: ContinuationReceipt | null;
+      try {
+        receipt = retry
+          ? await this.client.continueSession(id, original)
+          : await this.client.getContinuationReceipt(id, operationId, controller?.signal);
+      } catch (cause) {
+        // An exact retry may conflict after the original was already accepted.
+        if (!retry || !(cause instanceof RequestError) || cause.status !== 409 || !current())
+          throw cause;
+        conflict = cause;
+        receipt = await this.client.getContinuationReceipt(id, operationId);
+      }
+      if (!current()) return null;
+      if (receipt) this.coordinator.acceptContinuation(id, operationId, receipt);
+      else if (conflict)
+        update(null, `Continue was rejected: ${requestErrorDescription(conflict)}`);
+      else update("uncertain", "No receipt found. Continue remains uncertain.");
       return receipt;
     } catch (cause) {
-      if (
-        controller?.signal.aborted ||
-        this.access.read().chats[id]?.pendingContinuation?.original.operationId !==
-          original.operationId
-      )
-        return null;
-      if (retry && cause instanceof RequestError && cause.status === 409)
-        return await this.resolveContinuationConflict(id, original, cause);
-      this.markContinuationUncertain(id, original, errorMessage(cause));
+      if (current())
+        update(
+          "uncertain",
+          conflict ? `Continue outcome is uncertain: ${errorMessage(cause)}` : errorMessage(cause),
+        );
       return null;
     } finally {
-      this.coordinator.endContinuationReceiptRead(id, original.operationId);
+      this.coordinator.endContinuationReceiptRead(id, operationId);
       this.coordinator.refreshSnapshot();
     }
   }
 
-  private async resolveContinuationConflict(
-    id: string,
-    original: ContinuationSubmission,
-    conflict: RequestError,
-  ): Promise<ContinuationReceipt | null> {
-    try {
-      const receipt = await this.client.getContinuationReceipt(id, original.operationId);
-      if (receipt) {
-        this.resolveContinuation(id, original, receipt);
-        return receipt;
-      }
-      this.access.updateChat(id, (previous) =>
-        previous.pendingContinuation?.original.operationId === original.operationId
-          ? {
-              ...previous,
-              pendingContinuation: null,
-              error: `Continue was rejected: ${requestErrorDescription(conflict)}`,
-            }
-          : previous,
-      );
-    } catch (cause) {
-      this.markContinuationUncertain(
-        id,
-        original,
-        `Continue outcome is uncertain: ${errorMessage(cause)}`,
-      );
-    }
-    return null;
-  }
-
-  private resolveContinuation(
-    id: string,
-    original: ContinuationSubmission,
-    receipt: ContinuationReceipt,
-  ): void {
-    this.access.updateChat(id, (previous) =>
-      previous.pendingContinuation?.original.operationId === original.operationId
-        ? applyContinuationReceipt(previous, id, receipt)
-        : previous,
-    );
-  }
-
-  private markContinuationUncertain(
-    id: string,
-    original: ContinuationSubmission,
-    error: string,
-  ): void {
-    this.access.updateChat(id, (previous) =>
-      previous.pendingContinuation?.original.operationId === original.operationId
-        ? {
-            ...previous,
-            pendingContinuation: { ...previous.pendingContinuation, status: "uncertain" },
-            error,
-          }
-        : previous,
-    );
-  }
-
-  private applyMessageReceipt(id: string, submissionId: string, receipt: UserMessageReceipt): void {
-    this.access.updateChat(id, (previous) =>
-      previous.pending?.original.submissionId === submissionId
-        ? applyReceipt(previous, id, receipt)
-        : previous,
-    );
-  }
-
   private async reconcile(id: string, retry: boolean): Promise<UserMessageReceipt | null> {
-    const original = this.access.read().chats[id]?.pending?.original;
+    const pending = this.access.read().chats[id]?.pending;
     if (
-      !original ||
+      !pending ||
       this.coordinator.isChecking(id) ||
       (retry && (!this.access.canPersist() || this.coordinator.executionSettingsSaving(id))) ||
       (!retry && document.hidden)
@@ -266,45 +205,39 @@ export class SubmissionCommands {
       return null;
 
     const controller = retry ? null : new AbortController();
+    const { original } = pending;
+    const { submissionId } = original;
+    const current = () =>
+      !controller?.signal.aborted &&
+      this.access.read().chats[id]?.pending?.original.submissionId === submissionId;
+    const update = (status: "sending" | "uncertain", error: string | null) =>
+      this.access.updateChat(id, (chat) => ({ ...chat, pending: { ...pending, status }, error }));
+    const accept = (receipt: UserMessageReceipt) => {
+      if (!current()) return null;
+      this.access.updateChat(id, (chat) => applyReceipt(chat, id, receipt));
+      return receipt;
+    };
     this.coordinator.beginReceiptRead(id, controller);
     try {
-      if (
-        retry &&
-        !this.access.updateChat(id, (previous) =>
-          previous.pending
-            ? { ...previous, pending: { ...previous.pending, status: "sending" }, error: null }
-            : previous,
-        )
-      )
+      if (!current()) return null;
+      if (retry && !update("sending", null))
         throw new Error("The original Send could not be journaled; it was not dispatched.");
       const receipt = retry
         ? await this.client.submitMessage(id, original)
         : await this.client.getMessageReceipt(id, original.submissionId, controller?.signal);
       if (receipt === null) throw new Error("No receipt found. Send remains uncertain.");
-      this.applyMessageReceipt(id, original.submissionId, receipt);
-      return receipt;
+      return accept(receipt);
     } catch (cause) {
-      if (controller?.signal.aborted) return null;
+      if (!current()) return null;
       if (retry && cause instanceof RequestError && cause.status === 400) {
         try {
           const receipt = await this.client.getMessageReceipt(id, original.submissionId);
-          if (receipt) {
-            this.applyMessageReceipt(id, original.submissionId, receipt);
-            return receipt;
-          }
+          if (receipt) return accept(receipt);
         } catch {
           // A failed receipt read cannot establish whether the submission was admitted.
         }
       }
-      this.access.updateChat(id, (previous) =>
-        previous.pending?.original.submissionId === original.submissionId
-          ? {
-              ...previous,
-              pending: { ...previous.pending, status: "uncertain" },
-              error: errorMessage(cause),
-            }
-          : previous,
-      );
+      if (current()) update("uncertain", errorMessage(cause));
       return null;
     } finally {
       this.coordinator.endReceiptRead(id);

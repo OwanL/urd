@@ -21,17 +21,19 @@ export class PromptQueueCommands {
   private readonly client: PromptQueueClient;
   private readonly access: WorkspaceCommandAccess;
   private readonly refreshSession: () => void;
-  private readonly reading = new Map<string, AbortController>();
-  private readonly writing = new Set<string>();
+  private readonly requests = new Map<string, AbortController | null>();
+  private readonly retireStart: (id: string, operationId: string) => void;
 
   constructor(
     client: PromptQueueClient,
     access: WorkspaceCommandAccess,
     refreshSession: () => void,
+    retireStart: (id: string, operationId: string) => void,
   ) {
     this.client = client;
     this.access = access;
     this.refreshSession = refreshSession;
+    this.retireStart = retireStart;
   }
 
   enqueue(
@@ -92,16 +94,16 @@ export class PromptQueueCommands {
     const checking = operation === "check";
     if (
       !original ||
-      this.writing.has(id) ||
-      this.reading.has(id) ||
+      this.requests.has(id) ||
       !this.access.canPersist() ||
       (checking && (document.hidden || journal.status !== "uncertain"))
     )
       return null;
 
     const controller = checking ? new AbortController() : null;
-    if (controller) this.reading.set(id, controller);
-    else this.writing.add(id);
+    const current = () =>
+      this.access.read().chats[id]?.pendingPrompt?.original.submissionId === original.submissionId;
+    this.requests.set(id, controller);
     try {
       if (
         operation === "retry" &&
@@ -115,38 +117,33 @@ export class PromptQueueCommands {
       const receipt = checking
         ? await this.client.getPromptQueueReceipt(id, original.submissionId, controller?.signal)
         : await this.client.enqueuePrompt(id, original);
-      if (controller?.signal.aborted) return null;
+      if (controller?.signal.aborted || !current()) return null;
       if (!receipt) throw new Error("No queue receipt found.");
-      const saved = this.access.updateChat(id, (previous) =>
-        previous.pendingPrompt?.original.submissionId === original.submissionId
-          ? applyPromptQueueReceipt(previous, id, receipt)
-          : previous,
+      const saved = this.access.updateChat(id, (chat) =>
+        applyPromptQueueReceipt(chat, id, receipt),
       );
+      if (receipt.status === "removed") this.retireStart(id, original.submissionId);
       return saved ? receipt : null;
     } catch (cause) {
-      if (controller?.signal.aborted) return null;
+      if (controller?.signal.aborted || !current()) return null;
       const refused =
         operation === "enqueue" && cause instanceof RequestError && cause.status === 400;
-      this.access.updateChat(id, (previous) =>
-        previous.pendingPrompt?.original.submissionId === original.submissionId
-          ? {
-              ...previous,
-              pendingPrompt: refused ? undefined : { ...journal, status: "uncertain" },
-              promptQueueError: refused
-                ? `Message not queued: ${requestErrorDescription(cause)}`
-                : errorMessage(cause),
-            }
-          : previous,
-      );
+      this.access.updateChat(id, (previous) => ({
+        ...previous,
+        pendingPrompt: refused ? undefined : { ...journal, status: "uncertain" },
+        promptQueueError: refused
+          ? `Message not queued: ${requestErrorDescription(cause)}`
+          : errorMessage(cause),
+      }));
+      if (refused) this.retireStart(id, original.submissionId);
       return null;
     } finally {
-      if (controller) this.reading.delete(id);
-      else this.writing.delete(id);
+      this.requests.delete(id);
       this.refreshSession();
     }
   }
 
   abortReads() {
-    for (const controller of this.reading.values()) controller.abort();
+    for (const controller of this.requests.values()) controller?.abort();
   }
 }

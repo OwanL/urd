@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { flush } from "../support/Deferred.ts";
 import { RequestError } from "../../http/RequestError.ts";
 import { appendDraftImage, capturePromptDraft, editDraft } from "../../chat/ChatState.ts";
 import { maxUserImages } from "../../chat/user-images/ImagePaste.ts";
@@ -8,6 +9,7 @@ import { nextSnapshotOrder } from "../../sessions/SessionSnapshot.ts";
 import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import {
   commands,
+  receipt,
   deferred,
   emptyClient,
   firstExecutionId,
@@ -399,11 +401,11 @@ void test("a disconnected queue Resume survives reload and interrupt does not wa
   );
   assert.equal(workspace.read().chats[sessionId]?.queueStart?.operationId, operationId);
   reloaded.observeSnapshot(snapshot(), null, nextSnapshotOrder());
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await flush();
   assert.equal(workspace.read().chats[sessionId]?.queueStart?.operationId, operationId);
   releaseStillActive = false;
   reloaded.observeSnapshot(snapshot(), null, nextSnapshotOrder());
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await flush();
   assert.equal(workspace.read().chats[sessionId]?.queueStart, undefined);
   assert.equal(workspace.read().chats[sessionId]?.draft, "newer draft");
 });
@@ -445,14 +447,14 @@ void test("after reload a lost empty queue Resume acknowledgement is reconciled 
     assert.equal(workspace.reload().chats[sessionId]?.queueStart?.operationId, operationId);
     const reloaded = commands(workspace.access, client);
     reloaded.observeSnapshot(snapshot(), null, nextSnapshotOrder());
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await flush();
     assert.equal(workspace.read().chats[sessionId]?.queueStart?.operationId, operationId);
     assert.equal(snapshots, 0);
 
     receipt = { operationId, interruptId: hold, status: "released" };
     reloaded.observeSnapshot(snapshot(), null, nextSnapshotOrder());
     await checked.promise;
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await flush();
     assert.equal(workspace.reload().chats[sessionId]?.queueStart, undefined);
     assert.equal(snapshots, 1);
   } finally {
@@ -480,3 +482,107 @@ void test("a queue Resume is not posted if its exact journal could not be saved"
     /journal could not be saved/,
   );
 });
+
+for (const alreadySettled of [false, true])
+  void test(`queue start coalesces observations during a ${alreadySettled ? "terminal" : "running"} read`, async () => {
+    const workspace = fixture();
+    const first = deferred<ReturnType<typeof snapshot>>();
+    let reads = 0;
+    const settled = snapshot({
+      lastSettlement: { executionId: firstExecutionId, outcome: "completed" },
+    });
+    const running = snapshot({ unsettledExecutionId: firstExecutionId });
+    const coordinator = commands(workspace.access, {
+      ...emptyClient(),
+      async enqueuePrompt(id, submission) {
+        return { sessionId: id, submission, status: "queued" };
+      },
+      async getMessageReceipt(_, submissionId) {
+        return receipt({
+          submissionId,
+          text: "submitted text",
+          expectedHistoryRevision: 7,
+          llmSelection: selection,
+        });
+      },
+      async getSnapshot() {
+        return ++reads === 1 ? first.promise : settled;
+      },
+    });
+    await coordinator.enqueuePrompt(sessionId, snapshot(), selection);
+    coordinator.observeSnapshot(running, null, nextSnapshotOrder());
+    await flush();
+    for (let i = 0; i < 3; i++) coordinator.observeSnapshot(settled, null, nextSnapshotOrder());
+    assert.equal(reads, 1);
+    first.resolve(alreadySettled ? settled : running);
+    await flush();
+    assert.equal(reads, alreadySettled ? 1 : 2);
+    assert.equal(workspace.durable().chats[sessionId]?.queueStart, undefined);
+    assert.equal(coordinator.canClose(sessionId, "idle"), true);
+  });
+
+void test("queue Resume rechecks a busy receipt and then a busy release snapshot without replay", async () => {
+  const workspace = fixture();
+  const missing = deferred<QueueResumeReceipt | null>();
+  const running = deferred<ReturnType<typeof snapshot>>();
+  let receipts = 0,
+    snapshots = 0,
+    posts = 0;
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    async resumePromptQueue() {
+      posts++;
+      throw new Error("lost");
+    },
+    async getPromptQueueResumeReceipt(_, operationId) {
+      if (++receipts === 1) return missing.promise;
+      return { operationId, interruptId: firstExecutionId, status: "released" };
+    },
+    async getSnapshot() {
+      return ++snapshots === 1 ? running.promise : snapshot();
+    },
+  });
+  await coordinator.resumePromptQueue(sessionId, firstExecutionId);
+  const operationId = workspace.durable().chats[sessionId]!.queueStart!.operationId;
+  const observe = () => coordinator.observeSnapshot(snapshot(), null, nextSnapshotOrder());
+  observe();
+  observe();
+  assert.equal(receipts, 1);
+  missing.resolve(null);
+  await flush();
+  assert.equal(receipts, 2);
+  assert.equal(snapshots, 1);
+  observe();
+  observe();
+  assert.equal(snapshots, 1);
+  running.resolve(snapshot({ promptQueueResumeOperationId: operationId }));
+  await flush();
+  assert.equal(snapshots, 2);
+  assert.equal(posts, 1);
+  assert.equal(workspace.durable().chats[sessionId]?.queueStart, undefined);
+});
+
+for (const retry of [false, true])
+  void test(`a removed prompt receipt on ${retry ? "retry" : "check"} retires its exact start`, async () => {
+    const workspace = fixture();
+    let posts = 0;
+    const coordinator = commands(workspace.access, {
+      ...emptyClient(),
+      async enqueuePrompt(_, submission) {
+        if (++posts === 1) throw new Error("lost");
+        return { sessionId, submission, status: "removed" };
+      },
+      async getPromptQueueReceipt() {
+        const submission = workspace.durable().chats[sessionId]!.pendingPrompt!.original;
+        return { sessionId, submission, status: "removed" };
+      },
+    });
+    await coordinator.enqueuePrompt(sessionId, snapshot(), selection);
+    assert.ok(workspace.durable().chats[sessionId]?.queueStart);
+    const receipt = retry
+      ? await coordinator.retryEnqueuePrompt(sessionId)
+      : await withVisibleDocument(() => coordinator.checkPromptQueueReceipt(sessionId));
+    assert.equal(receipt?.status, "removed");
+    assert.equal(posts, retry ? 2 : 1);
+    assert.equal(workspace.durable().chats[sessionId]?.queueStart, undefined);
+  });

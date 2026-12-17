@@ -25,6 +25,7 @@ import type {
 import type { ContinuationReceipt } from "../sessions/inputs/Continuation.ts";
 import type {
   QueueStartJournal,
+  QueueResumeReceipt,
   StartInterruptReceipt,
   StartOperation,
 } from "../sessions/inputs/StartOperation.ts";
@@ -46,17 +47,22 @@ import type { UserMessageReceipt } from "../sessions/inputs/UserMessageSubmissio
 
 export type WorkspaceStopState = ChatStopState & {
   readonly observeAfter: number;
-  readonly interruptId?: string;
+  readonly priorInterruptId?: string;
 };
-type WorkspaceCompactionState = ChatCompactionState;
+type Observation = () => Promise<void> | void;
+type ObservationKey = string | WorkspaceStopState | ChatResumeState;
+type QueueRelease = Extract<QueueStartJournal, { kind: "queueResume" }>;
 
-export interface WorkspaceCommandState {
+export interface WorkspaceCommandState extends CommandTables {
   readonly closing: ReadonlySet<string>;
   readonly unconfirmedCloses: ReadonlySet<string>;
   readonly closeError: { readonly sessionId: string; readonly message: string } | null;
   readonly savingSubagentProviders: ReadonlySet<string>;
   readonly subagentProviderError: { readonly sessionId: string; readonly message: string } | null;
-  readonly compactions: Readonly<Record<string, WorkspaceCompactionState>>;
+}
+
+interface CommandTables {
+  readonly compactions: Readonly<Record<string, ChatCompactionState>>;
   readonly stopping: Readonly<Record<string, WorkspaceStopState>>;
   readonly resuming: Readonly<Record<string, ChatResumeState>>;
   readonly checking: Readonly<Record<string, boolean>>;
@@ -124,18 +130,18 @@ export class WorkspaceCommands {
   private readonly refreshSnapshot: () => void;
   private readonly preferenceSaveBlocks: (command: "execute") => boolean;
   private state = emptyWorkspaceCommandState;
-  private readonly checks = new Set<string>();
-  private readonly receiptReads = new Map<string, AbortController>();
-  private readonly continuationChecks = new Map<string, string>();
-  private readonly continuationReceiptReads = new Map<string, AbortController>();
+  private readonly receiptReads = new Map<string, AbortController | null>();
+  private readonly continuationChecks = new Map<
+    string,
+    { operationId: string; controller: AbortController | null }
+  >();
   private readonly stoppingRequests = new Set<string>();
-  private readonly stopAdmissions = new Map<string, Promise<StopReceipt | null>>();
-  private readonly queueStartReads = new Set<string>();
-  private readonly queueSnapshotReads = new Set<string>();
+  private readonly stopAdmissions = new Map<
+    WorkspaceStopState,
+    { request: Promise<StopReceipt | null>; observed?: SessionSnapshot }
+  >();
+  private readonly observations = new Map<ObservationKey, Observation | null>();
   private readonly queueStartFences = new Map<string, number>();
-  private readonly resumeChecks = new Set<string>();
-  private readonly stopChecks = new Set<string>();
-  private readonly settlementReads = new Set<string>();
 
   constructor(
     client: WorkspaceCommandClient,
@@ -151,39 +157,41 @@ export class WorkspaceCommands {
     this.preferenceSaveBlocks = preferenceSaveBlocks;
     this.removals = new PendingInputRemovalCommands(client, {
       get: (key) => this.state.pendingInputRemovals[key],
-      set: (key, state) => this.setPendingInputRemoval(key, state),
+      set: (key, state) => this.setEntry("pendingInputRemovals", key, state),
       knownExecutionId: (id) => this.access.read().chats[id]?.knownExecutionId ?? null,
       observeSnapshot: (snapshot, knownWhenRead) => this.observeSnapshot(snapshot, knownWhenRead),
       refreshSnapshot,
     });
     this.compactions = new CompactionCommands(client, {
       get: (id) => this.state.compactions[id],
-      set: (id, state) => this.setCompaction(id, state),
+      set: (id, state) => this.setEntry("compactions", id, state),
       refreshSnapshot,
     });
-    this.promptQueue = new PromptQueueCommands(client, access, refreshSnapshot);
+    this.promptQueue = new PromptQueueCommands(client, access, refreshSnapshot, (id, operationId) =>
+      this.clearQueueStart(id, operationId),
+    );
     this.submissions = new SubmissionCommands(client, access, {
       executionSettingsSaving: (id) => this.executionSettingsSaving(id),
       isCompacting: (id) => this.isCompacting(id),
       isStopping: (id) => this.state.stopping[id]?.pending === true,
       hasPendingInputRemoval: (id) => this.hasPendingInputRemoval(id),
-      isChecking: (id) => this.checks.has(id),
-      isCheckingContinuation: (id, operationId) => this.continuationChecks.get(id) === operationId,
+      isChecking: (id) => this.receiptReads.has(id),
+      isCheckingContinuation: (id, operationId) =>
+        this.continuationChecks.get(id)?.operationId === operationId,
       beginReceiptRead: (id, controller) => {
-        if (controller) this.receiptReads.set(id, controller);
-        this.checks.add(id);
-        this.setChecking(id, true);
+        this.receiptReads.set(id, controller);
+        this.setEntry("checking", id, true);
       },
       endReceiptRead: (id) => {
-        this.checks.delete(id);
         this.receiptReads.delete(id);
-        this.setChecking(id, false);
+        this.setEntry("checking", id, null);
       },
       beginContinuationReceiptRead: (id, operationId, controller) => {
-        if (controller) this.continuationReceiptReads.set(id, controller);
-        this.continuationChecks.set(id, operationId);
-        this.setCheckingContinuation(id, true);
+        this.continuationChecks.set(id, { operationId, controller });
+        this.setEntry("checkingContinuations", id, true);
       },
+      acceptContinuation: (id, operationId, receipt) =>
+        this.acceptContinuation(id, operationId, receipt),
       endContinuationReceiptRead: (id, operationId) => this.finishContinuation(id, operationId),
       refreshSnapshot,
     });
@@ -349,31 +357,18 @@ export class WorkspaceCommands {
       !chat?.knownExecutionId &&
       !chat?.pending &&
       !chat?.pendingContinuation;
-    let startId: string | undefined;
-    return this.promptQueue
-      .enqueue(
-        id,
-        snapshot,
-        selection,
-        (operationId) => {
-          if (this.access.read().chats[id]?.queueStart?.operationId === operationId) {
-            startId = operationId;
-            this.queueStartFences.set(id, nextSnapshotOrder());
-          }
-          onJournaled?.(operationId);
-        },
-        draft,
-        startsWork,
-      )
-      .then((receipt) => {
-        if (
-          startId &&
-          (receipt?.status === "removed" ||
-            (!receipt && !this.access.read().chats[id]?.pendingPrompt))
-        )
-          this.clearQueueStart(id, startId);
-        return receipt;
-      });
+    return this.promptQueue.enqueue(
+      id,
+      snapshot,
+      selection,
+      (operationId) => {
+        if (this.access.read().chats[id]?.queueStart?.operationId === operationId)
+          this.queueStartFences.set(id, nextSnapshotOrder());
+        onJournaled?.(operationId);
+      },
+      draft,
+      startsWork,
+    );
   }
 
   checkPromptQueueReceipt(id: string) {
@@ -386,23 +381,22 @@ export class WorkspaceCommands {
     return this.promptQueue.reconcile(id, "retry");
   }
 
-  continueSession(
+  async continueSession(
     id: string,
     snapshot: SessionSnapshot,
     canContinue: boolean,
     defaultSelection: LlmSelection | null = null,
   ): Promise<void> {
-    if (this.state.closing.has(id) || !canContinue || this.state.resuming[id])
-      return Promise.resolve();
+    if (this.state.closing.has(id) || !canContinue || this.state.resuming[id]) return;
     const stopping = this.state.stopping[id];
     const executionId = snapshot.unsettledExecutionId;
     const interrupting =
       stopping?.pending && stopping.action === "interrupt" && stopping.executionId === executionId;
     const checkpoint = interrupting ? stopping.interruptId : snapshot.interruptId;
-    if (!executionId || (!interrupting && !checkpoint))
-      return this.submissions
-        .continueSession(id, snapshot, canContinue, defaultSelection)
-        .then(() => {});
+    if (!executionId || (!interrupting && !checkpoint)) {
+      await this.submissions.continueSession(id, snapshot, canContinue, defaultSelection);
+      return;
+    }
 
     const operationId = newUuid();
     const state: ChatResumeState = {
@@ -410,39 +404,26 @@ export class WorkspaceCommands {
       operationId,
       phase: interrupting && !checkpoint ? "waiting-for-interrupt" : "admitting",
     };
-    this.setResuming(id, state);
-    const pendingStop = interrupting ? this.stopAdmissions.get(id) : undefined;
-    return (async () => {
-      const receipt = pendingStop ? await pendingStop : null;
-      const interruptId = checkpoint ?? receipt?.interruptId;
-      if (!interruptId || (pendingStop && !receipt)) {
-        if (this.state.resuming[id]?.operationId === operationId) this.setResuming(id, null);
-        return;
-      }
-      if (this.state.resuming[id]?.operationId !== operationId) return;
-      this.setResuming(id, { ...state, interruptId, phase: "admitting" });
-      const resumed = await this.submissions.continueSession(
-        id,
-        { ...snapshot, unsettledExecutionId: executionId, canContinue: true, interruptId },
-        true,
-        defaultSelection,
-        { operationId, interruptId },
-      );
-      if (this.state.resuming[id]?.operationId !== operationId) return;
-      if (
-        resumed?.sessionId === id &&
-        resumed.operationId === operationId &&
-        resumed.executionId === executionId
-      ) {
-        this.setResuming(id, { ...state, interruptId, phase: "accepted" });
-        void this.checkResumed(id, operationId, executionId);
-      } else if (
-        this.access.read().chats[id]?.pendingContinuation?.original.operationId === operationId
-      ) {
-        this.setResuming(id, { ...state, interruptId, phase: "admitting" });
-      } else this.setResuming(id, null);
-    })();
+    this.setEntry("resuming", id, state);
+    const pendingStop = interrupting ? this.stopAdmissions.get(stopping)?.request : undefined;
+    const receipt = pendingStop ? await pendingStop : null;
+    if (this.status.resuming[id] !== state) return;
+    const interruptId = checkpoint ?? receipt?.interruptId;
+    if (!interruptId || (pendingStop && !receipt)) {
+      this.setEntry("resuming", id, null);
+      return;
+    }
+    this.setEntry("resuming", id, { ...state, interruptId, phase: "admitting" });
+    await this.submissions.continueSession(
+      id,
+      { ...snapshot, unsettledExecutionId: executionId, canContinue: true, interruptId },
+      true,
+      defaultSelection,
+      { operationId, interruptId },
+    );
+    this.clearUnadmittedResume(id, operationId);
   }
+
   checkReceipt(id: string): Promise<UserMessageReceipt | null> {
     return this.submissions.checkReceipt(id);
   }
@@ -508,10 +489,6 @@ export class WorkspaceCommands {
     );
   }
 
-  private setCompaction(id: string, compaction: WorkspaceCompactionState): void {
-    this.publish({ compactions: { ...this.state.compactions, [id]: compaction } });
-  }
-
   removePendingInput(
     id: string,
     executionId: string,
@@ -547,12 +524,12 @@ export class WorkspaceCommands {
       resume.phase === "waiting-for-interrupt"
     ) {
       // No request has been sent; the old execution's checkpoint stays intact.
-      this.setResuming(id, null);
+      this.setEntry("resuming", id, null);
       return null;
     }
     const previousStop = this.state.stopping[id];
     const pending: StartInterruptState = { start, pending: true, confirmed: false };
-    this.setStartInterrupt(id, pending);
+    this.setEntry("startInterrupts", id, pending);
     try {
       const receipt = await this.client.interruptStart(id, start);
       if (
@@ -564,12 +541,12 @@ export class WorkspaceCommands {
       )
         throw new Error("Interrupt acknowledgement did not match the start.");
       if (this.state.startInterrupts[id] !== pending) return receipt;
-      this.setStartInterrupt(id, { start, pending: false, confirmed: true });
+      this.setEntry("startInterrupts", id, { start, pending: false, confirmed: true });
       this.applyStartInterrupt(id, start, receipt, previousStop);
       return receipt;
     } catch (cause) {
       if (this.state.startInterrupts[id] === pending)
-        this.setStartInterrupt(id, {
+        this.setEntry("startInterrupts", id, {
           start,
           pending: false,
           confirmed: false,
@@ -588,8 +565,9 @@ export class WorkspaceCommands {
     previousStop: WorkspaceStopState | undefined,
   ): void {
     const { operationId, kind } = start;
+    const queue = kind === "queue" || kind === "queueResume";
     if (kind === "continuation") {
-      if (this.state.resuming[id]?.operationId === operationId) this.setResuming(id, null);
+      if (this.state.resuming[id]?.operationId === operationId) this.setEntry("resuming", id, null);
       if (receipt.status !== "stale") {
         if (this.access.read().chats[id]?.pendingContinuation?.original.operationId === operationId)
           this.access.updateChat(id, (chat) => ({
@@ -597,37 +575,32 @@ export class WorkspaceCommands {
             pendingContinuation: null,
             knownExecutionId: receipt.executionId ?? chat.knownExecutionId,
           }));
-        if (this.continuationChecks.get(id) === operationId) {
-          this.continuationReceiptReads.get(id)?.abort();
-          this.finishContinuation(id, operationId);
-        }
+        this.finishContinuation(id, operationId, true);
       }
     } else if (kind === "message" && receipt.status === "prevented") {
       if (this.access.read().chats[id]?.pending?.original.submissionId === operationId)
         this.access.updateChat(id, (chat) => ({ ...chat, pending: null }));
     }
-    if (kind === "queue" || kind === "queueResume") this.clearQueueStart(id, operationId);
+    if (queue) this.clearQueueStart(id, operationId);
     if (receipt.status !== "requested" || !receipt.interruptId) return;
     const observeAfter = nextSnapshotOrder();
-    if (receipt.executionId) {
-      if (this.state.stopping[id] === previousStop) {
-        const executionId = receipt.executionId;
-        if (
-          (kind === "queue" || kind === "queueResume") &&
-          this.access.read().chats[id]?.knownExecutionId === null
-        )
-          this.access.updateChat(id, (chat) => ({ ...chat, knownExecutionId: executionId }));
-        this.setStopping(id, {
-          executionId: receipt.executionId,
-          action: "interrupt",
-          pending: true,
-          error: null,
-          observeAfter,
-          interruptId: receipt.interruptId,
-          ...(kind === "continuation" ? { expectedResumeOperationId: operationId } : {}),
-        });
-      }
-    } else this.setQueueHold(id, { interruptId: receipt.interruptId, observeAfter });
+    const { executionId, interruptId } = receipt;
+    if (!executionId) {
+      this.setEntry("queueHolds", id, { interruptId, observeAfter });
+      return;
+    }
+    if (this.state.stopping[id] !== previousStop) return;
+    if (queue && this.access.read().chats[id]?.knownExecutionId === null)
+      this.access.updateChat(id, (chat) => ({ ...chat, knownExecutionId: executionId }));
+    this.setEntry("stopping", id, {
+      executionId,
+      action: "interrupt",
+      pending: true,
+      error: null,
+      observeAfter,
+      interruptId,
+      ...(kind === "continuation" ? { expectedResumeOperationId: operationId } : {}),
+    });
   }
 
   async resumePromptQueue(id: string, interruptId: string): Promise<void> {
@@ -646,34 +619,19 @@ export class WorkspaceCommands {
     }
     try {
       const receipt = await this.client.resumePromptQueue(id, interruptId, operationId);
-      if (this.access.read().chats[id]?.queueStart?.operationId !== operationId) return;
-      if (
-        receipt.operationId !== operationId ||
-        receipt.interruptId !== interruptId ||
-        !["released", "stale"].includes(receipt.status)
-      )
-        throw new Error("Resume acknowledgement did not match the queue hold.");
-      if (receipt.status === "released") {
-        this.queueStartFences.set(id, nextSnapshotOrder());
-        this.confirmQueueRelease(id, start);
-        void this.checkQueueSnapshot(id, operationId);
-      } else this.clearQueueStart(id, operationId);
-      if (this.state.queueHolds[id]?.interruptId === interruptId) this.setQueueHold(id, null);
+      this.applyQueueRelease(id, start, receipt);
     } catch (cause) {
       // Keep the exact release target when acknowledgement was lost. A held queue
       // is not proof that the earlier release request will never reach the server.
-      if (
-        this.access.read().chats[id]?.queueStart?.operationId === operationId &&
-        !this.state.startInterrupts[id]?.pending
-      )
-        this.setStartInterrupt(id, {
+      if (!this.currentQueueStart(id, start)) return;
+      if (!this.state.startInterrupts[id]?.pending)
+        this.setEntry("startInterrupts", id, {
           start,
           pending: false,
           confirmed: false,
           error: `Resume acknowledgement uncertain: ${errorMessage(cause)}`,
         });
-      if (this.access.read().chats[id]?.queueStart?.operationId === operationId)
-        void this.checkQueueReleaseReceipt(id, start);
+      this.checkQueueStart(id, start);
     } finally {
       this.refreshSnapshot();
     }
@@ -702,7 +660,15 @@ export class WorkspaceCommands {
       observeAfter: nextSnapshotOrder(),
       error: null,
     };
-    this.setStopping(id, pending);
+    this.setEntry("stopping", id, pending);
+    const finish = (next: WorkspaceStopState | null) => {
+      if (this.state.stopping[id] !== pending) return;
+      this.setEntry("stopping", id, next);
+      // A drain can be published before the acknowledgement supplies its checkpoint.
+      // Recheck after admission instead of accepting a pre-acknowledgement frame.
+      const observed = this.stopAdmissions.get(pending)?.observed;
+      if (next && observed) this.checkStop(next, observed);
+    };
     const request = (async (): Promise<StopReceipt | null> => {
       try {
         const receipt = await this.client.stopExecution(
@@ -710,6 +676,7 @@ export class WorkspaceCommands {
           executionId,
           expectedAction,
           resumeId ?? undefined,
+          expectedAction === "endPaused" ? (snapshot.interruptId ?? undefined) : undefined,
         );
         if (
           receipt.executionId !== executionId ||
@@ -719,46 +686,43 @@ export class WorkspaceCommands {
               (receipt.action === "interrupt" && !receipt.interruptId)))
         )
           throw new Error("Stop was not acknowledged.");
-        if (this.state.stopping[id] === pending)
-          this.setStopping(
-            id,
-            receipt.status === "settled"
-              ? null
-              : {
-                  ...pending,
-                  observeAfter: nextSnapshotOrder(),
-                  ...(receipt.interruptId ? { interruptId: receipt.interruptId } : {}),
-                },
-          );
+        finish(
+          receipt.status === "settled"
+            ? null
+            : {
+                ...pending,
+                observeAfter: nextSnapshotOrder(),
+                ...(receipt.interruptId ? { interruptId: receipt.interruptId } : {}),
+              },
+        );
         if (resumeId && this.state.resuming[id]?.operationId === resumeId)
-          this.setResuming(id, null);
+          this.setEntry("resuming", id, null);
         return receipt;
       } catch (cause) {
-        if (this.state.stopping[id] === pending) {
-          const stale =
-            cause instanceof RequestError &&
-            cause.status === 409 &&
-            isRecord(cause.responseBody) &&
-            cause.responseBody.status === "stale";
-          this.setStopping(id, {
-            ...pending,
-            pending: false,
-            error: stale
-              ? "Stop was rejected because the run changed state."
-              : `Stop acknowledgement uncertain: ${errorMessage(cause)}`,
-          });
-        }
+        const stale =
+          cause instanceof RequestError &&
+          cause.status === 409 &&
+          isRecord(cause.responseBody) &&
+          cause.responseBody.status === "stale";
+        finish({
+          ...pending,
+          ...(snapshot.interruptId ? { priorInterruptId: snapshot.interruptId } : {}),
+          pending: false,
+          error: stale
+            ? "Stop was rejected because the run changed state."
+            : `Stop acknowledgement uncertain: ${errorMessage(cause)}`,
+        });
         return null;
       } finally {
         this.stoppingRequests.delete(requestKey);
         this.refreshSnapshot();
       }
     })();
-    this.stopAdmissions.set(id, request);
+    this.stopAdmissions.set(pending, { request });
     try {
       await request;
     } finally {
-      if (this.stopAdmissions.get(id) === request) this.stopAdmissions.delete(id);
+      this.stopAdmissions.delete(pending);
     }
   }
 
@@ -770,19 +734,8 @@ export class WorkspaceCommands {
     this.observeQueueStart(snapshot, readOrder);
     this.observeContinuation(snapshot);
     const resume = this.state.resuming[snapshot.sessionId];
-    if (
-      resume?.phase === "admitting" &&
-      !this.access.read().chats[snapshot.sessionId]?.pendingContinuation &&
-      (snapshot.pendingResumeOperationId === resume.operationId ||
-        snapshot.activeResumeOperationId === resume.operationId)
-    )
-      this.setResuming(snapshot.sessionId, { ...resume, phase: "accepted" });
-    if (
-      this.state.resuming[snapshot.sessionId]?.phase === "accepted" &&
-      resume &&
-      snapshot.pendingResumeOperationId !== resume.operationId
-    )
-      void this.checkResumed(snapshot.sessionId, resume.operationId, resume.executionId);
+    if (resume?.phase === "accepted" && snapshot.pendingResumeOperationId !== resume.operationId)
+      this.checkResumed(snapshot.sessionId, resume);
     const compaction = this.state.compactions[snapshot.sessionId];
     const observedId = snapshot.manualCompactionId ?? snapshot.queuedCompactionId;
     if (
@@ -790,7 +743,7 @@ export class WorkspaceCommands {
       (!compaction ||
         (compaction.phase === "settled" && compaction.cancelledOperationId !== observedId))
     ) {
-      this.setCompaction(snapshot.sessionId, {
+      this.setEntry("compactions", snapshot.sessionId, {
         phase: "observing",
         operationId: observedId,
         queued: observedId === snapshot.queuedCompactionId,
@@ -812,30 +765,18 @@ export class WorkspaceCommands {
         snapshot.unsettledExecutionId === null &&
         snapshot.queuedInputExecutionId !== executionId
       )
-        void this.checkExecutionSettlement(snapshot.sessionId, executionId);
+        this.checkExecutionSettlement(snapshot.sessionId, executionId);
     }
 
     const stopping = this.state.stopping[snapshot.sessionId];
     if (!stopping || readOrder === undefined || readOrder <= stopping.observeAfter) return;
 
-    const interruptionDrained =
-      stopping.interruptId &&
-      !snapshot.stopRequested &&
-      snapshot.interruptId === stopping.interruptId &&
-      snapshot.pauses?.some(({ reason }) => reason === "interrupted");
-    if (
-      stopping.interruptId &&
-      (snapshot.unsettledExecutionId !== stopping.executionId ||
-        snapshot.interruptId !== stopping.interruptId)
-    ) {
-      void this.checkStopReplaced(snapshot.sessionId, stopping);
+    const admission = this.stopAdmissions.get(stopping);
+    if (admission && !snapshot.requiresRecovery) {
+      admission.observed = snapshot;
       return;
     }
-    if (
-      snapshot.requiresRecovery ||
-      (interruptionDrained && !this.state.resuming[snapshot.sessionId])
-    )
-      this.setStopping(snapshot.sessionId, null);
+    this.observeStop(snapshot, stopping);
   }
 
   private observeContinuation(snapshot: SessionSnapshot): void {
@@ -851,222 +792,298 @@ export class WorkspaceCommands {
       : snapshot.unsettledExecutionId === executionId ||
         snapshot.lastSettlement?.executionId === executionId;
     if (!observed) return;
-    this.access.updateChat(id, (chat) =>
-      chat.pendingContinuation?.original.operationId === operationId
-        ? applyContinuationReceipt(chat, id, { sessionId: id, operationId, executionId })
-        : chat,
-    );
-    if (this.continuationChecks.get(id) === operationId) {
-      this.continuationReceiptReads.get(id)?.abort();
-      this.finishContinuation(id, operationId);
-    }
+    this.acceptContinuation(id, operationId, { sessionId: id, operationId, executionId }, true);
+    this.finishContinuation(id, operationId, true);
   }
 
-  private observeQueueStart(
-    snapshot: SessionSnapshot,
-    readOrder?: number,
-    authoritative = false,
-  ): void {
+  private acceptContinuation(
+    id: string,
+    operationId: string,
+    receipt: ContinuationReceipt,
+    observed = false,
+  ) {
+    if (this.access.read().chats[id]?.pendingContinuation?.original.operationId !== operationId)
+      return;
+    this.access.updateChat(id, (chat) => applyContinuationReceipt(chat, id, receipt));
+    const resume = this.state.resuming[id];
+    if (
+      resume?.phase !== "admitting" ||
+      resume.operationId !== operationId ||
+      resume.executionId !== receipt.executionId
+    )
+      return;
+    const accepted = { ...resume, phase: "accepted" } as const;
+    this.setEntry("resuming", id, accepted);
+    // Snapshot observations schedule their own check once the pending generation drains.
+    if (!observed) this.checkResumed(id, accepted);
+  }
+
+  private clearUnadmittedResume(id: string, operationId: string) {
+    const resume = this.state.resuming[id];
+    if (
+      resume?.operationId === operationId &&
+      resume.phase === "admitting" &&
+      this.access.read().chats[id]?.pendingContinuation?.original.operationId !== operationId
+    )
+      this.setEntry("resuming", id, null);
+  }
+
+  private observeQueueStart(snapshot: SessionSnapshot, readOrder?: number): void {
+    if (readOrder === undefined) return;
     const id = snapshot.sessionId;
     const hold = this.state.queueHolds[id];
-    if (hold && readOrder !== undefined && readOrder > hold.observeAfter)
-      this.setQueueHold(id, null);
+    if (hold && readOrder > hold.observeAfter) this.setEntry("queueHolds", id, null);
     const start = this.access.read().chats[id]?.queueStart;
-    const interrupt = this.state.startInterrupts[id];
     if (
       !start ||
-      readOrder === undefined ||
       readOrder <= (this.queueStartFences.get(id) ?? 0) ||
-      (interrupt?.start.operationId === start.operationId && interrupt.pending)
+      !this.currentQueueStart(id, start)
     )
       return;
     if (start.kind === "queueResume") {
       if (snapshot.promptQueueResumeOperationId === start.operationId) {
         if (!start.releaseConfirmed) this.confirmQueueRelease(id, start);
-      } else if (start.releaseConfirmed && snapshot.promptQueueInterruptId !== start.interruptId) {
-        // A delayed transcript frame can describe idle before the release. Confirm
-        // that neither this hold nor its released work is still addressable.
-        if (authoritative) this.clearQueueStart(id, start.operationId);
-        else void this.checkQueueSnapshot(id, start.operationId);
-      } else if (!start.releaseConfirmed) void this.checkQueueReleaseReceipt(id, start);
+        return;
+      }
+      if (start.releaseConfirmed && snapshot.promptQueueInterruptId === start.interruptId) return;
     } else if (snapshot.promptQueueInterruptId) {
       this.clearQueueStart(id, start.operationId);
-    } else if (!this.queueStartReads.has(start.operationId)) {
-      void this.checkQueueStart(id, start);
+      return;
     }
+    this.checkQueueStart(id, start);
   }
 
-  private async checkQueueReleaseReceipt(
-    id: string,
-    start: Extract<QueueStartJournal, { kind: "queueResume" }>,
-  ): Promise<void> {
+  private currentQueueStart(id: string, start: QueueStartJournal) {
+    const current = this.access.read().chats[id]?.queueStart;
+    const interrupt = this.state.startInterrupts[id];
+    return (
+      current?.operationId === start.operationId &&
+      current.kind === start.kind &&
+      !(interrupt?.start.operationId === start.operationId && interrupt.pending) &&
+      (current.kind === "queue" ||
+        (start.kind === "queueResume" &&
+          current.interruptId === start.interruptId &&
+          current.releaseConfirmed === start.releaseConfirmed))
+    );
+  }
+
+  private applyQueueRelease(id: string, start: QueueRelease, receipt: QueueResumeReceipt) {
+    if (!this.currentQueueStart(id, start)) return;
     const { operationId, interruptId } = start;
-    if (this.queueStartReads.has(operationId)) return;
-    this.queueStartReads.add(operationId);
-    try {
-      const receipt = await this.client.getPromptQueueResumeReceipt(
-        id,
-        operationId,
-        AbortSignal.timeout(5_000),
-      );
-      if (
-        !receipt ||
-        receipt.operationId !== operationId ||
-        receipt.interruptId !== interruptId ||
-        this.access.read().chats[id]?.queueStart?.operationId !== operationId ||
-        (this.state.startInterrupts[id]?.start.operationId === operationId &&
-          this.state.startInterrupts[id]?.pending)
-      )
-        return;
-      if (receipt.status === "stale") this.clearQueueStart(id, operationId);
-      else if (receipt.status === "released") {
-        this.queueStartFences.set(id, nextSnapshotOrder());
-        this.confirmQueueRelease(id, start);
-        await this.checkQueueSnapshot(id, operationId);
-      }
-    } catch {
-      // Missing acknowledgement is not proof the release request will never arrive.
-    } finally {
-      this.queueStartReads.delete(operationId);
-    }
+    if (
+      receipt.operationId !== operationId ||
+      receipt.interruptId !== interruptId ||
+      !["released", "stale"].includes(receipt.status)
+    )
+      throw new Error("Resume acknowledgement did not match the queue hold.");
+    if (receipt.status === "released") {
+      this.queueStartFences.set(id, nextSnapshotOrder());
+      const confirmed = this.confirmQueueRelease(id, start);
+      this.checkQueueStart(id, confirmed);
+    } else this.clearQueueStart(id, operationId);
+    if (this.state.queueHolds[id]?.interruptId === interruptId)
+      this.setEntry("queueHolds", id, null);
   }
 
-  private async checkQueueSnapshot(id: string, operationId: string): Promise<void> {
-    if (this.queueSnapshotReads.has(operationId)) return;
-    this.queueSnapshotReads.add(operationId);
-    const readOrder = nextSnapshotOrder();
-    try {
-      const snapshot = await this.client.getSnapshot(id, AbortSignal.timeout(5_000));
-      if (
-        snapshot.sessionId === id &&
-        this.access.read().chats[id]?.queueStart?.operationId === operationId
-      )
-        this.observeQueueStart(snapshot, readOrder, true);
-    } catch {
-      // A later snapshot can reconcile the journal; never replay the release.
-    } finally {
-      this.queueSnapshotReads.delete(operationId);
-    }
+  private checkQueueStart(id: string, start: QueueStartJournal) {
+    // Receipt and snapshot checks can overlap if a release is confirmed mid-read.
+    const phase = start.kind === "queueResume" && start.releaseConfirmed ? "snapshot" : "receipt";
+    void this.scheduleObservation(`${phase}/${id}/${start.operationId}`, () => {
+      if (this.currentQueueStart(id, start))
+        return this.readQueueStart(id, start, AbortSignal.timeout(5_000));
+    });
   }
 
-  private async checkQueueStart(id: string, start: QueueStartJournal): Promise<void> {
-    this.queueStartReads.add(start.operationId);
-    try {
-      const deadline = AbortSignal.timeout(5_000);
-      const receipt = await this.client.getMessageReceipt(id, start.operationId, deadline);
-      if (!receipt) {
-        const queued = await this.client.getPromptQueueReceipt(id, start.operationId, deadline);
-        if (
-          queued?.sessionId === id &&
-          queued.submission.submissionId === start.operationId &&
-          queued.status === "removed" &&
-          this.access.read().chats[id]?.queueStart?.operationId === start.operationId
-        )
-          this.clearQueueStart(id, start.operationId);
+  private async readQueueStart(id: string, start: QueueStartJournal, deadline: AbortSignal) {
+    const { operationId } = start;
+    if (start.kind === "queueResume") {
+      if (!start.releaseConfirmed) {
+        const receipt = await this.client.getPromptQueueResumeReceipt(id, operationId, deadline);
+        if (receipt) this.applyQueueRelease(id, start, receipt);
         return;
       }
-      if (
-        receipt.sessionId !== id ||
-        receipt.submission.submissionId !== start.operationId ||
-        receipt.acceptance !== "accepted" ||
-        !receipt.executionId ||
-        this.access.read().chats[id]?.queueStart?.operationId !== start.operationId
-      )
-        return;
+      // A delayed transcript frame can describe idle before release. Verify that
+      // neither the old hold nor its released work is still addressable.
+      const order = nextSnapshotOrder();
       const snapshot = await this.client.getSnapshot(id, deadline);
       if (
-        snapshot.sessionId !== id ||
-        this.access.read().chats[id]?.queueStart?.operationId !== start.operationId ||
-        !executionSettled(snapshot, receipt.executionId, receipt.executionId)
-      )
-        return;
-      this.clearQueueStart(id, start.operationId);
-    } catch {
-      // Admission may not have happened yet; observe again on the next update.
-    } finally {
-      this.queueStartReads.delete(start.operationId);
-    }
-  }
-
-  private async checkStopReplaced(id: string, stopping: WorkspaceStopState): Promise<void> {
-    if (this.stopChecks.has(id)) return;
-    this.stopChecks.add(id);
-    try {
-      const snapshot = await this.client.getSnapshot(id, AbortSignal.timeout(5_000));
-      if (
-        this.state.stopping[id] === stopping &&
-        !this.state.resuming[id] &&
-        (snapshot.unsettledExecutionId !== stopping.executionId ||
-          (stopping.interruptId && snapshot.interruptId !== stopping.interruptId))
-      )
-        this.setStopping(id, null);
-    } catch {
-      // An unavailable observation cannot establish that the target changed.
-    } finally {
-      this.stopChecks.delete(id);
-    }
-  }
-
-  private async checkResumed(id: string, operationId: string, executionId: string): Promise<void> {
-    if (this.resumeChecks.has(id)) return;
-    this.resumeChecks.add(id);
-    try {
-      const snapshot = await this.client.getSnapshot(id, AbortSignal.timeout(5_000));
-      const resume = this.state.resuming[id];
-      const applied =
-        snapshot.activeResumeOperationId === operationId &&
-        !snapshot.pendingResumeOperationId &&
-        !snapshot.stopRequested &&
-        !snapshot.pauses?.some(({ reason }) => reason === "interrupted") &&
-        snapshot.stopAction === "interrupt";
-      const superseded =
-        (snapshot.pendingResumeOperationId && snapshot.pendingResumeOperationId !== operationId) ||
-        (!snapshot.pendingResumeOperationId &&
-          ((snapshot.activeResumeOperationId && snapshot.activeResumeOperationId !== operationId) ||
-            (resume?.interruptId &&
-              snapshot.interruptId &&
-              snapshot.interruptId !== resume.interruptId)));
-      // This read starts after Resume was accepted. A quick settlement or successor
-      // is authoritative too; waiting only for the resumed driver can miss it entirely.
-      const settled = executionSettled(snapshot, executionId, executionId);
-      if (
         snapshot.sessionId === id &&
-        resume?.operationId === operationId &&
-        !(
-          this.state.startInterrupts[id]?.pending &&
-          this.state.startInterrupts[id]?.start.operationId === operationId
-        ) &&
-        this.state.stopping[id]?.expectedResumeOperationId !== operationId &&
-        (settled || (snapshot.unsettledExecutionId === executionId && (applied || superseded)))
-      ) {
-        this.setResuming(id, null);
-        const stopping = this.state.stopping[id];
-        if (stopping?.executionId === executionId && !stopping.expectedResumeOperationId)
-          this.setStopping(id, null);
-        this.refreshSnapshot();
-      }
-    } catch {
-      // A failed observation does not repeat or infer the command.
-    } finally {
-      this.resumeChecks.delete(id);
+        this.currentQueueStart(id, start) &&
+        order > (this.queueStartFences.get(id) ?? 0) &&
+        snapshot.promptQueueResumeOperationId !== operationId &&
+        snapshot.promptQueueInterruptId !== start.interruptId
+      )
+        this.clearQueueStart(id, operationId);
+      return;
     }
+    const receipt = await this.client.getMessageReceipt(id, operationId, deadline);
+    if (!this.currentQueueStart(id, start)) return;
+    if (!receipt) {
+      const queued = await this.client.getPromptQueueReceipt(id, operationId, deadline);
+      if (
+        queued?.sessionId === id &&
+        queued.submission.submissionId === operationId &&
+        queued.status === "removed" &&
+        this.currentQueueStart(id, start)
+      )
+        this.clearQueueStart(id, operationId);
+      return;
+    }
+    if (
+      receipt.sessionId !== id ||
+      receipt.submission.submissionId !== operationId ||
+      receipt.acceptance !== "accepted" ||
+      !receipt.executionId
+    )
+      return;
+    const snapshot = await this.client.getSnapshot(id, deadline);
+    if (
+      snapshot.sessionId === id &&
+      this.currentQueueStart(id, start) &&
+      executionSettled(snapshot, receipt.executionId, receipt.executionId)
+    )
+      this.clearQueueStart(id, operationId);
   }
 
-  private async checkExecutionSettlement(id: string, executionId: string): Promise<void> {
-    const key = `${id}:${executionId}`;
-    if (this.settlementReads.has(key)) return;
-    this.settlementReads.add(key);
-    try {
-      // A later run can replace the latest settlement. Unlike a streamed snapshot,
-      // this read starts after the tab recorded the execution receipt.
-      const snapshot = await this.client.getSnapshot(id, AbortSignal.timeout(5_000));
-      if (snapshot.sessionId === id && executionSettled(snapshot, executionId, executionId))
-        this.clearKnownExecution(id, executionId);
-    } catch {
-      // A failed read is not proof; the next snapshot can trigger another check.
-    } finally {
-      this.settlementReads.delete(key);
+  // Keep only the latest trailing check, including the checkpoint that prompted it.
+  // Each read verifies identity before dispatch and before applying its result.
+  private async scheduleObservation(key: ObservationKey, read: Observation) {
+    if (this.observations.has(key)) {
+      this.observations.set(key, read);
+      return;
     }
+    let next: Observation | null = read;
+    while (next) {
+      this.observations.set(key, null);
+      try {
+        await next();
+      } catch {
+        // Failed reads prove nothing. Only another observation requests a retry.
+      }
+      next = this.observations.get(key) ?? null;
+    }
+    this.observations.delete(key);
+  }
+
+  private checkSnapshot(
+    id: string,
+    key: ObservationKey,
+    current: () => boolean,
+    apply: (snapshot: SessionSnapshot) => void,
+  ) {
+    void this.scheduleObservation(key, async () => {
+      if (!current()) return;
+      const snapshot = await this.client.getSnapshot(id, AbortSignal.timeout(5_000));
+      if (snapshot.sessionId === id && current()) apply(snapshot);
+    });
+  }
+
+  private checkStop(stopping: WorkspaceStopState, observed: SessionSnapshot) {
+    const id = observed.sessionId;
+    this.checkSnapshot(
+      id,
+      stopping,
+      () => this.state.stopping[id] === stopping,
+      (snapshot) => this.observeStop(snapshot, stopping, observed),
+    );
+  }
+
+  private observeStop(
+    snapshot: SessionSnapshot,
+    stopping: WorkspaceStopState,
+    checkedAfter?: SessionSnapshot,
+  ) {
+    const { sessionId: id, interruptId } = snapshot;
+    const sameExecution = snapshot.unsettledExecutionId === stopping.executionId;
+    const replaced =
+      stopping.interruptId && (!sameExecution || interruptId !== stopping.interruptId);
+    const drained =
+      sameExecution &&
+      interruptId &&
+      !snapshot.stopRequested &&
+      snapshot.pauses?.some(({ reason }) => reason === "interrupted");
+    // Without an acknowledgement we can retire the warning on a verified pause,
+    // but cannot attribute a checkpoint to a specific Resume or admit one locally.
+    const lostInterrupt =
+      !stopping.pending &&
+      stopping.action === "interrupt" &&
+      !stopping.expectedResumeOperationId &&
+      !snapshot.activeResumeOperationId &&
+      !snapshot.pendingResumeOperationId &&
+      interruptId !== stopping.priorInterruptId &&
+      drained;
+    if (!checkedAfter && (replaced || lostInterrupt)) {
+      this.checkStop(stopping, snapshot);
+      return;
+    }
+    // Idle alone is not settlement evidence for a lost Stop or a saved pause.
+    const settled =
+      !stopping.interruptId && snapshot.lastSettlement?.executionId === stopping.executionId;
+    if (
+      settled ||
+      snapshot.requiresRecovery ||
+      (!this.state.resuming[id] &&
+        (replaced ||
+          (lostInterrupt && checkedAfter?.interruptId === interruptId) ||
+          (drained && interruptId === stopping.interruptId)))
+    )
+      this.setEntry("stopping", id, null);
+  }
+
+  private checkResumed(id: string, resume: ChatResumeState) {
+    const { operationId, executionId } = resume;
+    this.checkSnapshot(
+      id,
+      resume,
+      () => this.state.resuming[id] === resume,
+      (snapshot) => {
+        const applied =
+          snapshot.activeResumeOperationId === operationId &&
+          !snapshot.pendingResumeOperationId &&
+          !snapshot.stopRequested &&
+          !snapshot.pauses?.some(({ reason }) => reason === "interrupted") &&
+          snapshot.stopAction === "interrupt";
+        const superseded =
+          (snapshot.pendingResumeOperationId &&
+            snapshot.pendingResumeOperationId !== operationId) ||
+          (!snapshot.pendingResumeOperationId &&
+            ((snapshot.activeResumeOperationId &&
+              snapshot.activeResumeOperationId !== operationId) ||
+              (resume.interruptId &&
+                snapshot.interruptId &&
+                snapshot.interruptId !== resume.interruptId)));
+        // This read starts after Resume was accepted. A quick settlement or successor
+        // is authoritative too; waiting only for the resumed driver can miss it entirely.
+        const settled = executionSettled(snapshot, executionId, executionId);
+        if (
+          !(
+            this.state.startInterrupts[id]?.pending &&
+            this.state.startInterrupts[id]?.start.operationId === operationId
+          ) &&
+          this.state.stopping[id]?.expectedResumeOperationId !== operationId &&
+          (settled || (snapshot.unsettledExecutionId === executionId && (applied || superseded)))
+        ) {
+          this.setEntry("resuming", id, null);
+          const stopping = this.state.stopping[id];
+          if (stopping?.executionId === executionId && !stopping.expectedResumeOperationId)
+            this.setEntry("stopping", id, null);
+          this.refreshSnapshot();
+        }
+      },
+    );
+  }
+
+  private checkExecutionSettlement(id: string, executionId: string) {
+    // Unlike a streamed snapshot, this read starts after recording the receipt.
+    this.checkSnapshot(
+      id,
+      `settlement/${id}/${executionId}`,
+      () => this.access.read().chats[id]?.knownExecutionId === executionId,
+      (snapshot) => {
+        if (executionSettled(snapshot, executionId, executionId))
+          this.clearKnownExecution(id, executionId);
+      },
+    );
   }
 
   private clearKnownExecution(id: string, executionId: string): void {
@@ -1075,13 +1092,14 @@ export class WorkspaceCommands {
   }
 
   watchPendingReceipts(): () => void {
-    const reads = this.receiptReads;
-    const continuationReads = this.continuationReceiptReads;
+    const abortReads = () => {
+      for (const controller of this.receiptReads.values()) controller?.abort();
+      for (const { controller } of this.continuationChecks.values()) controller?.abort();
+      this.promptQueue.abortReads();
+    };
     const checkPending = () => {
       if (document.hidden) {
-        for (const controller of reads.values()) controller.abort();
-        for (const controller of continuationReads.values()) controller.abort();
-        this.promptQueue.abortReads();
+        abortReads();
         return;
       }
       for (const [id, chat] of Object.entries(this.access.read().chats)) {
@@ -1089,30 +1107,26 @@ export class WorkspaceCommands {
         if (chat.pendingPrompt?.status === "uncertain") void this.checkPromptQueueReceipt(id);
         if (chat.pendingContinuation?.status === "uncertain")
           void this.checkContinuationReceipt(id);
-        if (chat.queueStart?.kind === "queueResume") {
-          const start = chat.queueStart;
-          if (start.releaseConfirmed) void this.checkQueueSnapshot(id, start.operationId);
-          else void this.checkQueueReleaseReceipt(id, start);
-        }
+        if (chat.queueStart?.kind === "queueResume") this.checkQueueStart(id, chat.queueStart);
       }
     };
     checkPending();
     window.addEventListener("focus", checkPending);
     document.addEventListener("visibilitychange", checkPending);
     return () => {
-      for (const controller of reads.values()) controller.abort();
-      for (const controller of continuationReads.values()) controller.abort();
+      abortReads();
       window.removeEventListener("focus", checkPending);
       document.removeEventListener("visibilitychange", checkPending);
-      this.promptQueue.abortReads();
     };
   }
 
-  private finishContinuation(id: string, operationId: string): void {
-    if (this.continuationChecks.get(id) !== operationId) return;
+  private finishContinuation(id: string, operationId: string, cancel = false) {
+    const check = this.continuationChecks.get(id);
+    if (check?.operationId !== operationId) return;
+    if (cancel) check.controller?.abort();
     this.continuationChecks.delete(id);
-    this.continuationReceiptReads.delete(id);
-    this.setCheckingContinuation(id, false);
+    this.setEntry("checkingContinuations", id, null);
+    this.clearUnadmittedResume(id, operationId);
   }
 
   private clearQueueStart(id: string, operationId: string): void {
@@ -1120,68 +1134,25 @@ export class WorkspaceCommands {
     this.queueStartFences.delete(id);
     this.access.updateChat(id, (chat) => ({ ...chat, queueStart: undefined }));
     const interrupt = this.state.startInterrupts[id];
-    if (interrupt?.start.operationId === operationId && interrupt.error) {
-      const next = { ...this.state.startInterrupts };
-      delete next[id];
-      this.publish({ startInterrupts: next });
-    }
+    if (interrupt?.start.operationId === operationId && interrupt.error)
+      this.setEntry("startInterrupts", id, null);
   }
 
-  private confirmQueueRelease(
+  private confirmQueueRelease(id: string, start: QueueRelease) {
+    const confirmed = { ...start, releaseConfirmed: true };
+    this.access.updateChat(id, (chat) => ({ ...chat, queueStart: confirmed }));
+    return confirmed;
+  }
+
+  private setEntry<K extends keyof CommandTables>(
+    table: K,
     id: string,
-    start: Extract<QueueStartJournal, { kind: "queueResume" }>,
-  ): void {
-    this.access.updateChat(id, (chat) =>
-      chat.queueStart?.operationId === start.operationId
-        ? { ...chat, queueStart: { ...start, releaseConfirmed: true } }
-        : chat,
-    );
-  }
-
-  private setQueueHold(id: string, hold: WorkspaceCommandState["queueHolds"][string] | null): void {
-    const next = { ...this.state.queueHolds };
-    if (hold) next[id] = hold;
-    else delete next[id];
-    this.publish({ queueHolds: next });
-  }
-
-  private setStartInterrupt(id: string, state: StartInterruptState): void {
-    this.publish({ startInterrupts: { ...this.state.startInterrupts, [id]: state } });
-  }
-
-  private setCheckingContinuation(id: string, checking: boolean): void {
-    const next = { ...this.state.checkingContinuations };
-    if (checking) next[id] = true;
-    else delete next[id];
-    this.publish({ checkingContinuations: next });
-  }
-
-  private setPendingInputRemoval(key: string, state: PendingInputRemovalState | null): void {
-    const next = { ...this.state.pendingInputRemovals };
-    if (state) next[key] = state;
-    else delete next[key];
-    this.publish({ pendingInputRemovals: next });
-  }
-
-  private setChecking(id: string, checking: boolean): void {
-    const next = { ...this.state.checking };
-    if (checking) next[id] = true;
-    else delete next[id];
-    this.publish({ checking: next });
-  }
-
-  private setResuming(id: string, state: ChatResumeState | null): void {
-    const next = { ...this.state.resuming };
-    if (state) next[id] = state;
-    else delete next[id];
-    this.publish({ resuming: next });
-  }
-
-  private setStopping(id: string, state: WorkspaceStopState | null): void {
-    const next = { ...this.state.stopping };
-    if (state) next[id] = state;
-    else delete next[id];
-    this.publish({ stopping: next });
+    value: CommandTables[K][string] | null,
+  ) {
+    const next: Record<string, unknown> = { ...this.state[table] };
+    if (value === null) delete next[id];
+    else next[id] = value;
+    this.publish({ [table]: next });
   }
 
   private publish(update: Partial<WorkspaceCommandState>): void {

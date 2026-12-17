@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { flush } from "../support/Deferred.ts";
 import { RequestError } from "../../http/RequestError.ts";
 import { editDraft } from "../../chat/ChatState.ts";
 import type { ContinuationSubmission } from "../../sessions/inputs/Continuation.ts";
@@ -11,6 +12,7 @@ import {
   selection,
   fixture,
   commands,
+  deferred,
   continuableSnapshot,
   continuationReceipt,
   emptyClient,
@@ -250,4 +252,152 @@ void test("an uncertain interrupted Resume retains its checkpoint on reload with
   assert.equal(pending?.original.expectedInterruptId, nextExecutionId);
   assert.equal(workspace.read().chats[sessionId]?.draft, "submitted text");
   assert.equal(posts, 1);
+});
+
+const interrupted = snapshot({
+  unsettledExecutionId: firstExecutionId,
+  interruptId: nextExecutionId,
+  canContinue: true,
+});
+for (const recovery of [
+  "receipt",
+  "retry",
+  "conflict with receipt",
+  "rejection",
+  "pending snapshot",
+]) {
+  void test(`lost Resume acknowledgement: ${recovery}`, async () => {
+    const workspace = fixture();
+    const posts: ContinuationSubmission[] = [];
+    let reads = 0;
+    const accepted = (operationId: string) => ({
+      sessionId,
+      operationId,
+      executionId: firstExecutionId,
+    });
+    const coordinator = commands(workspace.access, {
+      ...emptyClient(),
+      async continueSession(_, submission) {
+        posts.push(structuredClone(submission));
+        if (posts.length === 1) throw new Error("lost");
+        if (recovery === "retry") return accepted(submission.operationId);
+        throw new RequestError(409, { error: "stale" });
+      },
+      async getContinuationReceipt(_, op) {
+        return recovery === "rejection" ? null : accepted(op);
+      },
+      async getSnapshot() {
+        reads++;
+        return continuableSnapshot();
+      },
+    });
+    await coordinator.continueSession(sessionId, interrupted, true);
+    const original = workspace.durable().chats[sessionId]!.pendingContinuation!.original;
+    if (recovery === "receipt")
+      await withVisibleDocument(() => coordinator.checkContinuationReceipt(sessionId));
+    else if (recovery === "pending snapshot") {
+      coordinator.observeSnapshot(
+        { ...interrupted, pendingResumeOperationId: original.operationId },
+        null,
+      );
+      assert.equal(reads, 0);
+      assert.equal(coordinator.status.resuming[sessionId]?.phase, "accepted");
+      coordinator.observeSnapshot(continuableSnapshot(), null);
+    } else await coordinator.retryOriginalContinuation(sessionId);
+    await flush();
+    assert.deepEqual(
+      posts,
+      recovery === "receipt" || recovery === "pending snapshot" ? [original] : [original, original],
+    );
+    assert.equal(workspace.durable().chats[sessionId]?.pendingContinuation, null);
+    if (recovery === "rejection")
+      assert.match(workspace.read().chats[sessionId]?.error ?? "", /rejected/);
+    assert.equal(coordinator.status.resuming[sessionId], undefined);
+    assert.equal(reads, recovery === "rejection" ? 0 : 1);
+  });
+}
+
+void test("foreign Resume receipts cannot accept a lost acknowledgement", async () => {
+  const workspace = fixture();
+  let reads = 0;
+  const mismatches = [
+    { sessionId: nextExecutionId },
+    { operationId: firstExecutionId },
+    { executionId: nextExecutionId },
+  ];
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    async continueSession() {
+      throw new Error("lost");
+    },
+    async getContinuationReceipt(_, operationId) {
+      return { sessionId, operationId, executionId: firstExecutionId, ...mismatches.pop() };
+    },
+    async getSnapshot() {
+      reads++;
+      return continuableSnapshot();
+    },
+  });
+  await coordinator.continueSession(sessionId, interrupted, true);
+  const original = workspace.durable().chats[sessionId]!.pendingContinuation!.original;
+  for (let i = 0; i < 3; i++) {
+    await withVisibleDocument(() => coordinator.checkContinuationReceipt(sessionId));
+    assert.deepEqual(workspace.durable().chats[sessionId]?.pendingContinuation?.original, original);
+    assert.equal(coordinator.status.resuming[sessionId]?.phase, "admitting");
+    assert.equal(reads, 0);
+  }
+});
+
+void test("an accepted Resume rechecks settlement observed during a pending-generation read", async () => {
+  const workspace = fixture();
+  const first = deferred<ReturnType<typeof snapshot>>();
+  let reads = 0;
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    async continueSession(_, original) {
+      return { ...continuationReceipt(original), executionId: firstExecutionId };
+    },
+    async getSnapshot() {
+      return ++reads === 1 ? first.promise : continuableSnapshot();
+    },
+  });
+  await coordinator.continueSession(sessionId, interrupted, true);
+  const operationId = coordinator.status.resuming[sessionId]!.operationId;
+  coordinator.observeSnapshot(continuableSnapshot(), null);
+  assert.equal(reads, 1);
+  first.resolve({ ...interrupted, pendingResumeOperationId: operationId });
+  await flush();
+  assert.equal(reads, 2);
+  assert.equal(coordinator.status.resuming[sessionId], undefined);
+});
+
+void test("an observed Resume supersedes its late receipt without re-admission", async () => {
+  const workspace = fixture();
+  const late = deferred<void>();
+  let reads = 0;
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    async continueSession() {
+      throw new Error("lost");
+    },
+    async getContinuationReceipt(_, operationId) {
+      await late.promise;
+      return { sessionId, operationId, executionId: firstExecutionId };
+    },
+    async getSnapshot() {
+      reads++;
+      return continuableSnapshot();
+    },
+  });
+  await coordinator.continueSession(sessionId, interrupted, true);
+  const operationId = coordinator.status.resuming[sessionId]!.operationId;
+  const check = withVisibleDocument(() => coordinator.checkContinuationReceipt(sessionId));
+  coordinator.observeSnapshot({ ...interrupted, activeResumeOperationId: operationId }, null);
+  await flush();
+  assert.equal(coordinator.status.resuming[sessionId], undefined);
+  coordinator.observeSnapshot(continuableSnapshot(), null);
+  late.resolve();
+  await check;
+  assert.equal(reads, 1);
+  assert.equal(workspace.durable().chats[sessionId]?.knownExecutionId, null);
 });

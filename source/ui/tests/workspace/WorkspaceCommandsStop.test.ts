@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { flush } from "../support/Deferred.ts";
 import { RequestError } from "../../http/RequestError.ts";
 import { nextSnapshotOrder } from "../../sessions/SessionSnapshot.ts";
 import type { StartInterruptReceipt } from "../../sessions/inputs/StartOperation.ts";
@@ -139,6 +140,99 @@ void test("interrupt Stop ignores a same-run drained snapshot started before ack
   assert.equal(coordinator.status.stopping[sessionId]?.pending, true);
   coordinator.observeSnapshot(drained, null, nextSnapshotOrder());
   assert.equal(coordinator.status.stopping[sessionId], undefined);
+});
+
+const interrupted = snapshot({
+  unsettledExecutionId: firstExecutionId,
+  interruptId: nextExecutionId,
+  pauses: [{ reason: "interrupted", providerId: null, providerName: null, agentCount: 1 }],
+});
+
+void test("a drain seen before Stop acknowledgement triggers a fresh check after it", async (t) => {
+  const acknowledged = deferred<StopReceipt>();
+  const fresh = deferred<ReturnType<typeof snapshot>>();
+  let reads = 0;
+  const coordinator = commands(fixture().access, {
+    ...emptyClient(undefined, () => acknowledged.promise),
+    getSnapshot: async () => {
+      reads++;
+      return fresh.promise;
+    },
+  });
+  const running = snapshot({ unsettledExecutionId: firstExecutionId });
+  const stop = coordinator.stop(sessionId, running, undefined);
+  coordinator.observeSnapshot(interrupted, null, nextSnapshotOrder());
+  assert.equal(reads, 0);
+  acknowledged.resolve({
+    executionId: firstExecutionId,
+    status: "requested",
+    outcome: null,
+    action: "interrupt",
+    interruptId: nextExecutionId,
+  });
+  await stop;
+  assert.equal(coordinator.status.stopping[sessionId]?.pending, true);
+  fresh.resolve(interrupted);
+  assert.equal(reads, 1);
+  await t.waitFor(() => assert.equal(coordinator.status.stopping[sessionId], undefined));
+});
+
+void test("a lost Interrupt checks the live checkpoint before retiring the error", async (t) => {
+  let live = interrupted;
+  let reads = 0;
+  const coordinator = commands(fixture().access, {
+    ...emptyClient(),
+    async stopExecution() {
+      throw new Error("lost");
+    },
+    async getSnapshot() {
+      reads++;
+      return live;
+    },
+  });
+  await coordinator.stop(
+    sessionId,
+    snapshot({ unsettledExecutionId: firstExecutionId }),
+    undefined,
+  );
+  const lost = coordinator.status.stopping[sessionId]!;
+  coordinator.observeSnapshot(interrupted, null, lost.observeAfter);
+  assert.equal(reads, 0);
+  for (const stale of [
+    { ...interrupted, stopRequested: true },
+    { ...interrupted, interruptId: firstExecutionId },
+    { ...interrupted, pendingResumeOperationId: nextExecutionId },
+  ]) {
+    live = stale;
+    coordinator.observeSnapshot(interrupted, null, nextSnapshotOrder());
+    await flush();
+    assert.equal(coordinator.status.stopping[sessionId], lost);
+  }
+  live = interrupted;
+  coordinator.observeSnapshot(interrupted, null, nextSnapshotOrder());
+  assert.equal(reads, 4);
+  await t.waitFor(() => assert.equal(coordinator.status.stopping[sessionId], undefined));
+});
+
+void test("a requested End paused waits for the target settlement", async () => {
+  const client = emptyClient();
+  let target: string | undefined;
+  const coordinator = commands(fixture().access, {
+    ...client,
+    stopExecution(...args) {
+      target = args[4];
+      return client.stopExecution(...args);
+    },
+  });
+  await coordinator.stop(sessionId, interrupted, undefined);
+  assert.equal(target, interrupted.interruptId);
+  coordinator.observeSnapshot(snapshot(), null, nextSnapshotOrder());
+  assert.equal(coordinator.status.stopping[sessionId]?.pending, true);
+  const settled = snapshot({
+    lastSettlement: { executionId: firstExecutionId, outcome: "cancelled" },
+  });
+  coordinator.observeSnapshot(settled, null, nextSnapshotOrder());
+  assert.equal(coordinator.canClose(sessionId, "idle"), true);
 });
 
 void test("a stale Stop reports the state change and does not keep the composer pending", async () => {
@@ -297,7 +391,7 @@ void test("same-run replacement is verified by an authoritative read, not an eve
   coordinator.observeSnapshot(replaced, null, nextSnapshotOrder());
   assert.equal(coordinator.status.stopping[sessionId]?.pending, true);
   firstRead.resolve({ ...running, stopRequested: true, interruptId: nextExecutionId });
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await flush();
   assert.equal(coordinator.status.stopping[sessionId]?.pending, true);
   coordinator.observeSnapshot(replaced, null, nextSnapshotOrder());
   secondRead.resolve({
@@ -305,7 +399,7 @@ void test("same-run replacement is verified by an authoritative read, not an eve
     stopRequested: true,
     interruptId: "20000000-0000-0000-0000-000000000004",
   });
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await flush();
   assert.equal(coordinator.status.stopping[sessionId], undefined);
 });
 
@@ -356,11 +450,11 @@ void test("a Resume remains locally fenced until its active generation is confir
     pendingResumeOperationId: operationId,
     activeResumeOperationId: nextExecutionId,
   });
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await flush();
   assert.equal(coordinator.status.resuming[sessionId]?.operationId, operationId);
   coordinator.observeSnapshot(running, null, nextSnapshotOrder());
   secondRead.resolve({ ...running, activeResumeOperationId: operationId });
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await flush();
   assert.equal(coordinator.status.resuming[sessionId], undefined);
 });
 
@@ -389,8 +483,39 @@ for (const replacement of ["newer-generation", "settled", "successor"] as const)
             lastSettlement: { executionId: firstExecutionId, outcome: "completed" },
           }),
     );
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await flush();
     assert.equal(coordinator.status.resuming[sessionId], undefined);
     assert.equal(coordinator.status.stopping[sessionId], undefined);
   });
 }
+
+void test("a lost Stop releases Close only after exact settlement past its fence", async () => {
+  const workspace = fixture();
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    async stopExecution() {
+      throw new Error("lost");
+    },
+  });
+  await coordinator.stop(
+    sessionId,
+    snapshot({ unsettledExecutionId: firstExecutionId }),
+    undefined,
+  );
+  const lost = coordinator.status.stopping[sessionId]!;
+  assert.equal(lost.pending, false);
+  const settled = snapshot({
+    lastSettlement: { executionId: firstExecutionId, outcome: "completed" },
+  });
+  coordinator.observeSnapshot(settled, null, lost.observeAfter);
+  coordinator.observeSnapshot(snapshot(), null, nextSnapshotOrder());
+  coordinator.observeSnapshot(
+    snapshot({ lastSettlement: { executionId: nextExecutionId, outcome: "completed" } }),
+    null,
+    nextSnapshotOrder(),
+  );
+  assert.equal(coordinator.status.stopping[sessionId], lost);
+  assert.equal(coordinator.canClose(sessionId, "idle"), false);
+  coordinator.observeSnapshot(settled, null, nextSnapshotOrder());
+  assert.equal(coordinator.canClose(sessionId, "idle"), true);
+});

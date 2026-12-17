@@ -12,7 +12,26 @@ internal static class PortableGit {
 #pragma warning restore S1075
   private static readonly byte[] expectedHash = Convert.FromHexString(Sha256);
 
-  internal static string FindOrInstall(string cacheRoot) {
+  // Let the server use its usual Git for Windows discovery when available.
+  internal static string? ResolveBash() => HasGitBash() ? null : FindOrInstall(Path.Combine(
+      Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Urd", "tools"));
+
+  private static bool HasGitBash() {
+    string[] roots = [Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+      Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+      Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs")];
+    if (roots.Where(root => !string.IsNullOrEmpty(root)).Any(root => File.Exists(Path.Combine(root, "Git", "bin", "bash.exe"))))
+      return true;
+    foreach (string entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)) {
+      string directory = entry.Trim().Trim('"');
+      if (directory.Length != 0 && File.Exists(Path.Combine(directory, "git.exe")) &&
+          (File.Exists(Path.Combine(directory, "..", "bin", "bash.exe")) || File.Exists(Path.Combine(directory, "bash.exe"))))
+        return true;
+    }
+    return false;
+  }
+
+  private static string FindOrInstall(string cacheRoot) {
     if (!OperatingSystem.IsWindows())
       throw new PlatformNotSupportedException("Portable Git is available only on Windows.");
     ArgumentException.ThrowIfNullOrWhiteSpace(cacheRoot);
@@ -29,7 +48,7 @@ internal static class PortableGit {
     string temporaryPath = Path.Combine(root, ".portable-git-" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(temporaryPath);
     try {
-      Console.WriteLine("Installing portable Git...");
+      Console.Error.WriteLine("Installing portable Git...");
       string downloadPath = Path.Combine(temporaryPath, "PortableGit.7z.exe");
       DownloadAndVerify(downloadPath);
 
@@ -49,7 +68,7 @@ internal static class PortableGit {
 
       if (!File.Exists(bashPath))
         throw new InvalidDataException("Portable Git could not be published to the cache.");
-      Console.WriteLine("Portable Git is ready.");
+      Console.Error.WriteLine("Portable Git is ready.");
       return bashPath;
     } finally {
       if (Directory.Exists(temporaryPath))

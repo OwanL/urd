@@ -147,6 +147,20 @@ internal sealed class BuildManagement : IAsyncDisposable {
     return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
   }
 
+  internal bool Portable { get; init; }
+  internal string? StopId { get; private set; }
+
+  internal string? StopPortable() {
+    lock (gate) {
+      if (!Portable || stateStore is not null || stopping)
+        return null;
+      StopId = Guid.NewGuid().ToString("N");
+      stopping = true;
+      requestShutdown();
+      return StopId;
+    }
+  }
+
   internal async Task<string?> ApplyAsync(string[] args) {
     if (args is ["keep", var keep]) {
       IResult result = await ConfirmAsync(keep);

@@ -12,7 +12,7 @@ export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
 cd "$work"; mkdir -p builder/source builder/docs builder/scripts; cd builder
 cp "$scripts/capture-source.mjs" "$scripts/release-git-exclude" scripts/
 cp "$scripts/../.gitattributes" "$scripts/../.gitignore" .
-for file in README.md LICENSE AGENTS.md .editorconfig scripts/build.sh Start.sh Host.sh \
+for file in README.md LICENSE AGENTS.md .editorconfig scripts/build.sh Start.sh Host.sh Host.ps1 \
   source/edited source/deleted docs/guide; do printf 'original\n' > "$file"; done
 printf 'echo original\r\n' > scripts/build.cmd
 mkdir -p source/vendor/fd/linux-x64

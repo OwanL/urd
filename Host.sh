@@ -78,8 +78,9 @@ if [[ -z $node ]]; then
 fi
 boot_build=$("$node" "$root/scripts/host-bootstrap.cjs" "$builds_root" "$state_file")
 args+=(--data-root "$data_root" --port "$port" --builds-root "$builds_root" --source-root "$source_root" --state-file "$state_file")
-# Preserve the ordinary exec and signal path. Opt-in also passes the open launch script.
-if [[ $seen == *' --standalone '* ]]; then
-  exec 9<"$root/Host.sh"
+unset URD_PORTABLE_START
+if [[ $seen == *' --standalone '* && $seen != *' --data-root '* && ${URD_SKIP_CLI_SETUP:-} != 1 &&
+      -z ${!URD_HOST_@} && ! ${URD_BUILD_OUTPUT_ROOT+x} ]]; then
+  export URD_PORTABLE_START=host
 fi
 exec "$boot_build/app/Urd.Server" --host "${args[@]}"

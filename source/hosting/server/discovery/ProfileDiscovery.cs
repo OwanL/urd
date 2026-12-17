@@ -14,7 +14,7 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
   private readonly CancellationTokenSource stop;
   private readonly Task serving;
 
-  private ProfileDiscovery(Socket listener, FileStream lease, int port, ProfileOperations? operations, CancellationToken stopping) {
+  private ProfileDiscovery(ProfileChannel listener, FileStream lease, int port, ProfileOperations? operations, CancellationToken stopping) {
     byte[] reply = new byte[ReplyBytes];
     reply[0] = Version;
     BinaryPrimitives.WriteUInt16LittleEndian(reply.AsSpan(1), checked((ushort)port));
@@ -25,25 +25,27 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
     serving = ServeAsync(listener, reply, operations, stop.Token);
   }
 
-  internal static bool Supported => OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
+  internal static bool Supported => OperatingSystem.IsMacOS()
+      ? RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+      : (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) && RuntimeInformation.ProcessArchitecture == Architecture.X64;
 
   internal static ProfileDiscovery? Listen(string root, FileStream lease, int port,
       CancellationToken stopping, ProfileOperations? operations = null) {
     if (!Supported || stopping.IsCancellationRequested)
       return null;
-    Socket? listener = null;
+    ProfileChannel? listener = null;
     try {
-      listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-      listener.Bind(LinuxProfileLease.Endpoint(root));
-      listener.Listen(4);
+      if (OperatingSystem.IsMacOS() && !DarwinProfileLease.Owns(root, Environment.ProcessId, hostLease: false))
+        return null;
+      listener = new ProfileChannel(root);
       return new ProfileDiscovery(listener, lease, port, operations, stopping);
-    } catch (Exception error) when (error is SocketException or NotSupportedException or EntryPointNotFoundException or IOException) {
+    } catch (Exception error) when (error is SocketException or NotSupportedException or EntryPointNotFoundException or IOException or UnauthorizedAccessException) {
       listener?.Dispose();
       return null;
     }
   }
 
-  private static async Task ServeAsync(Socket listener, byte[] reply, ProfileOperations? operations, CancellationToken stopping) {
+  private static async Task ServeAsync(ProfileChannel listener, byte[] reply, ProfileOperations? operations, CancellationToken stopping) {
     using (listener) {
       // Bound idle clients without letting a single slow request block status or open.
       await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => RespondAsync()));
@@ -53,11 +55,10 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
       await Task.Yield();
       try {
         while (!stopping.IsCancellationRequested) {
-          using var client = await listener.AcceptAsync(stopping);
+          using var stream = await listener.AcceptAsync(stopping);
           try {
-            if (!LinuxProfileLease.SameUser(client))
+            if (ProfileChannel.Peer(stream) <= 0)
               continue;
-            using var stream = new NetworkStream(client);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopping);
             deadline.CancelAfter(TimeSpan.FromMilliseconds(300));
             await stream.WriteAsync(reply, deadline.Token);
@@ -68,15 +69,15 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
               continue;
             deadline.Token.ThrowIfCancellationRequested();
             deadline.CancelAfter(TimeSpan.FromSeconds(2));
-            if (args is ["host", ..]) {
+            if (args is ["host", ..] or ["portable-stop"]) {
               // An accepted action may withdraw discovery before its admission reply.
               using var admission = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-              byte[] decision = await operations.HostAsync(client, args);
+              byte[] decision = args is ["portable-stop"] ? await operations.RunAsync(args) : await operations.HostAsync(stream, args);
               await WriteAsync(stream, decision, admission.Token);
               continue;
             }
             byte[] result = args is ["sql", ..]
-                ? await operations.Sql.QueryAsync(client, BinaryPrimitives.ReadInt32LittleEndian(reply.AsSpan(3)), request, stopping)
+                ? await operations.Sql.QueryAsync(stream, BinaryPrimitives.ReadInt32LittleEndian(reply.AsSpan(3)), request, stopping)
                 : await operations.RunAsync(args);
             if (result.Length <= MaximumResponse)
               await WriteAsync(stream, result, deadline.Token);
@@ -88,7 +89,7 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
         }
       } catch (OperationCanceledException) when (stopping.IsCancellationRequested) {
         // Listener withdrawn before profile drain.
-      } catch (SocketException) {
+      } catch (Exception error) when (error is SocketException or IOException or UnauthorizedAccessException) {
         // Loss of discovery must not stop the server.
       }
     }
@@ -107,16 +108,14 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     deadline.CancelAfter(TimeSpan.FromSeconds(1));
     try {
-      using var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-      await client.ConnectAsync(LinuxProfileLease.Endpoint(root), deadline.Token);
-      using var stream = new NetworkStream(client);
+      using var stream = await ProfileChannel.ConnectAsync(root, null, deadline.Token);
       byte[] reply = new byte[ReplyBytes];
       await stream.ReadExactlyAsync(reply, deadline.Token);
       int port = BinaryPrimitives.ReadUInt16LittleEndian(reply.AsSpan(1));
       int fd = BinaryPrimitives.ReadInt32LittleEndian(reply.AsSpan(3));
-      if (expectedChild is not null && LinuxProfileLease.Peer(client) != expectedChild)
+      if (expectedChild is not null && ProfileChannel.Peer(stream) != expectedChild)
         return null;
-      if (reply[0] != Version || port == 0 || fd < 0 || !LinuxProfileLease.Verify(client, root, fd) || deadline.IsCancellationRequested)
+      if (reply[0] != Version || port == 0 || fd < 0 || !ProfileChannel.Verify(stream, root, fd) || deadline.IsCancellationRequested)
         return null;
       var origin = new Uri($"http://127.0.0.1:{port}");
       if (args is [] or ["status" or "open"])
@@ -130,7 +129,7 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
       sent?.Invoke();
       byte[] result = await ReadAsync(stream, MaximumResponse, deadline.Token);
       using var document = JsonDocument.Parse(result);
-      if ((!LinuxProfileLease.Verify(client, root, fd) && args is not ["host", ..]) || deadline.IsCancellationRequested)
+      if ((args is not (["host", ..] or ["portable-stop"]) && !ProfileChannel.Verify(stream, root, fd)) || deadline.IsCancellationRequested)
         return null;
       return (origin, JsonSerializer.Serialize(document.RootElement));
     } catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) {

@@ -13,6 +13,8 @@ internal static class BuildHost {
       return false;
     try {
       var options = BuildHostOptions.Parse(args);
+      if (OperatingSystem.IsWindows() && options.GitBash is null)
+        options = options with { GitBash = Urd.Launcher.PortableGit.ResolveBash() };
       using var stopping = new CancellationTokenSource();
       using var terminate = OperatingSystem.IsWindows() ? null : PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => {
         context.Cancel = true;
@@ -44,8 +46,8 @@ internal static class BuildHost {
   internal static async Task<int> RunAsync(BuildHostOptions options, CancellationToken stopping = default) {
     Directory.CreateDirectory(options.DataRoot);
     Directory.CreateDirectory(Path.GetDirectoryName(options.StatePath)!);
-    using var hostLease = new FileStream(Path.Combine(options.DataRoot, "urd-host.lock"),
-        FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    using var hostLease = ProfileLease.Acquire(Path.Combine(options.DataRoot, "urd-host.lock"));
+    ProfileLaunch.CheckPredecessor(options.DataRoot);
     using var stateLease = new FileStream(options.StatePath + ".host.lock",
         FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     var store = new BuildHostStateStore(options.StatePath);
@@ -208,7 +210,7 @@ internal static class BuildHost {
           return 0;
         int code = child.ExitCode;
         // A failed drain is not permission to restore over the profile or launch another child.
-        if (control?.ObserveExit(code) == false)
+        if (control?.ObserveExit(code, timedOut: rollbackReason is not null) == false)
           return 1;
         if (trial is not null) {
           BuildTrialState? latest = store.Read().ActiveTrial;
@@ -266,13 +268,22 @@ internal static class BuildHost {
     return BuildCatalog.ResolveBuildDirectory(root, id) is null ? null : id;
   }
 
-  private static ProcessStartInfo StartInfo(BuildHostOptions options, string executable, string id, string? hostId, BuildTrialState? trial) {
+  private static ProcessStartInfo StartInfo(BuildHostOptions options, string executable, string id, string? hostId, BuildTrialState? trial) =>
+      StartInfo(options, executable, id, hostId, trial, OperatingSystem.IsWindows());
+
+  internal static ProcessStartInfo StartInfo(BuildHostOptions options, string executable, string id, string? hostId,
+      BuildTrialState? trial, bool isWindows) {
     var start = new ProcessStartInfo(executable) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(executable)!,
         RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
     start.ArgumentList.Add("--data-root"); start.ArgumentList.Add(options.DataRoot);
     start.ArgumentList.Add("--port"); start.ArgumentList.Add(options.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
     if (options.NoTray) start.ArgumentList.Add("--no-tray");
+    if (isWindows) {
+      start.ArgumentList.Add("--launcher-pipe");
+      start.ArgumentList.Add(Urd.Launcher.LauncherPipeName.ForProfile(options.DataRoot));
+    }
     if (options.GitBash is not null) { start.ArgumentList.Add("--git-bash"); start.ArgumentList.Add(options.GitBash); }
+    ProfileLaunch.PrepareChild(start, options);
     start.Environment.Remove(BuildHostProtocol.Generation);
     start.Environment[BuildHostProtocol.State] = options.StatePath;
     start.Environment[BuildHostProtocol.BuildsRoot] = options.BuildsRoot;

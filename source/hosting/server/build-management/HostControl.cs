@@ -6,11 +6,11 @@ namespace Urd.Server;
 
 // Only the host wait loop dispatches commands. A disconnect never cancels an admitted shutdown.
 internal sealed class HostControl(string root, FileStream lease, BuildHostStateStore store) : IDisposable {
-  private Socket? listener;
-  private Socket? caller;
+  private ProfileChannel? listener;
+  private Stream? caller;
   private string? action;
   private string? id;
-  private string? pendingExit;
+  private readonly HashSet<string> requestedExits = new(StringComparer.Ordinal);
   private HostRoute? route;
 
   internal bool Stopping => action == "stop";
@@ -19,49 +19,45 @@ internal sealed class HostControl(string root, FileStream lease, BuildHostStateS
 
   internal void Prepare(Process child, string build, string? attempt) {
     listener?.Dispose();
-    pendingExit = null;
+    requestedExits.Clear();
     route = new HostRoute(Environment.ProcessId, Guid.NewGuid().ToString("N"), build, attempt);
     child.StartInfo.Environment[BuildHostProtocol.Generation] = route.Generation;
-    listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-    listener.Bind(route.Endpoint);
-    listener.Listen(4);
+    listener = new ProfileChannel(root, route.Generation);
   }
 
   internal async Task WaitAsync(Process child, Task exited, Task deadline, CancellationToken stopping) {
     using var waiting = CancellationTokenSource.CreateLinkedTokenSource(stopping);
     while (!child.HasExited && !deadline.IsCompleted && !stopping.IsCancellationRequested) {
-      // After a lost admission reply only the child's exit can settle this request.
-      // Keep checking trial deadlines, but never let another command replace the intent.
-      if (pendingExit is not null) {
-        await Task.WhenAny(exited, deadline);
-        return;
-      }
-      Task<Socket> accept = listener!.AcceptAsync(waiting.Token).AsTask();
+      Task<Stream> accept = listener!.AcceptAsync(waiting.Token);
       if (await Task.WhenAny(accept, exited, deadline) != accept)
         await waiting.CancelAsync();
-      Socket? connection = null;
+      Stream? connection = null;
       try {
         connection = await accept;
-        if (waiting.IsCancellationRequested || !LinuxProfileLease.SameUser(connection))
+        if (waiting.IsCancellationRequested || ProfileChannel.Peer(connection) <= 0)
           continue;
-        using var stream = new NetworkStream(connection);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         timeout.CancelAfter(TimeSpan.FromSeconds(1));
 #pragma warning disable S3869 // Descriptor hint; host lease stays open until the wait loop ends.
         int fd = (int)lease.SafeFileHandle.DangerousGetHandle();
 #pragma warning restore S3869
-        await ProfileDiscovery.WriteAsync(stream, JsonSerializer.SerializeToUtf8Bytes(fd), timeout.Token);
-        byte[] request = await ProfileDiscovery.ReadAsync(stream, 4096, timeout.Token);
+        await ProfileDiscovery.WriteAsync(connection, JsonSerializer.SerializeToUtf8Bytes(fd), timeout.Token);
+        byte[] request = await ProfileDiscovery.ReadAsync(connection, 4096, timeout.Token);
         if (JsonSerializer.Deserialize<string[]>(request) is not { } args || !HostRoute.Valid(args) ||
             child.HasExited || stopping.IsCancellationRequested)
           continue;
+        // The child serializes admission. A lost reply must neither freeze the command loop nor
+        // erase an earlier possible shutdown when a retry is rejected. Exit codes settle uncertainty.
+        bool recorded = false;
         var decision = await ProfileDiscovery.QueryAsync(root,
             ["host", route!.Generation, fd.ToString(System.Globalization.CultureInfo.InvariantCulture), .. args], child.Id, stopping,
-            sent: () => pendingExit = args[0] is "keep" ? null : args[0]);
+            sent: () => recorded = args[0] != "keep" && requestedExits.Add(args[0]));
         if (decision?.Result is not { } reply)
           continue;
-        if (JsonSerializer.Deserialize<string>(reply) is not { } accepted) {
-          pendingExit = null; // Explicit rejection, not a lost reply.
+        string? accepted = JsonSerializer.Deserialize<string>(reply);
+        if (accepted is null) {
+          if (recorded)
+            requestedExits.Remove(args[0]);
           continue;
         }
         caller = connection;
@@ -71,27 +67,35 @@ internal sealed class HostControl(string root, FileStream lease, BuildHostStateS
         if (action != "keep")
           return;
         await ReadyAsync(child, stopping);
-      } catch (Exception error) when (error is IOException or SocketException or JsonException or OperationCanceledException) {
+      } catch (Exception error) when (error is IOException or SocketException or JsonException or OperationCanceledException or UnauthorizedAccessException) {
         // Bad requests and lost clients do not terminate the host.
       } finally {
-        connection?.Dispose();
+        if (connection is not null)
+          await connection.DisposeAsync();
       }
     }
   }
 
-  internal bool ObserveExit(int code) {
-    if (pendingExit is null) {
-      Reset();
+  internal bool ObserveExit(int code, bool timedOut) {
+    if (requestedExits.Count == 0) {
+      Reset(); // No request to this child; it may have failed before readiness.
       return true;
     }
-    action = pendingExit;
-    return action switch {
-      "stop" => code == BuildHostProtocol.StopRequestedExitCode,
-      "restart" => code == BuildHostProtocol.RestartRequestedExitCode,
-      "switch" => code == BuildHostProtocol.SwitchRequestedExitCode,
-      "rollback" => code == BuildHostProtocol.RollbackRequestedExitCode,
-      _ => false
+    string? drained = code switch {
+      BuildHostProtocol.StopRequestedExitCode => "stop",
+      BuildHostProtocol.RestartRequestedExitCode => "restart",
+      BuildHostProtocol.SwitchRequestedExitCode => "switch",
+      BuildHostProtocol.RollbackRequestedExitCode => "rollback",
+      _ => null
     };
+    if (action is not null)
+      return action == drained;
+    if (drained is not null && requestedExits.Contains(drained)) {
+      action = drained;
+      return true;
+    }
+    // A deliberate deadline kill still requires rollback, even after a lost reply.
+    return timedOut;
   }
 
   internal async Task ReadyAsync(Process child, CancellationToken stopping) {
@@ -129,9 +133,8 @@ internal sealed class HostControl(string root, FileStream lease, BuildHostStateS
   private async Task CompleteAsync(HostRoute? current) {
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
     try {
-      using var stream = new NetworkStream(caller!);
       var receipt = new HostReceipt(action!, id!, current);
-      await ProfileDiscovery.WriteAsync(stream, JsonSerializer.SerializeToUtf8Bytes(receipt), timeout.Token);
+      await ProfileDiscovery.WriteAsync(caller!, JsonSerializer.SerializeToUtf8Bytes(receipt), timeout.Token);
     } catch (Exception error) when (error is IOException or SocketException or OperationCanceledException) {
       // Completion is independent of the caller's lifetime.
     }

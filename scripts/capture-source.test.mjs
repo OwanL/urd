@@ -11,7 +11,7 @@ test('capture carries edits but not profile, build output or linked inputs', () 
     for (const dir of ['scripts', 'docs', 'source/new', 'source/new/data', 'source/new/bin', 'data', 'builds', 'packages', 'custom/app'])
       mkdirSync(join(root, dir), { recursive: true });
     for (const name of ['README.md', 'LICENSE', 'AGENTS.md', '.editorconfig', '.gitattributes', '.gitignore',
-      'Start.sh', 'Host.sh', 'scripts/build.sh', 'scripts/build.cmd', 'scripts/package.sh', 'scripts/package.ps1'])
+      'Start.sh', 'Host.sh', 'Host.ps1', 'scripts/build.sh', 'scripts/build.cmd', 'scripts/package.sh', 'scripts/package.ps1'])
       writeFileSync(join(root, name), name);
     const inputs = ['source/new/edit.txt', 'source/new/.git', 'source/new/.git-credentials', 'source/new/.netrc', 'source/new/.env.local', 'source/new/credentials.json',
       'source/new/state.sqlite-wal', 'source/new/data/canary', 'source/new/bin/app', 'data/chat', 'builds/old', 'packages/old',
@@ -43,7 +43,7 @@ test('capture carries edits but not profile, build output or linked inputs', () 
 function fixture(root) {
   for (const dir of ['scripts', 'docs', 'source']) mkdirSync(join(root, dir), { recursive: true });
   for (const name of ['README.md', 'LICENSE', 'AGENTS.md', '.editorconfig', '.gitignore',
-    'Start.sh', 'Host.sh', 'scripts/build.sh', 'scripts/build.cmd', 'scripts/package.sh', 'scripts/package.ps1'])
+    'Start.sh', 'Host.sh', 'Host.ps1', 'scripts/build.sh', 'scripts/build.cmd', 'scripts/package.sh', 'scripts/package.ps1'])
     writeFileSync(join(root, name), name);
   writeFileSync(join(root, '.gitignore'), '/scripts/.urd-base\n');
   writeFileSync(join(root, '.gitattributes'), '/scripts/git-archive-revision export-subst\n');

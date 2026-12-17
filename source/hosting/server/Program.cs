@@ -96,8 +96,10 @@ internal static class Program {
     ArgumentNullException.ThrowIfNull(onReady);
     Directory.CreateDirectory(options.DataRoot);
     // Keep the file, not a stale PID. The OS releases exclusive ownership when this handle/process exits.
-    var directoryLock = new FileStream(Path.Combine(options.DataRoot, "urd.lock"),
-        FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    // A portable start must not slip between a host's old and new children.
+    var portableLease = options.Portable ? ProfileLease.Acquire(Path.Combine(options.DataRoot, "urd-host.lock")) : null;
+    var directoryLock = ProfileLease.Acquire(Path.Combine(options.DataRoot, "urd.lock"));
+    var launch = ProfileLaunch.Begin(options);
     var errorLog = new ServerErrorLog(options.DataRoot);
     var systemdCredential = keyVault is null && testProfileProtector is null ? SystemdProfileCredential.Detect() : null;
     var profileSecrets = testProfileProtector is not null ? new ProfileSecrets(testProfileProtector)
@@ -123,6 +125,10 @@ internal static class Program {
     try {
       string databasePath = Path.Combine(options.DataRoot, "urd.sqlite");
       store = UrdStore.Open(databasePath, profileSecrets);
+      if (launch is not null && store.ProfileSecrets.ReadKeyBinding()?.Backend == ProfileKeyBackend.SystemdCredentialV1) {
+        ProfileLaunch.Revoke(options.DataRoot);
+        throw new InvalidOperationException("Use the service manager for a systemd credential profile.");
+      }
       store.RecoverInterruptedExecutions();
       if (createClient is not null)
         client = createClient() ?? throw new InvalidOperationException("The client factory returned no client.");
@@ -172,7 +178,7 @@ internal static class Program {
       var lanAccess = new LanAccess();
       Action requestShutdown = () => app?.Lifetime.StopApplication();
       buildManagement = createBuildManagement is null
-          ? new BuildManagement(options.DataRoot, manager.CountActiveSessionsAsync, requestShutdown)
+          ? new BuildManagement(options.DataRoot, manager.CountActiveSessionsAsync, requestShutdown) { Portable = launch?.Launcher is not null }
           : createBuildManagement(options.DataRoot, manager.CountActiveSessionsAsync, requestShutdown);
       app = CreateApplication([IPAddress.Loopback], options.Port, manager, providers, eventHub, preferences, store,
           () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, buildManagement, lan: false, logins);
@@ -216,10 +222,14 @@ internal static class Program {
       }
       if (options.LauncherPipe is not null)
         launcherPipe = new LauncherPipe(options.LauncherPipe, origin);
+      // A concurrent `urd start` treats the discovery reply itself as readiness.
+      stopping.ThrowIfCancellationRequested();
+      Action? install = commandSetup is null ? null : commandSetup.Install;
+      launch?.Publish(options.DataRoot, install);
+      stopping.ThrowIfCancellationRequested();
       await using var discovery = ProfileDiscovery.Listen(options.DataRoot, directoryLock, origin.Port,
           app.Lifetime.ApplicationStopping, new ProfileOperations(options.DataRoot, buildManagement, preferences, store));
-      if (!stopping.IsCancellationRequested)
-        commandSetup?.Install();
+      launcherPipe?.Ready();
       onReady(origin, lanHosting);
       if (launcherPipe is null)
         await shutdownRequested.Task;
@@ -273,19 +283,25 @@ internal static class Program {
     providers?.Dispose();
     client?.Dispose();
     profileSecrets.Dispose();
-    try {
-      if (buildManagement is not null)
-        await buildManagement.DisposeAsync();
-      runFailure?.Throw();
-      return store is null || buildManagement is null ? 0 : buildManagement.FinishShutdown(store);
-    } finally {
+    await using (directoryLock)
+    await using (portableLease) {
+      int code;
       try {
-        store?.Dispose();
+        if (buildManagement is not null)
+          await buildManagement.DisposeAsync();
+        runFailure?.Throw();
+        code = store is null || buildManagement is null ? 0 : buildManagement.FinishShutdown(store);
       } finally {
-        await diagnostics.DrainAsync();
-        errorLog.Close();
-        await directoryLock.DisposeAsync();
+        try {
+          store?.Dispose();
+        } finally {
+          await diagnostics.DrainAsync();
+          errorLog.Close();
+        }
       }
+      if (buildManagement?.StopId is { } stop)
+        launch?.Drained(options.DataRoot, stop);
+      return code;
     }
   }
 

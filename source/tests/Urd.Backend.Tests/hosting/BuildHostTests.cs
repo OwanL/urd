@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Data.Sqlite;
 using Urd.Server;
 using Xunit;
@@ -5,6 +7,27 @@ using Xunit;
 namespace Urd.Backend.Tests.Hosting;
 
 public sealed class BuildHostTests {
+  [Fact]
+  public void WindowsSupervisedChildUsesItsProfilePipeWithoutChangingTheSelectedCopyOrOutput() {
+    using var fixture = new HostFixture();
+    BuildHostOptions options = fixture.Options with { NoTray = false };
+    string executable = Path.Combine(options.BuildsRoot, "selected", "app", "Urd.Server.exe");
+    var windows = BuildHost.StartInfo(options, executable, "selected", null, null, isWindows: true);
+    string[] arguments = windows.ArgumentList.ToArray();
+    int pipeIndex = Array.IndexOf(arguments, "--launcher-pipe");
+    string expectedName = "urd-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.DataRoot)).ToUpperInvariant())));
+
+    Assert.True(pipeIndex >= 0);
+    Assert.Equal(expectedName, arguments[pipeIndex + 1]);
+    Assert.Equal(executable, windows.FileName);
+    Assert.True(windows.RedirectStandardOutput);
+    Assert.DoesNotContain("--no-tray", arguments);
+
+    var otherPlatform = BuildHost.StartInfo(options, executable, "selected", null, null, isWindows: false);
+    Assert.DoesNotContain("--launcher-pipe", otherPlatform.ArgumentList);
+  }
+
   [Fact]
   public async Task SelectedBuildIsNotReadyUntilItsCurrentLaunchReportsReadiness() {
     if (OperatingSystem.IsWindows()) return;
@@ -197,10 +220,8 @@ public sealed class BuildHostTests {
 
   [Fact]
   public async Task MissingCookieBackupFailsClosedBeforeRestoringDatabase() {
-    if (OperatingSystem.IsWindows()) return;
     using var fixture = new HostFixture();
     await File.WriteAllTextAsync(fixture.Cookies, "urd-secret-v1:candidate");
-    fixture.Build("old", "exit 0");
     fixture.InitialState();
     fixture.Trial("starting", new BuildCookieBackup(true, fixture.CookieBackup));
     await Assert.ThrowsAsync<FileNotFoundException>(() => BuildHost.RunAsync(fixture.Options));
@@ -211,14 +232,13 @@ public sealed class BuildHostTests {
 
   [Fact]
   public async Task InterruptedTrialRestoresCookieSidecarAndDeletesBackup() {
-    if (OperatingSystem.IsWindows()) return;
     using var fixture = new HostFixture();
     await File.WriteAllTextAsync(fixture.Cookies, "urd-secret-v1:candidate");
     await File.WriteAllTextAsync(fixture.CookieBackup, "[{\"name\":\"sid\",\"value\":\"prior\"}]");
-    fixture.Build("old", "exit 0");
     fixture.InitialState();
     fixture.Trial("starting", new BuildCookieBackup(true, fixture.CookieBackup));
-    await BuildHost.RunAsync(fixture.Options);
+    // Recovery precedes the launch loop, even if the supervisor is already stopping.
+    await BuildHost.RunAsync(fixture.Options, new CancellationToken(canceled: true));
     Assert.Equal(36, fixture.DatabaseVersion());
     Assert.Equal("[{\"name\":\"sid\",\"value\":\"prior\"}]", await File.ReadAllTextAsync(fixture.Cookies));
     Assert.False(File.Exists(fixture.Backup));

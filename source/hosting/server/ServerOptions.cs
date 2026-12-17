@@ -7,6 +7,7 @@ internal sealed record ServerOptions {
   public string DataRoot { get; }
   public int Port { get; }
   public string? GitBashPath { get; }
+  public bool Portable { get; private init; }
   public bool ShowTray { get; }
   public string? LauncherPipe { get; }
 
@@ -37,6 +38,7 @@ internal sealed record ServerOptions {
     string? dataRoot = null;
     int? port = null;
     string? gitBashPath = null;
+    bool portable = false;
     bool? showTray = null;
     string? launcherPipe = null;
 
@@ -44,6 +46,9 @@ internal sealed record ServerOptions {
     while (index < args.Length) {
       string option = args[index];
       switch (option) {
+        case "--portable" when !portable:
+          portable = true;
+          break;
         case "--no-tray":
           if (showTray is not null)
             throw new ArgumentException("Duplicate --no-tray option.", nameof(args));
@@ -74,14 +79,14 @@ internal sealed record ServerOptions {
         default:
           throw new ArgumentException($"Unknown option '{option}'.", nameof(args));
       }
-      index += option == "--no-tray" ? 1 : 2;
+      index += option is "--no-tray" or "--portable" ? 1 : 2;
     }
 
     if (dataRoot is null)
       throw new ArgumentException("Missing required --data-root option.", nameof(args));
     if (port is null)
       throw new ArgumentException("Missing required --port option.", nameof(args));
-    return new ServerOptions(dataRoot, port.Value, gitBashPath, showTray ?? OperatingSystem.IsWindows(), launcherPipe);
+    return new ServerOptions(dataRoot, port.Value, gitBashPath, showTray ?? OperatingSystem.IsWindows(), launcherPipe) { Portable = portable };
   }
 
   private static string ReadValue(string[] args, int index) {

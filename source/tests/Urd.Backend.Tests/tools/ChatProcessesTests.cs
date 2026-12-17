@@ -13,6 +13,22 @@ public sealed class ChatProcessesTests {
   private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
 
   [Fact]
+  public async Task ChatSuppliesItsSessionWithoutChangingTheSharedEnvironment() {
+    if (!OperatingSystem.IsWindows())
+      return;
+    var environment = ShellEnvironment();
+    environment["URD_SESSION_ID"] = "inherited";
+    var id = Guid.NewGuid();
+    await using var chat = new ChatProcesses(new GitBash(), id);
+    using var output = new MemoryStream();
+    await using var call = chat.StartBash("printf '%s' \"$URD_SESSION_ID\"", Path.GetTempPath(), environment,
+        bytes => output.Write(bytes.Span));
+    Assert.Equal(0, await call.WaitForExitAsync().WaitAsync(Deadline));
+    Assert.Equal(id.ToString("D"), Encoding.UTF8.GetString(output.ToArray()));
+    Assert.Equal("inherited", environment["URD_SESSION_ID"]);
+  }
+
+  [Fact]
   public async Task ShellExitPreservesItsPipeHoldingChildUntilChatShutdown() {
     if (!OperatingSystem.IsWindows())
       return;

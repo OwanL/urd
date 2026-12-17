@@ -7,6 +7,7 @@ namespace Urd.Server;
 // The first listener is created synchronously so startup cannot report readiness before it exists.
 internal sealed class LauncherPipe : IAsyncDisposable {
   private readonly CancellationTokenSource stopping = new();
+  private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
   public Task Completion { get; }
 
   public LauncherPipe(string name, Uri origin) {
@@ -18,6 +19,10 @@ internal sealed class LauncherPipe : IAsyncDisposable {
     var listener = CreateListener(name);
     Completion = ServeAsync(name, listener, response, stopping.Token);
   }
+
+  // Reserve the pipe before activation but don't acknowledge Start.exe until
+  // profile discovery and command registration are complete.
+  internal void Ready() => ready.TrySetResult();
 
   public async ValueTask DisposeAsync() {
     await stopping.CancelAsync();
@@ -31,10 +36,11 @@ internal sealed class LauncherPipe : IAsyncDisposable {
   private static NamedPipeServerStream CreateListener(string name) => new(name, PipeDirection.Out, 1,
       PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
-  private static async Task ServeAsync(string name, NamedPipeServerStream first, byte[] response,
+  private async Task ServeAsync(string name, NamedPipeServerStream first, byte[] response,
       CancellationToken stopping) {
     NamedPipeServerStream listener = first;
     try {
+      await ready.Task.WaitAsync(stopping);
       while (!stopping.IsCancellationRequested) {
         await using (listener) {
           await listener.WaitForConnectionAsync(stopping);

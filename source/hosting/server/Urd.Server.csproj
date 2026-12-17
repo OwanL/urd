@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../backend/Urd.Core.csproj" />
+    <Compile Include="../launcher/PortableGit.cs" Link="build-management/PortableGit.cs" />
+    <Compile Include="../launcher/LauncherPipeName.cs" Link="build-management/LauncherPipeName.cs" />
     <PackageReference Include="H.NotifyIcon" Version="2.4.1" />
     <PackageReference Include="Latchkey" Version="0.1.0" />
     <InternalsVisibleTo Include="Urd.Backend.Tests" />

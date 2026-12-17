@@ -2,7 +2,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const [buildsRoot, stateFile] = process.argv.slice(2);
 
 function plain(pathname, directory) {
   try {
@@ -18,15 +17,17 @@ function validId(id) {
     !id.includes('..') && !/[\\/:\x00-\x1f\x7f-\x9f]/.test(id);
 }
 
-function build(id) {
+function build(buildsRoot, id, platform) {
   if (!validId(id)) return null;
   const dir = path.join(buildsRoot, id);
   const app = path.join(dir, 'app');
-  const server = path.join(app, 'Urd.Server');
+  const server = path.join(app, platform === 'win32' ? 'Urd.Server.exe' : 'Urd.Server');
   const wwwroot = path.join(app, 'wwwroot');
   if (!plain(dir, true) || !plain(app, true) || !plain(server, false) ||
       !plain(wwwroot, true) || !plain(path.join(wwwroot, 'index.html'), false)) return null;
-  try { fs.accessSync(server, fs.constants.X_OK); } catch { return null; }
+  if (platform !== 'win32') {
+    try { fs.accessSync(server, fs.constants.X_OK); } catch { return null; }
+  }
   let time;
   try {
     const manifestPath = path.join(dir, 'build-manifest.json');
@@ -49,20 +50,26 @@ function build(id) {
   return { id, dir, time };
 }
 
-let selected;
-try {
-  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  selected = build(state.currentBuildId);
-} catch { /* Missing or invalid state falls back to the catalog. */ }
-if (!selected) {
+function selectBuild(buildsRoot, stateFile, platform) {
+  try {
+    const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    const current = build(buildsRoot, state.currentBuildId, platform);
+    if (current) return current.dir;
+  } catch { /* Missing or invalid state falls back to the catalog. */ }
   let entries = [];
   try { entries = fs.readdirSync(buildsRoot); } catch { /* Report a single actionable error below. */ }
-  const builds = entries.filter(id => id.startsWith('Urd-')).map(build).filter(Boolean);
+  const builds = entries.filter(id => id.startsWith('Urd-')).map(id => build(buildsRoot, id, platform)).filter(Boolean);
   builds.sort((a, b) => b.time - a.time || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
-  selected = builds[0];
+  return builds[0]?.dir;
 }
-if (!selected) {
-  console.error(`No valid Urd host build found in ${buildsRoot}. Build a portable copy first.`);
-  process.exit(1);
+
+module.exports = { selectBuild };
+if (require.main === module) {
+  const [buildsRoot, stateFile] = process.argv.slice(2);
+  const selected = selectBuild(buildsRoot, stateFile, process.platform);
+  if (!selected) {
+    console.error(`No valid Urd host build found in ${buildsRoot}. Build a portable copy first.`);
+    process.exit(1);
+  }
+  process.stdout.write(selected);
 }
-process.stdout.write(selected.dir);

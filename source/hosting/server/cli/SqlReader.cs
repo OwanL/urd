@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
@@ -12,12 +11,12 @@ internal sealed class SqlReader(string root) {
   internal const string Argument = "--sql-reader";
   private int active;
 
-  internal async Task<byte[]> QueryAsync(Socket client, int leaseFd, byte[] request, CancellationToken stopping) {
+  internal async Task<byte[]> QueryAsync(Stream client, int leaseFd, byte[] request, CancellationToken stopping) {
     if (Interlocked.Exchange(ref active, 1) != 0)
       return SqlQuery.Error("A SQL query is already running for this profile.");
     try {
-      var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Urd.Server")) {
-        WorkingDirectory = root, UseShellExecute = false,
+      var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "Urd.Server.exe" : "Urd.Server")) {
+        WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
         ArgumentList = { Argument, Environment.ProcessId.ToString(CultureInfo.InvariantCulture), leaseFd.ToString(CultureInfo.InvariantCulture) },
         RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
       };
@@ -29,7 +28,7 @@ internal sealed class SqlReader(string root) {
       Task<byte[]> result = ExchangeAsync(reader, request);
       try {
         // One request per socket. EOF or more input means there is no longer a valid caller.
-        Task closed = client.ReceiveAsync(new byte[1], SocketFlags.None, budget.Token).AsTask();
+        Task closed = client.ReadAsync(new byte[1], budget.Token).AsTask();
         if (await Task.WhenAny(result, closed) == result)
           return await result;
         stopping.ThrowIfCancellationRequested();
@@ -64,8 +63,10 @@ internal sealed class SqlReader(string root) {
 
   internal static async Task<int> RunAsync(int parent, int leaseFd) {
     const int setParentDeathSignal = 1, kill = 9;
-    if (prctl(setParentDeathSignal, kill, 0, 0, 0) != 0 || getppid() != parent ||
-        !LinuxProfileLease.OwnsProfile(Environment.CurrentDirectory, parent, leaseFd))
+    // Also bound an orphaned worker where there is no PR_SET_PDEATHSIG.
+    using var watchdog = new Timer(_ => Environment.Exit(1), null, TimeSpan.FromSeconds(2), Timeout.InfiniteTimeSpan);
+    if (OperatingSystem.IsLinux() && prctl(setParentDeathSignal, kill, 0, 0, 0) != 0 || ProcessParent.Id() != parent ||
+        !ProfileChannel.Owns(Environment.CurrentDirectory, parent, leaseFd))
       return 1;
     byte[] request = await ProfileDiscovery.ReadAsync(Console.OpenStandardInput(), ProfileDiscovery.MaximumRequest, CancellationToken.None);
     if (JsonSerializer.Deserialize<string[]>(request) is not ["sql", { } target, { } query, { } session, { } table])
@@ -76,9 +77,6 @@ internal sealed class SqlReader(string root) {
     await ProfileDiscovery.WriteAsync(Console.OpenStandardOutput(), result, CancellationToken.None);
     return 0;
   }
-
-  [DllImport("libc")]
-  private static extern int getppid();
 
   [DllImport("libc")]
   private static extern int prctl(int option, nuint arg2, nuint arg3, nuint arg4, nuint arg5);

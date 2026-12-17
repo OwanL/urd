@@ -44,8 +44,8 @@ export function BuildsSettings({ builds }: { builds: BuildsState }) {
         <>
           {!status.supervised && (
             <WarningRow>
-              Urd was started without the build supervisor. Use <code>Host.sh</code> or{" "}
-              <code>--host</code> to enable build switching.
+              Urd was started without the build supervisor. Use <code>Host.ps1</code> on Windows or{" "}
+              <code>Host.sh</code> on Linux and macOS to enable build switching.
             </WarningRow>
           )}
           <LastSwitchFailure status={status} headingId={`${id}-last-switch`} />

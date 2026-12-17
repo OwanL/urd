@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
@@ -25,7 +24,26 @@ internal static class Program {
   private static extern int MessageBoxW(IntPtr window, string text, string caption, uint type);
 
   private static int RunCommand(string[] args) {
-    var start = new ProcessStartInfo(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Urd.Server.exe"))) {
+    string command = Environment.ProcessPath ?? throw new IOException("The urd command path is unavailable.");
+    string targetFile = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(command))!, ".urd-target");
+    const string recovery = "Missing Urd runtime. Start a build or run Urd.Server.exe --cli setup.";
+    if (!File.Exists(targetFile) || new FileInfo(targetFile).Length > 32768)
+      throw new IOException(recovery);
+    byte[] bytes = File.ReadAllBytes(targetFile);
+    string target;
+    try {
+      target = new UTF8Encoding(false, true).GetString(bytes);
+    } catch (DecoderFallbackException error) {
+      throw new IOException("The urd command target is not valid UTF-8.", error);
+    }
+    if (target.StartsWith('\uFEFF') || !target.EndsWith('\n') || target.EndsWith("\r\n", StringComparison.Ordinal) ||
+        target.AsSpan(0, target.Length - 1).IndexOfAny('\r', '\n') >= 0)
+      throw new IOException("The urd command target file is invalid.");
+    target = target[..^1];
+    if (!Path.IsPathFullyQualified(target) || target.IndexOfAny(['\r', '\n', '\0']) >= 0 ||
+        !Path.GetFileName(target).Equals("Urd.Server.exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(target))
+      throw new IOException(recovery);
+    var start = new ProcessStartInfo(Path.GetFullPath(target)) {
       UseShellExecute = false
     };
     start.ArgumentList.Add("--cli");
@@ -47,11 +65,10 @@ internal static class Program {
       var options = LauncherOptions.Parse(args);
       string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
       string custom = Path.Combine(root, "custom", "app", "Urd.Server.exe");
-      string executable = options.Staged || File.Exists(custom)
+      string executable = options.Staged
           ? custom : Path.Combine(root, "app", "Urd.Server.exe");
-      string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-          Path.TrimEndingDirectorySeparator(options.DataRoot).ToUpperInvariant())));
-      string pipeName = "urd-" + key;
+      string key = LauncherPipeName.KeyForProfile(options.DataRoot);
+      string pipeName = LauncherPipeName.Prefix + key;
       using var mutex = new Mutex(false, @"Local\urd-launch-" + key);
       bool acquired = false;
       try {
@@ -67,17 +84,18 @@ internal static class Program {
         if (origin is null) {
           if (!File.Exists(executable))
             throw new FileNotFoundException("Urd server was not found. Check that the app is extracted and built.", executable);
-          string? portableBash = HasGitBash() ? null : PortableGit.FindOrInstall(Path.Combine(
-              Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Urd", "tools"));
+          string? portableBash = PortableGit.ResolveBash();
           var start = new ProcessStartInfo(executable) {
             UseShellExecute = false, WorkingDirectory = root, CreateNoWindow = true,
             RedirectStandardError = true, RedirectStandardOutput = true, RedirectStandardInput = true
           };
-          start.Environment.Remove("URD_PORTABLE_START");
-          if (options.DefaultProfile && executable != custom && File.Exists(Path.Combine(root, "app", "portable")) &&
+          bool restart = start.Environment.Remove("URD_PORTABLE_START", out var intent) && intent == "restart";
+          if (!options.Staged && (options.DefaultProfile || restart && !options.IsolatedProfile) &&
               Environment.GetEnvironmentVariable("URD_SKIP_CLI_SETUP") != "1" && !start.Environment.ContainsKey("URD_BUILD_OUTPUT_ROOT") &&
               !start.Environment.Keys.Any(name => name.StartsWith("URD_HOST_", StringComparison.OrdinalIgnoreCase)))
             start.Environment["URD_PORTABLE_START"] = "launcher";
+          if (!options.Staged)
+            start.ArgumentList.Add("--portable");
           start.ArgumentList.Add("--data-root");
           start.ArgumentList.Add(options.DataRoot);
           start.ArgumentList.Add("--port");
@@ -161,20 +179,5 @@ internal static class Program {
         origin.AbsolutePath != "/" || origin.Query.Length != 0 || origin.Fragment.Length != 0)
       throw new InvalidOperationException("The Urd server returned an invalid address or executable.");
     return origin;
-  }
-
-  private static bool HasGitBash() {
-    string[] roots = [Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-      Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-      Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs")];
-    if (roots.Where(root => !string.IsNullOrEmpty(root)).Any(root => File.Exists(Path.Combine(root, "Git", "bin", "bash.exe"))))
-      return true;
-    foreach (string entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)) {
-      string directory = entry.Trim().Trim('"');
-      if (directory.Length != 0 && File.Exists(Path.Combine(directory, "git.exe")) &&
-          (File.Exists(Path.Combine(directory, "..", "bin", "bash.exe")) || File.Exists(Path.Combine(directory, "bash.exe"))))
-        return true;
-    }
-    return false;
   }
 }

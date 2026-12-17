@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
 using Urd.Server;
@@ -10,7 +9,7 @@ namespace Urd.Backend.Tests.Hosting;
 public sealed class ProfileOperationsTests {
   [Fact]
   public async Task SettingsAreVisibleToTheBrowserAndRejectInvalidUpdates() {
-    if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+    if (!ProfileDiscovery.Supported)
       return;
     using var database = new TemporaryDatabase();
     var options = RunningServer.OptionsFor(database);
@@ -31,8 +30,10 @@ public sealed class ProfileOperationsTests {
     Assert.Equal(0, await Run("doctor"));
     Assert.Contains($"\"Protocol\":{ProfileDiscovery.Version}", output.ToString(), StringComparison.Ordinal);
     Assert.DoesNotContain(options.DataRoot, output.ToString(), StringComparison.Ordinal);
+    output.GetStringBuilder().Clear();
     Assert.Equal(0, await Run("settings"));
-    Assert.Contains(options.DataRoot, output.ToString(), StringComparison.Ordinal);
+    using var settings = JsonDocument.Parse(output.ToString());
+    Assert.Equal(options.DataRoot, settings.RootElement.GetProperty("WorkingDirectory").GetString());
   }
 
   [Fact]
@@ -42,6 +43,7 @@ public sealed class ProfileOperationsTests {
     using var database = new TemporaryDatabase();
     string root = Path.GetDirectoryName(database.Path)!;
     Assert.False(ProfileLog.Read(root).Available);
+    Assert.False(ProfileLog.Read(root).Omitted);
     var log = new ServerErrorLog(root);
     log.Write("tool-rejected", new { secret = "private" });
     File.Move(Path.Combine(root, "errors.jsonl"), Path.Combine(root, "errors.previous.jsonl"));
@@ -60,6 +62,8 @@ public sealed class ProfileOperationsTests {
     Assert.True(result.Omitted);
     Assert.Equal(50, result.Events.Count);
     Assert.All(result.Events, row => Assert.Equal("http-exception", row.Event));
+    if (OperatingSystem.IsWindows())
+      return; // WindowsProfileLeaseTests checks links where creation is permitted.
     File.Delete(current);
     File.CreateSymbolicLink(current, Path.Combine(root, "errors.previous.jsonl"));
     result = ProfileLog.Read(root);

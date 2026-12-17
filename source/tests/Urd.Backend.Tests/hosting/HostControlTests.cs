@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Net.Sockets;
 using Urd.Backend.Tests.Support;
 using Urd.Server;
 using Xunit;
@@ -8,13 +7,10 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class HostControlTests {
   [Fact]
-  public void ManagerAndUnknownScopesCannotOptIn() {
-    string[] session = ["0::/user.slice/user-1000.slice/session-2.scope"];
-    Assert.True(StandaloneLaunch.IsUserSession(session, []));
-    Assert.False(StandaloneLaunch.IsUserSession([], []));
-    Assert.False(StandaloneLaunch.IsUserSession(["0::/system.slice/urd.service"], []));
-    foreach (string key in new[] { "INVOCATION_ID", "NOTIFY_SOCKET", "SUPERVISOR_ENABLED", "URD_HOST_PID" })
-      Assert.False(StandaloneLaunch.IsUserSession(session, [key]));
+  public void ManagerCannotOptIn() {
+    Assert.False(StandaloneLaunch.Managed(["HOME", "PATH"]));
+    foreach (string key in new[] { "INVOCATION_ID", "NOTIFY_SOCKET", "SUPERVISOR_ENABLED", "URD_HOST_PID", "URD_SYSTEMD_PROFILE_KEY" })
+      Assert.True(StandaloneLaunch.Managed([key]));
   }
 
   [Fact]
@@ -22,7 +18,7 @@ public sealed class HostControlTests {
     if (!ProfileDiscovery.Supported) return;
     using var profile = new TemporaryDatabase("urd-direct");
     string root = Path.GetDirectoryName(profile.Path)!;
-    using var lease = new FileStream(Path.Combine(root, "urd.lock"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+    using var lease = ProfileLease.Acquire(Path.Combine(root, "urd.lock"));
     await using var builds = new BuildManagement(root, () => Task.FromResult(0), () => Assert.Fail(),
         null, null, null, null, null, null);
     using var store = TestStore.Open(profile);
@@ -60,13 +56,14 @@ public sealed class HostControlTests {
   }
 
   [Theory]
-  [InlineData(BuildHostProtocol.StopRequestedExitCode, true)]
-  [InlineData(1, false)]
-  public async Task MissingStopReplyRequiresADrainedExit(int code, bool drained) {
+  [InlineData(BuildHostProtocol.StopRequestedExitCode, false, true)]
+  [InlineData(1, false, false)]
+  [InlineData(1, true, true)]
+  public async Task LostAdmissionAllowsRetryAndPreservesTheTrialTimeout(int code, bool timedOut, bool proceed) {
     if (!ProfileDiscovery.Supported) return;
     using var profile = new TemporaryDatabase("urd-missing-reply");
     string root = Path.GetDirectoryName(profile.Path)!;
-    using var lease = new FileStream(Path.Combine(root, "urd.lock"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+    using var lease = ProfileLease.Acquire(Path.Combine(root, "urd.lock"));
     using var store = TestStore.Open(profile);
     await using var builds = new BuildManagement(root, () => Task.FromResult(0), () => Assert.Fail(),
         null, null, null, null, null, null);
@@ -81,17 +78,16 @@ public sealed class HostControlTests {
     using var child = Process.GetCurrentProcess();
     var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     Task wait = host.WaitAsync(child, exited.Task, exited.Task, timeout.Token);
-    using var caller = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-    await caller.ConnectAsync(new HostRoute(child.Id, generation, "current", null).Endpoint, timeout.Token);
-    using var stream = new NetworkStream(caller);
-    await ProfileDiscovery.ReadAsync(stream, 256, timeout.Token);
-    await ProfileDiscovery.WriteAsync(stream, "[\"stop\"]"u8.ToArray(), timeout.Token);
-    Assert.Equal(0, await stream.ReadAsync(new byte[1], timeout.Token));
+    foreach (string command in new[] { "stop", "restart" }) {
+      using var stream = await ProfileChannel.ConnectAsync(root, generation, timeout.Token);
+      await ProfileDiscovery.ReadAsync(stream, 256, timeout.Token);
+      await ProfileDiscovery.WriteAsync(stream, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new[] { command }), timeout.Token);
+      Assert.Equal(0, await stream.ReadAsync(new byte[1], timeout.Token));
+    }
     exited.SetResult();
     await wait.WaitAsync(timeout.Token);
-    Assert.Equal(drained, host.ObserveExit(code));
-    if (drained)
-      Assert.True(host.Stopping);
+    Assert.Equal(proceed, host.ObserveExit(code, timedOut));
+    Assert.Equal(code == BuildHostProtocol.StopRequestedExitCode, host.Stopping);
   }
 
   [Fact]
@@ -99,16 +95,18 @@ public sealed class HostControlTests {
     if (!ProfileDiscovery.Supported) return;
     using var profile = new TemporaryDatabase("urd-stop");
     string path = Path.Combine(Path.GetDirectoryName(profile.Path)!, "urd.lock");
-    using var owner = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-    using var observed = LinuxProfileLease.OpenRegularFile(path);
-    Assert.False(LinuxProfileLease.TakeReleasedLease(observed, path));
+    using var owner = ProfileLease.Acquire(path);
+    using var observed = new ProfileLease(path);
+    Assert.False(observed.TakeReleased());
     await owner.DisposeAsync();
     using (var replacement = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-      Assert.False(LinuxProfileLease.TakeReleasedLease(observed, path));
-    Assert.True(LinuxProfileLease.TakeReleasedLease(observed, path));
+      Assert.False(observed.TakeReleased());
+    using var original = new ProfileLease(path);
+    Assert.True(observed.TakeReleased());
+    observed.Dispose();
     File.Move(path, path + ".old");
-    using var different = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-    Assert.False(LinuxProfileLease.TakeReleasedLease(observed, path));
+    await File.WriteAllTextAsync(path, "replacement");
+    Assert.False(original.TakeReleased());
   }
 
   [Fact]

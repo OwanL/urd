@@ -44,6 +44,40 @@ public sealed class CommandSetupTests {
   }
 
   [Fact]
+  public void ChatPrefersItsOwnBuildEvenWhenAnOlderCommandIsOnPath() {
+    if (OperatingSystem.IsWindows())
+      return;
+    using var profile = new TemporaryDatabase("urd command");
+    string home = Path.GetDirectoryName(profile.Path)!;
+    string folder = Directory.CreateDirectory(Path.Combine(home, ".local/bin")).FullName;
+    string receipt = Path.Combine(folder, ".urd-setup");
+    File.WriteAllText(receipt, "");
+    string command = Path.Combine(folder, "urd");
+    File.WriteAllText(command, "foreign");
+    File.SetUnixFileMode(command, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    var environment = new Dictionary<string, string> { ["PATH"] = folder, ["HOME"] = home };
+    Assert.Null(CommandSetup.Prepare(environment, "host"));
+    File.WriteAllText(receipt, """{"Server":"/old/app/Urd.Server"}""");
+    Assert.Null(CommandSetup.Prepare(environment, "host"));
+    File.WriteAllBytes(command, CommandRegistration.Shim);
+    Assert.NotNull(CommandSetup.Prepare(environment, "host"));
+    Assert.Equal(Path.Combine(AppContext.BaseDirectory, "agent-bin") + ":" + folder, environment["PATH"]);
+
+    environment["PATH"] = $"tools::{folder}:/bin";
+    Assert.NotNull(CommandSetup.Prepare(environment, "host"));
+    Assert.Equal($"tools::{Path.Combine(AppContext.BaseDirectory, "agent-bin")}:{folder}:/bin", environment["PATH"]);
+  }
+
+  [Theory]
+  [InlineData("tools")]
+  [InlineData("")]
+  public void ChatKeepsWorkingDirectoryLookupBeforeItsFallback(string entry) {
+    var environment = new Dictionary<string, string> { ["PATH"] = entry };
+    Assert.Null(CommandSetup.Prepare(environment, intent: null));
+    Assert.Equal(entry + Path.PathSeparator + Path.Combine(AppContext.BaseDirectory, "agent-bin"), environment["PATH"]);
+  }
+
+  [Fact]
   public void SkipLeavesThePathAlone() {
     var environment = new Dictionary<string, string> { ["URD_SKIP_CLI_SETUP"] = "1" };
     Assert.Null(CommandSetup.Prepare(environment, intent: null));

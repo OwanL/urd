@@ -8,12 +8,13 @@ namespace Urd.Core.Tools;
 internal sealed class ChatProcesses : IChatProcesses {
   private readonly object stateLock = new();
   private readonly GitBash bash;
+  private readonly Guid sessionId;
   private readonly Func<SafeFileHandle, Task> terminateJob;
   private readonly List<ShellProcess> calls = [];
   private SafeFileHandle? job;
   private Task? shutdown;
 
-  public ChatProcesses(GitBash bash) : this(bash, TerminateJobAsync) { }
+  public ChatProcesses(GitBash bash, Guid sessionId = default) : this(bash, TerminateJobAsync) => this.sessionId = sessionId;
 
   internal ChatProcesses(GitBash bash, Func<SafeFileHandle, Task> terminateJob) {
     if (!OperatingSystem.IsWindows())
@@ -34,6 +35,11 @@ internal sealed class ChatProcesses : IChatProcesses {
     if (command.Contains('\0'))
       throw new ArgumentException("Shell commands cannot contain NUL.", nameof(command));
     directory = Path.GetFullPath(directory);
+    if (sessionId != Guid.Empty) {
+      environment = new Dictionary<string, string>(environment, StringComparer.OrdinalIgnoreCase) {
+        ["URD_SESSION_ID"] = sessionId.ToString("D")
+      };
+    }
     lock (stateLock) {
       ObjectDisposedException.ThrowIf(shutdown is not null, this);
       calls.RemoveAll(call => call.TryCloseEmptyJob());

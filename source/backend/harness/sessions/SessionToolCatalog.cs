@@ -27,7 +27,7 @@ internal sealed class SessionToolCatalog(AgentToolSettings? toolSettings,
 
   private IChatProcesses CreateProcesses(Guid sessionId) {
     if (OperatingSystem.IsWindows())
-      return new ChatProcesses(gitBash!);
+      return new ChatProcesses(gitBash!, sessionId);
     if (OperatingSystem.IsLinux())
       return new LinuxChatProcesses("/bin/bash", sessionId: sessionId);
     throw new PlatformNotSupportedException("Native shell tools require Windows or Linux.");

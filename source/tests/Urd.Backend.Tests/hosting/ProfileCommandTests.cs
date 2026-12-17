@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Urd.Backend.Tests.Support;
 using Urd.Server;
 using Xunit;
@@ -8,11 +7,11 @@ namespace Urd.Backend.Tests.Hosting;
 public sealed class ProfileCommandTests {
   [Fact]
   public async Task CommandsUseOnlyTheVerifiedRunningProfile() {
-    if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+    if (!ProfileDiscovery.Supported)
       return;
     using var profile = new TemporaryDatabase("urd-commands");
     string root = Path.GetDirectoryName(profile.Path)!;
-    using var lease = new FileStream(Path.Combine(root, "urd.lock"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+    using var lease = ProfileLease.Acquire(Path.Combine(root, "urd.lock"));
     using var output = new StringWriter();
     Uri? opened = null;
     Task<int> Run(string command) => ProfileCommand.RunAsync([command, "--data-root", root], output,

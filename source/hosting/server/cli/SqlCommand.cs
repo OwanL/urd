@@ -5,7 +5,7 @@ namespace Urd.Server;
 internal static class SqlCommand {
   internal const string Help = """
       Usage: urd sql [--cache | --instructions] [--tables | --schema [table] | <query>] [--data-root <absolute directory>]
-      Read one SQLite query from an argument or redirected stdin. Requires a running Linux x64 profile.
+      Read one SQLite query from an argument or redirected stdin. Requires a running profile.
       Default: profile history and settings. --cache: transcript rendering. --instructions: indexed paths.
       Caches are unavailable until Urd creates them. Use --tables or --schema [table] with either selector.
       JSON: Version, Columns, Rows. Blobs are Base64 objects. Limits: 16 KiB request, 64 KiB reply, 500 rows.
@@ -46,7 +46,7 @@ internal static class SqlCommand {
     if (root is null || !Path.IsPathFullyQualified(root))
       return Fail("SQL requires an absolute profile directory. Append --data-root <absolute directory>.");
     if (!ProfileDiscovery.Supported)
-      return Fail("Profile SQL requires Linux x64.", 1);
+      return Fail("Profile SQL is unavailable on this platform.", 1);
 
     string target = "profile";
     if (args is ["--cache" or "--instructions", ..]) {
@@ -73,7 +73,7 @@ internal static class SqlCommand {
     if (string.IsNullOrWhiteSpace(query) || query.Contains('\0'))
       return Fail("Expected one query, --tables or --schema [table]. See urd sql --help.");
     string? inherited = Environment.GetEnvironmentVariable("URD_SQL_ROOT");
-    string session = inherited is not null && Path.IsPathFullyQualified(inherited) && LinuxProfileLease.SameDirectory(root, inherited)
+    string session = inherited is not null && Path.IsPathFullyQualified(inherited) && ProfileChannel.SameDirectory(root, inherited)
         ? Environment.GetEnvironmentVariable("URD_SESSION_ID") ?? "" : "";
     string[] request = ["sql", target, query, session, args.Length == 2 ? args[1] : ""];
     if (JsonSerializer.SerializeToUtf8Bytes(request).Length > ProfileDiscovery.MaximumRequest)

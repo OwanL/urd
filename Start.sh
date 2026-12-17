@@ -85,9 +85,10 @@ ready() {
   fi
 }
 cd "$root"
+restart=${URD_PORTABLE_START:-}
 unset URD_PORTABLE_START
-if [[ $seen_data_root == no && $seen_isolated_profile == no && ${URD_SKIP_CLI_SETUP:-} != 1 &&
-      -f app/portable && -z ${!URD_HOST_@} && ! ${URD_BUILD_OUTPUT_ROOT+x} ]]; then
+if [[ ( $seen_data_root == no || $restart == restart ) && $seen_isolated_profile == no && ${URD_SKIP_CLI_SETUP:-} != 1 &&
+      -z ${!URD_HOST_@} && ! ${URD_BUILD_OUTPUT_ROOT+x} ]]; then
   export URD_PORTABLE_START=$$
 fi
-exec ./app/Urd.Server --data-root "$data_root" --port 0 --no-tray > >(ready)
+exec ./app/Urd.Server --data-root "$data_root" --port 0 --no-tray --portable > >(ready)

@@ -6,7 +6,8 @@ namespace Urd.Server;
 internal static class ProfileCommand {
   internal static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, Action<Uri>? open = null) {
     bool sql = args is ["sql", ..];
-    string? root = (sql ? Environment.GetEnvironmentVariable("URD_SQL_ROOT") : null) ??
+    string? caller = Environment.GetEnvironmentVariable("URD_SQL_ROOT");
+    string? root = (sql ? caller : null) ??
         DefaultRoot(Environment.GetEnvironmentVariable("HOME"), Environment.GetEnvironmentVariable("XDG_DATA_HOME"));
     if (args is [.. var command, "--data-root", var path]) {
       args = command;
@@ -15,18 +16,18 @@ internal static class ProfileCommand {
     if (sql)
       return await SqlCommand.RunAsync(args[1..], root, output, error, Console.IsInputRedirected ? Console.In : null);
     bool write = args is ["settings", "set", _, _];
-    bool lifecycle = args is ["keep" or "rollback"] || HostRoute.Valid(args);
+    bool lifecycle = args is ["start" or "keep" or "rollback"] || HostRoute.Valid(args);
     if ((!write && !lifecycle && args is not ["open" or "status" or "builds" or "logs" or "doctor" or "settings"]) ||
         root is null || !Path.IsPathFullyQualified(root)) {
       await error.WriteLineAsync(CommandLine.Usage);
       return 2;
     }
     if (!ProfileDiscovery.Supported) {
-      await error.WriteLineAsync("Profile commands require Linux x64.");
+      await error.WriteLineAsync("Profile commands are unavailable on this platform.");
       return 1;
     }
     if (lifecycle)
-      return await HostRoute.RunAsync(root, args, output, error);
+      return await ProfileLifecycle.RunAsync(root, args, output, error, caller);
     if (await ProfileDiscovery.QueryAsync(root, args) is not { } response) {
       await error.WriteLineAsync(write ? "Could not confirm the update. Read settings before retrying."
           : "Could not verify a response from the running profile.");

@@ -51,7 +51,8 @@ async function smoke(directory) {
     // Unix startup files and the default profile are confined to our temporary HOME.
     // Windows changes HKCU, so simulate launcher intent only on disposable hosted runners.
     for (const key of Object.keys(env))
-      if (key.startsWith('URD_')) delete env[key];
+      if (key.startsWith('URD_') || key.startsWith('SUPERVISOR_') ||
+          ['INVOCATION_ID', 'NOTIFY_SOCKET', 'SYSTEMD_EXEC_PID', 'WATCHDOG_PID', 'LISTEN_PID', 'CREDENTIALS_DIRECTORY'].includes(key)) delete env[key];
     const hosted = env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted';
     const shell = process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash';
     const startup = path.join(home, shell.endsWith('zsh') ? '.zshrc' : '.bashrc');
@@ -66,6 +67,7 @@ async function smoke(directory) {
       await writeFile(startup, before);
     } else if (hosted) {
       env.URD_PORTABLE_START = 'launcher';
+      args.push('--portable');
     }
     child = spawn(executable, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.on('error', error => { spawnError = error; exited = true; });

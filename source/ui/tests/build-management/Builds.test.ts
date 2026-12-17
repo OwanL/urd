@@ -226,7 +226,7 @@ void test("build management UI", { timeout: 10_000 }, async (t) => {
     const builds = state({ ...ready, supervised: false, sourceRoot: null });
     await view(h(BuildsSettings, { builds }));
     assert.match(root.textContent, /without the build supervisor/i);
-    assert.match(root.textContent, /Host\.sh or --host/);
+    assert.match(root.textContent, /Host\.ps1 on Windows or Host\.sh/);
     assert.ok(
       !buttons().some(({ textContent }) => /switch|^build from working tree$/i.test(textContent)),
     );

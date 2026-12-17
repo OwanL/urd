@@ -18,8 +18,8 @@ internal sealed record BuildHostOptions(
       if (!seen.Add(name))
         throw new ArgumentException($"Duplicate option '{name}'.");
       if (name == "--standalone") {
-        if (!StandaloneLaunch.IsInteractive())
-          throw new ArgumentException("Standalone control requires a Linux x64 foreground user session.");
+        if (!StandaloneLaunch.Allowed())
+          throw new ArgumentException("Standalone control is unavailable for a managed launch.");
         continue;
       }
       if (name == "--no-tray") {

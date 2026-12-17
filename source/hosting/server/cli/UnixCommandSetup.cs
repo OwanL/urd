@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace Urd.Server;
@@ -6,16 +7,28 @@ namespace Urd.Server;
 internal sealed class UnixCommandSetup {
   private static readonly string[] BashLoginFiles = [".bash_profile", ".bash_login", ".profile"];
   private const string Failure = "Could not safely change the urd command. Check ~/.local/bin, PATH and shell startup files; run Urd.Server --cli setup to retry.";
-  private readonly string home, bin, command, receipt;
+  private readonly string home, bin, command, receipt, target;
 
-  private UnixCommandSetup() {
-    home = Environment.GetEnvironmentVariable("HOME") ?? "";
+  private UnixCommandSetup(string? userHome = null) {
+    home = userHome ?? Environment.GetEnvironmentVariable("HOME") ?? "";
     if (!Path.IsPathFullyQualified(home) || home.Contains(':') || home.Any(char.IsControl) ||
         home != Path.GetFullPath(home) || !UnixCommandFiles.OwnedPath(home, true))
       throw new IOException();
     bin = Path.Combine(home, ".local/bin");
     command = Path.Combine(bin, "urd");
+    target = Path.Combine(bin, ".urd-target");
     receipt = Path.Combine(bin, ".urd-setup");
+  }
+
+  internal static bool IsRegistered(string directory, string? home) {
+    try {
+      var setup = new UnixCommandSetup(home);
+      return Path.TrimEndingDirectorySeparator(directory) == setup.bin && setup.CheckDirectories(create: false) &&
+          setup.ReadReceipt() is { Removed: false } saved &&
+          (Matches(setup.command, CommandRegistration.Shim) || Matches(setup.command, saved.LegacyShim));
+    } catch (Exception failure) when (Expected(failure)) {
+      return false;
+    }
   }
 
   private bool CheckDirectories(bool create) {
@@ -59,15 +72,10 @@ internal sealed class UnixCommandSetup {
     string server = Path.Combine(root, "app/Urd.Server");
     if (Environment.ProcessPath != server || server.Any(char.IsControl))
       throw new IOException();
-    // A package unpacked in builds/ is a version of that master, not a new master.
-    CommandSetup.CheckMaster(repository ?? root);
-    if (repository is null) {
-      if (!UnixCommandFiles.OwnedPath(Path.Combine(root, "app/portable"), false))
-        throw new IOException();
-    } else if (!Path.IsPathFullyQualified(repository) || Path.GetDirectoryName(root) != Path.Combine(Path.GetFullPath(repository), "builds") ||
-        !File.Exists(Path.Combine(repository, "source/Urd.slnx"))) {
+    if (repository is not null && (!Path.IsPathFullyQualified(repository) ||
+        Path.GetDirectoryName(root) != Path.Combine(Path.GetFullPath(repository), "builds") ||
+        !File.Exists(Path.Combine(repository, "source/Urd.slnx"))))
       throw new IOException();
-    }
   }
 
   internal static void Install() {
@@ -85,31 +93,30 @@ internal sealed class UnixCommandSetup {
     using var file = UnixCommandFiles.OpenRegularFile(receipt);
     if (!UnixCommandFiles.OwnedPath(receipt, false) || file.Length > 32768 ||
         JsonSerializer.Deserialize<CommandRegistration>(file) is not { Server: not null } saved ||
-        !Path.IsPathFullyQualified(saved.Server) || saved.Server.Any(char.IsControl) ||
-        !saved.Server.EndsWith("/app/Urd.Server", StringComparison.Ordinal))
+        !ValidServer(saved.Server) || saved.Pending is not null && !ValidServer(saved.Pending))
       throw new IOException();
     return saved;
   }
 
-  private bool HasShim(CommandRegistration saved) {
-    if (!Path.Exists(command))
-      return false;
-    using var file = UnixCommandFiles.OpenRegularFile(command);
-    byte[] expected = saved.Shim;
-    if (!UnixCommandFiles.OwnedPath(command, false) || file.Length != expected.Length)
+  private static bool ValidServer(string path) => Path.IsPathFullyQualified(path) && !path.Any(char.IsControl) &&
+      path.EndsWith("/app/Urd.Server", StringComparison.Ordinal);
+
+  private static bool Matches(string path, ReadOnlySpan<byte> expected) {
+    using var file = UnixCommandFiles.OpenRegularFile(path);
+    if (!UnixCommandFiles.OwnedPath(path, false))
       throw new IOException();
+    if (file.Length != expected.Length)
+      return false;
     byte[] actual = new byte[expected.Length];
     file.ReadExactly(actual);
-    if (!actual.AsSpan().SequenceEqual(expected))
-      throw new IOException();
-    return true;
+    return actual.AsSpan().SequenceEqual(expected);
   }
 
-  private CommandRegistration Plan() {
+  private CommandRegistration Plan(string? previousStartup = null) {
     string[] path = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':');
-    if (Path.Exists(command) || path.Any(entry => Path.Exists(Path.Combine(entry, "urd"))))
+    if (Path.Exists(command) || path.Any(entry => Path.Exists(Path.Combine(entry, "urd")) && !CommandSetup.IsAgentDirectory(entry)))
       throw new IOException();
-    string? startup = path.Contains(bin) ? null : Path.GetFileName(Environment.GetEnvironmentVariable("SHELL")) switch {
+    string? startup = path.Contains(bin) ? previousStartup : Path.GetFileName(Environment.GetEnvironmentVariable("SHELL")) switch {
       "bash" when OperatingSystem.IsMacOS() => BashLoginFiles
           .FirstOrDefault(name => Path.Exists(Path.Combine(home, name))) ?? ".bash_profile",
       "bash" => ".bashrc",
@@ -127,28 +134,72 @@ internal sealed class UnixCommandSetup {
       throw new IOException();
     using var guard = UnixCommandFiles.LockDirectory(bin);
     var saved = ReadReceipt();
-    if (automatic && saved is { Installing: false } || remove && saved?.Removed == true)
+    if (saved?.Removed == true && (automatic || remove && !saved.Installing))
       return;
     if (remove && saved is null)
       throw new IOException();
-    bool repair = saved is { Removed: false };
-    var registration = repair ? saved! : Plan();
-    if (!remove && registration.Server != Environment.ProcessPath)
+    bool repair = saved is { Removed: false } or { Installing: true };
+    var registration = repair ? saved! : Plan(saved?.Startup);
+    bool installed = Path.Exists(command);
+    bool legacy = installed && !Matches(command, CommandRegistration.Shim);
+    if (legacy && !Matches(command, registration.LegacyShim))
       throw new IOException();
-    bool installed = repair && HasShim(registration);
-    if (!remove && repair && !installed)
+
+    bool hasTarget = Path.Exists(target);
+    if (hasTarget) {
+      if (!repair)
+        throw new IOException();
+      registration = VerifyTarget(registration);
+    }
+    if (remove) {
+      Remove(registration);
+      return;
+    }
+
+    if (!installed && repair)
       _ = Plan();
-    var edit = CheckShell(registration, allowExisting: repair, remove: remove);
-    if (!remove && !repair)
-      Publish(receipt, JsonSerializer.SerializeToUtf8Bytes(registration with { Installing = true }), replace: saved is not null);
-    if (!remove && !installed)
-      Publish(command, registration.Shim, replace: false);
+    // Activation only changes the target. Don't re-edit user startup files on every launch.
+    bool setup = !automatic || !repair || registration.Installing;
+    var edit = setup ? CheckShell(registration, allowExisting: repair) : null;
+    string server = automatic || !UnixCommandFiles.IsExecutable(registration.Server)
+        ? Environment.ProcessPath! : registration.Server;
+    bool switching = registration.Server != server;
+    if (!repair || switching)
+      Save(registration with { Installing = !repair || registration.Installing, Pending = switching ? server : null }, replace: saved is not null);
+    if (!hasTarget || switching)
+      Publish(target, Target(server), replace: hasTarget);
+    if (!installed || legacy || !UnixCommandFiles.IsExecutable(command))
+      Publish(command, CommandRegistration.Shim.ToArray(), replace: installed);
     if (edit is not null)
       Publish(edit.Path, edit.Updated, replace: !edit.Create, edit);
-    if (remove && installed)
-      File.Delete(command);
-    Publish(receipt, JsonSerializer.SerializeToUtf8Bytes(registration with { Removed = remove, Installing = false }), replace: true);
+    if (!repair || switching || registration.Installing || registration.Pending is not null)
+      Save(registration with { Server = server, Removed = false, Installing = false, Pending = null });
   }
+
+  // A process may be interrupted between the atomic pointer replacement and the final receipt.
+  private CommandRegistration VerifyTarget(CommandRegistration registration) {
+    if (Matches(target, Target(registration.Server)))
+      return registration;
+    if (registration.Pending is { } pending && Matches(target, Target(pending)))
+      return registration with { Server = pending };
+    throw new IOException();
+  }
+
+  private void Remove(CommandRegistration registration) {
+    var edit = CheckShell(registration, allowExisting: true, remove: true);
+    // Persist the opt-out before unlinking anything; an interrupted remove is resumable.
+    Save(registration with { Removed = true, Installing = true });
+    if (edit is not null)
+      Publish(edit.Path, edit.Updated, replace: true, edit);
+    File.Delete(command);
+    File.Delete(target);
+    Save(registration with { Removed = true, Installing = false, Pending = null });
+  }
+
+  private static byte[] Target(string server) => Encoding.UTF8.GetBytes(server + "\n");
+
+  private void Save(CommandRegistration registration, bool replace = true) =>
+      Publish(receipt, JsonSerializer.SerializeToUtf8Bytes(registration), replace);
 
   private static void Publish(string destination, byte[] bytes, bool replace, ShellEdit? edit = null) {
     string temporary = destination + "." + Path.GetRandomFileName();
@@ -180,7 +231,7 @@ internal sealed class UnixCommandSetup {
         !UnixCommandFiles.OwnedPath(Path.Combine(home, ".config/fish"), true)))
       throw new IOException();
     string path = Path.Combine(home, startup);
-    if (!(OperatingSystem.IsMacOS() && !Path.Exists(path)) && !UnixCommandFiles.OwnedPath(path, false))
+    if (Path.Exists(path) && !UnixCommandFiles.OwnedPath(path, false))
       throw new IOException();
     return path;
   }
@@ -191,7 +242,7 @@ internal sealed class UnixCommandSetup {
     if (registration.Startup is null)
       return null;
     string path = StartupPath(registration.Startup);
-    if (OperatingSystem.IsMacOS() && !Path.Exists(path))
+    if (!Path.Exists(path))
       return remove ? null : new(path, UnixFileMode.UserRead | UnixFileMode.UserWrite, [], registration.Block, Create: true);
     using var file = UnixCommandFiles.OpenRegularFile(path);
     UnixFileMode mode = File.GetUnixFileMode(file.SafeFileHandle);

@@ -83,6 +83,8 @@ if (( status == 0 )) && run stage-ui stage_ui; then
   # Many independent collections wait on real I/O. Allow a second collection per
   # core without removing xUnit's bound on concurrent tests.
   start command-setup bash scripts/command-setup.test.sh "$root/source/hosting/server/${output}Release/net10.0"
+  start command-lifecycle bash scripts/command-lifecycle.test.sh "$root/source/hosting/server/${output}Release/net10.0"
+  start command-host bash scripts/command-host.test.sh "$root/source/hosting/server/${output}Release/net10.0"
   start backend-tests dotnet test "$URD_TEST_SERVER_ASSEMBLY" --nologo -- xUnit.MaxParallelThreads=2x
   start ui-chromium npm --prefix source/ui run test:browser
   start ui-integration npm --prefix source/ui run test:integration

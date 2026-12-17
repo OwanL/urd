@@ -7,18 +7,20 @@ namespace Urd.Server;
 internal sealed class ProfileOperations(string root, BuildManagement builds, PreferenceManager preferences, UrdStore store) {
   internal SqlReader Sql { get; } = new(root);
 
-  internal async Task<byte[]> HostAsync(System.Net.Sockets.Socket client, string[] args) {
+  internal async Task<byte[]> HostAsync(Stream client, string[] args) {
     HostRoute route = HostRoute.Current();
     if (args is not [_, var generation, var descriptor, .. var command] || generation != route.Generation ||
         !HostRoute.Valid(command) ||
-        !int.TryParse(descriptor, out int fd) || LinuxProfileLease.Peer(client) != route.Parent ||
-        !LinuxProfileLease.Verify(client, root, fd, hostLease: true))
+        !int.TryParse(descriptor, out int fd) || ProfileChannel.Peer(client) != route.Parent ||
+        !ProfileChannel.Verify(client, root, fd, hostLease: true))
       throw new InvalidOperationException();
     return JsonSerializer.SerializeToUtf8Bytes(await builds.ApplyAsync(command));
   }
 
   internal async Task<byte[]> RunAsync(string[] args) {
     switch (args) {
+      case ["portable-stop"]:
+        return JsonSerializer.SerializeToUtf8Bytes(builds.StopPortable());
       case ["route"]:
         return JsonSerializer.SerializeToUtf8Bytes(HostRoute.Current());
       case ["builds"]:

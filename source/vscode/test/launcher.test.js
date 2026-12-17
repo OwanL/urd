@@ -31,8 +31,11 @@ function fakeSpawn({ stdout = '', stderr = '', code = 0 } = {}) {
   return { calls, spawnProcess };
 }
 
-test('runs only the selected launcher with no-open and a clean editor environment', async () => {
-  const process = fakeSpawn({ stdout: 'http://127.0.0.1:43123\r\n' });
+test('uses only the selected launcher URL and keeps setup progress on stderr', async () => {
+  const process = fakeSpawn({
+    stdout: 'http://127.0.0.1:43123\r\n',
+    stderr: 'Installing portable Git...\r\nPortable Git is ready.\r\n',
+  });
   const launcher = new StartLauncher({
     spawnProcess: process.spawnProcess,
     fileSystem,
@@ -131,6 +134,23 @@ test('rejects launcher failure, invalid output and unbounded output', async () =
     fileSystem,
     platform: 'win32',
   }).launch('C:\\Urd'), /too much launch output/);
+});
+
+test('reports startup failure after portable Git progress instead of showing progress as the error', async () => {
+  const failed = fakeSpawn({
+    stderr: 'Installing portable Git...\r\nPortable Git is ready.\r\nCould not start Urd: locked\r\n',
+    code: 1,
+  });
+  const launcher = new StartLauncher({
+    spawnProcess: failed.spawnProcess,
+    fileSystem,
+    platform: 'win32',
+  });
+
+  await assert.rejects(launcher.launch('C:\\Urd'), error => {
+    assert.equal(error.message, 'Could not start Urd: locked');
+    return true;
+  });
 });
 
 test('environment filtering is case-insensitive and does not mutate the input', () => {

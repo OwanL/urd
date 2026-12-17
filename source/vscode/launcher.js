@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const LAUNCH_OUTPUT_MAX_CHARS = 16 * 1024;
+const LAUNCH_PROGRESS = new Set(['Installing portable Git...', 'Portable Git is ready.']);
 
 function normalizeCopyRoot(root, platform = process.platform) {
   if (platform !== 'win32')
@@ -157,7 +158,8 @@ class StartLauncher {
           return;
         }
         if (code !== 0) {
-          const detail = stderr.split(/\r?\n/).map(line => line.trim()).find(Boolean);
+          const detail = stderr.split(/\r?\n/).map(line => line.trim())
+            .find(line => line && !LAUNCH_PROGRESS.has(line));
           finish(new Error(detail || `Start.exe exited with code ${code}.`));
           return;
         }

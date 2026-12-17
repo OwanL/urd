@@ -25,6 +25,21 @@ internal static class UnixCommandFiles {
       ? new FileStream(OpenChecked(path, Regular), FileAccess.Read)
       : LinuxProfileLease.OpenRegularFile(path);
 
+  internal static string DirectoryId(string path) {
+    if (lstat(path, out var info) != 0 || !Matches(info, Directory))
+      throw new IOException("Cannot verify profile directory.");
+    return $"{info.Device:x}.{info.Inode:x}";
+  }
+
+  internal static bool StillNamed(FileStream file, string path) =>
+      fstat(file.SafeFileHandle, out var held) == 0 && lstat(path, out var current) == 0 && Matches(current, Regular) &&
+      held.Device == current.Device && held.Inode == current.Inode;
+
+  internal static bool TakeReleasedLease(FileStream file, string path) {
+    const int exclusiveNonBlocking = 2 | 4;
+    return flock(file.SafeFileHandle, exclusiveNonBlocking) == 0 && StillNamed(file, path);
+  }
+
   internal static SafeFileHandle LockDirectory(string path) {
     if (!OperatingSystem.IsMacOS())
       return LinuxProfileLease.LockDirectory(path);
@@ -39,6 +54,10 @@ internal static class UnixCommandFiles {
   private static SafeFileHandle OpenChecked(string path, int type) {
     const int noFollow = 0x100, nonBlocking = 4, closeOnExec = 0x1000000;
     var handle = new SafeFileHandle(open(path, noFollow | nonBlocking | closeOnExec), ownsHandle: true);
+    if (handle.IsInvalid && Marshal.GetLastPInvokeError() == 2) {
+      handle.Dispose();
+      throw new FileNotFoundException();
+    }
     if (!handle.IsInvalid && fstat(handle, out var info) == 0 && Matches(info, type))
       return handle;
     handle.Dispose();
@@ -53,15 +72,17 @@ internal static class UnixCommandFiles {
 
   [StructLayout(LayoutKind.Explicit, Size = 144)]
   private struct DarwinStat {
+    [FieldOffset(0)] internal int Device;
     [FieldOffset(4)] internal ushort Mode;
     [FieldOffset(6)] internal ushort Links;
+    [FieldOffset(8)] internal ulong Inode;
     [FieldOffset(16)] internal uint Owner;
   }
 
   [DllImport("libc", BestFitMapping = false, ThrowOnUnmappableChar = true)]
   private static extern int lstat([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out DarwinStat info);
 
-  [DllImport("libc", BestFitMapping = false, ThrowOnUnmappableChar = true)]
+  [DllImport("libc", BestFitMapping = false, ThrowOnUnmappableChar = true, SetLastError = true)]
   private static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
 
   [DllImport("libc")]

@@ -51,8 +51,9 @@ export function UserQuestions({
   const [, setDraftVersion] = useState(0);
   const [sending, setSending] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
-  const [answerError, setAnswerError] = useState<string | null>(null);
+  const [answerError, setAnswerError] = useState<{ key: string; message: string } | null>(null);
   const panel = useRef<HTMLElement>(null);
+  const currentQuestionId = useRef<string | null>(null);
   const refresh = useRef<() => void>(() => {});
   const sendingGate = useRef(false);
   const revision = useRef(0);
@@ -77,10 +78,16 @@ export function UserQuestions({
           if (!disposed && started === revision.current) {
             discardSettledDrafts(sessionId, result);
             setQuestions(result);
+            setAnswerError((current) =>
+              current?.key.startsWith(`${sessionId}:`) &&
+              !result.some(({ id }) => `${sessionId}:${id}` === current.key)
+                ? null
+                : current,
+            );
             setReadFailed(false);
           }
         } catch {
-          if (!disposed) setReadFailed(true);
+          if (!disposed && started === revision.current) setReadFailed(true);
         }
       } while (dirty && !disposed);
       reading = false;
@@ -104,6 +111,7 @@ export function UserQuestions({
     questions.findIndex((item) => item.id === selected),
   );
   const question = questions[selectedIndex];
+  currentQuestionId.current = question?.id ?? null;
   const hasQuestion = !!question;
   useEffect(() => {
     onQuestionAvailability?.(hasQuestion);
@@ -111,23 +119,29 @@ export function UserQuestions({
   }, [hasQuestion, onQuestionAvailability]);
   const draftKey = question ? `${sessionId}:${question.id}` : "";
   const draft = drafts.get(draftKey) ?? "";
-  const move = (offset: number) =>
-    setSelected(questions[(selectedIndex + offset + questions.length) % questions.length]!.id);
+  const visibleAnswerError = answerError?.key === draftKey ? answerError.message : null;
+  const move = (offset: number) => {
+    const next = questions[(selectedIndex + offset + questions.length) % questions.length]!;
+    currentQuestionId.current = next.id;
+    setSelected(next.id);
+  };
 
   async function answer(value: string) {
     if (!question || !connected || sendingGate.current || !value.trim() || value.length > 8000)
       return;
+    const questionId = question.id;
     if (panel.current?.contains(document.activeElement))
       panel.current.focus({ preventScroll: true });
     sendingGate.current = true;
+    revision.current++;
     setSending(true);
-    setAnswerError(null);
+    setAnswerError((current) => (current?.key === draftKey ? null : current));
     try {
-      const receipt = await client.answerUserQuestion(sessionId, question.id, value);
+      const receipt = await client.answerUserQuestion(sessionId, questionId, value);
       if (receipt?.answer !== value) throw new Error("Invalid answer receipt.");
-      revision.current++;
       drafts.delete(draftKey);
-      if (panel.current?.contains(document.activeElement)) {
+      const stillSelected = currentQuestionId.current === questionId;
+      if (stillSelected && panel.current?.contains(document.activeElement)) {
         if (questions.length > 1) panel.current.focus({ preventScroll: true });
         else {
           const chat = panel.current.closest<HTMLElement>("[data-chat-session]");
@@ -137,23 +151,23 @@ export function UserQuestions({
               ?.focus({ preventScroll: true });
         }
       }
-      setQuestions((current) => current.filter((item) => item.id !== question.id));
-      setSelected(null);
-      refresh.current();
+      setQuestions((current) => current.filter((item) => item.id !== questionId));
+      if (stillSelected) setSelected(null);
     } catch (failure) {
-      if (failure instanceof RequestError && failure.status === 409) {
-        setAnswerError("This question is no longer pending.");
-      } else {
-        setAnswerError("Answer not confirmed.");
-      }
-      refresh.current();
+      const message =
+        failure instanceof RequestError && failure.status === 409
+          ? "This question is no longer pending."
+          : "Answer not confirmed.";
+      setAnswerError({ key: draftKey, message });
     } finally {
+      revision.current++;
+      refresh.current();
       sendingGate.current = false;
       setSending(false);
     }
   }
 
-  const open = !!(question || readFailed || answerError);
+  const open = !!(question || readFailed || visibleAnswerError);
 
   return (
     <div ref={trayRef ?? null} class="user-question-tray" hidden={hidden || !open}>
@@ -202,9 +216,9 @@ export function UserQuestions({
               </button>
             </div>
           )}
-          {answerError && (
+          {visibleAnswerError && (
             <div class="user-question-feedback" role="alert">
-              {answerError}{" "}
+              {visibleAnswerError}{" "}
               <button type="button" onClick={() => setAnswerError(null)}>
                 Dismiss
               </button>

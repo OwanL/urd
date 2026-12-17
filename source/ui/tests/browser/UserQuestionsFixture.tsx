@@ -1,4 +1,6 @@
 import { render } from "preact";
+import { deferred } from "../support/Deferred.ts";
+import { RequestError } from "../../http/RequestError.ts";
 import { TranscriptViewport } from "../../chat/transcript/TranscriptViewport.tsx";
 import { ToolInspection } from "../../chat/transcript/tool-calls/ToolInspection.tsx";
 import type { ToolCallTranscript } from "../../sessions/transcript/Messages.ts";
@@ -40,16 +42,19 @@ const short = history(1);
 const earlier = { ...history(24), hasAfter: true };
 let questions: UserQuestion[] = [];
 let notice = 0;
-let releaseAnswer: (() => void) | null = null;
-let holdAnswer = false;
+let heldAnswer: ReturnType<typeof deferred<void>> | null = null;
+let holdQuestionReads = false;
+const pendingQuestionReads: ReturnType<typeof deferred<UserQuestion[]>>[] = [];
 const client = {
-  getUserQuestions: async () => questions,
+  getUserQuestions: async () => {
+    if (!holdQuestionReads) return questions;
+    const read = deferred<UserQuestion[]>();
+    pendingQuestionReads.push(read);
+    return read.promise;
+  },
   answerUserQuestion: async (_session: string, id: string, answer: string) => {
-    Object.assign(window, { lastAnswer: answer });
-    if (holdAnswer)
-      await new Promise<void>((resolve) => {
-        releaseAnswer = resolve;
-      });
+    Object.assign(window.questionFixture, { lastAnswer: answer, lastAnswerQuestionId: id });
+    if (heldAnswer) await heldAnswer.promise;
     questions = questions.filter((question) => question.id !== id);
     return { answer };
   },
@@ -87,9 +92,27 @@ function show(next: UserQuestion[], view: "tall" | "short" | "earlier" = "tall")
 root.dataset.chatSession = "fixture";
 startMotionPreference();
 show([]);
-Object.assign(window, {
-  showQuestions: show,
-  showQuestionInspection: (transcript: ToolCallTranscript) => {
+declare global {
+  interface Window {
+    questionFixture: {
+      show: typeof show;
+      showInspection: (transcript: ToolCallTranscript) => void;
+      holdAnswer: () => void;
+      releaseAnswer: () => void;
+      rejectAnswer: () => void;
+      holdQuestionReads: () => void;
+      releaseQuestionRead: (result: UserQuestion[]) => void;
+      pendingQuestionReads: () => number;
+      finishQuestionReads: () => void;
+      lastAnswer?: string;
+      lastAnswerQuestionId?: string;
+    };
+  }
+}
+
+window.questionFixture = {
+  show,
+  showInspection: (transcript: ToolCallTranscript) => {
     const identity = {
       id: 1,
       returned: true,
@@ -123,10 +146,26 @@ Object.assign(window, {
     );
   },
   holdAnswer: () => {
-    holdAnswer = true;
+    heldAnswer = deferred<void>();
   },
   releaseAnswer: () => {
-    holdAnswer = false;
-    releaseAnswer?.();
+    heldAnswer?.resolve();
+    heldAnswer = null;
   },
-});
+  rejectAnswer: () => {
+    heldAnswer?.reject(new RequestError(409, null));
+    heldAnswer = null;
+  },
+  holdQuestionReads: () => {
+    holdQuestionReads = true;
+  },
+  releaseQuestionRead: (result: UserQuestion[]) => {
+    const read = pendingQuestionReads.shift();
+    if (!read) throw new Error("No held question read.");
+    read.resolve(result);
+  },
+  pendingQuestionReads: () => pendingQuestionReads.length,
+  finishQuestionReads: () => {
+    holdQuestionReads = false;
+  },
+};

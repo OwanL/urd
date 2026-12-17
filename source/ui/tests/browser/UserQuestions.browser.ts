@@ -56,6 +56,15 @@ async function openFixture(t: TestContext, options?: BrowserContextOptions) {
   return page;
 }
 
+async function answerHeld(page: Page, button: string, questionId: string) {
+  await page.evaluate(() => window.questionFixture.holdAnswer());
+  await page.getByRole("button", { name: button }).click();
+  await page.waitForFunction(
+    (id) => window.questionFixture.lastAnswerQuestionId === id,
+    questionId,
+  );
+}
+
 async function show(
   page: Page,
   questions: UserQuestion[],
@@ -63,11 +72,7 @@ async function show(
 ) {
   await page.evaluate(
     ({ questions, view }) => {
-      (
-        window as unknown as {
-          showQuestions: (questions: UserQuestion[], view: "tall" | "short" | "earlier") => void;
-        }
-      ).showQuestions(questions, view);
+      window.questionFixture.show(questions, view);
     },
     { questions, view },
   );
@@ -104,9 +109,7 @@ void describe("user questions", { concurrency: true }, () => {
     });
     await page.evaluate(
       ({ input, question, context, choice }) => {
-        (
-          window as unknown as { showQuestionInspection: (transcript: unknown) => void }
-        ).showQuestionInspection({
+        window.questionFixture.showInspection({
           input,
           output: "**yes** `now`",
           truncated: false,
@@ -151,13 +154,8 @@ void describe("user questions", { concurrency: true }, () => {
     assert.equal(await button.locator("strong").textContent(), "bold");
     assert.equal(await button.locator("a, button, [tabindex]").count(), 0);
     await button.click();
-    await page.waitForFunction(
-      () => (window as unknown as { lastAnswer?: string }).lastAnswer !== undefined,
-    );
-    assert.equal(
-      await page.evaluate(() => (window as unknown as { lastAnswer: string }).lastAnswer),
-      choice,
-    );
+    await page.waitForFunction(() => window.questionFixture.lastAnswer !== undefined);
+    assert.equal(await page.evaluate(() => window.questionFixture.lastAnswer!), choice);
   });
 
   void test("answering the last question returns focus to the composer without stealing later focus", async (t) => {
@@ -173,10 +171,9 @@ void describe("user questions", { concurrency: true }, () => {
 
     await show(page, [short]);
     await page.getByRole("button", { name: "Yes" }).waitFor();
-    await page.evaluate(() => (window as unknown as { holdAnswer: () => void }).holdAnswer());
-    await page.getByRole("button", { name: "Yes" }).click();
+    await answerHeld(page, "Yes", "short");
     await page.getByRole("button", { name: "Other control" }).focus();
-    await page.evaluate(() => (window as unknown as { releaseAnswer: () => void }).releaseAnswer());
+    await page.evaluate(() => window.questionFixture.releaseAnswer());
     await page.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
     assert.ok(
       await page
@@ -186,12 +183,100 @@ void describe("user questions", { concurrency: true }, () => {
 
     await show(page, [short]);
     await page.getByRole("button", { name: "Yes" }).waitFor();
-    await page.evaluate(() => (window as unknown as { holdAnswer: () => void }).holdAnswer());
-    await page.getByRole("button", { name: "Yes" }).click();
+    await answerHeld(page, "Yes", "short");
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-    await page.evaluate(() => (window as unknown as { releaseAnswer: () => void }).releaseAnswer());
+    await page.evaluate(() => window.questionFixture.releaseAnswer());
     await page.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
     assert.ok(await page.evaluate(() => document.activeElement === document.body));
+  });
+
+  void test("a late answer error remains attached to the submitted question", async (t) => {
+    const page = await openFixture(t);
+    const first = { ...short, answers: ["Answer A"] };
+    const second = { ...short, id: "second", question: "Second question?", answers: ["Answer B"] };
+    await show(page, [first, second]);
+    await page.getByText(first.question).waitFor();
+
+    await answerHeld(page, "Answer A", "short");
+    await page.getByRole("button", { name: "Next question" }).click();
+    await page.getByText(second.question).waitFor();
+    await page.evaluate(() => window.questionFixture.rejectAnswer());
+    await page.waitForFunction(
+      () => document.querySelector(".user-question-current")?.getAttribute("aria-busy") === "false",
+    );
+
+    assert.equal(await page.getByRole("button", { name: "Answer B" }).isEnabled(), true);
+    assert.equal(await page.getByRole("alert").count(), 0);
+    await page.getByRole("button", { name: "Previous question" }).click();
+    assert.match(await page.getByRole("alert").innerText(), /no longer pending/);
+    assert.equal(await page.evaluate(() => window.questionFixture.lastAnswerQuestionId), "short");
+  });
+
+  void test("a late answer success preserves the selected question and its focus", async (t) => {
+    const page = await openFixture(t);
+    const questions = ["A", "B", "C"].map((letter) => ({
+      ...short,
+      id: letter,
+      question: `Question ${letter}?`,
+      answers: [`Answer ${letter}`],
+    }));
+    await show(page, questions);
+    await page.getByText("Question A?").waitFor();
+
+    await answerHeld(page, "Answer A", "A");
+    await page.getByRole("button", { name: "Next question" }).click();
+    await page.getByRole("button", { name: "Next question" }).click();
+    await page.getByText("Question C?").waitFor();
+    await page.getByRole("button", { name: "Other answer" }).click();
+    const editor = page.getByRole("textbox", { name: "Custom answer" });
+    await editor.fill("draft for C");
+
+    await page.evaluate(() => window.questionFixture.releaseAnswer());
+    await page.getByText("Question C?").waitFor();
+    assert.ok((await page.locator(".user-question-pages").textContent())?.includes("2 / 2"));
+    assert.equal(await editor.inputValue(), "draft for C");
+    assert.ok(
+      await editor.evaluate((element) => element === document.activeElement),
+      "the late answer completion stole focus from the selected question",
+    );
+  });
+
+  void test("answer completion fences reads that began while it was in flight", async (t) => {
+    const page = await openFixture(t);
+    const questions = ["A", "B"].map((letter) => ({
+      ...short,
+      id: letter,
+      question: `Question ${letter}?`,
+      answers: [`Answer ${letter}`],
+    }));
+    await show(page, questions);
+    await page.getByText("Question A?").waitFor();
+
+    await answerHeld(page, "Answer A", "A");
+    await page.evaluate(() => window.questionFixture.holdQuestionReads());
+    await show(page, questions);
+    await page.waitForFunction(() => window.questionFixture.pendingQuestionReads() === 1);
+
+    await page.evaluate(() => window.questionFixture.releaseAnswer());
+    await page.getByText("Question B?").waitFor();
+    await page.waitForFunction(
+      () => document.querySelector(".user-question-current")?.getAttribute("aria-busy") === "false",
+    );
+    await page.evaluate(({ questions }) => window.questionFixture.releaseQuestionRead(questions), {
+      questions,
+    });
+    await page.waitForFunction(() => window.questionFixture.pendingQuestionReads() === 1);
+
+    assert.equal(await page.getByText("Question A?").count(), 0);
+    await page.evaluate(
+      ({ questions }) => {
+        window.questionFixture.finishQuestionReads();
+        window.questionFixture.releaseQuestionRead(questions);
+      },
+      { questions: [questions[1]!] },
+    );
+    await page.getByText("Question B?").waitFor();
+    assert.equal(await page.getByText("Question A?").count(), 0);
   });
 
   void test("a pending question arriving while detached preserves the composer and reading anchor", async (t) => {

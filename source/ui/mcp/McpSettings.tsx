@@ -204,7 +204,7 @@ export function McpSettings({ state }: { state: McpSettingsState }) {
         <div class="mcp-error" role="alert">
           {state.error}
           {state.operationId && !state.busy && (
-            <button type="button" onClick={state.actions.stopTracking}>
+            <button type="button" onClick={() => state.actions.stopTracking()}>
               Stop tracking
             </button>
           )}

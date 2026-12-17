@@ -55,19 +55,23 @@ export class McpSettingsController {
   }
 
   subscribe(listener: () => void): () => void {
+    if (this.disposed) return () => {};
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
   setActivity(active: boolean): void {
-    const wasActive = this.active;
+    if (this.disposed || this.active === active) return;
     this.active = active;
-    if (active && !wasActive && !this.disposed) void this.read();
+    if (active) void this.read();
   }
 
   dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
+    this.active = false;
     this.forgetOperation();
+    this.listeners.clear();
   }
 
   async read(): Promise<void> {
@@ -121,6 +125,7 @@ export class McpSettingsController {
   }
 
   async cancel(): Promise<void> {
+    if (this.disposed) return;
     const operationId = this.currentSnapshot.operationId;
     if (!operationId || this.currentSnapshot.busy) return;
     if (this.currentSnapshot.operation?.state === "failed") {
@@ -254,6 +259,7 @@ export class McpSettingsController {
   }
 
   private patch(update: Partial<McpSettingsSnapshot>): void {
+    if (this.disposed) return;
     this.currentSnapshot = { ...this.currentSnapshot, ...update };
     for (const listener of this.listeners) listener();
   }

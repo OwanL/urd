@@ -426,12 +426,16 @@ void test("stop tracking reports the connection status as unknown", async (t) =>
   const operation = deferred<McpOperation>();
   let polls = 0;
   let reads = 0;
+  let cancellations = 0;
   const { state } = setup({
     list: async () => {
       reads++;
       return [savedServer];
     },
     connect: async () => ({ id: "op" }),
+    cancelOperation: async () => {
+      cancellations++;
+    },
     getOperation: () => {
       polls++;
       return operation.promise;
@@ -448,9 +452,44 @@ void test("stop tracking reports the connection status as unknown", async (t) =>
   assert.equal(state.snapshot.error, "Connection status unknown. Check the server list.");
   assert.equal(state.snapshot.form.credential, "");
   assert.equal(reads, 2);
+  assert.equal(cancellations, 0);
+  operation.resolve(connecting);
+  await flush();
+  assert.equal(state.snapshot.operationId, null);
+  assert.equal(state.snapshot.error, "Connection status unknown. Check the server list.");
   t.mock.timers.tick(1_000);
   await flush();
   assert.equal(polls, 1); // no further tracking once stopped
+  assert.equal(cancellations, 0); // Stop tracking is local; Cancel is a separate command
+});
+
+void test("disposing the controller silences subscriptions and late command completions", async () => {
+  const cancellation = deferred<void>();
+  const poll = deferred<McpOperation>();
+  const { state, notifications } = setup({
+    connect: async () => ({ id: "op" }),
+    cancelOperation: () => cancellation.promise,
+    getOperation: () => poll.promise,
+  });
+  state.editForm({ url: "https://mcp.example" });
+  assert.equal(state.connect(), null);
+  await flush();
+  const pendingCancel = state.cancel();
+  const beforeDispose = notifications();
+  state.dispose();
+  poll.resolve(connecting);
+  cancellation.resolve();
+  await pendingCancel;
+  await flush();
+  state.editForm({ url: "https://later.example" });
+  state.setActivity(true);
+  let lateNotifications = 0;
+  const unsubscribe = state.subscribe(() => lateNotifications++);
+  state.select("one");
+  unsubscribe();
+
+  assert.equal(notifications(), beforeDispose);
+  assert.equal(lateNotifications, 0);
 });
 
 void test("removing a server returns to the list and reloads after success or failure", async () => {

@@ -24,18 +24,8 @@ internal static class FileEdits {
 
   private static List<Replacement> FindReplacements(string original, JsonElement edits, CancellationToken cancellation) {
     int bomLength = original.StartsWith('\uFEFF') ? 1 : 0;
-    var normalized = new StringBuilder(original.Length);
-    var positions = new List<int>(original.Length + 1);
-    int index = bomLength;
-    while (index < original.Length) {
-      positions.Add(index);
-      if (original[index] == '\r' && index + 1 < original.Length && original[index + 1] == '\n')
-        index++;
-      normalized.Append(original[index]);
-      index++;
-    }
-    positions.Add(original.Length);
-    string snapshot = normalized.ToString();
+    string snapshot = original.Replace("\r\n", "\n", StringComparison.Ordinal);
+    int[] crlfs = CrLfOffsets(original, original.Length - snapshot.Length);
     var replacements = new List<Replacement>(edits.GetArrayLength());
     foreach (JsonElement edit in edits.EnumerateArray()) {
       cancellation.ThrowIfCancellationRequested();
@@ -44,7 +34,7 @@ internal static class FileEdits {
       oldText = oldText.Replace("\r\n", "\n", StringComparison.Ordinal);
       if (oldText.Length == 0)
         throw new ArgumentException("oldText must not be empty.");
-      int start = snapshot.IndexOf(oldText, StringComparison.Ordinal);
+      int start = snapshot.IndexOf(oldText, bomLength, StringComparison.Ordinal);
       if (start < 0)
         throw new ArgumentException("oldText was not found in the original file. No changes were written.");
       int second = snapshot.IndexOf(oldText, start + 1, StringComparison.Ordinal);
@@ -55,15 +45,34 @@ internal static class FileEdits {
         string prefix = edits.GetArrayLength() > 1 ? $"Edit {replacements.Count + 1}: " : string.Empty;
         throw new ArgumentException($"{prefix}oldText matches more than once (first matches: {location}). Include more surrounding text. No changes were written.");
       }
-      int end = start + oldText.Length;
-      int originalStart = positions[start];
-      int originalEnd = positions[end];
+      int originalStart = OriginalOffset(crlfs, start);
+      int originalEnd = OriginalOffset(crlfs, start + oldText.Length);
       string ending = LineEnding(original.AsSpan(originalStart, originalEnd - originalStart)) ?? LineEnding(original) ?? "\n";
       string replacement = newText.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", ending, StringComparison.Ordinal);
       replacements.Add(new Replacement(originalStart, originalEnd, replacement));
     }
     replacements.Sort((left, right) => left.Start.CompareTo(right.Start));
     return replacements;
+  }
+
+  // Only CRLF pairs shift positions. Record their offsets in the normalized snapshot.
+  private static int[] CrLfOffsets(string original, int count) {
+    if (count == 0)
+      return [];
+    var offsets = new int[count];
+    int start = 0;
+    for (int i = 0; i < count; i++) {
+      int cr = original.IndexOf("\r\n", start, StringComparison.Ordinal);
+      offsets[i] = cr - i;
+      start = cr + 2;
+    }
+    return offsets;
+  }
+
+  private static int OriginalOffset(int[] crlfs, int offset) {
+    // Count only pairs strictly before the boundary, so a newline match includes its CR.
+    int index = Array.BinarySearch(crlfs, offset);
+    return offset + (index >= 0 ? index : ~index);
   }
 
   private static byte[] ApplyReplacements(string original, List<Replacement> replacements) {

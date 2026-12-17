@@ -34,6 +34,48 @@ public sealed class FileToolTests : IDisposable {
   }
 
   [Fact]
+  public async Task LfOnlyEditsPreserveBomUntouchedBytesAndSortedReplacementOrder() {
+    string path = Path.Combine(directory, "lf-only.txt");
+    byte[] original = Encoding.UTF8.GetBytes("\uFEFFα\nbeta\nomega\n");
+    await File.WriteAllBytesAsync(path, original);
+    var result = await Run(new EditTool(files), new {
+      path,
+      edits = new[] {
+        new { oldText = "omega", newText = "tail\r\nrow" },
+        new { oldText = "α", newText = "first\r\nsecond" }
+      }
+    });
+    Assert.False(result.IsError, result.Text);
+    Assert.Equal(Encoding.UTF8.GetBytes("\uFEFFfirst\nsecond\nbeta\ntail\nrow\n"), await File.ReadAllBytesAsync(path));
+  }
+
+  [Fact]
+  public async Task EditsOnCrLfBoundariesPreserveAdjacentLineEndings() {
+    string path = Path.Combine(directory, "mixed.txt");
+    await File.WriteAllTextAsync(path, "one\r\ntwo\nthree\r\n\r\nfour");
+    var result = await Run(new EditTool(files), new {
+      path,
+      edits = new[] {
+        new { oldText = "one", newText = "first" },
+        new { oldText = "\n\nfour", newText = "\nlast" }
+      }
+    });
+    Assert.False(result.IsError, result.Text);
+    Assert.Equal("first\r\ntwo\nthree\r\nlast", await File.ReadAllTextAsync(path));
+  }
+
+  [Fact]
+  public async Task LargeWritePreservesExactUtf8ContentAndByteCount() {
+    string path = Path.Combine(directory, "large-write.txt");
+    string content = new string('a', 65_535) + "🧠é\r\n";
+    int expectedByteCount = Encoding.UTF8.GetByteCount(content);
+    var result = await Run(new WriteTool(files), new { path, content });
+    Assert.False(result.IsError, result.Text);
+    Assert.Contains(expectedByteCount.ToString(System.Globalization.CultureInfo.InvariantCulture), result.Text, StringComparison.Ordinal);
+    Assert.Equal(Encoding.UTF8.GetBytes(content), await File.ReadAllBytesAsync(path));
+  }
+
+  [Fact]
   public async Task LinuxFileFlowPreservesCaseAndResolvesSymlinkedPaths() {
     if (!OperatingSystem.IsLinux())
       return;

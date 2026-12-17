@@ -17,6 +17,7 @@ internal sealed class WriteTool(FileMutationQueue files) : FileMutationTool<stri
       "required": ["path", "content"]
     }
     """);
+  private const int MaxBufferBytes = 64 * 1024;
   private static readonly UTF8Encoding utf8 = new(false, true);
 
   protected override string ParseChange(JsonElement arguments) => ToolArguments.RequireString(arguments, "content");
@@ -24,9 +25,20 @@ internal sealed class WriteTool(FileMutationQueue files) : FileMutationTool<stri
   protected override async Task<FileSaveResult> ApplyAsync(
       string path, string absolutePath, string content, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
-    byte[] bytes = utf8.GetBytes(content);
+    int byteCount = utf8.GetByteCount(content);
     await AtomicFileSave.SaveAsync(absolutePath, create: true,
-        (_, stage, token) => stage.WriteAsync(bytes, token).AsTask(), cancellation).ConfigureAwait(false);
-    return new FileSaveResult($"Successfully wrote {bytes.Length} bytes to {path}");
+        (_, stage, token) => WriteContentAsync(stage, content.AsMemory(), byteCount, token), cancellation).ConfigureAwait(false);
+    return new FileSaveResult($"Successfully wrote {byteCount} bytes to {path}");
+  }
+
+  private static async Task WriteContentAsync(
+      Stream stage, ReadOnlyMemory<char> content, int byteCount, CancellationToken cancellation) {
+    byte[] buffer = new byte[Math.Min(byteCount, MaxBufferBytes)];
+    Encoder encoder = utf8.GetEncoder();
+    while (!content.IsEmpty) {
+      encoder.Convert(content.Span, buffer, flush: true, out int chars, out int bytes, out _);
+      await stage.WriteAsync(buffer.AsMemory(0, bytes), cancellation).ConfigureAwait(false);
+      content = content[chars..];
+    }
   }
 }

@@ -92,13 +92,7 @@ export class ModelOptions {
       };
     } catch (error) {
       if (signal.aborted) return canceledRead;
-      return {
-        options: null,
-        providers,
-        successfulProviderIds: [],
-        referenceCapturedAt: null,
-        error,
-      };
+      return { ...canceledRead, providers, error };
     }
   }
 }

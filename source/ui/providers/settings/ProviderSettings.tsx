@@ -20,9 +20,10 @@ import type { ProviderSettingsState } from "./useProviderSettings.ts";
 
 interface Presentation {
   screen: "overview" | "chooser" | "custom" | "detail";
-  connectionId: string | null;
-  creating: ReadonlySet<string> | null;
-  returnId: string | null;
+  // Reconciliation may select a fallback, but a removed detail must return to overview.
+  connectionId?: string;
+  creating?: ReadonlySet<string>;
+  returnId?: string | null;
   setup?: boolean;
   withoutCredentials?: boolean;
 }
@@ -59,15 +60,9 @@ export function ProviderSettings({
     secrets.view.state === "retrying";
   const focusRequested = useRef(false);
   const [presentation, setPresentation] = useState<Presentation>(
-    () =>
-      presentations.get(actions) ?? {
-        screen: initialScreen,
-        connectionId: null,
-        creating: null,
-        returnId: null,
-      },
+    () => presentations.get(actions) ?? { screen: initialScreen },
   );
-  const { screen, connectionId, creating, returnId, withoutCredentials = false } = presentation;
+  const { screen, connectionId, creating, withoutCredentials = false } = presentation;
   const credentialSetup = screen === "chooser" && !withoutCredentials && !credentialsReady;
   const show = useCallback(
     (next: Presentation) => {
@@ -87,18 +82,12 @@ export function ProviderSettings({
       !creating.has(state.selectedId) &&
       state.connections.some((item) => item.id === state.selectedId)
     )
-      show({
-        screen: "detail",
-        connectionId: state.selectedId,
-        creating: null,
-        returnId: null,
-        setup: true,
-      });
+      show({ screen: "detail", connectionId: state.selectedId, setup: true });
   }, [creating, state.selectedId, state.connections, show]);
 
   useLayoutEffect(() => {
     if (screen === "detail" && !connection && state.loaded && !state.pending)
-      show({ screen: "overview", connectionId: null, creating: null, returnId: null });
+      show({ screen: "overview" });
   }, [screen, connection, state.loaded, state.pending, show]);
 
   useLayoutEffect(() => {
@@ -111,15 +100,14 @@ export function ProviderSettings({
   }, [presentation, screen]);
 
   if (!state.active) return null;
-  const complete = state.connections.filter(
-    (item) => providerSetupState(item, state.credentials[item.id]) === "complete",
-  );
-  const unfinished = state.connections.filter(
-    (item) => providerSetupState(item, state.credentials[item.id]) === "incomplete",
-  );
-  const unknown = state.connections.filter(
-    (item) => providerSetupState(item, state.credentials[item.id]) === "unknown",
-  );
+  const groups: Record<ReturnType<typeof providerSetupState>, ProviderConnection[]> = {
+    complete: [],
+    incomplete: [],
+    unknown: [],
+  };
+  for (const item of state.connections)
+    groups[providerSetupState(item, state.credentials[item.id])].push(item);
+  const { complete, incomplete: unfinished, unknown } = groups;
   const visible = complete.filter((item) => matchesConnection(item, search?.value ?? ""));
   const setup = connection && providerSetupState(connection, state.credentials[connection.id]);
   const bucketSetup = presentation.setup ? state.bucketSetup : null;
@@ -132,27 +120,15 @@ export function ProviderSettings({
   const canNavigate = state.confirmation === null;
   const overview = () => {
     actions.select(null);
-    show({ screen: "overview", connectionId: null, creating: null, returnId: connectionId });
+    show({ screen: "overview", returnId: connectionId ?? null });
   };
   const chooser = (withoutCredentials = false) => {
     actions.select(null);
-    show({
-      screen: "chooser",
-      connectionId: null,
-      creating: null,
-      returnId: null,
-      withoutCredentials,
-    });
+    show({ screen: "chooser", withoutCredentials });
   };
   const open = (item: ProviderConnection, setup = false) => {
     actions.select(item.id);
-    show({
-      screen: "detail",
-      connectionId: item.id,
-      creating: null,
-      returnId: item.id,
-      setup,
-    });
+    show({ screen: "detail", connectionId: item.id, setup });
   };
   const backToChooser = screen === "custom" || (screen === "detail" && setup !== "complete");
   const waitingForCustomCredentials =
@@ -170,13 +146,7 @@ export function ProviderSettings({
     if (custom) {
       if (withoutCredentials) actions.editAdd({ authentication: "none" });
       actions.select(null);
-      show({
-        screen: "custom",
-        connectionId: null,
-        creating: null,
-        returnId: null,
-        withoutCredentials,
-      });
+      show({ screen: "custom", withoutCredentials });
     } else create(choice === "chatGpt" || choice === "gitHubCopilot");
   };
 
@@ -245,7 +215,7 @@ export function ProviderSettings({
           unknown={unknown}
           canEdit={canEdit}
           canNavigate={canNavigate}
-          returnId={returnId}
+          returnId={presentation.returnId ?? null}
           overviewControl={overviewControl}
           onAddProvider={() => chooser()}
           onOpenConnection={open}

@@ -179,7 +179,11 @@ void test("cached read failures preserve options loaded earlier for only the fai
 
   const previous = (
     await new ModelOptions({
-      listAvailable: async () => [secondConnection],
+      listAvailable: async () => [
+        firstConnection,
+        secondConnection,
+        { ...firstConnection, id: "removed" },
+      ],
       getModels: async (id) => catalog(id, "previous", "Previous model"),
       getModelSettings: async () => [],
     }).readCached(new AbortController().signal)
@@ -191,15 +195,10 @@ void test("cached read failures preserve options loaded earlier for only the fai
     [`${firstConnection.id}/cached`],
   );
   assert.deepEqual(cached.successfulProviderIds, [firstConnection.id]);
-  const merged = replaceProviderOptions(
-    previous,
-    cached.options!,
-    cached.providers!,
-    cached.successfulProviderIds,
-  );
+  const merged = replaceProviderOptions(previous, cached);
   assert.deepEqual(
-    merged.map(({ modelId }) => modelId),
-    ["cached", "previous"],
+    merged.map(({ key }) => key),
+    [`${firstConnection.id}/cached`, `${secondConnection.id}/previous`],
   );
 });
 

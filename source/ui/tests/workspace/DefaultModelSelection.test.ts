@@ -100,12 +100,7 @@ void test("fresh chats choose a supported Copilot effort or keep their choice wh
     }),
   });
   const cached = await reader.readCached(new AbortController().signal);
-  const options = replaceProviderOptions(
-    [],
-    cached.options!,
-    cached.providers!,
-    cached.successfulProviderIds,
-  );
+  const options = replaceProviderOptions([], cached);
   const rememberedCopilot = { ...history, connection, modelApi: "openAIResponses" } as const;
   const historyCopilot = { ...remembered, connection, modelApi: "anthropicMessages" } as const;
   assert.equal(

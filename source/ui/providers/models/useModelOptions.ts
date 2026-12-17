@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import type { ProviderClient } from "../ProviderClient.ts";
 import type { ProviderConnection } from "../ProviderConnection.ts";
 import { errorMessage } from "../../http/ErrorMessages.ts";
-import { ModelOptions } from "./ModelOptions.ts";
-import type { ModelOption } from "./ModelOptions.ts";
+import { ModelOptions, type ModelOption, type ModelCatalogRead } from "./ModelOptions.ts";
 import { sortModelPickerOptions } from "./ModelPickerOrder.ts";
 
 export interface ModelOptionsState {
@@ -47,15 +46,10 @@ export function useModelOptions(client: ProviderClient, enabled = true): ModelOp
       const cached = await catalog.readCached(abort.signal);
       if (abort.signal.aborted) return;
       readAbort.current = null;
-      if (cached.providers !== null) {
-        const available = cached.providers;
+      const available = cached.providers;
+      if (available) {
         setProviders(available);
-        if (cached.options !== null) {
-          const replacements = cached.options;
-          setOptions((current) =>
-            replaceProviderOptions(current, replacements, available, cached.successfulProviderIds),
-          );
-        }
+        setOptions((current) => replaceProviderOptions(current, cached));
         // /available is the server's offline admission check. ensure() only starts once
         // for this connection unless a credential or binding change made it newly ready.
         if (mode === "discover") for (const { id } of available) void discovery.ensure(id);
@@ -149,31 +143,16 @@ export function useModelOptions(client: ProviderClient, enabled = true): ModelOp
 }
 
 export function replaceProviderOptions(
-  current: readonly ModelOption[],
-  replacements: readonly ModelOption[],
-  providers: readonly ProviderConnection[],
-  successfulProviderIds: readonly string[],
+  current: ModelOption[],
+  { providers, options, successfulProviderIds }: ModelCatalogRead,
 ): ModelOption[] {
-  const successfulIds = new Set(successfulProviderIds);
-  const currentByProvider = groupOptions(current);
-  const replacementByProvider = groupOptions(replacements);
-  // The workspace uses the first published option only when no saved choice resolves.
-  return sortModelPickerOptions(
-    providers.flatMap(({ id }) =>
-      successfulIds.has(id)
-        ? (replacementByProvider.get(id) ?? [])
-        : (currentByProvider.get(id) ?? []),
-    ),
-  );
-}
-
-function groupOptions(options: readonly ModelOption[]): Map<string, ModelOption[]> {
-  const grouped = new Map<string, ModelOption[]>();
-  for (const option of options) {
-    const providerId = option.selection.connection.id;
-    const providerOptions = grouped.get(providerId);
-    if (providerOptions) providerOptions.push(option);
-    else grouped.set(providerId, [option]);
-  }
-  return grouped;
+  if (!providers || !options) return current;
+  // Keep old rows only for still-available providers whose cached read failed.
+  const retain = new Set(providers.map(({ id }) => id));
+  for (const id of successfulProviderIds) retain.delete(id);
+  if (!retain.size) return sortModelPickerOptions(options);
+  return sortModelPickerOptions([
+    ...options,
+    ...current.filter(({ connectionId }) => retain.has(connectionId)),
+  ]);
 }

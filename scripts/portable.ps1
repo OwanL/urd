@@ -13,7 +13,15 @@ function Require-File([string]$Path) {
   if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Required file missing: $Path" }
 }
 
-function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools) {
+function Get-GitOutput([string[]]$Arguments) {
+  try {
+    $output = & git -C $root @Arguments 2>$null
+    if ($LASTEXITCODE -eq 0) { return [string]($output -join "`n").Trim() }
+  } catch { }
+  return $null
+}
+
+function Build-Capture([string]$Capture, [string]$Work, $Tools) {
   Copy-Item -LiteralPath $Capture -Destination $Work -Recurse -Force
   $source = Join-Path $Work 'source'
   $ui = Join-Path $source 'ui'
@@ -26,7 +34,7 @@ function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools)
       Invoke-Checked $tools.Node @($tools.Npm, 'run', 'build')
     } finally { Pop-Location }
     Require-File (Join-Path $ui 'dist/index.html')
-    # Seed only the clean capture. Build output, profiles and the builder's Git database never enter it.
+    # Seed the clean source repository before publishing the runtime beside it.
     Invoke-Checked $tools.Dotnet @('run', '--project', 'tools/release-repository/ReleaseRepository.csproj',
       '-c', 'Release', '--no-launch-profile', '--disable-build-servers', '--', $Capture)
     $server = Join-Path $source 'hosting/server/Urd.Server.csproj'
@@ -35,7 +43,7 @@ function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools)
     Write-Host 'Restoring the server and launcher...'
     Invoke-Checked $tools.Dotnet (@('restore', $server) + $restore)
     Invoke-Checked $tools.Dotnet (@('restore', $launcher, '-p:PublishSingleFile=true') + $restore)
-    $app = Join-Path $Output 'app'
+    $app = Join-Path $Capture 'app'
     $launchOutput = Join-Path $Work 'launcher-output'
     $publish = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '--no-restore', '-p:UrdPackageRuntime=win-x64', '--disable-build-servers', '-m:1', '-p:UseSharedCompilation=false')
     Write-Host 'Publishing the server and launcher...'
@@ -59,21 +67,19 @@ function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools)
       (Join-Path $Capture 'source/vscode'), (Join-Path $app 'vscode/urd.vsix'))
     Require-File (Join-Path $app 'vscode/urd.vsix')
     Require-File (Join-Path $launchOutput 'Start.exe')
-    Copy-Item -LiteralPath (Join-Path $launchOutput 'Start.exe') -Destination (Join-Path $Output 'Start.exe')
+    Copy-Item -LiteralPath (Join-Path $launchOutput 'Start.exe') -Destination (Join-Path $Capture 'Start.exe')
   } finally { Pop-Location }
 }
 
-$managed = $env:URD_BUILD_OUTPUT_ROOT
 $builds = Join-Path $root 'builds'
-$tempRoot = [IO.Path]::GetTempPath()
-if ($managed) {
+if (Test-Path Env:URD_BUILD_OUTPUT_ROOT) {
   if ($env:URD_BUILD_OUTPUT_ROOT -notmatch '^(?:[A-Za-z]:[\\/]|[\\/]{2})') {
     throw 'URD_BUILD_OUTPUT_ROOT must be an absolute path.'
   }
   $builds = [IO.Path]::GetFullPath($env:URD_BUILD_OUTPUT_ROOT)
-  $tempRoot = $builds
 }
-$temp = Join-Path $tempRoot ('.build-' + [guid]::NewGuid().ToString('N'))
+# The completed build is renamed into builds/<id>, so prepare it on that volume.
+$temp = Join-Path $builds ('.build-' + [guid]::NewGuid().ToString('N'))
 $logs = [IO.Directory]::CreateDirectory((Join-Path $builds 'logs'))
 $log = Join-Path $logs.FullName ('Build-{0:yyyyMMdd-HHmmss-fff}-{1}.log' -f (Get-Date), $PID)
 Start-Transcript -LiteralPath $log -NoClobber | Out-Null
@@ -81,36 +87,33 @@ try {
   Write-Host "Log: $log"
   New-Item -ItemType Directory -Path $temp | Out-Null
   $capture = Join-Path $temp 'capture'
-  $output = Join-Path $temp 'output'
   . (Join-Path $PSScriptRoot 'windows-build-tools.ps1')
   Write-Host "Build: resolving pinned build tools..."
   $tools = Get-UrdBuildTools (Join-Path $root 'source')
   Write-Host 'Capturing editable source...'
   Invoke-Checked $tools.Node @((Join-Path $PSScriptRoot 'capture-source.mjs'), $capture)
-  New-Item -ItemType Directory -Path $output | Out-Null
-  Build-Capture $capture (Join-Path $temp 'work') $output $tools
-  if (-not $managed) {
-    Copy-Item -LiteralPath $capture -Destination (Join-Path $output 'snapshot') -Recurse -Force
-    . (Join-Path $PSScriptRoot 'windows-stage.ps1')
-    Replace-StagedBuild $root $output
-    Write-Host "Staged build and matching snapshot: $(Join-Path $root 'staged')"
-  } else {
-    Copy-Item -LiteralPath (Join-Path $capture 'source') -Destination (Join-Path $output 'source') -Recurse -Force
-    foreach ($item in Get-ChildItem -LiteralPath $capture -Force | Where-Object { $_.Name -ne 'source' }) {
-      Copy-Item -LiteralPath $item.FullName -Destination $output -Recurse -Force
-    }
-    $now = [DateTime]::UtcNow
-    $id = 'Urd-win-x64-' + $now.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
-    $schemaSource = Get-Content -Raw -LiteralPath (Join-Path $capture 'source/backend/harness/storage/DatabaseSchema.cs')
-    if ($schemaSource -notmatch '\bpublic\s+const\s+int\s+CurrentVersion\s*=\s*(\d+)\s*;') {
-      throw 'Cannot find DatabaseSchema.CurrentVersion.'
-    }
-    $manifest = @{ version = 1; buildId = $id; rid = 'win-x64'; builtAtUtc = $now.ToString('o'); schemaVersion = [int]$Matches[1] }
-    [IO.File]::WriteAllText((Join-Path $output 'build-manifest.json'), ($manifest | ConvertTo-Json))
-    $destination = Join-Path $builds $id
-    [IO.Directory]::Move($output, $destination)
-    Write-Host "Staged private copy: $destination"
+  Build-Capture $capture (Join-Path $temp 'work') $tools
+  $now = [DateTime]::UtcNow
+  $id = 'Urd-win-x64-' + $now.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+  $schemaSource = Get-Content -Raw -LiteralPath (Join-Path $capture 'source/backend/harness/storage/DatabaseSchema.cs')
+  if ($schemaSource -notmatch '\bpublic\s+const\s+int\s+CurrentVersion\s*=\s*(\d+)\s*;') {
+    throw 'Cannot find DatabaseSchema.CurrentVersion.'
   }
+  $gitCommit = $null
+  $gitBranch = $null
+  $gitDirty = $null
+  if (Test-Path -LiteralPath (Join-Path $root '.git')) {
+    $gitCommit = Get-GitOutput @('rev-parse', 'HEAD')
+    $gitBranch = Get-GitOutput @('symbolic-ref', '--quiet', '--short', 'HEAD')
+    $gitStatus = Get-GitOutput @('status', '--porcelain')
+    if ($null -ne $gitStatus) { $gitDirty = $gitStatus.Length -gt 0 }
+  }
+  $manifest = @{ version = 1; buildId = $id; rid = 'win-x64'; builtAtUtc = $now.ToString('o'); schemaVersion = [int]$Matches[1];
+    gitCommit = $gitCommit; gitBranch = $gitBranch; gitDirty = $gitDirty }
+  [IO.File]::WriteAllText((Join-Path $capture 'build-manifest.json'), ($manifest | ConvertTo-Json))
+  $destination = Join-Path $builds $id
+  [IO.Directory]::Move($capture, $destination)
+  Write-Host "Staged private copy: $destination"
 } catch {
   Write-Error $_ -ErrorAction Continue
   exit 1

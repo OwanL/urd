@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ModelOptions } from "../providers/models/ModelOptions.ts";
+import {
+  ModelOptions,
+  type ModelOption,
+  type ModelPickerOption,
+} from "../providers/models/ModelOptions.ts";
 import { ModelPicker } from "../providers/models/ModelPicker.tsx";
-import type { ModelPickerOption } from "../providers/models/ModelPicker.tsx";
-import type { ModelOption } from "../providers/models/ModelOptions.ts";
 import { preferredReasoningEffort } from "../providers/models/ReasoningEfforts.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
 import { describeBucket, modelBuckets, modelKey } from "../preferences/ModelBucketSelection.ts";
@@ -33,7 +35,7 @@ const purposeNames: Record<AuxiliaryModelPurpose, string> = {
 
 interface CachedModels {
   readonly options: readonly ModelOption[];
-  readonly providers: readonly { readonly id: string; readonly label: string }[];
+  readonly providerLabels: ReadonlyMap<string, string>;
   readonly providerRoutes: ReadonlyMap<string, ProviderRoute>;
   readonly loading: boolean;
   readonly loaded: boolean;
@@ -54,7 +56,7 @@ export function ModelPreferencesSettings({
   const reader = useMemo(() => new ModelOptions(client), [client]);
   const [catalog, setCatalog] = useState<CachedModels>({
     options: [],
-    providers: [],
+    providerLabels: new Map(),
     providerRoutes: new Map(),
     loading: false,
     loaded: false,
@@ -71,14 +73,14 @@ export function ModelPreferencesSettings({
     void Promise.all([reader.readCached(abort.signal), savedProviders])
       .then(([result, saved]) => {
         if (readAbort.current !== abort || abort.signal.aborted) return;
+        const available = result.providers ?? [];
         setCatalog({
           options: result.options ?? [],
-          providers: (result.providers ?? []).map((connection) => ({
-            id: connection.id,
-            label: providerLabel(connection),
-          })),
+          providerLabels: new Map(
+            available.map((provider) => [provider.id, providerLabel(provider)]),
+          ),
           providerRoutes: new Map(
-            [...(saved ?? []), ...(result.providers ?? [])].map(({ id, route }) => [id, route]),
+            [...(saved ?? []), ...available].map(({ id, route }) => [id, route]),
           ),
           loading: false,
           loaded: result.options !== null,
@@ -115,17 +117,17 @@ export function ModelPreferencesSettings({
     };
   }, [active, client, readCachedModels, view]);
 
-  const models: readonly ModelPickerOption[] = catalog.options;
+  const { options: models, providerLabels } = catalog;
+  const labelFor = (id: string) => providerLabels.get(id) ?? id;
   const modelByKey = useMemo(
-    () => new Map(catalog.options.map((option) => [option.key, option] as const)),
-    [catalog.options],
+    () => new Map(models.map((option) => [option.key, option] as const)),
+    [models],
   );
   const configuredModelLabel = (model: ConfiguredModel | null): string => {
     if (!model) return "Not configured";
     const option = modelByKey.get(modelKey(model));
     if (option) return `${option.providerLabel} · ${option.modelLabel}`;
-    const provider = catalog.providers.find(({ id }) => id === model.connectionId);
-    const identity = `${provider?.label ?? model.connectionId} · ${model.modelId}`;
+    const identity = `${labelFor(model.connectionId)} · ${model.modelId}`;
     if (!catalog.loaded && !catalog.error)
       return `${catalog.loading ? "Checking saved catalog" : "Saved model"} · ${identity}`;
     if (catalog.error) return `Catalog unavailable · ${identity}`;
@@ -148,7 +150,6 @@ export function ModelPreferencesSettings({
   };
   const pickerModels = (saved: ConfiguredModel | null): readonly ModelPickerOption[] => {
     if (!saved || modelByKey.has(modelKey(saved))) return models;
-    const provider = catalog.providers.find(({ id }) => id === saved.connectionId);
     return [
       ...models,
       {
@@ -156,7 +157,7 @@ export function ModelPreferencesSettings({
         connectionId: saved.connectionId,
         modelId: saved.modelId,
         modelLabel: `${saved.modelId} (unavailable)`,
-        providerLabel: provider?.label ?? saved.connectionId,
+        providerLabel: labelFor(saved.connectionId),
         inputPrice: null,
         outputPrice: null,
         priceSource: null,
@@ -209,13 +210,14 @@ export function ModelPreferencesSettings({
           ) : (
             <div class="preference-model-group">
               {modelBuckets.map((bucket) => {
+                const members = state.preferences?.modelChoices[bucket] ?? emptyBucket;
                 const preferenceKey = `modelBucket:${bucket}` as const;
                 return (
                   <ModelBucketSetting
                     key={bucket}
                     name={bucketNames[bucket]}
                     models={models}
-                    members={state.preferences?.modelChoices[bucket] ?? emptyBucket}
+                    members={members}
                     label={configuredModelLabel}
                     modelForKey={(key) => {
                       const model = configuredModel(key);
@@ -231,7 +233,7 @@ export function ModelPreferencesSettings({
                     catalogReady={catalog.loaded && !catalog.loading}
                     pending={state.pendingFor === preferenceKey}
                     error={state.errorFor(preferenceKey)}
-                    save={(next) => state.saveBucketModels(bucket, next)}
+                    save={(next) => state.saveBucketModels(bucket, members, next)}
                   />
                 );
               })}
@@ -286,62 +288,40 @@ function AuxiliaryModelChoice({
   busy: boolean;
 }) {
   const saved = state.preferences?.modelChoices[purpose] ?? null;
-  const savedBucket = saved?.bucket;
-  const savedConnectionId = saved?.connectionId;
-  const savedModelId = saved?.modelId;
-  const [specific, setSpecific] = useState(saved?.bucket === null);
-  const [draftChoice, setDraftChoice] = useState<ModelChoice | null>(saved);
+  // Only keep an unsaved selection. An empty specific choice opens the picker.
+  const [draft, setDraft] = useState<ModelChoice | null>(null);
+  const choice = draft ?? saved;
+  const specific = choice?.bucket === null;
   const preferenceKey = `modelChoice:${purpose}` as const;
+  useEffect(() => setDraft(null), [saved?.bucket, saved?.connectionId, saved?.modelId]);
 
-  useEffect(() => {
-    const savedChoice: ModelChoice | null =
-      savedBucket === undefined
-        ? null
-        : {
-            bucket: savedBucket,
-            connectionId: savedConnectionId ?? null,
-            modelId: savedModelId ?? null,
-          };
-    setSpecific(savedChoice?.bucket === null);
-    setDraftChoice(savedChoice);
-  }, [savedBucket, savedConnectionId, savedModelId]);
-
-  const savedModel =
-    saved && saved.bucket === null && saved.connectionId && saved.modelId
-      ? { connectionId: saved.connectionId, modelId: saved.modelId }
-      : null;
   const draftModel =
-    draftChoice && draftChoice.bucket === null && draftChoice.connectionId && draftChoice.modelId
-      ? { connectionId: draftChoice.connectionId, modelId: draftChoice.modelId }
-      : savedModel;
+    specific && choice.connectionId && choice.modelId
+      ? { connectionId: choice.connectionId, modelId: choice.modelId }
+      : null;
   const pickerLabel = `${purposeNames[purpose]} specific model · ${configuredModelLabel(draftModel)}`;
-  const selectedBucket = draftChoice?.bucket ?? saved?.bucket;
+  const selectedBucket = choice?.bucket;
   const bucketModels = selectedBucket ? state.preferences?.modelChoices[selectedBucket] : undefined;
 
-  const chooseBucket = async (value: string) => {
-    state.clearError();
+  const save = async (next: ModelChoice) => {
+    const previous = draft;
+    setDraft(next);
+    const saved = await state.saveModelChoice(purpose, next);
+    setDraft(saved ? null : previous);
+  };
+
+  const chooseBucket = (value: string) => {
     if (value === "specific") {
-      setSpecific(true);
-      setDraftChoice(null);
-      return;
-    }
-    if (!modelBuckets.includes(value as ModelBucket)) return;
-    const bucket = value as ModelBucket;
-    const next: ModelChoice = { bucket, connectionId: null, modelId: null };
-    setSpecific(false);
-    setDraftChoice(next);
-    if (!(await state.saveModelChoice(purpose, next))) {
-      setSpecific(saved?.bucket === null);
-      setDraftChoice(saved);
+      state.clearError();
+      setDraft({ bucket: null, connectionId: null, modelId: null });
+    } else if (modelBuckets.includes(value as ModelBucket)) {
+      void save({ bucket: value as ModelBucket, connectionId: null, modelId: null });
     }
   };
 
-  const chooseModel = async (key: string) => {
+  const chooseModel = (key: string) => {
     const model = configuredModel(key, draftModel);
-    if (!model) return;
-    const next: ModelChoice = { bucket: null, ...model };
-    setDraftChoice(next);
-    if (!(await state.saveModelChoice(purpose, next))) setDraftChoice(saved);
+    if (model) void save({ bucket: null, ...model });
   };
 
   return (
@@ -353,7 +333,7 @@ function AuxiliaryModelChoice({
         id={`auxiliary-model-${purpose}`}
         value={specific ? "specific" : (selectedBucket ?? "specific")}
         disabled={busy}
-        onChange={(event) => void chooseBucket(event.currentTarget.value)}
+        onChange={(event) => chooseBucket(event.currentTarget.value)}
       >
         {modelBuckets.map((bucket) => (
           <option key={bucket} value={bucket}>
@@ -367,7 +347,7 @@ function AuxiliaryModelChoice({
           models={pickerModels(draftModel)}
           modelKey={draftModel ? modelKey(draftModel) : null}
           modelLabel={pickerLabel}
-          onModelChange={(key) => void chooseModel(key)}
+          onModelChange={chooseModel}
           loadingModels={loadingModels}
           refreshingModels={loadingModels}
           modelsError={catalogError}

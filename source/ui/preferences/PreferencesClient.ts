@@ -164,6 +164,14 @@ export class PreferencesClient {
     return this.post("model-bucket", { bucket, models });
   }
 
+  editBucketModels(
+    bucket: ModelBucket,
+    expected: readonly ConfiguredModel[],
+    models: readonly ConfiguredModel[],
+  ): Promise<Preferences> {
+    return this.post("model-bucket/edit", { bucket, expected, models });
+  }
+
   setSubagentProviders(connectionIds: SubagentProviderConnectionIds): Promise<Preferences> {
     return this.post("subagent-providers", { connectionIds });
   }

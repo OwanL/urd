@@ -11,6 +11,38 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class PreferencesRoutesTests {
   [Fact]
+  public async Task StaleBucketEditPreservesPeerAdditionAndRequiresExactOrderAndEffort() {
+    using var database = new TemporaryDatabase();
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+    Guid connectionId = Guid.NewGuid();
+    var a = new { connectionId, modelId = "a", reasoningEffort = "high" };
+    var b = a with { modelId = "b" };
+    var edited = a with { reasoningEffort = "medium" };
+
+    async Task<HttpStatusCode> EditAsync(object[] expected, object[] models) {
+      using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Post,
+          "/api/preferences/model-bucket/edit", JsonBody(JsonSerializer.Serialize(new { bucket = "small", expected, models })));
+      return response.StatusCode;
+    }
+
+    using HttpResponseMessage missing = await RequestAsync(server.Client, HttpMethod.Post,
+        "/api/preferences/model-bucket/edit", JsonBody("""{"bucket":"small","models":[]}"""));
+    Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+    Assert.Equal(HttpStatusCode.OK, await EditAsync([], [a]));
+    Assert.Equal(HttpStatusCode.OK, await EditAsync([a], [a, b]));
+    HttpStatusCode stale = await EditAsync([a], [edited]);
+    using HttpResponseMessage read = await RequestAsync(server.Client, HttpMethod.Get, "/api/preferences");
+    JsonElement preferences = await read.Content.ReadFromJsonAsync<JsonElement>();
+    JsonElement small = preferences.GetProperty("modelChoices").GetProperty("small");
+    Assert.Equal(new[] { "a", "b" }, small.EnumerateArray().Select(model => model.GetProperty("modelId").GetString()));
+    Assert.Equal(HttpStatusCode.Conflict, stale);
+    Assert.Equal(HttpStatusCode.Conflict, await EditAsync([b, a], []));
+    Assert.Equal(HttpStatusCode.Conflict, await EditAsync([edited, b], []));
+    Assert.Equal(HttpStatusCode.OK, await EditAsync([a, b], [edited, b]));
+  }
+
+  [Fact]
   public async Task WorkingDirectoryPreferenceIsValidatedWarmsCatalogAndIsStampedOnNewSessions() {
     using var database = new TemporaryDatabase();
     string workingDirectory = Path.Combine(Path.GetDirectoryName(database.Path)!, "preferred-directory");

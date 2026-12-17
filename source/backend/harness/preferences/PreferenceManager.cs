@@ -62,7 +62,15 @@ public sealed class PreferenceManager {
     });
   }
 
-  public void SetBucketModels(ModelBucket bucket, IReadOnlyList<ConfiguredModel> models) {
+  public void SetBucketModels(ModelBucket bucket, IReadOnlyList<ConfiguredModel> models) =>
+      UpdateBucket(bucket, models, expected: null);
+
+  internal bool TryEditBucket(ModelBucket bucket, IReadOnlyList<ConfiguredModel> expected, IReadOnlyList<ConfiguredModel> models) {
+    ArgumentNullException.ThrowIfNull(expected);
+    return UpdateBucket(bucket, models, expected);
+  }
+
+  private bool UpdateBucket(ModelBucket bucket, IReadOnlyList<ConfiguredModel> models, IReadOnlyList<ConfiguredModel>? expected) {
     ArgumentNullException.ThrowIfNull(models);
     if (!Enum.IsDefined(bucket))
       throw new ArgumentOutOfRangeException(nameof(bucket));
@@ -76,9 +84,15 @@ public sealed class PreferenceManager {
         throw new ArgumentException("Bucket provider/model pairs must be unique.", nameof(models));
     }
 
-    store.Preferences.Update(preferences => preferences with {
-      ModelChoices = preferences.ModelChoices.WithBucketModels(bucket, savedModels)
+    bool applied = false;
+    store.Preferences.Update(preferences => {
+      AuxiliaryModelPreferences choices = preferences.ModelChoices;
+      if (expected is not null && !choices.ModelsFor(bucket).SequenceEqual(expected))
+        return preferences;
+      applied = true;
+      return preferences with { ModelChoices = choices.WithBucketModels(bucket, savedModels) };
     });
+    return applied;
   }
 
   public void SetModelFavorites(IReadOnlyList<ModelFavorite> favorites) {

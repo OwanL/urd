@@ -80,8 +80,11 @@ without replacing other choices, and returns the updated preference snapshot. Hi
 picker visibility; it does not change existing selections or provider availability.
 
 Settings → Model buckets sets the models for each tier. Settings → General → Subagents sets
-the subagent and compaction provider defaults for **new** chats. `POST /api/preferences/model-bucket` replaces one tier's array using
-`{ "bucket": "small", "models": [{ "connectionId": "…", "modelId": "…" }] }`.
+the subagent and compaction provider defaults for **new** chats. The browser edits one tier with
+`POST /api/preferences/model-bucket/edit` using `{ "bucket": "small", "expected": [], "models": [{ "connectionId": "…", "modelId": "…" }] }`.
+Under the preference write lock, the server compares `expected` with the saved list, including
+order and reasoning effort. On 409 the browser reloads preferences without replaying the edit.
+`POST /api/preferences/model-bucket` still replaces a tier unconditionally without `expected`.
 `POST /api/preferences/subagent-providers` replaces the default provider selection. The composer’s
 Subagents control changes only its own chat using `GET` and `POST /api/sessions/{sessionId}/subagent-providers`.
 The two write routes for provider selection accept `{ "connectionIds": null }` for all saved

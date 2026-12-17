@@ -23,6 +23,7 @@ internal static class PreferencesRoutes {
         body => preferences.SetModelChoice(body.Purpose, body.Choice));
     MapUpdate<ModelBucketRequest>("/model-bucket",
         body => preferences.SetBucketModels(body.Bucket, body.Models));
+    routes.MapPost("/model-bucket/edit", (Delegate)((HttpContext http) => EditBucketAsync(http, preferences)));
     routes.MapPost("/model-favorites", (Delegate)((HttpContext http) => SetModelFavoritesAsync(http, preferences)));
     routes.MapPost("/hidden-models", (Delegate)((HttpContext http) => SetHiddenModelsAsync(http, preferences)));
     MapUpdate<SubagentDepthRequest>("/subagent-depth",
@@ -67,6 +68,14 @@ internal static class PreferencesRoutes {
 
     preferences.SetUi(body.AlwaysAnimate, body.AttentionSounds);
     return Results.Ok(preferences.Read());
+  }
+
+  private static async Task<IResult> EditBucketAsync(HttpContext http, PreferenceManager preferences) {
+    BucketEditRequest? body = await http.Request.ReadFromJsonAsync<BucketEditRequest>(http.RequestAborted);
+    if (body is null)
+      return Results.BadRequest();
+    return preferences.TryEditBucket(body.Bucket, body.Expected, body.Models)
+        ? Results.Ok(preferences.Read()) : Results.Conflict();
   }
 
   private static async Task<IResult> SetModelFavoritesAsync(HttpContext http, PreferenceManager preferences) {
@@ -151,6 +160,8 @@ internal static class PreferencesRoutes {
   private sealed record ModelChoiceRequest(AuxiliaryModelPurpose Purpose, ModelChoice Choice);
   private sealed record ModelBucketRequest(ModelBucket Bucket,
       [property: JsonRequired] ConfiguredModel[] Models);
+  private sealed record BucketEditRequest([property: JsonRequired] ModelBucket Bucket,
+      [property: JsonRequired] ConfiguredModel[] Expected, [property: JsonRequired] ConfiguredModel[] Models);
   private sealed record ModelFavoritesRequest([property: JsonRequired] ModelFavorite[] Favorites);
   private sealed record HiddenModelsRequest(
       [property: JsonRequired] ModelIdentity[]? Models, [property: JsonRequired] bool Hidden);

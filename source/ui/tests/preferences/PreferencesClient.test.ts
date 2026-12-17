@@ -71,6 +71,7 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
   );
   assert.deepEqual(await client.setBucketModels("small", saved.modelChoices.small), saved);
   assert.deepEqual(await client.setBucketModels("medium", []), saved);
+  assert.deepEqual(await client.editBucketModels("small", saved.modelChoices.small, []), saved);
   for (const ids of [null, [], ["connection-2"]]) {
     assert.deepEqual(await client.setSubagentProviders(ids), saved);
   }
@@ -133,6 +134,11 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
         method: "POST",
         url: "/api/preferences/model-bucket",
         body: JSON.stringify({ bucket: "medium", models: [] }),
+      },
+      {
+        method: "POST",
+        url: "/api/preferences/model-bucket/edit",
+        body: JSON.stringify({ bucket: "small", expected: saved.modelChoices.small, models: [] }),
       },
       {
         method: "POST",

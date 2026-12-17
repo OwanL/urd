@@ -661,7 +661,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
                 client={sessions}
                 providerClient={providers}
                 sessionId={id}
-                chat={chats[id]!}
+                workspace={workspace}
                 defaultSelection={defaultSelection}
                 active={id === shownActiveId && !inspected}
                 sync={sync}

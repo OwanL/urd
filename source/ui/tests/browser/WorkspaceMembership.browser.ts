@@ -187,6 +187,41 @@ void test("reload identifies the damaged draft and keeps the selected chat edita
   assert.equal(await composer.inputValue(), "Saved snapshot");
 });
 
+void test("draft edits survive a parent render and failed storage until a successful retry", async (t) => {
+  const id = chatId(2);
+  const host = await startMembershipHost(t, [id]);
+  const { page, url } = await host.view(id);
+  await page.goto(url);
+  const pane = page.locator(`#chat-view[aria-labelledby="tab-${id}"]`);
+  const composer = pane.getByRole("textbox", { name: "Message" });
+  await composer.fill("Keep this");
+  await composer.dispatchEvent("compositionstart");
+  await page.keyboard.insertText("雪");
+  await composer.dispatchEvent("compositionend");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  assert.equal(await composer.inputValue(), "Keep this雪");
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("urd.workspace.v1.draft.")) {
+        Storage.prototype.setItem = setItem;
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    };
+  });
+  await composer.fill("Unsaved");
+  const retry = page.getByRole("button", { name: "Retry save" });
+  await retry.waitFor();
+  await composer.fill("Latest draft");
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  await page.reload();
+  await composer.waitFor();
+  assert.equal(await composer.inputValue(), "Latest draft");
+});
+
 async function pendingTitle(t: TestContext) {
   const id = chatId(2);
   const host = await startMembershipHost(t, [id]);

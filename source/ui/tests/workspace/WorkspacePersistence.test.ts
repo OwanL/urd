@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { stubPageEvents } from "../support/PageEvents.ts";
+import { createPersistedWorkspace } from "../../workspace/usePersistedWorkspace.ts";
 import { WorkspacePersistence } from "../../workspace/WorkspacePersistence.ts";
 import { appendDraftImage, editDraft, newChat } from "../../chat/ChatState.ts";
 import { emptyWorkspace, removeWorkspaceSessions } from "../../workspace/WorkspaceState.ts";
@@ -80,6 +82,27 @@ void test("ordinary draft writes update one draft record without serializing the
   assert.deepEqual(storage.writes, [`${key}.draft.${sessionId}`]);
   assert.equal(storage.getItem(key), JSON.stringify(state));
   assert.deepEqual(saved.load().state.chats[sessionId]?.draft, "new draft");
+});
+
+void test("a disposed workspace cannot overwrite its replacement's draft", (t) => {
+  stubPageEvents(t);
+  const saved = persistence(new MemoryStorage());
+  const state = emptyWorkspace();
+  state.tabs = [sessionId];
+  state.activeId = sessionId;
+  state.chats[sessionId] = chat();
+  saved.save(state);
+  const first = createPersistedWorkspace(saved, () => {});
+  const dispose = first.mount();
+  assert.ok(first.editDraft(sessionId, "first"));
+  dispose();
+  const replacement = createPersistedWorkspace(saved, () => {});
+  const unmount = replacement.mount();
+  assert.ok(replacement.editDraft(sessionId, "newer"));
+  const accepted = first.editDraft(sessionId, "late");
+  unmount();
+  assert.equal(saved.load().state.chats[sessionId]?.draft, "newer");
+  assert.equal(accepted, false);
 });
 
 void test("a synchronous workspace journal wins ties with a stale draft overlay", () => {

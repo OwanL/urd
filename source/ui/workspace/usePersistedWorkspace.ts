@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useReducer, useState } from "preact/hooks";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 import {
   editDraft as updateDraft,
@@ -24,20 +24,7 @@ export interface WorkspaceStorageIssue {
   message: string;
 }
 
-export interface PersistedWorkspace {
-  state: WorkspaceState;
-  loaded: { first: boolean; recoveredChats: string | null } | null;
-  storageIssue: WorkspaceStorageIssue | null;
-  access: WorkspaceCommandAccess;
-  updateTitle(id: string, title: string | null): void;
-  forgetSessions(ids: ReadonlySet<string>, activeId: string | null): void;
-  isClosed(id: string): boolean;
-  editDraft(id: string, text: string): boolean;
-  appendDraftImage(id: string, image: UserImage): boolean;
-  removeDraftImage(id: string, imageId: string): boolean;
-  selectModel(id: string, selection: LlmSelection): boolean;
-  retryStorage(): void;
-}
+export type PersistedWorkspace = ReturnType<typeof createPersistedWorkspace>;
 
 function loadIssue(load: WorkspaceLoad): WorkspaceStorageIssue | null {
   if (load.error) return { kind: "read", message: load.error };
@@ -64,95 +51,92 @@ function loadedWorkspace({ first, error, state, recoveredDrafts }: WorkspaceLoad
   return { first, recoveredChats: labels.join(", ") };
 }
 
-// Owns the workspace snapshot and its browser-session persistence lifecycle.
-export function usePersistedWorkspace(persistence: WorkspacePersistence): PersistedWorkspace {
-  const [initial] = useState(() => persistence.load());
-  const [state, setState] = useState(initial.state);
-  const current = useRef(initial.state);
-  const pendingCleanup = useRef(new Set<string>());
-  const closed = useRef(new Set<string>());
-  const isClosed = useCallback((id: string) => closed.current.has(id), []);
-  const [loaded, setLoaded] = useState(() => loadedWorkspace(initial));
-  const [storageIssue, setStorageIssue] = useState(() => loadIssue(initial));
-  const storageProblem = useRef<StorageIssueKind | null>(storageIssue?.kind ?? null);
+export function usePersistedWorkspace(persistence: WorkspacePersistence) {
+  const [, render] = useReducer((version: number, _: void) => version + 1, 0);
+  const [workspace] = useState(() => createPersistedWorkspace(persistence, render));
+  useLayoutEffect(() => workspace.mount(), [workspace]);
+  return workspace;
+}
 
-  const reportCleanup = useCallback((error: string | null) => {
-    if (error) {
-      storageProblem.current = "cleanup";
-      setStorageIssue({
-        kind: "cleanup",
-        message: `Workspace was saved, but old chat data could not be cleared: ${error}`,
-      });
-    } else if (storageProblem.current === "write" || storageProblem.current === "cleanup") {
-      storageProblem.current = null;
-      setStorageIssue(null);
-    }
-  }, []);
+// Commands read the same state we persist, even before the next render. Draft-only
+// writes wake the owning pane, not the tab strip, Settings or other workspace views.
+export function createPersistedWorkspace(persistence: WorkspacePersistence, render: () => void) {
+  const initial = persistence.load();
+  const closed = new Set<string>();
+  const pendingCleanup = new Set<string>();
+  const draftListeners = new Set<() => void>();
+  let mounted = false;
+  let titleTimer: number | undefined;
 
-  const mounted = useRef(false);
-  const titleTimer = useRef<number | undefined>(undefined);
-  const cancelTitleSave = useCallback(() => {
-    if (titleTimer.current === undefined) return;
-    window.clearTimeout(titleTimer.current);
-    titleTimer.current = undefined;
-  }, []);
-  const persist = useCallback(
-    (draftId?: string): boolean => {
-      const next = current.current;
-      try {
-        if (draftId) {
-          const chat = next.chats[draftId];
-          if (!chat) throw new Error("Draft chat is unavailable.");
-          persistence.saveDraft(draftId, chat);
-        } else {
-          // Every full save (including a command journal) supersedes pending titles.
-          cancelTitleSave();
-          const { cleanupError } = persistence.save(next, pendingCleanup.current);
-          if (!cleanupError) pendingCleanup.current.clear();
-          reportCleanup(cleanupError);
-        }
-        return true;
-      } catch (cause) {
+  function cancelTitleSave() {
+    window.clearTimeout(titleTimer);
+    titleTimer = undefined;
+  }
+
+  function report(issue: WorkspaceStorageIssue | null) {
+    if (issue === workspace.storageIssue) return;
+    workspace.storageIssue = issue;
+    render();
+  }
+
+  function persist(draftId?: string): boolean {
+    const { state } = workspace;
+    try {
+      if (draftId) {
+        const chat = state.chats[draftId];
+        if (!chat) throw new Error("Draft chat is unavailable.");
+        persistence.saveDraft(draftId, chat);
+      } else {
+        // Full saves (including command journals) supersede pending titles.
         cancelTitleSave();
-        storageProblem.current = "write";
-        setStorageIssue({
-          kind: "write",
-          message: `Workspace could not be saved: ${errorMessage(cause)}`,
-        });
-        return false;
+        const { cleanupError } = persistence.save(state, pendingCleanup);
+        if (!cleanupError) pendingCleanup.clear();
+        report(
+          cleanupError
+            ? {
+                kind: "cleanup",
+                message: `Workspace was saved, but old chat data could not be cleared: ${cleanupError}`,
+              }
+            : null,
+        );
       }
-    },
-    [cancelTitleSave, persistence, reportCleanup],
-  );
+      return true;
+    } catch (cause) {
+      cancelTitleSave();
+      report({ kind: "write", message: `Workspace could not be saved: ${errorMessage(cause)}` });
+      return false;
+    }
+  }
 
-  const save = useCallback(
-    (next: WorkspaceState, draftId?: string): boolean => {
-      if (storageProblem.current === "read") return false;
-      current.current = next;
-      setState(next);
-      return storageProblem.current !== "write" && persist(draftId);
-    },
-    [persist],
-  );
+  function save(next: WorkspaceState, draftId?: string): boolean {
+    // Late draft callbacks must not overwrite a replacement workspace's overlay.
+    if ((draftId && !mounted) || workspace.storageIssue?.kind === "read") return false;
+    workspace.state = next;
+    if (draftId) {
+      for (const listener of draftListeners) listener();
+    } else render();
+    return workspace.storageIssue?.kind !== "write" && persist(draftId);
+  }
 
-  const flushTitles = useCallback(() => {
-    if (titleTimer.current !== undefined) persist();
-  }, [persist]);
-  const updateTitle = useCallback(
-    (id: string, title: string | null) => {
-      if (!mounted.current || storageProblem.current === "read") return;
-      const next = applySessionTitle(current.current, id, title);
-      if (next === current.current) return;
-      current.current = next;
-      setState(next);
-      if (storageProblem.current !== "write" && titleTimer.current === undefined)
-        titleTimer.current = window.setTimeout(flushTitles, 50);
-    },
-    [flushTitles],
-  );
-  // A replacement workspace can load before passive unmount cleanup runs.
-  useLayoutEffect(() => {
-    mounted.current = true;
+  function updateChat(
+    id: string,
+    update: (previous: ChatState) => ChatState,
+    selection?: LlmSelection | "draft",
+  ): boolean {
+    const { state } = workspace;
+    const previous = state.chats[id];
+    if (!previous) return false;
+    const chats = { ...state.chats, [id]: update(previous) };
+    if (selection === "draft") return save({ ...state, chats }, id);
+    return save({ ...state, chats, lastSelection: selection ?? state.lastSelection });
+  }
+
+  function flushTitles() {
+    if (titleTimer !== undefined) persist();
+  }
+
+  function mount() {
+    mounted = true;
     function onVisibilityChange() {
       if (document.hidden) flushTitles();
     }
@@ -160,107 +144,70 @@ export function usePersistedWorkspace(persistence: WorkspacePersistence): Persis
     document.addEventListener("freeze", flushTitles);
     window.addEventListener("pagehide", flushTitles);
     return () => {
-      // A final stream event can arrive before its passive cleanup.
-      mounted.current = false;
+      // A replacement can load and a final stream event arrive before passive cleanup.
+      mounted = false;
       document.removeEventListener("visibilitychange", onVisibilityChange);
       document.removeEventListener("freeze", flushTitles);
       window.removeEventListener("pagehide", flushTitles);
       flushTitles();
     };
-  }, [flushTitles]);
+  }
 
-  const forgetSessions = useCallback(
-    (ids: ReadonlySet<string>, activeId: string | null) => {
-      for (const id of ids) {
-        closed.current.add(id);
-        pendingCleanup.current.add(id);
-      }
-      save({ ...removeWorkspaceSessions(current.current, ids), activeId });
-    },
-    [save],
-  );
-
-  const updateChat = useCallback(
-    (
-      id: string,
-      update: (previous: ChatState) => ChatState,
-      draftOnly = false,
-      lastSelection = current.current.lastSelection,
-    ): boolean => {
-      const previous = current.current.chats[id];
-      if (!previous) return false;
-      return save(
-        {
-          ...current.current,
-          lastSelection,
-          chats: { ...current.current.chats, [id]: update(previous) },
-        },
-        draftOnly ? id : undefined,
-      );
-    },
-    [save],
-  );
-  const read = useCallback(() => current.current, []);
-  const canPersist = useCallback(
-    () => storageProblem.current !== "read" && storageProblem.current !== "write",
-    [],
-  );
-  const access = useMemo<WorkspaceCommandAccess>(
-    () => ({
-      read,
-      save: (next) => save(next),
-      updateChat: (id, update, lastSelection) => updateChat(id, update, false, lastSelection),
-      canPersist,
-    }),
-    [canPersist, read, save, updateChat],
-  );
-
-  const editDraft = useCallback(
-    (id: string, text: string) => updateChat(id, (chat) => updateDraft(chat, text), true),
-    [updateChat],
-  );
-  const appendDraftImage = useCallback(
-    (id: string, image: UserImage) => updateChat(id, (chat) => appendImage(chat, image), true),
-    [updateChat],
-  );
-  const removeDraftImage = useCallback(
-    (id: string, imageId: string) => updateChat(id, (chat) => removeImage(chat, imageId), true),
-    [updateChat],
-  );
-  const selectModel = useCallback(
-    (id: string, selection: LlmSelection) =>
-      updateChat(id, (chat) => ({ ...chat, selection }), false, selection),
-    [updateChat],
-  );
-
-  const retryStorage = useCallback(() => {
-    if (storageProblem.current === "read") {
-      const restored = persistence.load();
-      const issue = loadIssue(restored);
-      storageProblem.current = issue?.kind ?? null;
-      setStorageIssue(issue);
-      if (restored.error) return;
-      current.current = restored.state;
-      setState(restored.state);
-      setLoaded(loadedWorkspace(restored));
-      return;
-    }
-    if (storageProblem.current !== "write" && storageProblem.current !== "cleanup") return;
-    persist();
-  }, [persistence, persist]);
-
-  return {
-    state,
-    loaded,
-    storageIssue,
-    access,
-    updateTitle,
-    forgetSessions,
-    isClosed,
-    editDraft,
-    appendDraftImage,
-    removeDraftImage,
-    selectModel,
-    retryStorage,
+  const access: WorkspaceCommandAccess = {
+    read: () => workspace.state,
+    save,
+    updateChat,
+    canPersist: () =>
+      workspace.storageIssue?.kind !== "read" && workspace.storageIssue?.kind !== "write",
   };
+  const workspace = {
+    state: initial.state,
+    loaded: loadedWorkspace(initial),
+    storageIssue: loadIssue(initial),
+    access,
+    mount,
+    subscribeDrafts(listener: () => void) {
+      draftListeners.add(listener);
+      return () => draftListeners.delete(listener);
+    },
+    updateTitle(id: string, title: string | null) {
+      if (!mounted || workspace.storageIssue?.kind === "read") return;
+      const next = applySessionTitle(workspace.state, id, title);
+      if (next === workspace.state) return;
+      workspace.state = next;
+      render();
+      if (access.canPersist() && titleTimer === undefined)
+        titleTimer = window.setTimeout(flushTitles, 50);
+    },
+    forgetSessions(ids: ReadonlySet<string>, activeId: string | null) {
+      for (const id of ids) {
+        closed.add(id);
+        pendingCleanup.add(id);
+      }
+      save({ ...removeWorkspaceSessions(workspace.state, ids), activeId });
+    },
+    isClosed: (id: string) => closed.has(id),
+    editDraft: (id: string, text: string) =>
+      updateChat(id, (chat) => updateDraft(chat, text), "draft"),
+    appendDraftImage: (id: string, image: UserImage) =>
+      updateChat(id, (chat) => appendImage(chat, image), "draft"),
+    removeDraftImage: (id: string, imageId: string) =>
+      updateChat(id, (chat) => removeImage(chat, imageId), "draft"),
+    selectModel: (id: string, selection: LlmSelection) =>
+      updateChat(id, (chat) => ({ ...chat, selection }), selection),
+    retryStorage() {
+      if (!workspace.storageIssue) return;
+      if (workspace.storageIssue.kind !== "read") {
+        persist();
+        return;
+      }
+      const restored = persistence.load();
+      if (!restored.error) {
+        workspace.state = restored.state;
+        workspace.loaded = loadedWorkspace(restored);
+      }
+      report(loadIssue(restored));
+    },
+  };
+  return workspace;
 }

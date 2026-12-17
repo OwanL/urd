@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Urd.Core.Tools;
 using Xunit;
@@ -9,6 +10,34 @@ public sealed class ReadToolCallTests : IDisposable {
   private readonly string directory = Directory.CreateTempSubdirectory("urd-read-calls-").FullName;
 
   public void Dispose() => Directory.Delete(directory, true);
+
+  [Fact]
+  public async Task BoundedReadJoinsSplitLinesAndCountsSkippedBlocks() {
+    string skipped = string.Concat(Enumerable.Repeat("skip\n", 4000));
+    string selected = new string('é', 10_000) + "\t\v\f\r";
+    using var input = new MemoryStream(Encoding.UTF8.GetBytes(skipped + selected + "\n" + skipped));
+    ToolOutput page = await TextFilePage.ReadAsync(input, "test", 4001, 1, default);
+    Assert.StartsWith(selected + "\n\n[", page.Text, StringComparison.Ordinal);
+    Assert.Equal(8002, page.Details!.Value.GetProperty("totalLines").GetInt32());
+    Assert.Equal(4002, page.Details.Value.GetProperty("nextOffset").GetInt32());
+  }
+
+  [Theory]
+  [InlineData("\0")]
+  [InlineData("\u000e")]
+  [InlineData("\u009f")]
+  public async Task BoundedReadStillRejectsBinaryControlsAfterThePage(string control) {
+    using var input = new MemoryStream(Encoding.UTF8.GetBytes("first\n" + new string('x', 20_000) + control));
+    await Assert.ThrowsAsync<ArgumentException>(() => TextFilePage.ReadAsync(input, "test", 1, 1, default));
+  }
+
+  [Fact]
+  public async Task BoundedReadStillRejectsInvalidUtf8AfterThePage() {
+    byte[] bytes = Encoding.UTF8.GetBytes("first\n" + new string('x', 20_000));
+    bytes[^1] = 0xff;
+    using var input = new MemoryStream(bytes);
+    await Assert.ThrowsAsync<DecoderFallbackException>(() => TextFilePage.ReadAsync(input, "test", 1, 1, default));
+  }
 
   [Fact]
   public async Task ConcurrentReadsShareMutationOrderButNotCallState() {

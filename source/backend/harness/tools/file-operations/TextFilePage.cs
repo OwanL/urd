@@ -6,10 +6,10 @@ namespace Urd.Core.Tools;
 // Scans UTF-8 text while retaining only the current line and selected bounded page.
 internal sealed class TextFilePage(string path, int offset, int limit, string continuationArgument) {
   private static readonly UTF8Encoding utf8 = new(false, true);
-  private readonly char[] line = new char[ToolOutputLimits.MaxBytes + 1];
+  private const int MaxLineChars = ToolOutputLimits.MaxBytes + 1;
+  private readonly StringBuilder line = new();
   private readonly List<string> output = [];
   private long lineNumber = 1;
-  private int lineLength;
   private int outputBytes;
   private string? cutoff;
   private bool oversized;
@@ -23,8 +23,7 @@ internal sealed class TextFilePage(string path, int offset, int limit, string co
     int count;
     while ((count = await reader.ReadAsync(buffer, cancellation).ConfigureAwait(false)) != 0) {
       cancellation.ThrowIfCancellationRequested();
-      for (int index = 0; index < count; index++)
-        page.Add(buffer[index]);
+      page.Add(buffer.AsSpan(0, count));
     }
     cancellation.ThrowIfCancellationRequested();
     return page.Finish();
@@ -33,29 +32,46 @@ internal sealed class TextFilePage(string path, int offset, int limit, string co
   // A reader without a shell cannot continue inside a line or inspect binary files.
   internal static bool CanPage(ReadOnlySpan<char> content) {
     const int noticeBytes = 256; // Reserve space for the line range and continuation argument.
-    foreach (char character in content)
-      if (IsBinaryControl(character))
-        return false;
+    if (HasBinaryControls(content))
+      return false;
     foreach (Range line in content.Split('\n'))
       if (Encoding.UTF8.GetByteCount(content[line]) > ToolOutputLimits.MaxBytes - noticeBytes)
         return false;
     return true;
   }
 
-  private static bool IsBinaryControl(char character) =>
-      char.IsControl(character) && character is not ('\t' or '\r' or '\n' or '\f' or '\v');
+  // Unicode control characters except the whitespace range from tab through carriage return.
+  private static bool HasBinaryControls(ReadOnlySpan<char> text) =>
+      text.ContainsAnyInRange('\0', '\b') || text.ContainsAnyInRange('\u000e', '\u001f') ||
+      text.ContainsAnyInRange('\u007f', '\u009f');
 
-  private void Add(char character) {
-    if (IsBinaryControl(character))
+  private bool PageFull => lineNumber - offset >= limit || cutoff is not null;
+
+  private void Add(ReadOnlySpan<char> block) {
+    if (HasBinaryControls(block))
       throw new ArgumentException("File appears to be binary, not UTF-8 text. Use bash for binary inspection.");
-    if (character == '\n') {
-      CompleteLine(endOfFile: false);
-      lineNumber++;
-      lineLength = 0;
+
+    // Outside the requested page we still validate the file and report its exact line count.
+    long lastLine = lineNumber + block.Count('\n');
+    if (lastLine < offset || PageFull) {
+      lineNumber = lastLine;
       return;
     }
-    if (lineLength < line.Length)
-      line[lineLength++] = character;
+    foreach (Range range in block.Split('\n')) {
+      if (lineNumber >= offset) {
+        ReadOnlySpan<char> part = block[range];
+        line.Append(part[..Math.Min(part.Length, MaxLineChars - line.Length)]);
+      }
+      if (range.End.Value == block.Length)
+        return; // The last segment continues in the next block or ends at EOF.
+      CompleteLine(endOfFile: false);
+      lineNumber++;
+      line.Clear();
+      if (PageFull) {
+        lineNumber = lastLine;
+        return;
+      }
+    }
   }
 
   private ToolOutput Finish() {
@@ -97,18 +113,18 @@ internal sealed class TextFilePage(string path, int offset, int limit, string co
   }
 
   private void CompleteLine(bool endOfFile) {
-    if (lineNumber < offset || lineNumber - offset >= limit || cutoff is not null)
+    if (lineNumber < offset || PageFull)
       return;
     // Pi counts split segments for offsets, but excludes a terminal empty one from the truncation line cap.
-    if (output.Count >= ToolOutputLimits.MaxLines && !(endOfFile && lineLength == 0)) {
+    if (output.Count >= ToolOutputLimits.MaxLines && !(endOfFile && line.Length == 0)) {
       cutoff = "lines";
       return;
     }
     // The capped prefix may end halfway through a surrogate pair; never encode it.
-    string text = lineLength == line.Length ? "" : new(line, 0, lineLength);
+    string text = line.Length == MaxLineChars ? "" : line.ToString();
     int bytes = utf8.GetByteCount(text);
     int separatorBytes = output.Count == 0 ? 0 : 1;
-    if (lineLength == line.Length || outputBytes + separatorBytes + bytes > ToolOutputLimits.MaxBytes) {
+    if (line.Length == MaxLineChars || outputBytes + separatorBytes + bytes > ToolOutputLimits.MaxBytes) {
       cutoff = "bytes";
       oversized = output.Count == 0;
       return;

@@ -18,8 +18,10 @@ internal static class WebPageVisitor {
       return new WebPageVisit(page.Url, response.Status, contentType, "", null, null, proxyFailure, true);
     switch (WebPageVisit.Transport(contentType)) {
       case WebPageVisit.WebFetchKind.HtmlDocument: {
-        bool settled = await SettleAsync(page, cancellation).ConfigureAwait(false);
-        string html = await page.ContentAsync().WaitAsync(cancellation).ConfigureAwait(false);
+        // HTTP failures retain response metadata, but their document is never rendered in the result.
+        bool failed = response.Status >= 400;
+        bool settled = failed || await SettleAsync(page, cancellation).ConfigureAwait(false);
+        string? html = failed ? null : await page.ContentAsync().WaitAsync(cancellation).ConfigureAwait(false);
         return new WebPageVisit(page.Url, response.Status, contentType, await TitleAsync(page, cancellation).ConfigureAwait(false),
           html, null, null, settled);
       }

@@ -106,8 +106,10 @@ internal sealed class LinuxShellProcess : IShellProcess {
         while (!shellExit.IsCompleted) {
           if (abandonOutput)
             return null;
-          LinuxShellNative.DrainOutput(outputPipe, buffer, receiveOutput);
-          if (!shellExit.IsCompleted)
+          // Give the exit reader a turn between snapshots without throttling a busy pipe.
+          if (LinuxShellNative.DrainOutput(outputPipe, buffer, receiveOutput))
+            await Task.Yield();
+          else if (!shellExit.IsCompleted)
             await Task.Delay(10).ConfigureAwait(false);
         }
 

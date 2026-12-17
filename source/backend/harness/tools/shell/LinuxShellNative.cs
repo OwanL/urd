@@ -118,12 +118,14 @@ internal static class LinuxShellNative {
     }
   }
 
-  public static void DrainOutput(SafePipeHandle pipe, byte[] buffer, Action<ReadOnlyMemory<byte>> receiveOutput) {
+  public static bool DrainOutput(SafePipeHandle pipe, byte[] buffer, Action<ReadOnlyMemory<byte>> receiveOutput) {
     Check(ioctl(pipe, ReadableBytes, out int remaining) < 0, "Inspect Bash output pipe");
+    if (remaining == 0)
+      return false;
     while (remaining > 0) {
       nint readCount = read(pipe, buffer, (nuint)Math.Min(buffer.Length, remaining));
       if (readCount == 0)
-        return;
+        return false;
       if (readCount < 0) {
         Check(Marshal.GetLastPInvokeError() != Interrupted, "Read Bash output pipe");
         continue;
@@ -132,6 +134,7 @@ internal static class LinuxShellNative {
       receiveOutput(buffer.AsMemory(0, count));
       remaining -= count;
     }
+    return true;
   }
 
   private static SafeFileHandle OpenPid(int pid) {

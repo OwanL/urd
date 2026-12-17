@@ -69,6 +69,28 @@ public sealed class LinuxChatProcessesTests {
   }
 
   [Fact]
+  public async Task SustainedOutputPreservesTheTailAndCompleteSpill() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    await using var chat = NewChat();
+    var tool = new BashTool(chat, EnvironmentVariables());
+    var context = new ToolContext(folder.Path, Guid.NewGuid(), "output-test", false, _ => { });
+    const string command = "printf '%08d ☃\\n' {1..20000}; printf 'last write' >&2";
+    ToolOutput result = await tool.RunAsync(JsonSerializer.SerializeToElement(new { command }),
+        context, CancellationToken.None).WaitAsync(Deadline);
+    string path = Assert.IsType<ToolOutputSpill>(result.Spill).Path;
+    try {
+      Assert.False(result.IsError, result.Text);
+      Assert.Contains("00020000 ☃\nlast write", result.Text, StringComparison.Ordinal);
+      string expected = string.Concat(Enumerable.Range(1, 20_000).Select(i => $"{i:D8} ☃\n")) + "last write";
+      Assert.Equal(expected, await File.ReadAllTextAsync(path));
+    } finally {
+      File.Delete(path);
+    }
+  }
+
+  [Fact]
   public async Task CancellingRunningShellReapsDetachedDescendantsButNotSiblingCallsOrChats() {
     if (!OperatingSystem.IsLinux())
       return;

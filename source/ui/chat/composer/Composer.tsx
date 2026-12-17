@@ -1,12 +1,13 @@
 import "../../controls/selector.css";
 import type { ComponentChildren, RefObject, TargetedKeyboardEvent } from "preact";
-import { useCallback } from "preact/hooks";
+import { useCallback, useMemo } from "preact/hooks";
 import { useTextComposition } from "../useTextComposition.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import { ComposerAction, type ComposerActionState } from "./ComposerAction.tsx";
 import { composerSubmissionState } from "./ComposerSubmission.ts";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
 import type { ModelPickerOption } from "../../providers/models/ModelPicker.tsx";
+import type { LlmSelection } from "../../providers/LlmSelection.ts";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
@@ -32,6 +33,7 @@ interface ComposerProps {
   modelsError: string | null;
   onRetryModels?: (() => void) | undefined;
   onSetUpProvider: () => void;
+  modelBinding?: LlmSelection | null;
   reasoningEffort: string | null;
   reasoningOptions: readonly ReasoningEffort[];
   onReasoningChange: (effort: ReasoningEffort) => void;
@@ -83,6 +85,7 @@ export function Composer({
   modelsError,
   onRetryModels,
   onSetUpProvider,
+  modelBinding,
   reasoningEffort,
   reasoningOptions,
   onReasoningChange,
@@ -117,6 +120,17 @@ export function Composer({
 }: ComposerProps) {
   const focusInput = useCallback(() => input.current?.focus({ preventScroll: true }), [input]);
   const { isComposing, ...compositionEvents } = useTextComposition();
+  // Close an open effort menu if the session, model or saved provider binding changes.
+  const reasoningKey = useMemo(
+    () =>
+      JSON.stringify([
+        activitySessionId,
+        modelKey,
+        modelBinding?.connection,
+        modelBinding?.modelApi,
+      ]),
+    [activitySessionId, modelKey, modelBinding],
+  );
   const locked = selectionLocked || (working && !manualCompaction) || stopping || starting;
   const submission = composerSubmissionState(
     text,
@@ -242,6 +256,7 @@ export function Composer({
                   ·
                 </span>
                 <ReasoningPicker
+                  key={reasoningKey}
                   effort={reasoningEffort}
                   options={reasoningOptions}
                   onChange={onReasoningChange}

@@ -189,6 +189,11 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     await menu.getByRole("option", { name: "Low", exact: true }).click();
     assert.equal(await reasoning.getAttribute("aria-label"), "Reasoning effort: Low");
     assert.equal(await focused(reasoning), true);
+    for (const target of [{ modelKey: "other/gpt-6-astra" }, { activitySessionId: "session-b" }]) {
+      await reasoning.click();
+      await update(target);
+      assert.equal(await menu.isVisible(), false);
+    }
     await draft.fill("Initial draft");
     const box = (await action.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

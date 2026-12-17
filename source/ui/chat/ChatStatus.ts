@@ -1,11 +1,11 @@
-import type { LlmSelection } from "../providers/LlmSelection.ts";
-import { sameContextModel } from "../providers/LlmSelection.ts";
+import { sameContextModel, type LlmSelection } from "../providers/LlmSelection.ts";
 import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import { submissionTextError } from "../sessions/inputs/UserMessageSubmission.ts";
 import {
   capturePromptDraft,
   matchesSubmittedDraft,
-  messageSelection,
+  idleChatSelection,
+  isRunningManualCompaction,
   usesSavedMessageSelection,
   type ChatState,
   type PromptDraft,
@@ -27,19 +27,7 @@ export type ChatExecutionStatus =
   | "cancelled"
   | null;
 
-export interface ChatStatus {
-  active: boolean;
-  stopId: string | undefined;
-  selectionLocked: boolean;
-  selection: LlmSelection | null;
-  selectedProviderUnavailable: boolean;
-  pausedModelMessage: string | null;
-  textError: string | null;
-  canContinue: boolean;
-  continuationAvailable: boolean;
-  executionStatus: ChatExecutionStatus;
-  pendingStatus: "sending" | "uncertain" | null;
-}
+export type ChatStatus = ReturnType<typeof deriveChatStatus>;
 
 export function canEnqueuePrompt(
   chat: ChatState,
@@ -68,12 +56,13 @@ export function deriveChatStatus(
   chat: ChatState,
   snapshot: SessionSnapshot | null,
   stop: ChatStopState | undefined,
-  ready: boolean,
+  commandsReady: boolean,
   canPersist: boolean,
   pendingCommand = false,
   defaultSelection: LlmSelection | null = null,
   availableProviderIds: ReadonlySet<string> | null = null,
-): ChatStatus {
+  queueHead?: LlmSelection | null,
+) {
   const active = Boolean(snapshot?.unsettledExecutionId && !snapshot.admissionFenced);
   const pausedId = pausedExecutionId(snapshot);
   const stopTargetsSnapshot = Boolean(
@@ -96,8 +85,12 @@ export function deriveChatStatus(
     : snapshot?.unsettledExecutionId && snapshot.interruptId && snapshot.canContinue
       ? snapshot.unsettledExecutionId
       : null;
+  const manualCompaction = active && isRunningManualCompaction(snapshot);
+  const queued = manualCompaction ? (queueHead ?? chat.pendingPrompt?.original.llmSelection) : null;
   const useSavedSelection = usesSavedMessageSelection(snapshot, active);
   const selectionLocked = Boolean(
+    !snapshot ||
+    queued ||
     useSavedSelection ||
     chat.pending ||
     chat.pendingContinuation ||
@@ -108,10 +101,14 @@ export function deriveChatStatus(
     snapshot?.admissionFenced ||
     chat.knownExecutionId,
   );
+  const saved = snapshot?.queuedInputExecutionId
+    ? snapshot.queuedInputLlmSelection
+    : snapshot?.latestLlmSelection;
   const selection =
+    queued ??
     chat.pending?.original.llmSelection ??
     chat.pendingContinuation?.original.llmSelection ??
-    messageSelection(chat, snapshot, defaultSelection, useSavedSelection);
+    (useSavedSelection ? (saved ?? null) : idleChatSelection(chat, snapshot, defaultSelection));
   // Catalog misses alone do not establish that a saved connection is unavailable.
   const providerUnavailable =
     selection !== null && availableProviderIds?.has(selection.connection.id) === false;
@@ -129,7 +126,7 @@ export function deriveChatStatus(
   );
   const continueSelection = resumeId ? snapshot?.latestLlmSelection : selection;
   const canContinue = Boolean(
-    ready &&
+    commandsReady &&
     canPersist &&
     continuationAvailable &&
     snapshot !== null &&
@@ -149,6 +146,8 @@ export function deriveChatStatus(
 
   return {
     active,
+    manualCompaction,
+    contextSelection: manualCompaction ? (snapshot?.latestLlmSelection ?? null) : selection,
     stopId,
     selectionLocked,
     selection,
@@ -159,7 +158,7 @@ export function deriveChatStatus(
     pendingStatus: chat.pending?.status ?? null,
     canContinue,
     continuationAvailable,
-  };
+  } as const;
 }
 
 function savedModelMessage(

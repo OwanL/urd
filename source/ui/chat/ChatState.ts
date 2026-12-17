@@ -1,4 +1,4 @@
-import type { LlmSelection } from "../providers/LlmSelection.ts";
+import { sameContextModel, type LlmSelection } from "../providers/LlmSelection.ts";
 import type { MessageEditDraft } from "../sessions/inputs/MessageEdit.ts";
 import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
@@ -78,7 +78,8 @@ export function idleChatSelection(
   snapshot: SessionSnapshot | null,
   defaultSelection: LlmSelection | null,
 ): LlmSelection | null {
-  return chat?.selection ?? snapshot?.latestLlmSelection ?? defaultSelection;
+  // An unconfirmed session is not an empty session.
+  return chat?.selection ?? snapshot?.latestLlmSelection ?? (snapshot ? defaultSelection : null);
 }
 
 export function isRunningManualCompaction(snapshot: SessionSnapshot | null): boolean {
@@ -96,17 +97,6 @@ export function usesSavedMessageSelection(
   return (
     active && (!isRunningManualCompaction(snapshot) || Boolean(snapshot?.queuedInputExecutionId))
   );
-}
-
-export function messageSelection(
-  chat: ChatState | undefined,
-  snapshot: SessionSnapshot | null,
-  defaultSelection: LlmSelection | null,
-  useSavedSelection: boolean,
-): LlmSelection | null {
-  if (!useSavedSelection) return idleChatSelection(chat, snapshot, defaultSelection);
-  if (snapshot?.queuedInputExecutionId) return snapshot.queuedInputLlmSelection ?? null;
-  return snapshot?.latestLlmSelection ?? null;
 }
 
 export function newChat(selection: LlmSelection | null): ChatState {
@@ -456,18 +446,13 @@ function isReceipt(value: unknown): value is UserMessageReceipt {
 function sameSelection(left: LlmSelection | null, right: LlmSelection | null): boolean {
   if (left === null || right === null) return left === right;
   return (
-    left.modelId === right.modelId &&
+    sameContextModel(left, right) &&
     (left.modelApi ?? null) === (right.modelApi ?? null) &&
     left.family === right.family &&
     left.supportsImages === right.supportsImages &&
     left.contextWindow === right.contextWindow &&
     left.reasoningEffort === right.reasoningEffort &&
-    left.connection.id === right.connection.id &&
-    left.connection.name === right.connection.name &&
-    left.connection.route === right.connection.route &&
-    left.connection.api === right.connection.api &&
-    left.connection.endpoint === right.connection.endpoint &&
-    left.connection.authentication === right.connection.authentication
+    left.connection.name === right.connection.name
   );
 }
 
@@ -476,8 +461,7 @@ function sameSubmission(left: UserMessageSubmission, right: UserMessageSubmissio
     left.submissionId === right.submissionId &&
     left.expectedHistoryRevision === right.expectedHistoryRevision &&
     left.text === right.text &&
-    (left.imageIds ?? []).length === (right.imageIds ?? []).length &&
-    (left.imageIds ?? []).every((id, index) => id === right.imageIds?.[index]) &&
+    sameImageIds(left.imageIds ?? [], right.imageIds ?? []) &&
     sameSelection(left.llmSelection, right.llmSelection)
   );
 }

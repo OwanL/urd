@@ -22,6 +22,7 @@ interface NewChatProps {
   onTextChange(text: string): void;
   onSelectionChange(selection: LlmSelection): void;
   canSend: boolean;
+  onRetryDefaults: (() => void) | undefined;
   onSend(): void;
   stopOperationId: string | undefined;
   canStop: boolean;
@@ -104,6 +105,14 @@ export function NewChat(props: NewChatProps) {
         </div>
       </div>
       <div class="chat-status" aria-live="polite">
+        {props.onRetryDefaults && (
+          <>
+            <span class="inline-error">Could not load chat defaults. </span>
+            <button type="button" onClick={props.onRetryDefaults}>
+              Retry defaults
+            </button>
+          </>
+        )}
         {props.textError && <span class="inline-error">{props.textError} </span>}
         {props.interruptError && <span class="inline-error">{props.interruptError} </span>}
         {status.message && status.kind !== "pending" && (
@@ -150,8 +159,8 @@ export function NewChat(props: NewChatProps) {
         }
         onTextChange={props.onTextChange}
         models={models.options}
-        modelKey={modelPresentation.modelKey}
-        modelLabel={modelPresentation.modelLabel}
+        {...modelPresentation}
+        modelBinding={selected}
         onModelChange={(key) => {
           const option = models.options.find((item) => item.key === key);
           if (option)
@@ -163,8 +172,6 @@ export function NewChat(props: NewChatProps) {
         modelsError={models.error}
         onRetryModels={models.canRetry ? () => void models.retry() : undefined}
         onSetUpProvider={props.onSetUpProvider}
-        reasoningEffort={modelPresentation.reasoningEffort}
-        reasoningOptions={modelPresentation.reasoningOptions}
         onReasoningChange={(reasoningEffort) => {
           if (selected) props.onSelectionChange({ ...selected, reasoningEffort });
         }}

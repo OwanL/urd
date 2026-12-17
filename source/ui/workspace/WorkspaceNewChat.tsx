@@ -43,6 +43,8 @@ export function WorkspaceNewChat({
   const { state, status, storageIssue } = view;
   const selection = state.attempt?.original.llmSelection ?? state.selection ?? defaultSelection;
   const defaults = preferences.preferences;
+  const inheritsDefaults = state.workingDirectory === null || state.connectionIds === undefined;
+  const readyToPrepare = () => !inheritsDefaults || preferences.defaultsReady();
   const workingDirectory = state.attempt
     ? state.attempt.settings.workingDirectory
     : (state.workingDirectory ?? defaults?.workingDirectory ?? null);
@@ -68,6 +70,7 @@ export function WorkspaceNewChat({
     canEdit &&
     !configurationPending &&
     !!defaults &&
+    readyToPrepare() &&
     !!selection &&
     !unavailable &&
     !textError &&
@@ -88,11 +91,17 @@ export function WorkspaceNewChat({
         if (draft.selectModel(next)) rememberSelection(next);
       }}
       canSend={canSend}
+      onRetryDefaults={
+        canEdit && (!defaults || inheritsDefaults) && preferences.loadError && !preferences.loading
+          ? () => void preferences.refresh()
+          : undefined
+      }
       onSend={() => {
         if (
           canSend &&
           selection &&
           !images.isPasting() &&
+          readyToPrepare() &&
           !preferences.saveBlocks("prepare") &&
           !preferences.saveBlocks("execute") &&
           rememberSelection(selection)

@@ -15,7 +15,7 @@ export function usePromptQueue(client: SessionClient, sessionId: string, notice:
     if (!enabled) return;
     let pending: AbortController | null = null;
     let rerun = false;
-    const read = (replace = false) => {
+    async function read(replace = false) {
       if (pending && !replace) {
         rerun = true;
         return;
@@ -24,28 +24,26 @@ export function usePromptQueue(client: SessionClient, sessionId: string, notice:
       rerun = false;
       const controller = new AbortController();
       pending = controller;
-      void client
-        .getPromptQueue(
+      try {
+        const snapshot = await client.getPromptQueue(
           sessionId,
           AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
-        )
-        .then((snapshot) => {
-          if (controller.signal.aborted) return;
-          if (snapshot?.sessionId !== sessionId || !Array.isArray(snapshot.entries))
-            throw new Error("Queue response is invalid.");
-          setList(snapshot);
-          setLoadError(false);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setLoadError(true);
-        })
-        .finally(() => {
-          if (pending !== controller) return;
+        );
+        if (controller.signal.aborted) return;
+        if (snapshot?.sessionId !== sessionId || !Array.isArray(snapshot.entries))
+          throw new Error("Queue response is invalid.");
+        setList(snapshot);
+        setLoadError(false);
+      } catch {
+        if (!controller.signal.aborted) setLoadError(true);
+      } finally {
+        if (pending === controller) {
           pending = null;
-          if (rerun) read();
-        });
-    };
-    reader.current = read;
+          if (rerun) void read();
+        }
+      }
+    }
+    reader.current = (replace) => void read(replace);
     return () => {
       pending?.abort();
       pending = null;
@@ -54,7 +52,7 @@ export function usePromptQueue(client: SessionClient, sessionId: string, notice:
   }, [client, sessionId, enabled]);
 
   useEffect(() => {
-    if (notice !== null) reader.current?.();
+    reader.current?.();
   }, [client, sessionId, notice]);
 
   async function remove(id: string | null) {

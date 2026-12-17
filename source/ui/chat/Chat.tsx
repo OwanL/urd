@@ -28,12 +28,7 @@ import { uniqueModelNames } from "./prepass/PrepassPresentation.ts";
 import { usePreparationDisclosure } from "./prepass/usePreparationDisclosure.ts";
 import { compactionAwaitingSnapshot, compactionStatus } from "./ChatCommands.ts";
 import type { ChatCommands, ChatResumeState, ChatStopState } from "./ChatCommands.ts";
-import {
-  capturePromptDraft,
-  isRunningManualCompaction,
-  type ChatState,
-  type PromptDraft,
-} from "./ChatState.ts";
+import { capturePromptDraft, type ChatState, type PromptDraft } from "./ChatState.ts";
 import type { ModelOptionsState } from "../providers/models/useModelOptions.ts";
 import { selectModelOption } from "../providers/models/ModelOptions.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
@@ -56,11 +51,11 @@ import { PendingTranscript } from "./transcript/PendingTranscript.tsx";
 import "./chat.css";
 
 interface DeferredPrompt {
-  operationId: string;
-  draft: PromptDraft;
-  selection: LlmSelection;
-  uploading: readonly string[];
-  snapshot: SessionSnapshot;
+  readonly operationId: string;
+  readonly draft: PromptDraft;
+  readonly selection: LlmSelection;
+  readonly uploading: readonly string[];
+  readonly snapshot: SessionSnapshot;
 }
 
 interface ChatProps {
@@ -153,50 +148,43 @@ export function Chat({
   const executionSettingsSaving =
     savingSubagentProviders || preferenceSaveBlocks(preferences.pendingFor, "execute");
   const subagentProviderError = commands.status.subagentProviderError;
-  const observeSnapshot = useCallback(
-    (snapshot: SessionSnapshot, knownWhenRead: string | null, readOrder?: number) =>
-      commands.observeSnapshot(snapshot, knownWhenRead, readOrder),
-    [commands],
-  );
   const {
     view: live,
     incoming,
     ...pane
   } = useTranscriptPane(sync, sessionId, staging, onTranscriptReady);
   const visible = !transcriptPaused;
-  const confirmed = ready && visible && live.sessionFacts === "confirmed" ? live.ready : null;
+  const publication = ready && visible ? live.ready : null;
+  const confirmed = live.sessionFacts === "confirmed" ? publication : null;
   const heldFacts =
-    ready &&
-    visible &&
-    active &&
-    held &&
-    live.sessionFacts === "held" &&
-    live.ready?.snapshot?.sessionId === sessionId
-      ? live.ready
+    active && held && live.sessionFacts === "held" && publication?.snapshot?.sessionId === sessionId
+      ? publication
       : null;
   const facts = confirmed ?? heldFacts;
-  // Observe only current applied data. Queueing can also use same-chat facts held during a handoff.
+  // Confirmed session facts outlive viewport seeks. Held handoff facts can still
+  // support commands, but never publish observations or drive queue reads.
   const observed = live.current ? confirmed : null;
+  const snapshot = observed?.snapshot ?? heldFacts?.snapshot ?? null;
+  const indicatorSnapshot = facts?.snapshot ?? null;
   const notice = facts?.snapshotNotice ?? null;
+  const hasNotice = notice !== null;
+  const watching = active && hasNotice;
   const questionCursor = facts?.questionsNotice ?? questionsNotice;
   const refreshSession = () => {
     onRefresh();
     sync.refresh(sessionId);
   };
   const acceptSnapshot = () => sync.refresh(sessionId);
-  const appliedSnapshot = observed?.snapshot;
-  const appliedSnapshotOrder = observed?.snapshotOrder;
-  const snapshot = appliedSnapshot ?? heldFacts?.snapshot ?? null;
-  const indicatorSnapshot = facts?.snapshot ?? null;
   const queue = usePromptQueue(
     client,
     sessionId,
-    active ? (observed?.promptQueueNotice ?? observed?.snapshotNotice ?? null) : null,
+    active ? (confirmed?.promptQueueNotice ?? confirmed?.snapshotNotice ?? null) : null,
   );
   const [checkingPrompt, setCheckingPrompt] = useState(false);
   useLayoutEffect(() => {
-    if (appliedSnapshot) observeSnapshot(appliedSnapshot, null, appliedSnapshotOrder);
-  }, [appliedSnapshot, appliedSnapshotOrder, observeSnapshot]);
+    if (observed?.snapshot)
+      commands.observeSnapshot(observed.snapshot, null, observed.snapshotOrder);
+  }, [commands, observed?.snapshot, observed?.snapshotOrder]);
   const [workingDirectoryLocked, setWorkingDirectoryLocked] = useState(false);
   const [workingDirectoryNotice, setWorkingDirectoryNotice] = useState<string | null>(null);
   const workingDirectoryGate = useRef(false);
@@ -273,74 +261,61 @@ export function Chat({
           modelLabel: option.modelLabel,
         })),
       ),
-      visible: visible && notice !== null,
+      visible: hasNotice,
       disclosure,
       onChooseModels: chooseModels,
     }),
-    [client, sessionId, models.options, visible, notice, disclosure, chooseModels],
+    [client, sessionId, models.options, hasNotice, disclosure, chooseModels],
   );
-  const statusFor = (snapshot: SessionSnapshot | null) =>
-    deriveChatStatus(
-      chat,
-      snapshot,
-      stop,
-      ready,
-      canPersist,
-      pendingInputRemoval || compactionAwaitingSnapshot(snapshot, compaction),
-      defaultSelection,
-      models.availableProviderIds,
-    );
-  const state = statusFor(snapshot);
-  const indicatorState = indicatorSnapshot === snapshot ? state : statusFor(indicatorSnapshot);
-  const usageBusy = indicatorState.active || chat.pending?.status === "sending";
+  const state = deriveChatStatus(
+    chat,
+    indicatorSnapshot,
+    stop,
+    snapshot !== null,
+    canPersist,
+    pendingInputRemoval || compactionAwaitingSnapshot(indicatorSnapshot, compaction),
+    defaultSelection,
+    models.availableProviderIds,
+    queue.list?.entries[0]?.submission.llmSelection,
+  );
+  const { selection, selectionLocked, contextSelection, manualCompaction, executionStatus } = state;
+  const usageBusy = state.active || chat.pending?.status === "sending";
   const usageRefresh = `${refresh}:${usageBusy ? "" : (notice ?? "")}`;
   const promptCache = usePromptCache(
     sessionId,
-    active && visible && indicatorSnapshot?.sessionId === sessionId,
+    active && indicatorSnapshot?.sessionId === sessionId,
     `${usageRefresh}:${indicatorSnapshot?.historyRevision ?? ""}`,
   );
+  const submissionPending = Boolean(chat.pending || chat.pendingContinuation);
+  const canChangeHistory =
+    canPersist &&
+    !submissionPending &&
+    !chat.pendingPrompt &&
+    !pendingInputRemoval &&
+    !indicatorSnapshot?.admissionFenced;
   const offerCompact = Boolean(
-    active &&
-    visible &&
-    ready &&
-    notice !== null &&
+    watching &&
+    canChangeHistory &&
     indicatorSnapshot?.canCompact === true &&
     (!compaction || compaction.phase === "settled") &&
-    canPersist &&
-    indicatorState.selection &&
-    !chat.pending &&
-    !chat.pendingPrompt &&
-    !chat.pendingContinuation &&
+    selection &&
     !chat.messageEdit &&
-    !pendingInputRemoval &&
-    !indicatorSnapshot.admissionFenced &&
     !indicatorSnapshot.stopRequested &&
     !stop &&
     !workingDirectoryLocked &&
     !executionSettingsSaving,
   );
   const offerCancel = Boolean(
-    ready && indicatorSnapshot && !(compaction?.phase === "observing" && compaction.cancelling),
+    indicatorSnapshot && !(compaction?.phase === "observing" && compaction.cancelling),
   );
   const showWorkingDirectory = Boolean(
     snapshot?.canChangeWorkingDirectory === true &&
     snapshot.unsettledExecutionId === null &&
-    !chat.pending &&
-    !chat.pendingContinuation &&
+    !submissionPending &&
     !chat.knownExecutionId &&
     !pendingInputRemoval &&
     !compactionPending,
   );
-  const manualCompaction = indicatorState.active && isRunningManualCompaction(indicatorSnapshot);
-  const queuedSelection = manualCompaction
-    ? (queue.list?.entries[0]?.submission.llmSelection ?? chat.pendingPrompt?.original.llmSelection)
-    : null;
-  const selection = queuedSelection ?? state.selection;
-  const selectionLocked = state.selectionLocked || Boolean(queuedSelection);
-  const contextSelection =
-    indicatorState.active && isRunningManualCompaction(indicatorSnapshot)
-      ? (indicatorSnapshot?.latestLlmSelection ?? null)
-      : indicatorState.selection;
   const hasComposerImages = chat.draftImages.length > 0 || composerUploads.images.length > 0;
   const imageBlocked = hasComposerImages && selection?.supportsImages === false;
   const tooManyImages = chat.draftImages.length > maxUserImages;
@@ -368,7 +343,6 @@ export function Chat({
     workingDirectoryLocked || executionSettingsSaving || composerUploads.images.length > 0;
   const canQueue = Boolean(
     active &&
-    ready &&
     snapshot &&
     canPersist &&
     !deferredPrompt &&
@@ -379,10 +353,9 @@ export function Chat({
   const queueModeWithoutStart = Boolean(
     indicatorSnapshot?.unsettledExecutionId ||
     indicatorSnapshot?.admissionFenced ||
-    indicatorState.executionStatus === "accepted" ||
-    chat.pending ||
+    executionStatus === "accepted" ||
+    submissionPending ||
     (chat.pendingPrompt?.status === "sending" && canQueue) ||
-    chat.pendingContinuation ||
     compactionPending ||
     waitingToQueue ||
     deferredPrompt ||
@@ -391,14 +364,11 @@ export function Chat({
     queue.list?.entries.length,
   );
   const queueMode = queueModeWithoutStart || Boolean(queueStart);
-  const paused = state.executionStatus === "paused";
-  const composerSelection = state.selectedProviderUnavailable && !paused ? null : selection;
-  const watching = active && visible && ready && notice !== null;
-  const executionPaused = indicatorState.executionStatus === "paused";
+  const executionPaused = executionStatus === "paused";
+  const composerSelection =
+    state.selectedProviderUnavailable && !executionPaused ? null : selection;
   const activeWork =
-    watching &&
-    (indicatorState.executionStatus === "running" ||
-      indicatorState.executionStatus === "compacting");
+    watching && (executionStatus === "running" || executionStatus === "compacting");
   const providerWait =
     activeWork || (watching && executionPaused)
       ? providerWaitRows(providerHealth, sessionId, Date.now(), !executionPaused)
@@ -412,7 +382,7 @@ export function Chat({
     !indicatorSnapshot.requiresRecovery &&
     chat.knownExecutionId &&
     indicatorSnapshot.lastSettlement?.executionId !== chat.knownExecutionId &&
-    (indicatorState.executionStatus === "accepted" ||
+    (executionStatus === "accepted" ||
       (stop?.pending && stop.executionId === chat.knownExecutionId) ||
       resuming?.executionId === chat.knownExecutionId),
   );
@@ -469,11 +439,9 @@ export function Chat({
       ? undefined
       : startCandidate;
   const executionCanStop = Boolean(
-    ready &&
     stopSnapshot &&
     !stopSnapshot.requiresRecovery &&
-    (pendingResumeOperationId ||
-      (stopSnapshot.stopAction === "interrupt" && !indicatorState.stopId)),
+    (pendingResumeOperationId || (stopSnapshot.stopAction === "interrupt" && !state.stopId)),
   );
   const deferredStop =
     !explicitStart && !executionCanStop && !resumeCheckpoint ? deferredPrompt : null;
@@ -496,7 +464,7 @@ export function Chat({
       void commands.stop(
         sessionId,
         stopSnapshot,
-        pendingResumeOperationId ? undefined : indicatorState.stopId,
+        pendingResumeOperationId ? undefined : state.stopId,
       );
   };
   const canResume = Boolean(
@@ -584,23 +552,17 @@ export function Chat({
     postPrompt,
     setDeferredPrompt,
   ]);
-  const modelPresentation = composerModelPresentation(
-    composerSelection,
-    models.options,
-    !state.selectedProviderUnavailable,
+  const modelPresentation = useMemo(
+    () =>
+      composerModelPresentation(
+        composerSelection,
+        models.options,
+        !state.selectedProviderUnavailable,
+      ),
+    [composerSelection, models.options, state.selectedProviderUnavailable],
   );
   const error = chat.error || stop?.error || startInterrupt?.error;
-  const canEdit = Boolean(
-    ready &&
-    canPersist &&
-    snapshot &&
-    !snapshot.admissionFenced &&
-    !chat.pending &&
-    !chat.pendingPrompt &&
-    !chat.pendingContinuation &&
-    !pendingInputRemoval &&
-    !compactionPending,
-  );
+  const canEdit = Boolean(snapshot && canChangeHistory && !compactionPending);
   const editingContext = useMemo(
     () => ({
       controller: messageEditing,
@@ -711,7 +673,7 @@ export function Chat({
         workingDirectoryLocked={workingDirectoryLocked}
         onRefresh={refreshSession}
         provisioning={provisioning}
-        state={{ ...state, executionStatus: indicatorState.executionStatus }}
+        state={state}
         settlementError={indicatorSnapshot?.lastSettlement?.error}
         providerWait={providerWait}
         providerResponseWarning={Boolean(indicatorSnapshot?.providerResponseWarning)}
@@ -726,10 +688,7 @@ export function Chat({
         )}
         rateLimitRetryTime={
           activeWork
-            ? rateLimitRetryTime(
-                indicatorState.executionStatus,
-                indicatorSnapshot?.rateLimitRetryAt,
-              )
+            ? rateLimitRetryTime(executionStatus, indicatorSnapshot?.rateLimitRetryAt)
             : null
         }
         continuationStatus={chat.pendingContinuation?.status ?? null}
@@ -855,7 +814,7 @@ export function Chat({
             }}
             workingTime={indicatorSnapshot?.workingTime ?? null}
             agentTimeClient={client}
-            active={active && visible && notice !== null}
+            active={watching}
             fenced={indicatorSnapshot?.admissionFenced ?? true}
             sessionId={sessionId}
             usageActive={active && visible}
@@ -892,14 +851,12 @@ export function Chat({
           editDraft(sessionId, text);
         }}
         models={models.options}
-        modelKey={modelPresentation.modelKey}
-        modelLabel={modelPresentation.modelLabel}
+        {...modelPresentation}
+        modelBinding={composerSelection}
         onModelChange={(key) => {
           const option = models.options.find((model) => model.key === key);
           if (option) choose(selectModelOption(option, selection?.reasoningEffort));
         }}
-        reasoningEffort={modelPresentation.reasoningEffort}
-        reasoningOptions={modelPresentation.reasoningOptions}
         onReasoningChange={(effort) => {
           if (selection) choose({ ...selection, reasoningEffort: effort });
         }}
@@ -918,24 +875,21 @@ export function Chat({
         }
         manualCompaction={manualCompaction}
         queueDraft={queueMode}
-        stopping={indicatorState.executionStatus === "stopping"}
+        stopping={executionStatus === "stopping"}
         canStop={canStop}
         startInterruptKey={startInterruptKey}
         executionId={indicatorSnapshot?.unsettledExecutionId ?? chat.knownExecutionId}
         activityEnabled={active}
         activityClient={ready ? client : null}
         activitySessionId={sessionId}
-        starting={
-          Boolean(startInterruptKey) ||
-          (!startingTarget && indicatorState.executionStatus === "accepted")
-        }
+        starting={Boolean(startInterruptKey) || (!startingTarget && executionStatus === "accepted")}
         backgroundWork={
-          indicatorState.active &&
+          state.active &&
           indicatorSnapshot?.isWaitingForBackgroundTools === true &&
           !indicatorSnapshot.isCompacting &&
           !indicatorSnapshot.requiresRecovery
         }
-        backgroundTools={ready ? (indicatorSnapshot?.backgroundTools ?? null) : null}
+        backgroundTools={indicatorSnapshot?.backgroundTools ?? null}
         onSend={() => {
           if (!canQueue || !snapshot || !selection) return;
           setDeferredError(null);
@@ -966,7 +920,7 @@ export function Chat({
             });
             return;
           }
-          if (!workingDirectoryGate.current && !composerUploads.pending() && snapshot)
+          if (!composerUploads.pending() && snapshot)
             void commands.continueSession(
               sessionId,
               startingTarget && stopSnapshot ? stopSnapshot : snapshot,

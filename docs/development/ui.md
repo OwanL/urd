@@ -106,9 +106,14 @@ The General compaction slider
 saves when an adjustment is committed. Moving it to 150,000 tokens restores the default.
 Existing overrides outside the slider's steps are kept until the slider is adjusted. Both default
 and explicit counts are capped to leave headroom in a known model window.
-The shared `usePreferences` hook owns reads and saves. The trigger changes at the next check, while
-working-directory changes still apply only to new chats. Settings → Model buckets assigns the
-shared small/medium/large model mappings directly, even when a bucket is empty. Only adding a
+The shared `usePreferences` hook owns reads and saves. It refreshes on focus, visibility return
+and notifications from other tabs. When the new chat inherits defaults, Send waits for the
+refresh to succeed. A failed refresh offers **Retry defaults**. Retrying an existing preparation
+still uses the original settings.
+The trigger changes at the next check, while working-directory changes apply only to new chats.
+Settings → Model buckets assigns the shared small/medium/large model mappings directly, even
+when a bucket is empty. If another client changed that bucket, the editor reloads it for review
+instead of overwriting the newer list. Only adding a
 new provider in Settings → Providers can offer another preview, limited to its models for empty buckets. Preview never saves; only confirmation
 applies those exact assignments, and later catalog/provider changes do not rewrite them. Setup
 cannot finish until every model bucket has an assignment. Settings → Prepass
@@ -336,7 +341,8 @@ A rejected close restores the tab. If the outcome is unclear, the workspace
 checks whether the chat still exists. If the check fails, the tab stays hidden and **Check again**
 retries only the check, not the close.
 The workspace keeps open chats' local state in this browser tab's `sessionStorage`.
-Ordinary draft edits write only that chat's draft record. A full workspace save folds in and
+Ordinary draft edits update the command state synchronously, notify the owning pane rather than
+rerendering the workspace, and write only that chat's draft record. A full workspace save folds in and
 then removes stale draft records; a newer draft overlay is retained. Generated titles appear
 immediately, but their cache writes share a 50 ms window. Hiding, freezing, leaving or
 unmounting the workspace flushes pending titles. An abrupt exit can leave a stale cached

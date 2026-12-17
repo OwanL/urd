@@ -1,16 +1,59 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { PreferencesClient } from "../../preferences/PreferencesClient.ts";
 import type { UserMessageReceipt } from "../../sessions/inputs/UserMessageSubmission.ts";
 import type { PromptQueue } from "../../sessions/inputs/PromptQueue.ts";
 import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { emptyWorkspace, encodeWorkspace } from "../../workspace/WorkspaceState.ts";
 import { chromiumFixture } from "../support/ChromiumFixture.ts";
 import { deferred } from "../support/Deferred.ts";
-import { transcriptHostFixture, waitForRun } from "./TranscriptHost.ts";
+import { afterPaint, transcriptPort, visibleTranscriptText } from "./TranscriptFrames.ts";
+import { startTranscriptHost, transcriptHostFixture, waitForRun } from "./TranscriptHost.ts";
 
 const chromium = chromiumFixture();
 const getHost = transcriptHostFixture();
+
+void test(
+  "first Send waits for refocused defaults and ignores an older read",
+  { timeout: 20_000 },
+  async (t) => {
+    const host = await startTranscriptHost(t);
+    const page = await host.browserPage(await chromium.newContext(t), await host.create());
+    await page.getByRole("button", { name: "New chat", exact: true }).click();
+    await page.getByRole("textbox", { name: "Message" }).fill("New draft");
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    await send.and(page.locator('[aria-disabled="false"]')).waitFor();
+    const captured = deferred<void>();
+    const release = deferred<void>();
+    t.after(() => release.resolve());
+    await page.route("**/api/preferences", async (route) => {
+      const response = await route.fetch();
+      captured.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.route("**/api/preferences", (route) => route.fulfill({ status: 503 }), { times: 1 });
+    const failed = page.waitForResponse("**/api/preferences");
+    await focus();
+    assert.equal((await failed).status(), 503);
+    await afterPaint(page);
+    assert.ok(await send.isDisabled(), "a failed refresh must not authorize stale defaults");
+    await page.getByRole("button", { name: "Retry defaults" }).click();
+    await captured.promise;
+    await new PreferencesClient(host.origin).setSubagentProviders([]);
+    await focus();
+    await afterPaint(page);
+    assert.ok(await send.isDisabled());
+    release.resolve();
+    const preparation = "**/api/sessions/*/preparation";
+    await page.route(preparation, (route) => route.abort());
+    const request = page.waitForRequest(preparation);
+    await send.click();
+    assert.deepEqual((await request).postDataJSON().connectionIds, []);
+  },
+);
 
 // Real production bundle, backend, SQLite, event stream and credential-free provider.
 void test(
@@ -178,5 +221,77 @@ void test(
     await page.getByRole("button", { name: "Resume", exact: true }).click();
     await held.waitFor({ state: "hidden" });
     assert.equal((await host.client.getPromptQueue(sessionId)).held, false);
+  },
+);
+
+void test(
+  "a same-session seek keeps effort edits on the confirmed model without rereading the queue",
+  { timeout: 20_000 },
+  async (t) => {
+    const host = await getHost();
+    const id = await host.create();
+    const history = Array.from({ length: 1200 }, (_, i) => `line-${i}`).join("\n");
+    await waitForRun(
+      host.client,
+      id,
+      await host.run(id, "History", { text: `\`\`\`text\n${history}\n\`\`\`` }),
+    );
+    const workspace = emptyWorkspace();
+    workspace.lastSelection = { ...host.llmSelection, modelId: "fixture-b" };
+    const queue = `**/api/sessions/${id}/prompt-queue`;
+    let reads = 0;
+    const initial = deferred<void>();
+    const submitted = deferred<{ modelId: string; reasoningEffort: string; reads: number }>();
+    const page = await host.browserPage(await chromium.newContext(t), id, async (page) => {
+      await page.addInitScript(
+        (json) => sessionStorage.setItem("urd.workspace.v1", json),
+        encodeWorkspace(workspace),
+      );
+      await page.route(queue, async (route) => {
+        if (route.request().method() === "POST") {
+          const { modelId, reasoningEffort } = route.request().postDataJSON().llmSelection;
+          submitted.resolve({ modelId, reasoningEffort, reads });
+          return route.abort();
+        }
+        reads++;
+        await route.fallback();
+        initial.resolve();
+      });
+    });
+    await visibleTranscriptText(page, "line-1199");
+    await initial.promise;
+    const input = page.getByRole("textbox", { name: "Message", exact: true });
+    await input.fill("Next");
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    const enabled = send.and(page.locator(":enabled"));
+    await enabled.waitFor();
+    const before = reads;
+    const release = deferred<void>();
+    t.after(() => release.resolve());
+    const seek = "**/api/events/*/transcript";
+    await page.route(seek, async (route) => {
+      await release.promise;
+      await route.fallback();
+    });
+    const issued = page.waitForRequest(seek);
+    await page.locator(transcriptPort).hover();
+    await page.mouse.wheel(0, -260);
+    await issued;
+    await afterPaint(page);
+    assert.ok(await send.isDisabled());
+    await page.locator(".reasoning-picker-trigger").click();
+    await page.getByRole("option", { name: "Medium", exact: true }).click();
+    release.resolve();
+    await enabled.waitFor();
+    await page.getByRole("button", { name: "Jump to latest" }).click();
+    await visibleTranscriptText(page, "line-1199");
+    await enabled.waitFor();
+    await afterPaint(page);
+    await send.click();
+    assert.deepEqual(await submitted.promise, {
+      modelId: "fixture-a",
+      reasoningEffort: "medium",
+      reads: before,
+    });
   },
 );

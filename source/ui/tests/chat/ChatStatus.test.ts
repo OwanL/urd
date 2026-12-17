@@ -207,6 +207,9 @@ void test("only an unselected idle chat inherits the workspace model", () => {
   const fallback = { ...selection, modelId: "remembered-model" };
   const empty = { ...chat, selection: null };
   const unmatched = snapshot({ latestLlmSelection: null });
+  const missing = deriveChatStatus(empty, null, undefined, false, true, false, fallback);
+  assert.equal(missing.selection, null);
+  assert.equal(missing.selectionLocked, true);
   const status = deriveChatStatus(empty, unmatched, undefined, true, true, false, fallback);
   assert.equal(status.selection, fallback);
   assert.equal(
@@ -452,6 +455,22 @@ void test("manual compaction allows a new selection until a queued run binds it"
     new Set(),
   );
   assert.equal(unavailable.selectedProviderUnavailable, true);
+
+  const head = deriveChatStatus(
+    nextChat,
+    manual,
+    undefined,
+    false,
+    true,
+    false,
+    null,
+    new Set(),
+    selection,
+  );
+  assert.equal(head.contextSelection, latestSelection);
+  assert.equal(head.selection, selection);
+  assert.equal(head.selectionLocked, true);
+  assert.equal(head.selectedProviderUnavailable, false);
 
   const queued = deriveChatStatus(
     nextChat,

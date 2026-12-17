@@ -47,6 +47,8 @@ internal sealed class UsageObservation {
     storage.Begin(request);
   }
 
+  internal Guid Id => request.Id;
+
   internal void Append(ChatResponseUpdate update) {
     if (finished) throw new InvalidOperationException("Usage is already settled.");
     if (!string.IsNullOrWhiteSpace(update.ModelId)) {

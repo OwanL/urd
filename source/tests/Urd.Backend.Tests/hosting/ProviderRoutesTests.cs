@@ -9,6 +9,7 @@ using Urd.Core.Preferences;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.Usage;
+using Urd.Server;
 using Xunit;
 using static Urd.Backend.Tests.Support.HttpTest;
 
@@ -157,6 +158,7 @@ public sealed class ProviderRoutesTests {
     Assert.NotEqual(JsonValueKind.Null, health.GetProperty("queuedRetryAt").ValueKind);
     Assert.NotEqual(JsonValueKind.Null, health.GetProperty("outagePauseAt").ValueKind);
     Assert.False(health.GetProperty("probeEligible").GetBoolean());
+    Assert.Empty(health.GetProperty("slowStreams").EnumerateArray());
     JsonElement affected = Assert.Single(health.GetProperty("affectedSessions").EnumerateArray());
     Assert.Equal(sessionId, affected.GetProperty("id").GetGuid());
     Assert.Equal(1, affected.GetProperty("agentCount").GetInt32());
@@ -191,6 +193,30 @@ public sealed class ProviderRoutesTests {
       ModelId = "fixture-model",
       AdditionalProperties = new() { [UsageContext.PropertyName] = new UsageContext(agent, null, "conversation") }
     }, cancellation.Token);
+  }
+
+  [Fact]
+  public void SlowStreamsGroupByOwningPrimaryAndUseEarliestPause() {
+    Guid primary = Guid.NewGuid(), child = Guid.NewGuid(), grandchild = Guid.NewGuid(), other = Guid.NewGuid();
+    DateTimeOffset early = DateTimeOffset.UtcNow, later = early.AddMinutes(1);
+    var streams = new[] {
+      new ProviderHealthSlowStream(child, later),
+      new ProviderHealthSlowStream(grandchild, early),
+      new ProviderHealthSlowStream(child, early.AddMinutes(2)),
+      new ProviderHealthSlowStream(other, later),
+      new ProviderHealthSlowStream(Guid.NewGuid(), early)
+    };
+    var owners = new Dictionary<Guid, Guid?> {
+      [child] = primary, [grandchild] = primary, [other] = other
+    };
+
+    ProviderHealthRead.SlowStream[] projected = ProviderHealthRead.ProjectSlowStreams(streams,
+        agent => owners.GetValueOrDefault(agent));
+
+    Assert.Equal(2, projected.Length);
+    var groups = projected.ToDictionary(stream => stream.Id);
+    Assert.Equal(new ProviderHealthRead.SlowStream(primary, 2, early), groups[primary]);
+    Assert.Equal(new ProviderHealthRead.SlowStream(other, 1, later), groups[other]);
   }
 
   [Fact]

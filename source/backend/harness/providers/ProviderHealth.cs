@@ -12,6 +12,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
   private readonly Queue<long> recentFailures = new(TripThreshold);
   private readonly LinkedList<Waiter> waiting = [];
   private Dictionary<Guid, int>? waitingByAgent;
+  private Dictionary<Attempt, DateTimeOffset>? slowStreams;
   private long? lastProgress, firstFailure;
   private ProviderHealthState state;
   private (ProviderFailure Reason, int? HttpStatus)? lastFailure;
@@ -37,7 +38,9 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
         QueuedRetryAt = ScheduledRetryAt(now),
         OutagePauseAt = waiting.Count != 0 && OutageDelay(now) is { } delay ? AtUtc(delay) : null,
         Waiters = waiting.Where(waiter => waiter.AgentId is not null)
-            .Select(waiter => new ProviderHealthWait(waiter.AgentId!.Value, waiter.RetryAttempt)).ToImmutableArray()
+            .Select(waiter => new ProviderHealthWait(waiter.AgentId!.Value, waiter.RetryAttempt)).ToImmutableArray(),
+        SlowStreams = slowStreams?.Select(item =>
+            new ProviderHealthSlowStream(item.Key.AgentId!.Value, item.Value)).ToArray() ?? []
       };
     }
   }
@@ -67,7 +70,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
       if (waiting.Count != 0)
         Dispatch(now);
       if (AdmissionDelay(now, isRetry, immediateFallback) == TimeSpan.Zero)
-        return Task.FromResult(Admit());
+        return Task.FromResult(Admit(agentId));
 
       notify = !NeedsAttention;
       waiter = new(agentId, retryAttempt, immediateFallback, publishRetry is not null, observeWait, cancellationToken);
@@ -86,14 +89,18 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
   }
 
   internal void Invalidate() {
+    bool notify;
     lock (gate) {
       invalidated = true;
+      notify = slowStreams is { Count: > 0 };
+      slowStreams = null;
       while (waiting.First is { } node) {
         Remove(node.Value);
         node.Value.Changed.TrySetResult();
       }
       SetWakeDeadline(null, clock.GetTimestamp());
     }
+    if (notify) onAttention?.Invoke();
   }
 
   private async Task<Attempt> WaitForAdmissionAsync(Waiter waiter, Func<DateTimeOffset?, Task>? publishRetry) {
@@ -143,11 +150,31 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
       throw new InvalidatedException();
   }
 
-  private Attempt Admit() {
+  private Attempt Admit(Guid? agentId) {
     bool probe = state == ProviderHealthState.Down;
     probeInFlight |= probe;
     inFlight++;
-    return new(this, probe, state == ProviderHealthState.Recovering ? recoveryStage : null);
+    return new(this, probe, state == ProviderHealthState.Recovering ? recoveryStage : null, agentId);
+  }
+
+  private void SetSlowStream(Attempt attempt, DateTimeOffset? pauseAt) {
+    if (attempt.AgentId is null) return;
+    bool notify = false;
+    lock (gate) {
+      if (invalidated || attempt.IsFinished) return;
+      if (pauseAt is { } deadline) {
+        slowStreams ??= [];
+        if (!slowStreams.TryGetValue(attempt, out DateTimeOffset current) || current != deadline) {
+          slowStreams[attempt] = deadline;
+          notify = true;
+        }
+      } else if (slowStreams?.Remove(attempt) == true) {
+        notify = true;
+        if (slowStreams.Count == 0)
+          slowStreams = null;
+      }
+    }
+    if (notify) onAttention?.Invoke();
   }
 
   // Null means a slot must finish (or the state must change) before another request can enter.
@@ -223,11 +250,14 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
   // Wake idle observers only on entry. While down or queued they already track recovery.
   private bool NeedsAttention => state == ProviderHealthState.Down || waiting.Count != 0;
 
-  private void FinishAttempt(bool probe, long? stage, bool succeeded, ProviderOperationException? failure) {
+  private void FinishAttempt(Attempt attempt, bool probe, long? stage, bool succeeded, ProviderOperationException? failure) {
     bool notify;
     lock (gate) {
       inFlight--;
       if (invalidated) return;
+      notify = slowStreams?.Remove(attempt) == true;
+      if (slowStreams?.Count == 0)
+        slowStreams = null;
       long now = clock.GetTimestamp();
       bool wasActive = NeedsAttention;
       // The result belongs to the state at completion, not to the last state an observer read.
@@ -255,7 +285,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
         }
       }
       Dispatch(now);
-      notify = !wasActive && NeedsAttention;
+      notify |= !wasActive && NeedsAttention;
     }
     if (notify) onAttention?.Invoke();
   }
@@ -327,7 +357,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
       }
       // Reserve the slot before waking its owner; other waiters need not race for it.
       if (!waiter.Token.IsCancellationRequested)
-        waiter.Admitted = Admit();
+        waiter.Admitted = Admit(waiter.AgentId);
       Remove(waiter);
       waiter.Changed.TrySetResult();
     }
@@ -425,20 +455,22 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
   }
 
   // Dispose without a result on caller cancellation, a permanent rejection or an abandoned stream.
-  internal sealed class Attempt(ProviderHealth health, bool isProbe, long? recoveryStage) : IDisposable {
-    private bool finished;
+  internal sealed class Attempt(ProviderHealth health, bool isProbe, long? recoveryStage, Guid? agentId) : IDisposable {
+    private int finished;
     internal bool IsProbe { get; } = isProbe;
+    internal Guid? AgentId { get; } = agentId;
+    internal bool IsFinished => Volatile.Read(ref finished) != 0;
 
     internal void RecordProgress() => health.RecordProgress();
+    internal void SetSlowStream(DateTimeOffset? pauseAt) => health.SetSlowStream(this, pauseAt);
 
     internal void Succeed() => Finish(succeeded: true, null);
     internal void Fail(ProviderOperationException failure) => Finish(succeeded: false, failure);
     public void Dispose() => Finish(succeeded: false, null);
 
     private void Finish(bool succeeded, ProviderOperationException? failure) {
-      if (finished) return;
-      finished = true;
-      health.FinishAttempt(IsProbe, recoveryStage, succeeded, failure);
+      if (Interlocked.Exchange(ref finished, 1) != 0) return;
+      health.FinishAttempt(this, IsProbe, recoveryStage, succeeded, failure);
     }
   }
 }

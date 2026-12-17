@@ -483,7 +483,7 @@ public sealed class AnthropicInferenceClientTests {
     ChatMessage[] input = History();
     ChatOptions options = new() { ModelId = model };
     Guid session = Guid.NewGuid();
-    var stream = UsageStream.Observe(ct => adapter.GetStreamingResponseAsync(state, input, options, ct).GetAsyncEnumerator(ct),
+    var stream = UsageStream.Observe((_, ct) => adapter.GetStreamingResponseAsync(state, input, options, ct).GetAsyncEnumerator(ct),
         store.Usage, state.Connection, input, options, new(session, null, "conversation"));
     var observed = new List<ChatResponseUpdate>();
     using var cancel = new CancellationTokenSource(TestTimeout);

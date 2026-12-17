@@ -8,6 +8,30 @@ namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaPauseTests {
   [Fact]
+  public void Schema74UpgradePreservesPriorOutagesAndSeparatesNewStreamTimeoutsOnReopen() {
+    using var database = new TemporaryDatabase();
+    ExecutionIdentity execution;
+    var outage = new PauseCause(PauseReason.Outage, Guid.NewGuid(), "fixture", () => true);
+    using (UrdStore store = TestStore.Open(database)) {
+      execution = store.SubmitPrompt();
+      store.Pauses.Register(execution, outage, "main");
+    }
+    database.RecreateSchema(74, "ALTER TABLE execution_pauses ADD COLUMN stream_timeout INTEGER;");
+    database.AssertMigrationFails(74, "duplicate column name: stream_timeout");
+    database.Execute("ALTER TABLE execution_pauses DROP COLUMN stream_timeout;");
+
+    var original = new SessionPause(PauseReason.Outage, outage.ProviderId, outage.ProviderName, 1);
+    using (UrdStore upgraded = database.OpenCurrent()) {
+      Assert.Equal(original, Assert.Single(upgraded.Pauses.ReadNotices(execution.SessionId)));
+      upgraded.Pauses.Register(execution, outage with { StreamTimeout = StreamTimeout.Model }, "main");
+      upgraded.Pauses.Register(execution, outage with { StreamTimeout = StreamTimeout.Transport }, "summary");
+    }
+    using UrdStore reopened = database.OpenCurrent();
+    Assert.Equal([original, original with { StreamTimeout = StreamTimeout.Model },
+        original with { StreamTimeout = StreamTimeout.Transport }], reopened.Pauses.ReadNotices(execution.SessionId));
+  }
+
+  [Fact]
   public void Schema52UpgradeAddsPauseTablesAtomicallyWithoutLosingExecutionData() {
     using var database = new TemporaryDatabase();
     ExecutionIdentity execution = database.SeedPrompt();

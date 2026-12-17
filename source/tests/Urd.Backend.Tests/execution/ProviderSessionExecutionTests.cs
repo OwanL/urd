@@ -378,7 +378,8 @@ public sealed class ProviderSessionExecutionTests {
         }, watched: true);
         clock.Advance(TimeSpan.FromMinutes(7));
         await paused.Task.WaitAsync(TestTimeout);
-        Assert.Equal(PauseReason.Outage, Assert.Single((await session.ReadSnapshotAsync()).Pauses!).Reason);
+        Assert.Equal(new SessionPause(PauseReason.Outage, connection.Id, connection.Name, 1, StreamTimeout.Model),
+            Assert.Single((await session.ReadSnapshotAsync()).Pauses!));
         Assert.Equal(1, handshakes);
         Assert.True(slow.Disposed);
         Assert.Equal("stream-idle-timeout", Assert.Single(diagnostics).Stage);
@@ -431,7 +432,8 @@ public sealed class ProviderSessionExecutionTests {
         }, watched: true);
         clock.Advance(TimeSpan.FromSeconds(45));
         await paused.Task.WaitAsync(TestTimeout);
-        Assert.Equal(PauseReason.Outage, Assert.Single((await session.ReadSnapshotAsync()).Pauses!).Reason);
+        Assert.Equal(new SessionPause(PauseReason.Outage, connection.Id, connection.Name, 1, StreamTimeout.Transport),
+            Assert.Single((await session.ReadSnapshotAsync()).Pauses!));
         Assert.Empty(StoredLlmResponses.Read(database));
       } else {
         await AssertExecutionOutcomeAsync(session, execution, ExecutionOutcome.Completed);
@@ -442,7 +444,18 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Equal(1, first.StreamDisposals);
       Assert.Equal(1, second.StreamDisposals);
       Assert.Equal(silentAgain ? 2 : 1, diagnostics.Count);
-      Assert.All(diagnostics, item => Assert.Equal("stream-transport-timeout", item.Stage));
+      var usage = store.Usage.Read(session.Id, null, null).Recent;
+      Assert.All(diagnostics, item => {
+        Assert.Equal("stream-transport-timeout", item.Stage);
+        Assert.Equal(200, item.HttpStatus);
+        var activity = Assert.IsType<ProviderStreamActivity>(item.StreamActivity);
+        Assert.Equal(45_000, activity.LastByteAgoMs);
+        Assert.Equal(45_000, activity.ModelIdleMs);
+        Assert.NotNull(activity.LastModelUpdate);
+        Assert.Contains(usage, request => request.Id == activity.UsageId);
+      });
+      if (silentAgain)
+        Assert.NotEqual(diagnostics[0].StreamActivity!.UsageId, diagnostics[1].StreamActivity!.UsageId);
       Assert.Equal(ProviderHealthState.Healthy, manager.ReadHealth(connection.Id).State);
     } finally {
       await session.StopAcceptingUserMessagesAsync();

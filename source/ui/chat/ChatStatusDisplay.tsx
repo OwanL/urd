@@ -131,13 +131,13 @@ export function ChatStatusDisplay({
         </WarningRow>
       )}
       {pauses.map((pause, index) => (
-        <WarningRow key={`${pause.reason}/${pause.providerId ?? ""}`}>
+        <WarningRow key={`${pause.reason}/${pause.streamTimeout ?? ""}/${pause.providerId ?? ""}`}>
           {pauseLabel(pause)}
           {index === pauses.length - 1 && (
             <>
               {onResumePaused && (
                 <button type="button" onClick={onResumePaused}>
-                  Continue
+                  {pause.streamTimeout ? "Continue to retry" : "Continue"}
                 </button>
               )}
             </>

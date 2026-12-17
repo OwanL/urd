@@ -230,6 +230,11 @@ comments. After the first update, Urd watches two independent signals:
 - **Model:** ten minutes without output pauses the affected request without replay. Heartbeats
   and repeated status events do not reset this deadline. Time spent saving updates is excluded.
 
+After two minutes without model progress, the next HTTPS body read triggers a warning in
+that chat, including when the request will pause if the wait continues. The warning clears
+when model progress resumes or the attempt ends. A paused chat distinguishes a model wait
+from a repeated transport timeout. **Continue** retries the saved request.
+
 Neither timeout penalizes shared connection health. A timeout cancels and drains the read,
 then reports the phase that stalled. It does not prove the provider never received the request.
 Stop, disconnect and shutdown still cancel and drain owned work.

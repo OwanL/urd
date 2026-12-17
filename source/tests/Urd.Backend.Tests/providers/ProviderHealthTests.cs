@@ -31,6 +31,67 @@ public sealed class ProviderHealthTests {
   }
 
   [Fact]
+  public async Task SlowStreamsAreAttemptOwnedAndReleasedOnFinishOrDispose() {
+    var clock = new ManualProviderClock();
+    ProviderHealth? health = null;
+    int alerts = 0;
+    health = new ProviderHealth(clock, () => 1, () => {
+      alerts++;
+      Assert.True(Task.Run(() => health!.Read()).Wait(timeout));
+    });
+    Guid agent = Guid.NewGuid();
+    using var first = await Enter(health, agent);
+    using var second = await Enter(health, agent);
+    DateTimeOffset firstPause = clock.GetUtcNow().AddMinutes(1);
+    DateTimeOffset secondPause = firstPause.AddMinutes(1);
+
+    first.SetSlowStream(firstPause);
+    first.SetSlowStream(firstPause);
+    second.SetSlowStream(secondPause);
+    Assert.Equal(2, alerts);
+    Assert.Equal(new[] { firstPause, secondPause }, health.Read().SlowStreams.Select(stream => stream.PauseAt).OrderBy(pauseAt => pauseAt).ToArray());
+    Assert.All(health.Read().SlowStreams, stream => Assert.Equal(agent, stream.AgentId));
+    Assert.Equal(ProviderHealthState.Healthy, health.Read().State);
+    Assert.Equal(0, health.Read().WaitingCount);
+
+    first.SetSlowStream(null);
+    Assert.Equal(3, alerts);
+    Assert.Equal(secondPause, Assert.Single(health.Read().SlowStreams).PauseAt);
+    first.SetSlowStream(firstPause);
+    Assert.Equal(4, alerts);
+    first.Succeed();
+    Assert.Equal(5, alerts);
+    Assert.Equal(secondPause, Assert.Single(health.Read().SlowStreams).PauseAt);
+    second.Dispose();
+    Assert.Equal(6, alerts);
+    Assert.Empty(health.Read().SlowStreams);
+    Assert.Equal(ProviderHealthState.Healthy, health.Read().State);
+  }
+
+  [Fact]
+  public async Task SlowStreamsIgnoreMissingAgentsAndInvalidatedAttempts() {
+    var clock = new ManualProviderClock();
+    int alerts = 0;
+    var health = new ProviderHealth(clock, () => 1, () => alerts++);
+    using var unowned = await Enter(health);
+    unowned.SetSlowStream(clock.GetUtcNow());
+    Assert.Empty(health.Read().SlowStreams);
+    Assert.Equal(0, alerts);
+
+    using var owned = await Enter(health, Guid.NewGuid());
+    owned.SetSlowStream(clock.GetUtcNow());
+    Assert.Single(health.Read().SlowStreams);
+    Assert.Equal(1, alerts);
+    health.Invalidate();
+    Assert.Empty(health.Read().SlowStreams);
+    Assert.Equal(2, alerts);
+    owned.SetSlowStream(clock.GetUtcNow().AddMinutes(1));
+    owned.SetSlowStream(null);
+    Assert.Empty(health.Read().SlowStreams);
+    Assert.Equal(2, alerts);
+  }
+
+  [Fact]
   public async Task ProbeIsExclusiveAndBackoffUsesJitterCapAndRetryAfterMinimum() {
     var clock = new ManualProviderClock();
     var health = new ProviderHealth(clock, () => 0); // Lower jitter bound: half the backoff.

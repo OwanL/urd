@@ -26,7 +26,8 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
   internal async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(ProviderState state,
       IEnumerable<ChatMessage> messages, ChatOptions options,
       [EnumeratorCancellation] CancellationToken cancellationToken, PromptCacheCapture? promptCache = null,
-      TimeProvider? clock = null, Action<SocketLoss>? reportSocketLoss = null) {
+      TimeProvider? clock = null, Action<SocketLoss>? reportSocketLoss = null, Guid? usageId = null,
+      Action<DateTimeOffset?>? onSlowStream = null) {
     bool chatGpt = state.Connection.Route == ProviderRoute.ChatGpt;
     using var transportStop = chatGpt && readTimeout is null
         ? new ProviderCancellation(Timeout.InfiniteTimeSpan, readClock, cancellationToken) : null;
@@ -40,6 +41,8 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
     ChatGptSocketRun? socketRun = TakeProperty(options, ChatGptSocketRun.PropertyName) as ChatGptSocketRun;
     var progress = new InferenceStreamProgress(readStop, readTimeout ?? defaultReadTimeout, chatGpt ? sessionId : null,
         transportStop, readClock) { Transport = state.Connection.Endpoint.Scheme };
+    if (transportStop is not null && (diagnose is not null || onSlowStream is not null))
+      progress.Activity = new(readClock ?? TimeProvider.System, usageId, onSlowStream, diagnose is null ? null : ReportActivity);
     await using var stream = ReadExchangeAsync(state, messages, options, readStop, progress, sessionId, socketRun,
         promptCache, clock, cancellationToken).GetAsyncEnumerator(cancellationToken);
     while (true) {
@@ -66,6 +69,8 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         };
         ProviderDiagnostic? diagnostic = diagnose is null ? null : CreateDiagnostic(state.Connection, sessionId,
             progress.Transport, stage, failure.Failure, failure.DiagnosticCause, progress);
+        if (diagnostic is not null && failure.FailureKind is ProviderFailureKind.Stalled or ProviderFailureKind.TransportStalled)
+          diagnostic = diagnostic with { HttpStatus = progress.HttpStatus, StreamActivity = progress.ReadActivity() };
         if (failure.IsSocketConnectionLost && socketRun is not null && reportSocketLoss is not null)
           reportSocketLoss(new(state, socketRun, progress.StreamStarted, diagnostic));
         else if (diagnostic is not null)
@@ -74,6 +79,15 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       }
       yield return stream.Current;
     }
+
+    void ReportActivity(string stage, ProviderStreamActivity activity) {
+      try {
+        diagnose?.Invoke(CreateDiagnostic(state.Connection, sessionId, progress.Transport, stage, null, null, progress)
+            with { HttpStatus = progress.HttpStatus, StreamActivity = activity });
+      } catch (Exception) {
+        // A diagnostic sink must not interrupt a live SDK read.
+      }
+    }
   }
 
   // Native stream progress is separate from projected output; even an invisible wire terminal counts.
@@ -81,7 +95,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       ProviderDiagnostic? Diagnostic);
 
   private static ProviderDiagnostic CreateDiagnostic(ProviderConnection connection, Guid? sessionId, string transport,
-      string stage, ProviderFailure failure, ProviderDiagnostic.Cause? cause, InferenceStreamProgress? progress = null) =>
+      string stage, ProviderFailure? failure, ProviderDiagnostic.Cause? cause, InferenceStreamProgress? progress = null) =>
       new(connection.Route, connection.Id, sessionId, transport, stage, failure,
           cause?.HttpStatus, cause?.ExceptionType, cause?.HttpRequestError, cause?.SocketError,
           cause?.WebSocketError, cause?.WebSocketReceiveFailure) {
@@ -168,7 +182,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
               if (terminal is not null) progress.SdkTerminal = terminal;
             }
             if (nativeUpdate.RawRepresentation is not null)
-              progress.RecordUpdate(IsModelProgress(nativeUpdate.RawRepresentation));
+              progress.RecordUpdate(IsModelProgress(nativeUpdate.RawRepresentation), nativeUpdate.RawRepresentation.GetType());
             chatFinished |= nativeUpdate.RawRepresentation is StreamingChatCompletionUpdate { FinishReason: not null };
             UsageDetails? usage = ProviderTokenUsage.Read(nativeUpdate.RawRepresentation);
             if (usage is not null) {

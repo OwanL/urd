@@ -187,6 +187,30 @@ public sealed class ServerErrorLogTests {
   }
 
   [Fact]
+  public async Task SlowStreamLogsWarningAndProgressWithoutClassifyingEitherAsFailure() {
+    using var root = new TemporaryDataRoot();
+    var diagnostics = new ResponseDiagnostics(new ServerErrorLog(root.Path).Write);
+    Guid usageId = Guid.NewGuid();
+    var warning = new ProviderDiagnostic(ProviderRoute.ChatGpt, Guid.NewGuid(), null, "https", "stream-slow",
+        null, 200, null, null, null, null, null) {
+      StreamActivity = new(usageId, 120_100, 60, 100, 25, 700, 24, 0, 1, null, 0, null, 120_000)
+    };
+    diagnostics.Report(warning);
+    diagnostics.Report(warning with { Stage = "stream-progress-resumed" });
+    await diagnostics.DrainAsync().WaitAsync(TestAsync.TestTimeout);
+    string[] lines = await File.ReadAllLinesAsync(Path.Combine(root.Path, "errors.jsonl"));
+    Assert.Collection(lines,
+        line => Assert.Contains("\"event\":\"provider-warning\"", line, StringComparison.Ordinal),
+        line => Assert.Contains("\"event\":\"provider-recovery\"", line, StringComparison.Ordinal));
+    Assert.All(lines, line => {
+      using var entry = JsonDocument.Parse(line);
+      var details = entry.RootElement.GetProperty("details");
+      Assert.Equal(JsonValueKind.Null, details.GetProperty("failure").ValueKind);
+      Assert.Equal(usageId, details.GetProperty("streamActivity").GetProperty("usageId").GetGuid());
+    });
+  }
+
+  [Fact]
   public async Task ArgumentReasonsOnlyAppearOnTheRejectedRecords() {
     using var root = new TemporaryDataRoot();
     var log = new ServerErrorLog(root.Path);

@@ -155,6 +155,13 @@ refreshing with a saved background result after safe retraction rather than rese
   replay. Exclude local processing time. Repeated status updates and activity in other sessions
   cannot renew the model wait. Continue retries the saved request. Other routes retain their
   existing read timeouts.
+- On ChatGPT HTTPS, the next body read after two minutes of model inactivity marks the
+  admitted attempt as slow. The warning and projected pause time belong to that attempt,
+  not the connection's admission queue. Later reads update the projected time to account
+  for local work between SDK reads without repeating the warning. New model progress,
+  attempt completion or binding invalidation clears the warning. Only a real pause creates
+  a durable checkpoint; keep `streamTimeout` separate from the broader `outage` reason so
+  the cause survives restart.
 - Quota or billing pause comes from the classified inference failure, after retracting provisional
   output and draining the attempt. Neither passage of time nor recovered provider health resumes a
   paused request. Resuming uses the saved model and normal provider admission; it can pause again.

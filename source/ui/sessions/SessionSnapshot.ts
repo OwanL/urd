@@ -66,6 +66,7 @@ export interface SubagentViewSnapshot {
 
 export interface SessionPause {
   readonly reason: "outage" | "quota" | "interrupted";
+  readonly streamTimeout?: "model" | "transport" | null;
   readonly providerId: string | null;
   readonly providerName: string | null;
   readonly agentCount: number;

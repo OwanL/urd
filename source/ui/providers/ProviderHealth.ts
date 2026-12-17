@@ -20,6 +20,11 @@ export interface ProviderHealth {
   readonly queuedRetryAt: string | null;
   readonly outagePauseAt: string | null;
   readonly affectedSessions: readonly AffectedSession[];
+  readonly slowStreams?: readonly {
+    readonly id: string;
+    readonly agentCount: number;
+    readonly pauseAt: string;
+  }[];
 }
 
 const warningDelayMs = 30_000;
@@ -28,6 +33,16 @@ export const noProviderHealth: readonly ProviderHealth[] = [];
 export function providerWarningVisible(health: readonly ProviderHealth[]): boolean {
   return health.some(
     (provider) => provider.state === "down" && provider.downForMs >= warningDelayMs,
+  );
+}
+
+export function providerHealthNeedsPolling(
+  health: readonly ProviderHealth[],
+  healthHintsAvailable: boolean,
+): boolean {
+  return (
+    !healthHintsAvailable ||
+    health.some(({ state, waitingCount }) => state === "down" || waitingCount > 0)
   );
 }
 

@@ -12,6 +12,9 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   private int? httpStatus;
   private bool receivedUpdate;
 
+  internal ChatGptStreamActivity? Activity { get; set; }
+  internal ProviderStreamActivity? ReadActivity() => Activity?.Snapshot(remaining);
+  internal int? HttpStatus => httpStatus;
   internal CancellationToken Token => stop.Token;
   internal int? PreStreamHttpStatus => !receivedUpdate && Transport is "http" or "https" ? httpStatus : null;
   internal string Transport { get; set; } = "https";
@@ -29,7 +32,10 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   private bool WaitingForBufferedOutput => transportStop is not null && receivedUpdate;
 
   internal void BeginBodyRead() {
-    if (receivedUpdate) transportStop?.SetDeadline(transportTimeout);
+    if (!receivedUpdate) return;
+    if (!Token.IsCancellationRequested)
+      Activity?.CheckWait(remaining - clock.GetElapsedTime(readStarted));
+    transportStop?.SetDeadline(transportTimeout);
   }
 
   internal void EndBodyRead() => transportStop?.SetDeadline(Timeout.InfiniteTimeSpan);
@@ -50,7 +56,8 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
     }
   }
 
-  internal void RecordUpdate(bool modelProgress = true) {
+  internal void RecordUpdate(bool modelProgress = true, Type? updateType = null) {
+    if (updateType is not null) Activity?.RecordUpdate(updateType, modelProgress, remaining);
     receivedUpdate = true;
     if (modelProgress) remaining = ProviderHealth.OutageWindow;
   }
@@ -98,6 +105,7 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
 
   private void RecordHeaders(PipelineResponse? response) {
     httpStatus = response?.Status;
+    Activity?.RecordHeaders();
     if (transportStop is not null && Transport == "https" && response is { Status: >= 200 and < 300, ContentStream: { } body })
       response.ContentStream = new ChatGptResponseStream(body, this);
     BeginRead();

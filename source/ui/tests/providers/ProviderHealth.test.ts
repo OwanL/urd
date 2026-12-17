@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   noProviderHealth,
   probeLabel,
+  providerHealthNeedsPolling,
   providerWarningVisible,
   secondsUntil,
   type ProviderHealth,
@@ -31,6 +32,24 @@ void test("provider warning appears at the threshold, not before it", () => {
   assert.equal(providerWarningVisible(noProviderHealth), false);
   assert.equal(providerWarningVisible([provider({ downForMs: 29_999 })]), false);
   assert.equal(providerWarningVisible([provider({ downForMs: 30_000 })]), true);
+});
+
+void test("slow streams do not imply a provider-wide outage", () => {
+  const slowOnly = [
+    provider({
+      state: "healthy",
+      downForMs: 0,
+      slowStreams: [{ id: "session", agentCount: 1, pauseAt: "2026-11-08T10:10:00.000Z" }],
+    }),
+  ];
+  assert.equal(providerWarningVisible(slowOnly), false);
+  assert.equal(providerHealthNeedsPolling(slowOnly, true), false);
+  assert.equal(providerHealthNeedsPolling(slowOnly, false), true);
+  assert.equal(
+    providerHealthNeedsPolling([provider({ state: "down" })], true),
+    true,
+    "provider outages still refresh retry timing",
+  );
 });
 
 void test("provider warning clears immediately on recovery", () => {

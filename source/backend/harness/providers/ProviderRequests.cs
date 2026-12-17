@@ -180,7 +180,12 @@ internal sealed class ProviderRequests(
           token.ThrowIfCancellationRequested();
           requireCurrentGrant(state);
           var reason = rejected.FailureKind == ProviderFailureKind.Quota ? PauseReason.Quota : PauseReason.Outage;
-          throw new ProviderPauseException(CreatePause(reason, state.Connection, health), rejected);
+          StreamTimeout? timeout = rejected.FailureKind switch {
+            ProviderFailureKind.Stalled => StreamTimeout.Model,
+            ProviderFailureKind.TransportStalled => StreamTimeout.Transport,
+            _ => null
+          };
+          throw new ProviderPauseException(CreatePause(reason, state.Connection, health, timeout), rejected);
         }
       }
 
@@ -210,9 +215,9 @@ internal sealed class ProviderRequests(
     yield return completion!;
   }
 
-  private PauseCause CreatePause(PauseReason reason, ProviderConnection connection, ProviderHealth health) =>
-      new(reason, connection.Id, connection.Name, () => healthByConnection.TryGetValue(connection.Id, out var current)
-          && ReferenceEquals(current, health));
+  private PauseCause CreatePause(PauseReason reason, ProviderConnection connection, ProviderHealth health,
+      StreamTimeout? timeout = null) => new(reason, connection.Id, connection.Name,
+          () => healthByConnection.TryGetValue(connection.Id, out var current) && ReferenceEquals(current, health), timeout);
 
   private async Task<(ProviderState State, ProviderState Transport, ChatOptions Options)> PrepareInferenceAsync(
       Provider provider, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel,
@@ -279,9 +284,12 @@ internal sealed class ProviderRequests(
     PromptCacheCapture? cache = context.PromptCache is { } scope
         ? new(scope.Monitor, scope.Stamp, state, options.ModelId!) : null;
     Action? recordProgress = attempt is null ? null : attempt.RecordProgress;
-    return UsageStream.Observe(ct => (state.Connection.Api == LlmApi.AnthropicMessages
+    Action<DateTimeOffset?>? onSlowStream = state.Connection.Route == ProviderRoute.ChatGpt &&
+        attempt is not null && context.WaitForResume is not null ? attempt.SetSlowStream : null;
+    return UsageStream.Observe((usageId, ct) => (state.Connection.Api == LlmApi.AnthropicMessages
         ? anthropic.GetStreamingResponseAsync(state, input, options, ct, attempt?.IsProbe == true, retryClock, recordProgress)
-        : inference.GetStreamingResponseAsync(state, input, options, ct, cache, retryClock, reportSocketLoss)).GetAsyncEnumerator(ct),
+        : inference.GetStreamingResponseAsync(state, input, options, ct, cache, retryClock, reportSocketLoss,
+            usageId, onSlowStream)).GetAsyncEnumerator(ct),
         usage, state.Connection, input, options, context, prices, cache, state.Catalog);
   }
 

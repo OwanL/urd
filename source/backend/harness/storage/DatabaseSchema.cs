@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 public static class DatabaseSchema {
-  public const int CurrentVersion = 74;
+  public const int CurrentVersion = 75;
   private const int SchemaVersion = CurrentVersion;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
@@ -94,6 +94,11 @@ public static class DatabaseSchema {
   private const string PauseResumeOperationColumn = """
       ALTER TABLE execution_pauses ADD COLUMN resume_operation_id TEXT
           REFERENCES execution_resume_receipts(operation_id) ON DELETE SET NULL;
+      """;
+
+  private const string PauseStreamTimeoutColumn = """
+      ALTER TABLE execution_pauses ADD COLUMN stream_timeout INTEGER
+          CHECK (stream_timeout IS NULL OR (reason = 1 AND stream_timeout IN (1, 2)));
       """;
 
   private const string PauseResumeOperationIndex = """
@@ -432,7 +437,8 @@ public static class DatabaseSchema {
     [70] = ["ALTER TABLE provider_connections ADD COLUMN credentials_protected BLOB;", ProfileKeyBindingTable],
     [71] = [SessionOperationStorage.Schema],
     [72] = [ProfileKeyBackendColumn],
-    [73] = [TranscriptFoldPositions.ReindexQuestions]
+    [73] = [TranscriptFoldPositions.ReindexQuestions],
+    [74] = [PauseStreamTimeoutColumn]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -642,6 +648,7 @@ public static class DatabaseSchema {
       {{ResumeReceiptInterruptColumn}}
       {{PauseResumeOperationColumn}}
       {{PauseResumeOperationIndex}}
+      {{PauseStreamTimeoutColumn}}
       CREATE TABLE execution_requests (
           request_id TEXT PRIMARY KEY NOT NULL,
           run_id TEXT NOT NULL REFERENCES execution_runs(run_id),

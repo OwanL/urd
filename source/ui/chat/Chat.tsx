@@ -395,13 +395,13 @@ export function Chat({
   const composerSelection = state.selectedProviderUnavailable && !paused ? null : selection;
   const watching = active && visible && ready && notice !== null;
   const executionPaused = indicatorState.executionStatus === "paused";
-  const retrying =
+  const activeWork =
     watching &&
     (indicatorState.executionStatus === "running" ||
       indicatorState.executionStatus === "compacting");
   const providerWait =
-    retrying || (watching && executionPaused)
-      ? providerWaitRows(providerHealth, sessionId, Date.now())
+    activeWork || (watching && executionPaused)
+      ? providerWaitRows(providerHealth, sessionId, Date.now(), !executionPaused)
       : [];
   // A confirmed same-session board remains valid for execution presentation and the
   // execution-fenced Stop command while its replacement viewport is being applied.
@@ -725,7 +725,7 @@ export function Chat({
           interruptIntent ? stop?.interruptId : indicatorSnapshot?.interruptId,
         )}
         rateLimitRetryTime={
-          retrying
+          activeWork
             ? rateLimitRetryTime(
                 indicatorState.executionStatus,
                 indicatorSnapshot?.rateLimitRetryAt,

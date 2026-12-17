@@ -19,6 +19,10 @@ internal sealed class ResponseDiagnostics {
   }
 
   internal void Report(ProviderDiagnostic diagnostic) {
+    if (diagnostic.Stage is "stream-slow" or "stream-progress-resumed") {
+      Enqueue(diagnostic.Stage == "stream-slow" ? "provider-warning" : "provider-recovery", diagnostic);
+      return;
+    }
     if (diagnostic.CompletedOutputLimit is null && diagnostic.OpaqueReasoningItems is null && diagnostic.ArgumentRejection is null) {
       write(diagnostic.Recovery is ProviderRecovery.HttpsRetrySucceeded
           or ProviderRecovery.HttpsRetryFailed or ProviderRecovery.HttpsRetryCancelled

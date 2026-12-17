@@ -132,6 +132,17 @@ once streaming had started. Urd may retry that request once. `stream-idle-timeou
 no model progress for ten minutes of provider reads, even if heartbeats arrived. Urd pauses
 that request without an automatic retry.
 
+On the first HTTPS body read after two minutes without model progress, `provider-warning`
+(`stream-slow`) marks a slow attempt, not a failed provider. The next model update emits
+`provider-recovery` (`stream-progress-resumed`); this is not proof of completion. These
+records and both stream timeouts carry `streamActivity`. Match `usageId` to `usage_requests.id`
+for one attempt, not a whole execution. Timings are monotonic milliseconds: `headersMs` and
+`firstUpdateMs` are offsets from the exchange start; `modelIdleMs` counts time spent waiting
+for model progress, measured just before a recovery update resets the clock. Compare body
+reads, bytes, SSE comment lines and `lastByteAgoMs` with SDK and model update counts and
+last SDK type names. Bytes alone do not establish model progress. Check `sdkTerminal` for a
+terminal update before a stalled drain. No SSE payloads or provider-supplied event names are logged.
+
 For oversized Responses output, `completedOutputLimit` describes the item that crossed
 16 MiB. These are bytes of re-encoded output items, not network traffic. Only main
 session exchanges can produce the following recovery events. Match them to the
@@ -155,7 +166,8 @@ means a tool accepts the shared `background` option but its value was not a bool
 The request ID identifies the batch, not a specific call. Other validation failures
 and auxiliary tool runs do not produce this event.
 
-Only size, replacement, retraction and argument rejection records use the queue.
+Size, replacement, retraction, argument rejection and slow-stream warning/recovery records use
+the queue. Timeout failures are still written directly.
 A full or closed queue drops the new diagnostic. Missing records do not establish success or failure.
 Other writes still share the same file and can appear ahead of earlier queued records.
 Normal shutdown drains the queue before releasing the profile. A stuck write can delay shutdown.
@@ -654,8 +666,12 @@ reconnect, the browser rereads saved IDs and shared layout. The existing local A
 gates apply.
 
 A host-wide `provider-health` hint with empty data wakes health reads when a provider goes down
-or starts queueing requests. Hints can coalesce and are not replayed. Read `/api/providers/health`
-when connecting or returning to the page, and continue refreshing while an incident is active.
+or starts queueing requests, and when a slow-stream warning starts, changes its projected
+pause time or clears. Hints can coalesce and are not replayed. Read `/api/providers/health`
+when connecting or returning to the page, and continue refreshing while down or queueing.
+Each provider's `slowStreams` lists the owning primary chat `id`, distinct `agentCount` and
+earliest projected `pauseAt`. Slow streams are not queued requests and do not by themselves
+warrant polling.
 Without `providerHealthHints`, keep polling even when healthy.
 
 #### Transcript watch
@@ -708,8 +724,9 @@ use `unsettledExecutionId` as `expectedLastExecutionId`; the receipt returns tha
 keeps its saved model selection. A newly accepted prompt can resume a provider pause, but never
 an explicit user interrupt.
 A paused primary snapshot includes `pauses` with `reason` (`outage`, `quota` or `interrupted`) and
-`agentCount`. Provider pauses include `providerId` and `providerName` and do not stop healthy work;
-`interrupted` covers the whole tree and has no provider identity. The `status` SSE event carries
+`agentCount`. Provider pauses include `providerId` and `providerName` and do not stop healthy work.
+For `outage`, optional `streamTimeout` distinguishes `model` from `transport` timeouts. Ordinary
+outages and old checkpoints have neither subtype. `interrupted` covers the whole tree and has no provider identity. The `status` SSE event carries
 these same notices. Exact original retries return
 the retained receipt, including after history edits or restart, without starting again; changed
 reuse conflicts. A null lookup alone does not establish rejection. Continue adds no user row or

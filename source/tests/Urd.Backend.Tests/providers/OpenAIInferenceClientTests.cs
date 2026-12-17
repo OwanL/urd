@@ -240,6 +240,9 @@ public sealed class OpenAIInferenceClientTests {
   public async Task ChatGptHeartbeatsKeepTransportAliveButCannotExtendModelWait(int beats, bool completes, bool status,
       int finalSilenceSeconds = 0) {
     var clock = new ManualProviderClock();
+    var health = new ProviderHealth(clock, () => 1);
+    Guid agent = Guid.NewGuid();
+    using var attempt = await health.EnterAsync(agent, null, false, null, default);
     string response = Responses();
     int split = response.IndexOf("event: response.output_text.delta", StringComparison.Ordinal);
     string beat = status ? response[..split].Replace("response.created", "response.in_progress") : ": keep-alive\n\n";
@@ -247,17 +250,23 @@ public sealed class OpenAIInferenceClientTests {
     using var handler = new ScriptedOpenAIHandler(response.Insert(split, heartbeats)) {
       BeforeRead = offset => {
         if (offset < split) return split;
+        if (offset == split + 24 * beat.Length)
+          Assert.Equal(new ProviderHealthSlowStream(agent, DateTimeOffset.UnixEpoch.AddMinutes(10)),
+              Assert.Single(health.Read().SlowStreams));
         if (offset >= split + heartbeats.Length) {
           if (finalSilenceSeconds > 0) clock.Advance(TimeSpan.FromSeconds(finalSilenceSeconds));
           return int.MaxValue;
         }
-        clock.Advance(TimeSpan.FromSeconds(5));
-        return beat.Length;
+        // The SDK can split a heartbeat across two buffers. Charge the wait only once per frame.
+        int withinBeat = (offset - split) % beat.Length;
+        if (withinBeat == 0) clock.Advance(TimeSpan.FromSeconds(5));
+        return beat.Length - withinBeat;
       }
     };
     using var http = new HttpClient(handler);
     using var stop = new CancellationTokenSource(TestTimeout);
-    var client = new OpenAIInferenceClient(http, readClock: clock);
+    List<ProviderDiagnostic> diagnostics = [];
+    var client = new OpenAIInferenceClient(http, diagnose: diagnostics.Add, readClock: clock);
     var output = new List<string>();
     if (completes) {
       await ReadAsync();
@@ -269,11 +278,56 @@ public sealed class OpenAIInferenceClientTests {
     }
     Assert.Equal(1, handler.StreamDisposals);
     Assert.Equal(0, clock.PendingTimers);
+    Assert.Equal(["stream-slow", completes ? "stream-progress-resumed" : "stream-idle-timeout"],
+        diagnostics.Select(item => item.Stage));
+    Assert.Null(diagnostics[0].Failure);
+    Assert.Equal(200, diagnostics[0].HttpStatus);
+    var warning = Assert.IsType<ProviderStreamActivity>(diagnostics[0].StreamActivity);
+    Assert.Equal(120_000, warning.ModelIdleMs);
+    Assert.Equal(0, warning.ModelUpdates);
+    Assert.Equal(status ? 0 : 24, warning.CommentLines);
+    Assert.Equal(status, warning.SdkUpdates > 1);
+    Assert.InRange(warning.BodyBytes, split + 23 * beat.Length + 1, split + 24 * beat.Length);
+    var last = Assert.IsType<ProviderStreamActivity>(diagnostics[1].StreamActivity);
+    Assert.Equal(completes ? 270_000 : 600_000, last.ModelIdleMs);
+    Assert.Equal(completes ? 1 : 0, last.ModelUpdates);
+    Assert.Equal(completes, health.Read().SlowStreams.Count == 0);
+    Assert.DoesNotContain("resp_fixture", JsonSerializer.Serialize(diagnostics), StringComparison.Ordinal);
+    Assert.DoesNotContain("keep-alive", JsonSerializer.Serialize(diagnostics), StringComparison.Ordinal);
 
     async Task ReadAsync() {
-      await foreach (var update in client.GetStreamingResponseAsync(State(route: ProviderRoute.ChatGpt), History(), Options(), stop.Token))
+      await foreach (var update in client.GetStreamingResponseAsync(State(route: ProviderRoute.ChatGpt), History(), Options(), stop.Token,
+          onSlowStream: attempt.SetSlowStream))
         if (update.Text.Length > 0) output.Add(update.Text);
     }
+  }
+
+  [Fact]
+  public void SlowStreamDeadlineMovesPastConsumerWorkWithoutRepeatingTheWarning() {
+    var clock = new ManualProviderClock();
+    using var read = new ProviderCancellation(Timeout.InfiniteTimeSpan, clock, default);
+    using var transport = new ProviderCancellation(Timeout.InfiniteTimeSpan, clock, default);
+    List<DateTimeOffset?> deadlines = [];
+    List<string> stages = [];
+    var progress = new InferenceStreamProgress(read, TimeSpan.FromMinutes(2), transportStop: transport, readClock: clock) {
+      Activity = new(clock, null, deadlines.Add, (stage, _) => stages.Add(stage))
+    };
+    progress.RecordUpdate(modelProgress: false);
+    progress.BeginRead();
+    for (int beat = 0; beat < 5; beat++) {
+      progress.BeginBodyRead();
+      clock.Advance(TimeSpan.FromSeconds(30));
+      progress.EndBodyRead();
+    }
+    progress.EndRead();
+    progress.RecordUpdate(modelProgress: false);
+    clock.Advance(TimeSpan.FromMinutes(1)); // Between SDK reads, outside the idle budget.
+    progress.BeginRead();
+    progress.BeginBodyRead();
+    progress.EndBodyRead();
+    progress.EndRead();
+    Assert.Equal([DateTimeOffset.UnixEpoch.AddMinutes(10), DateTimeOffset.UnixEpoch.AddMinutes(11)], deadlines);
+    Assert.Equal(["stream-slow"], stages);
   }
 
   [Fact]

@@ -48,12 +48,13 @@ public sealed class ProfileOperationsTests {
     log.Write("tool-rejected", new { secret = "private" });
     File.Move(Path.Combine(root, "errors.jsonl"), Path.Combine(root, "errors.previous.jsonl"));
     log.Write("private", 1);
+    log.Write("provider-warning", "private");
     log.Write("provider-failure", "private");
     string current = Path.Combine(root, "errors.jsonl");
     File.AppendAllText(current, "{\"private\"");
     ProfileLog result = ProfileLog.Read(root);
     Assert.True(result.Omitted);
-    Assert.Equal(["tool-rejected", "provider-failure"], result.Events.Select(row => row.Event));
+    Assert.Equal(["tool-rejected", "provider-warning", "provider-failure"], result.Events.Select(row => row.Event));
     Assert.DoesNotContain("private", JsonSerializer.Serialize(result), StringComparison.Ordinal);
     File.WriteAllText(current, new string('x', 70_000) + "\n");
     for (int i = 0; i < 55; i++)

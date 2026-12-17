@@ -59,7 +59,7 @@ internal sealed record ProfileLog(bool Available, bool Omitted, IReadOnlyList<Lo
           !record.TryGetProperty("event", out var name) || name.ValueKind != JsonValueKind.String)
         return null;
       string? value = name.GetString();
-      return value is "http-exception" or "http-response-error" or "provider-failure" or "provider-recovery"
+      return value is "http-exception" or "http-response-error" or "provider-failure" or "provider-recovery" or "provider-warning"
           or "output-retraction" or "replacement-outcome" or "tool-rejected" or "prompt-dispatch-uncertain"
           or "session-metrics-read" or "transcript-sync-read" or "profile-secrets-prompt-queues"
           ? new LogEvent(timestamp, value) : null;

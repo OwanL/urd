@@ -6,6 +6,10 @@ Core is an ASP.NET-free .NET library. The [server](server.md) composes it with S
 
 `UrdStore` owns the shared SQLite database. `DatabaseSchema` defines the current schema; schema 36 is the durable-data baseline, including development builds. Fresh/version-0 databases create current tables and indexes transactionally and start setup incomplete. Schema 36 profiles upgrade with setup complete. Every later durable schema change must bump the version and register a migration from the previous supported version. `DatabaseMigrations` applies required steps and the version change together in one startup transaction before using data. Steps must not manage transactions, change the version themselves or modify sidecar files. Failed upgrades must leave prior data recoverable; unsupported or newer versions are refused, never reset or downgraded. Verify upgrades and failure recovery with owned test profiles, not live data.
 
+The 74 → 75 upgrade adds nullable `execution_pauses.stream_timeout` for ChatGPT model and
+transport timeouts. Older outages remain unclassified. `DatabaseSchemaPauseTests` checks
+failed upgrade, retry and reopen with mixed pauses on one provider.
+
 The 73 → 74 upgrade rebuilds fold positions only for sessions with agent questions inside
 current-history folds. Those questions no longer split a fold. Only affected sessions advance
 `position_version`; messages and fold records are unchanged. `TranscriptFoldPositionMigrationTests`

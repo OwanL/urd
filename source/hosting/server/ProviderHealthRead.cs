@@ -17,9 +17,11 @@ internal static class ProviderHealthRead {
               group.Select(item => item.Waiter.AgentId).Distinct().Count(),
               group.Any(item => item.Waiter.RetryAttempt is not null),
               group.Count() == 1 ? group.Single().Waiter.RetryAttempt : null)).ToArray();
+      SlowStream[] slowStreams = ProjectSlowStreams(health.SlowStreams, agentId => FindOwner(agentId)?.Id);
       return new ProviderStatus(connection.Id, connection.Name, health.State, health.DownSince,
           (long)health.ContinuousDownTime.TotalMilliseconds, health.NextProbeAt, health.ProbeEligible,
-          health.Reason, health.HttpStatus, health.WaitingCount, health.QueuedRetryAt, health.OutagePauseAt, affected);
+          health.Reason, health.HttpStatus, health.WaitingCount, health.QueuedRetryAt, health.OutagePauseAt,
+          affected, slowStreams);
     }).ToArray());
 
     (Guid Id, string? Title)? FindOwner(Guid agentId) {
@@ -32,9 +34,22 @@ internal static class ProviderHealthRead {
     }
   }
 
+  internal static SlowStream[] ProjectSlowStreams(IReadOnlyList<ProviderHealthSlowStream> streams,
+      Func<Guid, Guid?> findOwner) {
+    if (streams.Count == 0) return [];
+    return streams.Select(stream => (Stream: stream, Owner: findOwner(stream.AgentId)))
+        .Where(item => item.Owner is not null).GroupBy(item => item.Owner!.Value)
+        .Select(group => new SlowStream(group.Key,
+            group.Select(item => item.Stream.AgentId).Distinct().Count(),
+            group.Min(item => item.Stream.PauseAt)))
+        .OrderBy(stream => stream.Id).ToArray();
+  }
+
   private sealed record ProviderStatus(Guid Id, string Name, ProviderHealthState State, DateTimeOffset? DownSince,
       long DownForMs, DateTimeOffset? NextProbeAt, bool ProbeEligible, ProviderFailure? Reason, int? HttpStatus,
-      int WaitingCount, DateTimeOffset? QueuedRetryAt, DateTimeOffset? OutagePauseAt, AffectedSession[] AffectedSessions);
+      int WaitingCount, DateTimeOffset? QueuedRetryAt, DateTimeOffset? OutagePauseAt,
+      AffectedSession[] AffectedSessions, SlowStream[] SlowStreams);
 
   private sealed record AffectedSession(Guid Id, string? Title, int AgentCount, bool Retrying, int? RetryAttempt);
+  internal sealed record SlowStream(Guid Id, int AgentCount, DateTimeOffset PauseAt);
 }

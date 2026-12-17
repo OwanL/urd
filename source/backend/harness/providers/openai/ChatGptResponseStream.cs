@@ -19,11 +19,14 @@ internal sealed class ChatGptResponseStream(Stream source, InferenceStreamProgre
 
   public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
     progress.BeginBodyRead();
+    int count;
     try {
-      return await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+      count = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
     } finally {
       progress.EndBodyRead();
     }
+    progress.Activity?.RecordBytes(buffer.Span[..count]);
+    return count;
   }
 
   protected override void Dispose(bool disposing) {

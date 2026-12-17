@@ -1,6 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
 import type { ProviderClient } from "./ProviderClient.ts";
-import { noProviderHealth, type ProviderHealth } from "./ProviderHealth.ts";
+import {
+  noProviderHealth,
+  providerHealthNeedsPolling,
+  type ProviderHealth,
+} from "./ProviderHealth.ts";
 
 const pollInterval = 2_000;
 
@@ -22,10 +26,14 @@ export function useProviderHealth(
       try {
         const next = await client.getHealth(controller.signal);
         if (controller.signal.aborted) return;
-        const active = next.some(({ state, waitingCount }) => state === "down" || waitingCount > 0);
-        setHealth(active ? next : noProviderHealth);
-        // A page can reconnect to an older host that doesn't advertise health hints.
-        if (!active && healthRevision !== null) return;
+        const active = next.some(
+          ({ state, waitingCount, slowStreams }) =>
+            state === "down" || waitingCount > 0 || (slowStreams?.length ?? 0) > 0,
+        );
+        const current = active ? next : noProviderHealth;
+        setHealth(current);
+        // Older hosts lack hints; slow-stream entry and exit hints replace their polling.
+        if (!providerHealthNeedsPolling(current, healthRevision !== null)) return;
       } catch {
         // A failed read cannot confirm recovery. Keep the last observation and retry.
       }

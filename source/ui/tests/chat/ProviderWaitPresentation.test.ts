@@ -54,6 +54,18 @@ void test("paused execution labels distinguish provider causes and preserve agen
     pause("outage", { providerName: "", agentCount: 2 }),
     "Paused: Provider made no progress. 2 agents paused.",
   );
+  assert.equal(
+    pause("outage", { streamTimeout: "model", agentCount: 2 }),
+    "2 agents paused: no model progress from Local model for 10 minutes.",
+  );
+  assert.equal(
+    pause("outage", { streamTimeout: "transport", agentCount: 3 }),
+    "3 agents paused: no data from Local model for 45 seconds after one automatic retry.",
+  );
+  assert.equal(
+    pause("outage", { streamTimeout: "model", providerName: null }),
+    "1 agent paused: no model progress from Provider for 10 minutes.",
+  );
 });
 
 void test("provider wait rows show retry attempt, countdown and impending pause only for affected session", () => {
@@ -99,6 +111,46 @@ void test("provider wait rows show retry attempt, countdown and impending pause 
     ),
     [],
   );
+});
+
+void test("slow-stream warnings are session-specific and coexist with provider waits", () => {
+  const slow = provider({
+    state: "healthy",
+    affectedSessions: [
+      { id: sessionId, title: "Current chat", agentCount: 1, retrying: true, retryAttempt: 2 },
+    ],
+    slowStreams: [
+      { id: sessionId, agentCount: 2, pauseAt: "2026-11-27T04:10:00.000Z" },
+      { id: "another-session", agentCount: 1, pauseAt: "2026-11-27T04:11:00.000Z" },
+    ],
+  });
+
+  const rows = providerWaitRows([slow], sessionId, now);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[1], {
+    id: "provider-1/slow-stream",
+    lead: "Waiting on Local model.",
+    timing: "No model progress for at least 2 minutes (2 agents).",
+    announcement: "No model progress for at least 2 minutes (2 agents).",
+    pause: `Will pause at ${clock("2026-11-27T04:10:00.000Z")} if this continues.`,
+  });
+  assert.equal(rows[1]?.timing.includes("retry"), false);
+  const pausedRows = providerWaitRows([slow], sessionId, now, false);
+  assert.deepEqual(
+    pausedRows.map(({ id }) => id),
+    ["provider-1"],
+  );
+  assert.equal(providerWaitRows([slow], "unrelated-session", now).length, 0);
+  const expired = providerWaitRows(
+    [
+      provider({
+        slowStreams: [{ id: sessionId, agentCount: 1, pauseAt: "2026-11-27T03:59:00.000Z" }],
+      }),
+    ],
+    sessionId,
+    now,
+  );
+  assert.equal(expired[0]?.pause, null, "do not show a future pause time after its deadline");
 });
 
 void test("paused causes and provider waits stay independent across affected sessions", () => {

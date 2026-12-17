@@ -8,7 +8,7 @@ namespace Urd.Core.Usage;
 internal sealed class UsageStream(
     Func<CancellationToken, (IAsyncEnumerator<ChatResponseUpdate> Updates, UsageObservation Observation)> start)
     : IAsyncEnumerable<ChatResponseUpdate> {
-  internal static UsageStream Observe(Func<CancellationToken, IAsyncEnumerator<ChatResponseUpdate>> stream,
+  internal static UsageStream Observe(Func<Guid, CancellationToken, IAsyncEnumerator<ChatResponseUpdate>> stream,
       UsageStorage storage, ProviderConnection connection, IReadOnlyList<ChatMessage> input, ChatOptions options,
       UsageContext context, ModelPriceCatalog? prices = null, PromptCacheCapture? promptCache = null,
       ProviderModelCatalog? catalog = null) {
@@ -17,7 +17,7 @@ internal sealed class UsageStream(
       token.ThrowIfCancellationRequested();
       var observation = new UsageObservation(storage, connection, model, context, input, options, prices, promptCache, catalog);
       try {
-        return (stream(token), observation);
+        return (stream(observation.Id, token), observation);
       } catch {
         observation.Finish();
         throw;

@@ -16,7 +16,7 @@ internal sealed class UsageChatClient(IChatClient inner, UsageStorage storage, P
       ChatOptions? options = null, CancellationToken cancellationToken = default) {
     IReadOnlyList<ChatMessage> input = messages.ToArray();
     ChatOptions prepared = UsageStream.PrepareOptions(options, out UsageContext context);
-    return UsageStream.Observe(token => inner.GetStreamingResponseAsync(input, prepared, cancellationToken)
+    return UsageStream.Observe((_, token) => inner.GetStreamingResponseAsync(input, prepared, cancellationToken)
         .GetAsyncEnumerator(token), storage, connection, input, prepared, context, prices);
   }
 

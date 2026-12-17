@@ -25,15 +25,11 @@ public sealed class TranscriptFoldPositionMigrationTests {
     Assert.Equal(expected, ReadPositions(database));
 
     // Reconstruct schema 61 and force failure after the new table is created.
-    database.RemoveMarkdownImageDimensions();
-    database.RemovePromptQueueSchema();
-    database.RemoveUsageRollupSchema();
-    database.Execute("""
+    database.RecreateSchema(61, """
       DROP TABLE transcript_fold_positions;
       CREATE TABLE migration_witness (value TEXT NOT NULL);
       INSERT INTO migration_witness VALUES ('retained');
       CREATE INDEX transcript_fold_positions_weight ON migration_witness(value);
-      PRAGMA user_version = 61;
       """);
     SqliteException failure = Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
     Assert.Contains("transcript_fold_positions_weight", failure.Message, StringComparison.Ordinal);
@@ -63,13 +59,9 @@ public sealed class TranscriptFoldPositionMigrationTests {
       Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       TranscriptWorkFixture.Append(store, session, 2).Settle(store);
     }
-    database.RemoveMarkdownImageDimensions();
-    database.RemovePromptQueueSchema();
-    database.RemoveUsageRollupSchema();
-    database.Execute("""
+    database.RecreateSchema(61, """
       DROP TABLE transcript_fold_positions;
       DELETE FROM transcript_positions WHERE entry_ordinal = (SELECT answer_entry_ordinal FROM transcript_folds LIMIT 1);
-      PRAGMA user_version = 61;
       """);
     Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
     Assert.Equal(61L, database.Scalar("PRAGMA user_version;")); // raw-sql: missing bound retains schema 61
@@ -89,13 +81,11 @@ public sealed class TranscriptFoldPositionMigrationTests {
     }
 
     // Reconstruct a legacy suffix with a worker between ordinary calls.
-    database.RemovePromptQueueSchema();
-    database.Execute("""
+    database.RecreateSchema(66, """
       DROP TABLE transcript_fold_positions;
       DELETE FROM transcript_folds;
       UPDATE execution_messages SET tool_name = 'subagent'
       WHERE ordinal = (SELECT min(ordinal) FROM execution_messages WHERE role = 2);
-      PRAGMA user_version = 66;
       """ + TranscriptFoldStorage.LegacyBackfill + TranscriptFoldPositions.LegacySchema
         + TranscriptFoldPositions.LegacyBackfill);
     StoredTranscriptFold prior = Assert.Single(StoredTranscriptFolds.Read(database));
@@ -136,8 +126,7 @@ public sealed class TranscriptFoldPositionMigrationTests {
         row => (row.GetInt64(0), row.GetInt64(1), row.GetString(2)));
     long version = PositionVersion(session), untouchedVersion = PositionVersion(untouched);
     // Reconstruct schema 73's index, which split the fold around the presented question.
-    database.Execute("DELETE FROM transcript_fold_positions;" + TranscriptFoldPositions.LegacyDisjointBackfill + """
-      PRAGMA user_version = 73;
+    database.RecreateSchema(73, "DELETE FROM transcript_fold_positions;" + TranscriptFoldPositions.LegacyDisjointBackfill + """
       CREATE TRIGGER reject_position_invalidation BEFORE UPDATE OF position_version ON sessions
       BEGIN SELECT RAISE(ABORT, 'reject position invalidation'); END;
       """);

@@ -8,6 +8,7 @@ public sealed record ProviderHealthSnapshot(ProviderHealthState State, DateTimeO
   internal DateTimeOffset? QueuedRetryAt { get; init; }
   internal DateTimeOffset? OutagePauseAt { get; init; }
   internal IReadOnlyList<ProviderHealthWait> Waiters { get; init; } = [];
+  internal IReadOnlyList<ProviderHealthSlowStream> SlowStreams { get; init; } = [];
 
   internal static ProviderHealthSnapshot Empty { get; } = new(ProviderHealthState.Healthy, null, null, null, null,
       null, 0, System.Collections.Immutable.ImmutableDictionary<Guid, int>.Empty);
@@ -15,6 +16,9 @@ public sealed record ProviderHealthSnapshot(ProviderHealthState State, DateTimeO
 
 // A queued request's attributed agent and, for actual retries, the next attempt number.
 internal readonly record struct ProviderHealthWait(Guid AgentId, int? RetryAttempt);
+
+// A slow inference stream is owned by an admitted attempt, not its agent.
+internal readonly record struct ProviderHealthSlowStream(Guid AgentId, DateTimeOffset PauseAt);
 
 // Recovering still limits admissions; only Down requires a probe.
 public enum ProviderHealthState { Healthy, Down, Recovering }

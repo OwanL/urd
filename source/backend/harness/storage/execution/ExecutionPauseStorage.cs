@@ -36,13 +36,13 @@ internal sealed class ExecutionPauseStorage(Database database) {
       PauseWait wait = database.Write(transaction => {
         var notice = new PauseWait(Guid.NewGuid(), FindPrimary(transaction, identity.SessionId));
         if (database.Execute(transaction, $"""
-          INSERT INTO execution_pauses (pause_id, primary_session_id, run_id, reason, provider_id, provider_name, purpose)
-          SELECT $pause, $primary, r.run_id, $reason, $provider, $name, $purpose
+          INSERT INTO execution_pauses (pause_id, primary_session_id, run_id, reason, provider_id, provider_name, purpose, stream_timeout)
+          SELECT $pause, $primary, r.run_id, $reason, $provider, $name, $purpose, $timeout
           FROM execution_runs r JOIN sessions s ON s.session_id = r.session_id
           WHERE r.session_id = $session AND r.run_id = $run AND {ExecutionSql.CurrentRunCondition};
           """, ExecutionSql.Parameters(identity, ("$pause", notice.Id), ("$primary", notice.PrimaryId),
             ("$reason", (int)cause.Reason), ("$provider", cause.ProviderId), ("$name", cause.ProviderName),
-            ("$purpose", purpose))) != 1)
+            ("$purpose", purpose), ("$timeout", (int?)cause.StreamTimeout))) != 1)
           throw new OperationCanceledException("The execution no longer owns the provider wait.");
         return notice;
       });
@@ -100,12 +100,13 @@ internal sealed class ExecutionPauseStorage(Database database) {
   }
 
   internal SessionPause[] ReadNotices(Guid sessionId) => database.Read(transaction => database.Query(transaction, """
-      SELECT p.reason, p.provider_id, MAX(p.provider_name) AS provider_name, COUNT(DISTINCT r.session_id) AS agents
+      SELECT p.reason, p.provider_id, p.stream_timeout, MAX(p.provider_name) AS provider_name, COUNT(DISTINCT r.session_id) AS agents
       FROM execution_pauses p JOIN execution_runs r ON r.run_id = p.run_id
       WHERE p.primary_session_id = $session OR r.session_id = $session
-      GROUP BY p.reason, p.provider_id ORDER BY p.reason, p.provider_id;
+      GROUP BY p.reason, p.provider_id, p.stream_timeout ORDER BY p.reason, p.provider_id, p.stream_timeout;
       """, row => new SessionPause((PauseReason)row.Int("reason"), row.NullableGuid("provider_id"),
-        row.NullableString("provider_name"), row.Int("agents")), ("$session", sessionId)).ToArray());
+        row.NullableString("provider_name"), row.Int("agents"), (StreamTimeout?)row.NullableInt("stream_timeout")),
+        ("$session", sessionId)).ToArray());
 
   internal InterruptControl? ReadInterrupt(ExecutionIdentity run) => database.Read(transaction => ReadInterrupt(transaction, run));
 

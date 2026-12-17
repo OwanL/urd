@@ -4,7 +4,7 @@ namespace Urd.Backend.Tests.Support;
 
 // Isolated SQLite file in a temp directory, with raw SQL helpers for test setup and checks.
 internal sealed class TemporaryDatabase : IDisposable {
-  internal const long CurrentSchemaVersion = 74;
+  internal const long CurrentSchemaVersion = 75;
   private readonly string directory;
 
   internal TemporaryDatabase(string directoryPrefix = "urd-identity-tests") {
@@ -55,62 +55,6 @@ internal sealed class TemporaryDatabase : IDisposable {
 
   // Opens a read-only connection for the shared Stored* evidence readers.
   internal SqliteConnection OpenReadOnlyConnection() => OpenConnection(SqliteOpenMode.ReadOnly);
-
-  // Removes schema 68 and later additions before reconstructing an older fixture.
-  internal void RemovePromptQueueSchema() {
-    RemoveInterruptResumeSchema();
-    Execute("DROP TABLE IF EXISTS prompt_queue; DROP TABLE IF EXISTS closed_session_daily_counts;");
-  }
-
-  internal void RemoveInterruptResumeSchema() {
-    RemoveProfileSecretSchema();
-    Execute("DROP INDEX IF EXISTS execution_pauses_resume_operation;");
-    if (Scalar("SELECT 1 FROM pragma_table_info('execution_pauses') WHERE name = 'resume_operation_id';") is not null)
-      Execute("ALTER TABLE execution_pauses DROP COLUMN resume_operation_id;");
-    if (Scalar("SELECT 1 FROM pragma_table_info('execution_resume_receipts') WHERE name = 'expected_interrupt_id';") is not null)
-      Execute("ALTER TABLE execution_resume_receipts DROP COLUMN expected_interrupt_id;");
-  }
-
-  // Removes the key backend discriminator before reconstructing a schema 72 fixture.
-  internal void RemoveProfileKeyBackend() {
-    if (Scalar("SELECT 1 FROM pragma_table_info('profile_key_binding') WHERE name = 'backend';") is not null)
-      Execute("ALTER TABLE profile_key_binding DROP COLUMN backend;");
-  }
-
-  internal void RemoveProfileSecretSchema() {
-    RemoveOperationInterruptSchema();
-    Execute("DROP TABLE IF EXISTS profile_key_binding;");
-    if (Scalar("SELECT 1 FROM pragma_table_info('provider_connections') WHERE name = 'credentials_protected';") is not null)
-      Execute("ALTER TABLE provider_connections DROP COLUMN credentials_protected;");
-  }
-
-  internal void RemoveOperationInterruptSchema() {
-    RemoveProfileKeyBackend();
-    Execute("""
-        DROP TABLE IF EXISTS prompt_queue_control;
-        DROP TABLE IF EXISTS prompt_queue_resumes;
-        DROP TABLE IF EXISTS session_input_generations;
-        DROP TABLE IF EXISTS session_operation_interrupts;
-        """);
-  }
-
-  // Removes dimensions before reconstructing a schema 64 or earlier fixture.
-  internal void RemoveMarkdownImageDimensions() {
-    if (Scalar("SELECT 1 FROM pragma_table_info('markdown_images') WHERE name = 'width';") is not null)
-      Execute("ALTER TABLE markdown_images DROP COLUMN width;");
-    if (Scalar("SELECT 1 FROM pragma_table_info('markdown_images') WHERE name = 'height';") is not null)
-      Execute("ALTER TABLE markdown_images DROP COLUMN height;");
-  }
-
-  // Removes derived usage data before reconstructing a schema 63 or earlier fixture.
-  internal void RemoveUsageRollupSchema() => Execute("""
-      DROP TRIGGER IF EXISTS usage_rollup_insert;
-      DROP TRIGGER IF EXISTS usage_rollup_immutable_attribution;
-      DROP TRIGGER IF EXISTS usage_rollup_update;
-      DROP TRIGGER IF EXISTS usage_rollup_delete;
-      DROP TRIGGER IF EXISTS usage_rollup_attach;
-      DROP TABLE IF EXISTS session_usage_rollups;
-      """);
 
   // Simulates history advanced by a peer store, for stale-revision fencing tests.
   internal void ForceHistoryRevision(long revision) =>

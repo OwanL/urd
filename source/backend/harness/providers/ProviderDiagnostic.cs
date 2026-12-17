@@ -8,8 +8,10 @@ internal enum ProviderArgumentRejection { MissingArguments, InvalidArgumentsJson
 
 // Safe to persist: no exception messages, URLs, credentials or request content.
 public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, Guid? SessionId, string Transport,
-    string Stage, ProviderFailure Failure, int? HttpStatus, string? ExceptionType, string? HttpRequestError,
+    string Stage, ProviderFailure? Failure, int? HttpStatus, string? ExceptionType, string? HttpRequestError,
     string? SocketError, string? WebSocketError, string? WebSocketReceiveFailure) {
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public ProviderStreamActivity? StreamActivity { get; init; }
   public ProviderStreamTerminal? WireTerminal { get; init; }
   public ProviderStreamTerminalKind? SdkTerminal { get; init; }
   public int? WebSocketCloseStatus { get; init; }
@@ -61,6 +63,11 @@ public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, 
         webSocketCloseStatus);
   }
 }
+
+// Counts and monotonic timings only. Update names come from SDK types, never wire strings.
+public sealed record ProviderStreamActivity(Guid? UsageId, long ElapsedMs, long? HeadersMs, long? FirstUpdateMs,
+    long BodyReads, long BodyBytes, long CommentLines, long? LastByteAgoMs,
+    long SdkUpdates, string? LastUpdate, long ModelUpdates, string? LastModelUpdate, long ModelIdleMs);
 
 public enum ProviderRecovery {
   RetryingOnHttps,

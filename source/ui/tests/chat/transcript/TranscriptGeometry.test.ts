@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { observeTranscriptWarmth, Warmth } from "../../../chat/TranscriptWarmth.ts";
+import {
+  observeTranscriptWarmth,
+  refreshTranscriptWarmth,
+  Warmth,
+} from "../../../chat/TranscriptWarmth.ts";
 import { observeImage } from "../../../chat/transcript/TranscriptImageLoading.ts";
 import {
   transcriptRetentionMargin,
@@ -122,17 +126,29 @@ void test("image remounts retain their own direction while warmth keeps scrollin
   class IntersectionObserverStub {
     static instances: IntersectionObserverStub[] = [];
     private callback: IntersectionObserverCallback;
+    private targets = new Set<Element>();
+    disconnected = false;
 
     constructor(callback: IntersectionObserverCallback) {
       this.callback = callback;
       IntersectionObserverStub.instances.push(this);
     }
 
-    observe(_target: Element) {}
-    unobserve(_target: Element) {}
-    disconnect() {}
+    observe(target: Element) {
+      this.targets.add(target);
+    }
+
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
+
+    disconnect() {
+      this.disconnected = true;
+      this.targets.clear();
+    }
 
     intersect(target: Element, isIntersecting: boolean) {
+      if (this.disconnected || !this.targets.has(target)) return;
       this.callback(
         [{ target, isIntersecting } as IntersectionObserverEntry],
         this as unknown as IntersectionObserver,
@@ -141,10 +157,26 @@ void test("image remounts retain their own direction while warmth keeps scrollin
   }
 
   class ResizeObserverStub {
-    constructor(_callback: ResizeObserverCallback) {}
-    observe(_target: Element) {}
-    unobserve(_target: Element) {}
-    disconnect() {}
+    static instances: ResizeObserverStub[] = [];
+    private targets = new Set<Element>();
+    disconnected = false;
+
+    constructor(_callback: ResizeObserverCallback) {
+      ResizeObserverStub.instances.push(this);
+    }
+
+    observe(target: Element) {
+      this.targets.add(target);
+    }
+
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
+
+    disconnect() {
+      this.disconnected = true;
+      this.targets.clear();
+    }
   }
 
   Object.defineProperty(globalThis, "HTMLElement", { value: GeometryElement, configurable: true });
@@ -184,6 +216,10 @@ void test("image remounts retain their own direction while warmth keeps scrollin
       target as unknown as HTMLElement,
       (priority) => images.push(priority),
     );
+    const stopFirstImage = stopImage;
+    const firstImageIntersection = IntersectionObserverStub.instances.at(-1)!;
+    const firstImageResize = ResizeObserverStub.instances.at(-1)!;
+    assert.equal(root.listeners.size, 2);
     const flushFrames = () => {
       while (frames.size) {
         const pending = [...frames.values()];
@@ -224,11 +260,30 @@ void test("image remounts retain their own direction while warmth keeps scrollin
     assert.ok(images.length > imageCount);
 
     stopImage();
+    assert.equal(firstImageIntersection.disconnected, true);
+    assert.equal(firstImageResize.disconnected, true);
+    assert.equal(root.listeners.size, 1);
     stopImage = observeImage(
       root as unknown as HTMLElement,
       target as unknown as HTMLElement,
       (priority) => images.push(priority),
     );
+    const remountedImageIntersection = IntersectionObserverStub.instances.at(-1)!;
+    const intersectionCount = IntersectionObserverStub.instances.length;
+    stopFirstImage();
+    const otherTarget = new GeometryElement({ top: 500, bottom: 510, height: 10 });
+    const stopOtherImage = observeImage(
+      root as unknown as HTMLElement,
+      otherTarget as unknown as HTMLElement,
+      () => {},
+    );
+    assert.equal(
+      IntersectionObserverStub.instances.length,
+      intersectionCount,
+      "a stale cleanup must not discard the remounted image registry",
+    );
+    stopOtherImage();
+    assert.equal(root.listeners.size, 2);
     notifyIntersections(true);
     root.emitScroll();
     flushFrames();
@@ -263,8 +318,43 @@ void test("image remounts retain their own direction while warmth keeps scrollin
     assert.equal(warmth.at(-1), Warmth.retained);
     assert.equal(images.at(-1), "retained");
 
+    target.rect = { top: 548, bottom: 558, height: 10 };
+    notifyIntersections(false);
+    root.emitScroll();
+    flushFrames();
+    assert.equal(warmth.at(-1), Warmth.outside);
+    root.clientHeight = 0;
+    root.emitScroll();
+    flushFrames();
+    target.rect = { top: 150, bottom: 160, height: 10 };
+    const warmthCountBeforeRefresh = warmth.length;
+    refreshTranscriptWarmth(root as unknown as HTMLElement, target as unknown as HTMLElement);
+    flushFrames();
+    assert.equal(warmth.length, warmthCountBeforeRefresh);
+    root.clientHeight = 100;
+    root.emitScroll();
+    flushFrames();
+    assert.equal(warmth.at(-1), Warmth.warm);
+
+    root.emitScroll();
+    assert.equal(frames.size, 2);
     stopImage();
+    assert.equal(frames.size, 1);
+    assert.equal(remountedImageIntersection.disconnected, true);
+    assert.equal(root.listeners.size, 1);
     stopWarmth();
+    assert.equal(frames.size, 0);
+    assert.equal(root.listeners.size, 0);
+    const afterTeardown = IntersectionObserverStub.instances.length;
+    const stopAfterTeardown = observeImage(
+      root as unknown as HTMLElement,
+      target as unknown as HTMLElement,
+      () => {},
+    );
+    assert.equal(IntersectionObserverStub.instances.length, afterTeardown + 1);
+    assert.equal(root.listeners.size, 1);
+    stopAfterTeardown();
+    assert.equal(root.listeners.size, 0);
   } finally {
     for (const [name, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);

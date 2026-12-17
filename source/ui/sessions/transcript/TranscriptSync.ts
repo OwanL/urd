@@ -85,16 +85,19 @@ const hiddenBudget = 4 * 1024 * 1024;
 const recentChats = 4;
 const reusedByWindow = new WeakMap<TranscriptWindow, readonly TranscriptRecord[]>();
 const latest = { kind: "tail" } as const;
-const initialView: TranscriptChatView = {
-  ready: null,
+const inactiveBoard = {
   staging: null,
+  current: false,
+  loadingAdjacent: null,
+  sessionFacts: "unconfirmed",
+} as const;
+const initialView: TranscriptChatView = {
+  ...inactiveBoard,
+  ready: null,
   position: followLatest,
   openWork: new Set(),
   foldGeneration: 0,
-  current: false,
-  sessionFacts: "unconfirmed",
   seekingLatest: false,
-  loadingAdjacent: null,
   error: null,
   projection: null,
   invalidation: 0,
@@ -132,7 +135,6 @@ interface Watch {
   watermark: string | null;
   repairs: number;
   timer: ReturnType<typeof setTimeout> | undefined;
-  failed: boolean;
 }
 
 // One watch owns the exact received splice base. Only measured offers update applied chat facts.
@@ -324,7 +326,6 @@ export class TranscriptSync {
     if (
       watch?.request.session === session &&
       watch.request.target.kind === "tail" &&
-      !watch.failed &&
       !watch.rejectedLayout &&
       view.current &&
       view.sessionFacts === "confirmed" &&
@@ -343,10 +344,11 @@ export class TranscriptSync {
   ): void {
     const { direction, preserveMounted } = coverage;
     const watch = this.watch;
+    const view = this.read(session);
     if (
       watch?.request.session !== session ||
-      watch.failed ||
-      this.read(session).ready?.window !== displayed
+      view.error !== null ||
+      view.ready?.window !== displayed
     )
       return;
     const upgrade =
@@ -444,7 +446,7 @@ export class TranscriptSync {
     const followChanged = prior.followsLatest !== position.followsLatest;
     if (commanded || followChanged || !chat) this.publish(session, { ...view, position });
     const watch = this.watch;
-    if (!rewatch || !watch || watch.failed || session !== this.session) return;
+    if (!rewatch || !watch || view.error !== null || session !== this.session) return;
     const pending = this.isPending(watch);
     if (pending && watch.explicit) return;
     if (followChanged || (pending && view.ready && watch.coverage?.repair)) {
@@ -490,19 +492,12 @@ export class TranscriptSync {
     const watch = this.watch;
     const view = this.read(session);
     if (!watch || session !== this.session || view.staging?.window !== window) return;
-    const received = watch.received;
-    this.publish(session, {
-      ...view,
-      ready: received?.window === window ? received : view.staging,
-      staging: null,
-      // Later ordered batches do not make this complete in-view target obsolete.
-      current: true,
-      sessionFacts: "confirmed",
-      seekingLatest: false,
-      loadingAdjacent: null,
-    });
-    watch.repairs = 0;
-    this.offer(watch);
+    const next = watch.received;
+    // Include metadata received during layout, but measure a different window separately.
+    const ready = next?.window === window ? next : view.staging;
+    this.confirm(watch, view, ready);
+    if (next && next !== ready && this.watch === watch && watch.received === next)
+      this.stage(watch, this.read(session), next);
   }
 
   failLayout(session: string, window: TranscriptWindow, underfill?: TranscriptUnderfill): void {
@@ -560,7 +555,7 @@ export class TranscriptSync {
     }
     if (name === "transcriptReset" && frame.reason === "historyChanged")
       this.invalidate(frame.session);
-    if (watch.failed) return;
+    if (this.read(frame.session).error !== null) return;
     if (name === "transcriptReset") {
       this.unconfirm(frame.session);
       this.reset(watch, frame);
@@ -569,8 +564,11 @@ export class TranscriptSync {
     if (name === "transcriptProjection") {
       const projection = frame.projection;
       if (!projection) return;
-      if (projection.error) this.fail(watch, "The requested transcript could not be formatted.");
-      else clearTimeout(watch.timer);
+      if (projection.error) {
+        this.fail(watch, "The requested transcript could not be formatted.", projection);
+        return;
+      }
+      clearTimeout(watch.timer);
       this.publish(frame.session, { ...this.read(frame.session), projection, current: false });
       return;
     }
@@ -724,29 +722,34 @@ export class TranscriptSync {
       bytes: window ? Math.max(confirmed?.bytes ?? 0, bytes) : (prior?.bytes ?? 0),
     };
     clearTimeout(watch.timer);
-    this.offer(watch);
+    // A complete batch supersedes earlier formatting notices. Layout alone never does.
+    const active = this.read(frame.session);
+    const updated = active.projection ? { ...active, projection: null } : active;
+    if (active.staging) {
+      if (active.projection) this.publish(frame.session, updated);
+    } else if (nextWindow === active.ready?.window) {
+      this.confirm(watch, updated, watch.received);
+    } else {
+      this.stage(watch, updated, watch.received);
+    }
   }
 
-  private offer(watch: Watch): void {
-    const session = watch.request.session;
-    const view = this.read(session);
-    const next = watch.received;
-    if (!next || view.staging) return;
-    if (next.window !== view.ready?.window && next.window) {
-      if (this.recenterAdjacent(watch, next.window)) return;
-      this.publish(session, { ...view, staging: next, projection: null, error: null });
-    } else if (next !== view.ready) {
-      watch.repairs = 0;
-      this.publish(session, {
-        ...view,
-        ready: next,
-        current: true,
-        sessionFacts: "confirmed",
-        loadingAdjacent: null,
-        projection: null,
-        error: null,
-      });
-    }
+  private stage(watch: Watch, view: TranscriptChatView, staging: TranscriptPublication): void {
+    if (staging.window && !this.recenterAdjacent(watch, staging.window))
+      this.publish(watch.request.session, { ...view, staging });
+  }
+
+  private confirm(watch: Watch, view: TranscriptChatView, ready: TranscriptPublication): void {
+    watch.repairs = 0;
+    this.publish(watch.request.session, {
+      ...view,
+      ready,
+      staging: null,
+      current: !view.projection,
+      sessionFacts: "confirmed",
+      seekingLatest: view.staging ? false : view.seekingLatest,
+      loadingAdjacent: null,
+    });
   }
 
   // An overlapping read extends the current view; it must not restore an old scroll position.
@@ -813,7 +816,8 @@ export class TranscriptSync {
   }
 
   private isPending(watch: Watch): boolean {
-    return !watch.failed && (!watch.received || !this.read(watch.request.session).current);
+    const view = this.read(watch.request.session);
+    return view.error === null && !view.current;
   }
 
   private reset(watch: Watch, frame: TranscriptFrame): void {
@@ -861,20 +865,14 @@ export class TranscriptSync {
     }
   }
 
-  private fail(watch: Watch, error: string): void {
-    clearTimeout(watch.timer);
-    watch.frames.clear();
-    watch.pins = null;
-    watch.received = null;
-    watch.failed = true;
+  private fail(watch: Watch, error: string, projection: TranscriptRebuild | null = null): void {
+    this.release(watch);
     const session = watch.request.session;
     this.publish(session, {
       ...this.read(session),
-      staging: null,
-      current: false,
-      sessionFacts: "unconfirmed",
-      loadingAdjacent: null,
+      ...inactiveBoard,
       error,
+      projection,
     });
   }
 
@@ -886,11 +884,8 @@ export class TranscriptSync {
     const view = this.read(session);
     this.publish(session, {
       ...view,
-      staging: null,
+      ...inactiveBoard,
       ready: null,
-      current: false,
-      sessionFacts: "unconfirmed",
-      loadingAdjacent: null,
       invalidation: view.invalidation + 1,
     });
   }
@@ -972,7 +967,6 @@ export class TranscriptSync {
       received: null,
       watermark: null,
       timer: undefined,
-      failed: false,
     };
     watch.timer = setTimeout(() => {
       if (this.watch === watch) this.fail(watch, "The transcript viewport did not arrive.");
@@ -988,26 +982,28 @@ export class TranscriptSync {
     this.post(stream, request, watch);
   }
 
+  private release(watch: Watch): void {
+    clearTimeout(watch.timer);
+    watch.frames.clear();
+    watch.pins = null;
+    watch.received = null;
+  }
+
   private stopWatch(sessionFacts?: "unconfirmed" | "held"): void {
     const watch = this.watch;
     this.watch = null;
     this.registration?.abort();
     this.registration = null;
     if (!watch) return;
-    clearTimeout(watch.timer);
-    watch.frames.clear();
-    watch.pins = null;
-    watch.received = null;
+    this.release(watch);
     const session = watch.request.session;
     const view = this.read(session);
     this.publish(session, {
       ...view,
-      staging: null,
-      current: false,
+      ...inactiveBoard,
       sessionFacts:
         view.sessionFacts === "unconfirmed" ? "unconfirmed" : (sessionFacts ?? view.sessionFacts),
       seekingLatest: false,
-      loadingAdjacent: null,
     });
   }
 
@@ -1024,7 +1020,8 @@ export class TranscriptSync {
       if (!watch || this.watch !== watch || controller.signal.aborted) return;
       if (cause instanceof RequestError && (cause.status === 403 || cause.status === 404))
         this.invalidate(watch.request.session);
-      this.fail(watch, errorMessage(cause, "Could not watch the transcript."));
+      if (this.watch === watch && this.read(watch.request.session).error === null)
+        this.fail(watch, errorMessage(cause, "Could not watch the transcript."));
     });
   }
 

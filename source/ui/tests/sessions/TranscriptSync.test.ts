@@ -78,6 +78,81 @@ function fixture(register?: (request: Request) => Promise<void>) {
   return { sync, posted, saved, watch, frame, apply, settled };
 }
 
+const pendingFormatting = { error: null, retryable: false };
+
+for (const timing of ["none", "before layout", "after layout", "after queued delta"]) {
+  void test(`transcript freshness with pending formatting: ${timing}`, (t) => {
+    const { sync, frame, apply } = fixture();
+    const session = "chat";
+    sync.select({ session, stream: "S" });
+    t.after(() => sync.select({ session: null, stream: null }));
+    sync.receive("transcriptSnapshot", frame(1), 120);
+    const delta = (sequence: number) => ({
+      ...frame(sequence),
+      replaceRange: { start: 0, deleteCount: 0 },
+    });
+    const queued = timing === "after queued delta";
+    if (queued) sync.receive("transcriptDelta", delta(2), 120);
+    if (timing === "after layout") apply(session);
+    if (timing !== "none")
+      sync.receive(
+        "transcriptProjection",
+        { ...frame(queued ? 2 : 1), projection: pendingFormatting },
+        100,
+      );
+    if (timing !== "after layout") apply(session);
+    if (queued) apply(session);
+    const view = sync.read(session);
+    assert.ok(view.ready);
+    assert.equal(view.sessionFacts, "confirmed");
+    assert.equal(view.current, timing === "none");
+    assert.equal(view.projection, timing === "none" ? null : pendingFormatting);
+    sync.receive("transcriptDelta", delta(queued ? 3 : 2), 120);
+    apply(session);
+    assert.equal(sync.read(session).current, true);
+    assert.equal(sync.read(session).projection, null);
+  });
+}
+
+for (const [name, projection, readFailed, retry] of [
+  ["read failure", null, true, true],
+  ["read failure during formatting", pendingFormatting, true, true],
+  ["pending formatting", pendingFormatting, false, false],
+  ["terminal formatting error", { error: "unavailable", retryable: false }, false, false],
+  ["temporary formatting error", { error: "busy", retryable: true }, false, true],
+] as const) {
+  void test(`transcript Retry eligibility: ${name}`, (t) => {
+    const { sync, posted, watch, frame } = fixture();
+    const session = "chat";
+    sync.select({ session, stream: "S" });
+    t.after(() => sync.select({ session: null, stream: null }));
+    if (projection) sync.receive("transcriptProjection", { ...frame(0), projection }, 100);
+    if (readFailed) sync.receive("transcriptReset", { ...frame(0), reason: "readFailed" }, 100);
+    const view = sync.read(session);
+    sync.retry(session);
+    assert.equal(posted.length, retry ? 2 : 1);
+    if (retry) assert.equal(watch().retry, true);
+    assert.equal(view.projection, readFailed ? null : projection);
+    assert.equal(!!view.error, readFailed || !!projection?.error);
+  });
+}
+
+void test("terminal formatting failure never advertises Retry, even after a late POST error", async (t) => {
+  const { sync, posted, frame, settled } = fixture(() => Promise.reject(new Error("late")));
+  const session = "chat";
+  sync.select({ session, stream: "S" });
+  t.after(() => sync.select({ session: null, stream: null }));
+  const projection = { error: "unavailable", retryable: false };
+  const unsubscribe = sync.listen(session, () => {
+    if (posted.length === 1 && sync.read(session).error) sync.retry(session);
+  });
+  sync.receive("transcriptProjection", { ...frame(0), projection }, 100);
+  await settled();
+  unsubscribe();
+  assert.equal(posted.length, 1);
+  assert.equal(sync.read(session).projection, projection);
+});
+
 void test("Send retains a confirmed live tail watch, not an unconfirmed reconnect", () => {
   const { sync, watch, frame, apply } = fixture();
   try {

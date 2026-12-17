@@ -1,11 +1,5 @@
-import {
-  transcriptRetentionMargin,
-  transcriptTargetGeometry,
-  transcriptViewportGeometry,
-  type TranscriptScrollDirection,
-  type TranscriptRegion,
-} from "./TranscriptGeometry.ts";
-import { visibleTranscriptArea } from "./TranscriptVisibleArea.ts";
+import type { TranscriptRegion } from "./TranscriptGeometry.ts";
+import { createTranscriptRegionObservers } from "./TranscriptRegionObserver.ts";
 
 type Priority = TranscriptRegion;
 export type ImageActionState = "pending" | "busy" | "pinned" | null;
@@ -345,89 +339,8 @@ function exifOrientation(jpeg: DataView, start: number, end: number) {
 }
 
 type Listener = (priority: Priority, distance: number) => void;
-const windows = new WeakMap<HTMLElement, ImageWindow>();
+const imageObservers = createTranscriptRegionObservers();
 
 export function observeImage(root: HTMLElement, target: HTMLElement, listener: Listener) {
-  let window = windows.get(root);
-  if (!window) {
-    window = new ImageWindow(root);
-    windows.set(root, window);
-  }
-  return window.observe(target, listener);
-}
-
-// IntersectionObserver bounds the set measured during scrolling. The wider
-// retention window avoids repeated decode/revoke at the edge of the near window.
-class ImageWindow {
-  private targets = new Map<HTMLElement, Listener>();
-  private nearby = new Map<HTMLElement, boolean>();
-  private observer: IntersectionObserver;
-  private resize: ResizeObserver;
-  private frame = 0;
-  private top: number;
-  private direction: TranscriptScrollDirection | null = null;
-
-  private root: HTMLElement;
-  private area: HTMLElement;
-
-  constructor(root: HTMLElement) {
-    this.root = root;
-    this.area = visibleTranscriptArea(root);
-    this.top = root.scrollTop;
-    this.observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const target = entry.target as HTMLElement;
-          if (!this.targets.has(target)) continue;
-          this.nearby.set(target, entry.isIntersecting);
-        }
-        this.schedule();
-      },
-      { root, rootMargin: `${transcriptRetentionMargin}px 0px` },
-    );
-    this.resize = new ResizeObserver(this.schedule);
-    this.resize.observe(this.area);
-    root.addEventListener("scroll", this.schedule, { passive: true });
-  }
-
-  observe(target: HTMLElement, listener: Listener) {
-    this.targets.set(target, listener);
-    this.observer.observe(target);
-    this.resize.observe(target);
-    return () => {
-      this.targets.delete(target);
-      this.nearby.delete(target);
-      this.observer.unobserve(target);
-      this.resize.unobserve(target);
-      if (this.targets.size) return;
-      cancelAnimationFrame(this.frame);
-      this.observer.disconnect();
-      this.resize.disconnect();
-      this.root.removeEventListener("scroll", this.schedule);
-      windows.delete(this.root);
-    };
-  }
-
-  private schedule = () => {
-    if (!this.frame)
-      this.frame = requestAnimationFrame(() => {
-        this.frame = 0;
-        this.measure();
-      });
-  };
-
-  private measure() {
-    // Keep the last geometry and direction while the scrollport is hidden.
-    const viewportHeight = this.area.clientHeight;
-    if (!viewportHeight) return;
-    const movement = this.root.scrollTop - this.top;
-    this.top = this.root.scrollTop;
-    if (movement) this.direction = movement > 0 ? "forward" : "backward";
-    const viewport = transcriptViewportGeometry(this.root, viewportHeight);
-    for (const [target, intersects] of this.nearby) {
-      const { distance, region } = transcriptTargetGeometry(viewport, target, this.direction);
-      if (region === "outside" && !intersects) this.nearby.delete(target);
-      this.targets.get(target)?.(region, distance);
-    }
-  }
+  return imageObservers.observe(root, target, listener);
 }

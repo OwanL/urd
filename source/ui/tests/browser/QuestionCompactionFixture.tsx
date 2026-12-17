@@ -25,6 +25,7 @@ let questions: UserQuestion[] = [
   },
 ];
 const answers: string[] = [];
+let summaryReads = 0;
 const client = {
   getUserQuestions: async () => questions,
   answerUserQuestion: async (_sessionId: string, id: string, answer: string) => {
@@ -34,7 +35,7 @@ const client = {
     return { answer };
   },
   getCompactionSummary: async () => ({
-    id: "compact-entry",
+    id: ++summaryReads === 2 ? "compact-entry" : "wrong-entry",
     summary: "Earlier discussion established the required behavior.",
     createdAt: "2026-12-04T00:00:00Z",
   }),

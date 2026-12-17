@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useMemo, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLatestRead } from "./useLatestRead.ts";
 import { IconButton } from "../controls/IconButton.tsx";
 import type { SessionClient } from "../sessions/SessionClient.ts";
 import type { PendingInputRemovalState } from "./ChatCommands.ts";
@@ -31,30 +32,17 @@ export function PendingInputBubble({
   const previewElement = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [canExpand, setCanExpand] = useState(false);
-  const [fullText, setFullText] = useState<string | null>(null);
-  const [loadStatus, setLoadStatus] = useState<"loading" | "failed" | null>(null);
-  const [retry, setRetry] = useState(0);
   // A supplementary scalar may leave the 256-unit preview at 255 units.
   const mayBeTruncated = !completePreview && preview !== null && preview.length >= 255;
 
-  useEffect(() => {
-    if (!expanded || !mayBeTruncated || fullText !== null || !client || !sessionId || !submissionId)
-      return;
-    const controller = new AbortController();
-    setLoadStatus("loading");
-    void client.getPendingInputText(sessionId, submissionId, controller.signal).then(
-      (text) => {
-        if (!controller.signal.aborted) {
-          setFullText(text);
-          setLoadStatus(null);
-        }
-      },
-      () => {
-        if (!controller.signal.aborted) setLoadStatus("failed");
-      },
-    );
-    return () => controller.abort();
-  }, [client, sessionId, submissionId, expanded, mayBeTruncated, fullText, retry]);
+  const read = useMemo(
+    () =>
+      client && sessionId && submissionId
+        ? (signal: AbortSignal) => client.getPendingInputText(sessionId, submissionId, signal)
+        : null,
+    [client, sessionId, submissionId],
+  );
+  const { value: fullText, failed, retry } = useLatestRead(read, expanded && mayBeTruncated);
 
   useLayoutEffect(() => {
     const node = previewElement.current;
@@ -117,12 +105,11 @@ export function PendingInputBubble({
           />
         )}
       </div>
-      {expanded && mayBeTruncated && fullText === null && (
+      {expanded && mayBeTruncated && fullText === undefined && (
         <span class="chat-pending-input-status" role="status">
-          {loadStatus === "failed" ? (
+          {failed ? (
             <>
-              Input unavailable.{" "}
-              <button onClick={() => setRetry((value) => value + 1)}>Retry</button>
+              Input unavailable. <button onClick={retry}>Retry</button>
             </>
           ) : (
             "Loading input…"

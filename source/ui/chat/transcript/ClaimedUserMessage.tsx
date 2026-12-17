@@ -1,7 +1,7 @@
-import { useEffect, useState } from "preact/hooks";
+import { useCallback } from "preact/hooks";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { PendingInputPreview } from "../../sessions/SessionSnapshot.ts";
-import type { PendingUserMessagePresentation } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { useLatestRead } from "../useLatestRead.ts";
 import { MarkdownContent } from "./TranscriptMarkdown.tsx";
 import { TranscriptUserImages } from "./TranscriptUserImages.tsx";
 import type { ViewportActivity } from "./ViewportActivity.ts";
@@ -21,20 +21,12 @@ export function ClaimedUserMessage({
   viewport: ViewportActivity;
 }) {
   const { submissionId, preview } = input;
-  const [presentation, setPresentation] = useState<PendingUserMessagePresentation | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    void client.getPendingUserMessagePresentation(sessionId, submissionId, controller.signal).then(
-      (value) => {
-        if (!controller.signal.aborted) setPresentation(value);
-      },
-      () => {
-        if (!controller.signal.aborted) setUnavailable(true);
-      },
-    );
-    return () => controller.abort();
-  }, [client, sessionId, submissionId]);
+  const read = useCallback(
+    (signal: AbortSignal) =>
+      client.getPendingUserMessagePresentation(sessionId, submissionId, signal),
+    [client, sessionId, submissionId],
+  );
+  const { value: presentation, failed: unavailable } = useLatestRead(read);
 
   const blocks = presentation?.markdown ?? [];
   const images = presentation?.images ?? [];

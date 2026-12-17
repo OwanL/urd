@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
-import type { ToolCallTranscript } from "../../../sessions/transcript/Messages.ts";
+import { useLatestRead } from "../../useLatestRead.ts";
 import { Icon } from "../../../controls/Icon.tsx";
 import { LiveTranscriptHeight } from "../LiveTranscriptHeight.ts";
 import { StreamingTextReveal, supportsStreamingReveal } from "../StreamingTextReveal.ts";
@@ -22,11 +22,6 @@ const statusLabels: Partial<Record<InspectionTarget["status"], string>> = {
   pending: "Pending",
 };
 
-interface FullInspection {
-  source: ToolCallTranscript;
-  transcript: ToolCallTranscript | null;
-}
-
 export function ToolInspection({
   client,
   sessionId,
@@ -44,13 +39,26 @@ export function ToolInspection({
 }) {
   const preview = shownPreview?.state === "ready" ? shownPreview.transcript : null;
   const [raw, setRaw] = useState(false);
-  const [readAttempt, setReadAttempt] = useState<number | null>(null);
-  const [detail, setDetail] = useState<FullInspection | null>(null);
+  const [showDetail, setShowDetail] = useState(false);
   const { requestId, callId, historyRevision, returned } = active;
-  const expanded = preview?.truncated === true && readAttempt !== null;
-  const loaded = expanded && detail?.source === preview ? detail : null;
-  const failed = loaded?.transcript === null;
-  const transcript = loaded?.transcript ?? preview;
+  const expanded = preview?.truncated === true && showDetail;
+  const read = useMemo(
+    () =>
+      expanded && preview
+        ? (signal: AbortSignal) =>
+            client.readToolCallTranscript(
+              sessionId,
+              requestId,
+              callId,
+              { expectedHistoryRevision: historyRevision, returned, full: true },
+              signal,
+            )
+        : null,
+    [client, sessionId, requestId, callId, historyRevision, returned, preview, expanded],
+  );
+  const detail = useLatestRead(read);
+  const failed = detail.failed || detail.value === null;
+  const transcript = detail.value ?? preview;
   const outputRow = useRef<HTMLDivElement>(null);
   const outputRoot = useRef<HTMLElement>(null);
   const height = useRef<LiveTranscriptHeight | null>(null);
@@ -61,7 +69,7 @@ export function ToolInspection({
   useLayoutEffect(() => {
     const row = outputRow.current;
     const root = outputRoot.current;
-    if (readAttempt !== null) usedDetail.current = true;
+    if (showDetail) usedDetail.current = true;
     // Only a running preview observed in this open, non-history card can make its
     // subsequent final preview eligible. Detail reads and historical opens are baselines.
     if (
@@ -97,7 +105,7 @@ export function ToolInspection({
       hasOutput ? [{ key: "output", element: root, kind: "plain", animateNew: final }] : [],
       final,
     );
-  }, [active.payloadFinished, active.returned, readAttempt, shownPreview, transcript]);
+  }, [active.payloadFinished, active.returned, showDetail, shownPreview, transcript]);
 
   useLayoutEffect(
     () => () => {
@@ -106,30 +114,6 @@ export function ToolInspection({
     },
     [],
   );
-
-  useEffect(() => {
-    setDetail(null);
-    if (readAttempt === null || !preview?.truncated) return;
-    const controller = new AbortController();
-    const complete = (transcript: ToolCallTranscript | null) => {
-      if (!controller.signal.aborted) setDetail({ source: preview, transcript });
-    };
-    void client
-      .readToolCallTranscript(
-        sessionId,
-        requestId,
-        callId,
-        { expectedHistoryRevision: historyRevision, returned, full: true },
-        controller.signal,
-      )
-      .then(complete, () => complete(null));
-    return () => controller.abort();
-  }, [client, sessionId, requestId, callId, historyRevision, returned, preview, readAttempt]);
-
-  function toggleDetail() {
-    setDetail(null);
-    setReadAttempt(expanded && !failed ? null : (readAttempt ?? 0) + 1);
-  }
 
   const presentation = useMemo(
     () =>
@@ -215,11 +199,11 @@ export function ToolInspection({
               type="button"
               class="tool-inspection-more"
               aria-expanded={expanded && !failed}
-              onClick={toggleDetail}
+              onClick={failed ? detail.retry : () => setShowDetail(!expanded)}
             >
               {failed ? "Retry" : expanded ? "Show less" : "Show more"}
             </button>
-            {expanded && !loaded?.transcript && (
+            {expanded && !detail.value && (
               <span role="status">
                 {failed ? " Could not load full tool call." : " Loading full tool call…"}
               </span>

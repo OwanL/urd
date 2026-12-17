@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useState } from "preact/hooks";
 import type {
   TranscriptCompactionFacts,
   TranscriptEntryRef,
 } from "../../sessions/transcript/Messages.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
+import { useLatestRead } from "../useLatestRead.ts";
 
 export interface CompactionMarkerProps {
   client: SessionClient;
@@ -14,56 +15,18 @@ export interface CompactionMarkerProps {
 
 export function CompactionMarker({ client, sessionId, entry, compaction }: CompactionMarkerProps) {
   const [expanded, setExpanded] = useState(false);
-  const [summary, setSummary] = useState<string | null>(null);
-  const [createdAt, setCreatedAt] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const request = useRef<AbortController | null>(null);
-  const summaryId = `compaction-summary-${entry.executionId}-${entry.entryId}`;
-
-  useEffect(() => () => request.current?.abort(), []);
-
-  async function loadSummary() {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await client.getCompactionSummary(
-        sessionId,
-        entry.entryId,
-        entry.historyRevision,
-        controller.signal,
-      );
-      if (result.id !== entry.entryId)
+  const { entryId, historyRevision } = entry;
+  const summaryId = `compaction-summary-${entry.executionId}-${entryId}`;
+  const read = useCallback(
+    async (signal: AbortSignal) => {
+      const result = await client.getCompactionSummary(sessionId, entryId, historyRevision, signal);
+      if (result.id !== entryId)
         throw new Error("Compaction summary did not match this history entry.");
-      setSummary(result.summary);
-      setCreatedAt(result.createdAt);
-    } catch (cause) {
-      if (!controller.signal.aborted)
-        setError(
-          cause instanceof Error ? cause.message : "Compaction summary could not be loaded.",
-        );
-    } finally {
-      if (request.current === controller) {
-        request.current = null;
-        setLoading(false);
-      }
-    }
-  }
-
-  function toggle() {
-    if (expanded) {
-      setExpanded(false);
-      request.current?.abort();
-      request.current = null;
-      setLoading(false);
-      return;
-    }
-    setExpanded(true);
-    if (summary === null && request.current === null) void loadSummary();
-  }
+      return result;
+    },
+    [client, sessionId, entryId, historyRevision],
+  );
+  const { value, failed, error, retry } = useLatestRead(read, expanded);
 
   return (
     <div class="message message-assistant">
@@ -72,7 +35,7 @@ export function CompactionMarker({ client, sessionId, entry, compaction }: Compa
         class="quiet-action"
         aria-expanded={expanded}
         aria-controls={expanded ? summaryId : undefined}
-        onClick={toggle}
+        onClick={() => setExpanded(!expanded)}
       >
         History compacted
       </button>
@@ -82,19 +45,19 @@ export function CompactionMarker({ client, sessionId, entry, compaction }: Compa
             {compaction.estimatedContextTokensBefore.toLocaleString()} →{" "}
             {compaction.estimatedContextTokensAfter.toLocaleString()} tokens · {compaction.reason}
           </p>
-          {loading && <p>Loading summary…</p>}
-          {error && (
+          {!value && !failed && <p>Loading summary…</p>}
+          {failed && (
             <p class="inline-error">
-              {error}{" "}
-              <button type="button" onClick={() => void loadSummary()}>
+              {error instanceof Error ? error.message : "Compaction summary could not be loaded."}{" "}
+              <button type="button" onClick={retry}>
                 Retry read
               </button>
             </p>
           )}
-          {summary !== null && (
+          {value && (
             <>
-              <p>{summary}</p>
-              {createdAt && <small>{createdAt}</small>}
+              <p>{value.summary}</p>
+              {value.createdAt && <small>{value.createdAt}</small>}
             </>
           )}
         </div>

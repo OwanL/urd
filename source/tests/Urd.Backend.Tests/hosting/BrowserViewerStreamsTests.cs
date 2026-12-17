@@ -746,7 +746,7 @@ public sealed class BrowserViewerStreamsTests {
 
   private static async Task CancelAndDrainAsync(CancellationTokenSource end, params Task[] watching) {
     await end.CancelAsync();
-    await Task.WhenAll(watching).WaitAsync(TestTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    await Task.WhenAll(watching).WaitAsync(TestTimeout, CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
   }
 
   private sealed class ViewerPage : IAsyncDisposable {

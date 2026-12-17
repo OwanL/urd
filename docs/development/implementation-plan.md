@@ -1,6 +1,8 @@
 # Urd implementation plan
 
-**Open.** The Linux x64 suite passed at `57e2adb3`. That verifies the [implemented commands](server.md#local-cli), not every acceptance criterion. The following work remains:
+**Roadmap snapshot, not current CLI status.** At `57e2adb3`, the Linux x64 suite passed but native CLI acceptance remained open. The CLI design and implementation have since been revised; the older F-section and status bullets below preserve that earlier plan, not today's command contract or completion state. See the current [local CLI guide](server.md#local-cli) and [launcher decision](architecture-audit.md#launchers-cli-and-packaging--decided-direction). Windows and macOS native CLI qualification remains outstanding.
+
+At that checkpoint, the following work remained:
 
 - **F4 — start and service control.** There is no `urd start`. Stop and restart require an opted-in foreground host. Rejecting an unverified service is necessary, but does not demonstrate manager-controlled start, stop or restart. Verify the owner of the profile separately from the choice of build.
 - **F1/F2 — native discovery and setup.** Windows and macOS have CLI registration, not verified running-profile discovery. The preview.6 native smoke checks covered PATH lookup and removal, not the Windows `Start.exe` path or package versus stage behaviour. Prove discovery for direct and supervised servers on each platform.

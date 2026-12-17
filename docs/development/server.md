@@ -181,29 +181,38 @@ hidden-icons overflow, unless it has been hidden in Settings → Personalization
 
 ## Local CLI
 
-Use a CLI-capable `Urd.Server --cli` followed by a command. This enters the command handler
-before server initialisation. It doesn't use the browser API or start a second server for lookup.
+Use the installed `urd` command, or a CLI-capable `Urd.Server --cli` followed by a command.
+CLI dispatch happens before server initialization; profile lookups use a local OS channel, not
+HTTP or a second server.
 
 - `test`, `build` and `package` use the nearest enclosing Urd checkout. `--source <directory>` selects
   an exact checkout root. Only use a trusted checkout: these commands run its scripts and
-  return their exit code. Tests require Linux x64. Building doesn't activate the result.
-  `package` requires a clean local commit; see [targets and versions](../releases/guide.md#build-a-maintainer-release-set).
-- For the commands below, append `--data-root <absolute directory>` to select a profile.
-  Without it the command uses the OS user profile, except that `sql` in Urd Bash uses the
-  invoking profile. The working directory never selects a profile.
+  return their exit code. Tests require Linux x64. Building creates a new immutable `builds/<id>`
+  folder but does not activate it. `package` requires a clean local commit; see
+  [targets and versions](../releases/guide.md#build-a-maintainer-release-set).
+- Append `--data-root <absolute directory>` to select a profile. Without it the command uses the
+  OS user's profile, except that `sql` in Urd Bash uses the invoking profile. The working
+  directory never selects a profile.
 
-Running-profile commands currently require Linux x64 with `SO_PEERPIDFD`, accessible procfs
-and a server supporting the same discovery protocol. A local socket connects the command to
-the selected profile. The client checks peer credentials and the live peer's exclusive lock
-against the device and inode of `urd.lock`. Missing proof means **unknown**, not stopped.
-A PID, HTTP response or matching port is not sufficient. Never start a replacement on that basis.
+Profile commands use local IPC and verify OS peer identity against the selected profile's
+exclusive lock; a PID, HTTP response or matching port alone is not sufficient. Linux x64 has
+runtime test coverage. Windows uses a same-user named pipe; macOS uses a local channel and
+requires a confined open-file-description (OFD) lock. If the macOS filesystem cannot establish
+that lock, the profile service may still start but profile CLI commands fail closed as
+unverifiable. Native Windows and macOS behavior still needs qualification; cross-publishing or
+portable fixtures do not prove native support. Missing proof means **unknown**, not stopped.
+SQL and other profile reads require a live host; there is no offline fallback.
 
 | Command | Result |
 | --- | --- |
 | `status` / `open` | Print the verified loopback origin. `open` also requests the default browser. |
+| `start` | If already running, print its verified origin. Otherwise resume the last eligible successful launch using its saved options and confirmed build. It never chooses a newer staged build. With no recorded launch, it fails with guidance to start the chosen launcher once. Recover an interrupted trial through its Host first. |
+| `stop` / `restart` | Stop a supported portable or standalone-host launch after cleanup; restart returns to the confirmed build. An unconfirmed trial rolls back first. Raw servers and managed services are not controlled. Both commands are refused from the Urd agent shell when it is invoking this same profile; use an external terminal. |
 | `builds` | Supervision, current build, schema, trial build, `AttemptId` and at most 100 catalogue entries. No raw build output. |
 | `logs` | Up to 50 timestamped event names from the final 64 KiB of each structured log rotation. `Omitted` covers truncation, partial lines and unsupported events. No details or `server.log`. |
 | `doctor` | Origin, protocol, supervision, structured log availability and omissions. |
+| `switch <build-id>` | Start a supervised trial. Requires a standalone host and returns an attempt ID. |
+| `keep [<attempt-id>]` / `rollback [<attempt-id>]` | Confirm or roll back the current eligible trial. Requires a standalone host. |
 | `sql --help` | Read-only SQLite examples for the running profile and its two optional caches. Help works offline. |
 | `settings` | Read the supported settings through the running profile's preference manager. |
 | `settings set <name> <value>` | Set `alwaysAnimate` or `attentionSounds` to a boolean, `compactionTriggerTokenCount` to a positive integer, or `workingDirectory` to an existing absolute directory. Use `default` to reset the latter two. |
@@ -227,8 +236,9 @@ Missing caches are unavailable, not empty. Inspection never creates or rebuilds 
 **This is raw profile-wide access**, including other chats, tool output and credentials as
 stored, potentially in plaintext. SQL never calls the vault or decrypts fields. Bash commands
 and results can enter history and model context. Prefer `urd logs` for recent diagnostic events.
-In Urd Bash use single quotes or a quoted heredoc so SQLite receives the literal `$session`
-parameter. It filters by the current primary or child session ID, not an access boundary.
+In Linux Urd Bash or Windows Git Bash, use single quotes or a quoted heredoc so SQLite receives
+the literal `$session` parameter. It filters by the current primary or child session ID, not an
+access boundary. macOS has no Bash tool/session binding for this parameter.
 `urd sql --help` includes a current-history prompt query. Assistant text is chunked; closing a
 primary deletes detailed history. This is not a transcript archive.
 
@@ -245,33 +255,39 @@ or draining the profile. These deadlines cannot bound a blocked filesystem opera
 
 ### Command setup
 
-At startup, Urd leaves an existing `urd` on PATH alone. Otherwise it adds this build's
-`agent-bin` directory to the PATH passed to chat shells. This works without a shell profile,
-including for supervised builds, trials, isolated profiles and direct server launches. It does
-not change the parent shell or install a command for other applications.
+A default-profile portable launch, or a default-profile source host launched with
+`Host.sh --standalone` / `Host.ps1 --standalone`, registers `urd` for new terminals if it is
+missing. The installed command is a stable entry point: after a supported launch reaches
+readiness, it targets the serving build. Staging never changes the target; rollback restores the
+confirmed build. Explicit `setup` repairs a missing target but does not retarget a valid command.
+The CLI executable reports its own identity with offline `urd --version`; this does not query the
+running profile.
 
-Only a normal launch of a marked package through `Start.exe` or `Start.sh` also attempts
-permanent setup after the server starts listening. `--no-open` still counts. An explicit
-`--data-root` (even the default path) or `--isolated-profile` skips permanent setup.
-`urd remove` opts out of permanent setup, not the bundled chat command. To skip both PATH
-changes for a launch, set `URD_SKIP_CLI_SETUP=1`.
+Inside an Urd chat shell, Urd prepends its bundled `agent-bin` CLI to that shell's PATH when
+no unrelated `urd` command takes precedence. This does not change the parent shell or install a
+command for other applications. Permanent setup is skipped for an explicit `--data-root`,
+`--isolated-profile`, managed-service launch or `URD_SKIP_CLI_SETUP=1`; that environment variable
+also skips the chat-shell PATH change. Use `urd remove` to remove the installed PATH entry and
+opt out of automatic registration. An existing unrelated `urd` is not replaced.
 
-- Windows registers `app\cli` on the user PATH and links `urd.exe` to `Start.exe` on a hard-link capable volume. Open a fresh terminal. `urd remove` unregisters the directory and prevents automatic reinstallation. Use `app\Urd.Server.exe --cli setup` to register again.
-- On Unix, `./app/Urd.Server --cli setup` registers the portable master. For a checkout, explicitly
-  choose a CLI-capable build: `./builds/<id>/app/Urd.Server --cli setup --master "$PWD"`
-  from the checkout root. This selects the command runtime, **not** the profile's current build.
-  Keep that build available. This is an explicit choice, not a check that the build was confirmed.
-  Switching the running build never retargets the command.
-- Unix setup creates a per-user shim in `~/.local/bin`. If the directory isn't on PATH, it needs
-  a writable, user-owned `.bashrc`, `.zshrc` or `.config/fish/config.fish` at the standard
-  location. On macOS, Bash uses a login file instead, and setup can create a missing startup file. It won't replace an unrelated command. Open a fresh shell after a PATH edit.
-  For other shells and custom locations, add the directory yourself and run setup explicitly.
-- `urd remove` removes the unchanged shim and exact marked PATH block. A small receipt
-  (`~/.local/bin/.urd-setup`) prevents automatic reinstallation. To change masters, remove
-  the old command first. If the shim is missing, use a CLI-capable `Urd.Server --cli remove`.
-  Resolve conflicting edits before retrying. Re-run the original setup command for repair.
-  Avoid concurrent edits: setup checks the shell file again before replacing it, but cannot
-  lock out an unrelated editor.
+- Windows registers a per-user shim under `%LOCALAPPDATA%\Urd\bin` and adds that directory to
+  the user PATH. Open a fresh terminal after first setup.
+- Unix registers a per-user shim in `~/.local/bin`. If it is not already on PATH, setup edits a
+  supported shell startup file: Bash, zsh or fish. macOS Bash uses a login file. Open a fresh
+  shell after a PATH edit.
+
+If `urd` itself is unavailable, run `./app/Urd.Server --cli setup` from a Unix package root or
+`./builds/<id>/app/Urd.Server --cli setup` from its source checkout. On Windows, use
+`.\app\Urd.Server.exe --cli setup` or `.\builds\<id>\app\Urd.Server.exe --cli setup` from the matching root.
+`urd remove` removes the PATH entry and opts out of automatic registration. On Unix it deletes its shim and target;
+on Windows the running `urd.exe` cannot be deleted, so removal leaves the owned dispatcher and
+its SHA-256 ownership hash in place but deletes its target pointer. The dispatcher is inert until
+a later explicit setup restores a target. Resolve user edits before retrying setup or removal.
+
+On Unix, `./builds/<id>/app/Urd.Server --cli setup --master <repo-root>` checks that the running
+build belongs to that repository's `builds/` directory. `--master` validates the repository; it
+does not select a build or retarget a valid installed command. Ordinary supported launch
+readiness retargets the stable command automatically.
 
 ### Host control
 
@@ -281,25 +297,39 @@ launch. A trial uses its own readiness time until Keep promotes it. Missing or n
 no evidence of readiness. A timestamp does **not** verify the files on disk, another launch
 outside the host, or who controls a stopped profile.
 
-Only a cooperating `Host.sh --standalone` accepts lifecycle commands. This is a foreground
-Linux x64 launch directly from an interactive Bash session leader in a user session scope.
-A direct server, ordinary host, wrapper, managed service or unrecognised launch cannot opt in
-through discovery. The host and the selected build must both support the protocol.
+The same lifecycle commands target portable `Start.exe` / `Start.sh` launches and a source
+host started with `Host.sh --standalone` or `Host.ps1 --standalone`. From the source/master root,
+run `urd build` once first. `Host.sh` is for Linux and macOS; `Host.ps1` is for Windows. Both
+select the same `builds/<id>` layout and default to port `8765` and the per-user profile. Both
+accept `--data-root`, `--port`, `--builds-root`, `--source-root`, `--state-file`, `--no-tray`,
+`--startup-timeout-seconds` (45 seconds by default), `--trial-timeout-seconds` (180 seconds by
+default) and `--git-bash`; paths must be absolute. See the
+[release guide](../releases/guide.md#build-management-and-hot-swap) for the complete flow.
 
-- `switch <build-id>` starts an eligible trial through the host. Use the returned `Id` or
-  `builds` → `AttemptId` with `keep <attempt-id>` or `rollback <attempt-id>`. An expired
-  or superseded attempt cannot be confirmed. A lost reply is not a reason to switch again.
-- `stop` and `restart` interrupt sessions without confirmation and wait for cleanup.
-  An unconfirmed trial rolls back first. Restoration covers the database and browser cookie
-  snapshot, **not deleted chat images**. Restart requires a verified fresh child on the
-  confirmed build. Stop checks release of both original leases, not just loss of discovery.
+`start`, `stop` and `restart` require a supported portable or standalone-host launch. Raw server
+launches and managed services are not controlled; active service markers and systemd credential
+binding prevent lifecycle enrollment. `stop` and `restart` from the Urd agent shell are refused
+when it invokes this same profile, so use an external terminal. Recover an interrupted trial with
+its original Host before direct start.
+`switch`, `keep` and `rollback` require the standalone host. Windows and macOS runtime behavior
+still needs native qualification.
+
+- `switch <build-id>` starts an eligible trial through the standalone host. Use the returned
+  `AttemptId` with `keep [<attempt-id>]` or `rollback [<attempt-id>]`. An expired or superseded
+  attempt cannot be confirmed. A lost reply is not a reason to switch again.
+- `start` resumes the last eligible successful launch using the stored options and confirmed
+  build; it never selects the newest staged output. With no recorded launch it fails with
+  guidance to start the chosen launcher once. If the profile is already running, it prints the
+  verified origin. Stop and restart drain session work; an unconfirmed trial rolls back first.
+  The active build owns the installed CLI after readiness, and rollback restores the confirmed
+  build as its target. Restoration includes the database and browser-cookie snapshot, **not
+  deleted chat images**. Check release of the original leases, not just loss of discovery.
 
 A timeout, disconnect or error can mean the result is unknown. Check `status` and `builds`
 before taking another action. An accepted shutdown can outlive the shell that requested it.
 An unsuccessful drain or restore may require recovery with the original host and state file.
-Do not substitute a newer build or bypass the service manager. There is no automatic stopped-profile
-start: only if you independently know the profile is stopped and unmanaged, choose the appropriate
-existing launcher explicitly. No CLI command controls managed services.
+Do not substitute a newer build or bypass the service manager. The CLI does not control managed
+services.
 
 ## HTTP and local access
 

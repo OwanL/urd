@@ -109,11 +109,16 @@ replace packaging from an actual clean commit and inspecting the resulting archi
 The Linux x64 suite includes command setup. To rerun it separately after the build, use
 `bash scripts/command-setup.test.sh source/hosting/server/bin/LocalTests/Release/net10.0`.
 This copies the test apphost to a temporary package and uses a disposable home for registration,
-repair and removal. Never test setup against your own shell files.
+repair and removal. The lifecycle fixture also uses an owned temporary profile to check command
+target changes and `start` / `stop` behavior:
+`bash scripts/command-lifecycle.test.sh source/hosting/server/bin/LocalTests/Release/net10.0`.
+Never test setup against your own shell files or live profile.
 
-On Windows, run `node --test scripts/windows-entrypoints.test.mjs scripts/windows-staged-replacement.test.mjs`
-for the command wrappers and staged promotion. The promotion fixture uses a temporary local NTFS tree
-and disposable processes; it never runs Build against the working copy or uses a Urd profile.
+On Windows, run `node --test scripts/windows-entrypoints.test.mjs` for the build wrapper and
+immutable per-build entrypoint layout. It checks that `builds/<id>/Start.exe` is produced and a
+legacy `staged/` folder remains untouched; it does not qualify native Windows profile discovery
+or lifecycle behavior. Windows and macOS CLI transport/lifecycle still need native testing.
+Cross-publishing and portable fixtures alone do not establish native support.
 
 ### Packaged Linux browser acceptance
 

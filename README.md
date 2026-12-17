@@ -25,9 +25,11 @@ See the [UI guide](docs/development/ui.md) for workspace behavior and
 ## Command line
 
 Run `urd --help` in a fresh terminal, or use `./app/Urd.Server --cli --help` from a
-portable copy (`.\app\Urd.Server.exe --cli --help` on Windows). `urd build` stages local
-edits without switching builds. `urd package` creates archives from a clean Git commit.
-On Linux x64, `urd doctor` checks the [running profile](docs/development/server.md#local-cli).
+portable copy (`.\app\Urd.Server.exe --cli --help` on Windows). `urd --version` reports the
+CLI executable's version offline. A normal first launch registers `urd` on PATH when needed;
+after that launch, `urd start` resumes the last confirmed build. `urd build` creates a
+runnable build without activating it; `urd package` creates archives from a clean Git commit.
+See the [local CLI guide](docs/development/server.md#local-cli).
 
 ## Start here
 
@@ -54,6 +56,11 @@ versions require automatic, recoverable migrations, never a reset or downgrade.
 Follow [AGENTS.md](AGENTS.md). Keep first-party code small, readable and responsive, with
 shared backend behavior across clients and source-based customization rather than an
 extension platform. Tests and helpers must not exceed application source size.
+
+**Cross-platform contract:** keep user-visible behavior the same on Windows, macOS and Linux,
+including builds and hot-swaps. Use native OS plumbing only where needed to provide that shared
+behavior. Cross-publishing or portable fixtures do not qualify native support; state exactly
+which platforms and flows have been tested.
 
 Settled Pie behavior is a reference, not a mandatory parity checklist. Preserve useful
 capabilities; challenge complexity with evidence rather than silently cutting scope.

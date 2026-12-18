@@ -99,7 +99,7 @@ produced 475 IDs passing `CanSelect`, **none** with a distinct name, context, ou
 effort list, image flag or price before reference enrichment. A separate synthetic embedding-only
 row also passed. This measured the parser and predicate, not the final picker or an account.
 
-Compare exact IDs in the two C# **source** catalogs, not the number of providers on the box:
+Comparing exact IDs in the two C# **source** catalogs gives different coverage:
 
 | OpenRouter chat snapshot | IDs | Also in public list | Comparable rates | Different base rates | Different context limits¹ |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -194,10 +194,13 @@ provider exchange, including a failed retry, needs its own accounting record.
 
 **Login is not a drop-in feature.** The Copilot OAuth flows in [PiSharp][sharp-login],
 [Pi.Ai][net-login] and [upstream Pi][pi-login] can try to enable unconfigured models during
-login. That conflicts with Urd's read-only discovery. Keep Urd's own sign-in, refresh and
-endpoint checks even in a successful protocol trial. Avoid SDK credential searches, implicit
-telemetry and provider-side storage. [Semantic Kernel][sk] supports manual tool invocation,
-but adding a second orchestrator or a hosted gateway does not solve those requirements.
+login. That conflicts with Urd's read-only discovery. Urd's [existing Copilot route][copilot-login]
+also relies on undocumented endpoints. Library support doesn't establish authorization or
+stability. For ChatGPT, preserve [Urd's registration][urd-login], host ID, actual app identity
+and [account-specific client reuse][siwc]. Don't substitute a Codex client or backend. Keep
+credential refresh and endpoint checks in Urd. Avoid implicit telemetry and provider-side
+storage. [Semantic Kernel][sk] supports manual tool invocation, but a second orchestrator
+doesn't solve those requirements.
 
 **Official comparators for new routes:** [Anthropic 13.22.0][anthropic-sdk] exposes JSON
 fragments and thinking signatures; [Google.GenAI 2.7.0][google-sdk] captures native parts;
@@ -205,6 +208,26 @@ fragments and thinking signatures; [Google.GenAI 2.7.0][google-sdk] captures nat
 redacted reasoning. Check the actual outgoing next request after reopening a profile. The
 AWS source revision was not pinned by its package metadata. These are source leads, not a
 verified restore, dependency graph or live qualification.
+
+### What can change on upgrade
+
+Check what changed on the wire, not how many releases a repository produced. These are
+source and .NET 10 dependency declarations, **not** a resolved graph or a binary audit.
+
+- [MEAI OpenAI 10.11.0][meai-now] accepts Urd's OpenAI 2.14.0. [11.1.0][meai-next] needs
+  OpenAI ≥2.15.0 and abstractions ≥11.1.0. Upgrade and rerun the failure fixtures together.
+- [PiSharp.AI][sharp] pins matching Contracts and Telemetry packages. The latter ships
+  [no-op and in-memory adapters][sharp-telemetry], not a network exporter. The [1.9.0.2
+  llama.cpp backport][sharp-upgrade] changed the CLI, not the AI project's C# files. Check
+  the actual package boundary and retain [catalog notices][sharp-notices] if copying data.
+- [Pi.Ai][pinet] depends on Pi.Telemetry. [1.9.0 → 1.10.0][net-upgrade] changed how Qwen
+  reasoning effort is sent under `chat_template_kwargs` and added an Anthropic OAuth tool-name
+  option. Compare the actual outgoing tools and reasoning fields after upgrades.
+- [LlmTornado's MEAI bridge 1.1.74][tornado-bridge] adds full MEAI and OpenTelemetry. The
+  [3.8.87 core package][tornado-spec] names `d014ceb`, one commit before the tag. The
+  [diff][tornado-diff] changes only three project version numbers. The [release workflow][tornado-build]
+  packs **before** committing and tagging those changes. This explains the different revisions;
+  it isn't evidence of a different protocol implementation.
 
 ## What the experiments show
 
@@ -408,6 +431,9 @@ test this.
 [qualification]: ../features/providers.md#qualification-and-open-gates
 [resilience]: ../architecture/provider-resilience.md
 
+[copilot-login]: ../features/providers.md#github-copilot-device-sign-in
+[urd-login]: ../../source/backend/harness/providers/authentication/ChatGptAuthentication.cs
+[siwc]: https://developers.openai.com/siwc/token-sharing-open-source/sign-in
 [plan-models]: https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference
 [plan-rules]: https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations
 [oa-list]: https://developers.openai.com/api/reference/resources/models/methods/list
@@ -424,7 +450,12 @@ test this.
 [aws-list]: https://docs.aws.amazon.com/bedrock/latest/APIReference/API_ListFoundationModels.html
 [aws-access]: https://docs.aws.amazon.com/bedrock/latest/APIReference/API_GetFoundationModelAvailability.html
 
+[meai-now]: https://www.nuget.org/packages/Microsoft.Extensions.AI.OpenAI/10.11.0
+[meai-next]: https://www.nuget.org/packages/Microsoft.Extensions.AI.OpenAI/11.1.0
 [sharp]: https://www.nuget.org/packages/PiSharp.AI/1.9.0.2
+[sharp-telemetry]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.Telemetry/PiSharp.Telemetry.csproj
+[sharp-upgrade]: https://github.com/jkelly/PiSharp/compare/v1.9.0.1...v1.9.0.2
+[sharp-notices]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/THIRD-PARTY-NOTICES.md
 [sharp-factory]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Providers/NativeProviderFactory.cs
 [sharp-in]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Providers/OpenAICompletionsWireSource.cs#L354-L566
 [sharp-out]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Protocols/OpenAICompletions/CompletionsTranscriptProjector.cs#L279-L347
@@ -435,6 +466,7 @@ test this.
 [sharp-ws]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Protocols/OpenAICodexResponses/OpenAICodexResponsesTransport.WebSocket.cs#L311-L343
 
 [pinet]: https://www.nuget.org/packages/Pi.Ai/1.10.0
+[net-upgrade]: https://github.com/AIDotNet/pi.net/compare/v1.9.0...v1.10.0
 [net-chat]: https://github.com/AIDotNet/pi.net/blob/d40ba1240a96cfbd5e962294aac6e10328631ab6/src/Pi.Ai/Api/OpenAiCompletions.cs#L1672-L1718
 [net-models]: https://github.com/AIDotNet/pi.net/blob/d40ba1240a96cfbd5e962294aac6e10328631ab6/src/Pi.Ai/Models/Models.cs#L322-L487
 [net-auth]: https://github.com/AIDotNet/pi.net/blob/d40ba1240a96cfbd5e962294aac6e10328631ab6/src/Pi.Ai/Models/ModelsAuth.cs#L239-L298
@@ -455,6 +487,10 @@ test this.
 [pi-public]: https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/providers/openai.ts
 
 [tornado]: https://www.nuget.org/packages/LlmTornado/3.8.87
+[tornado-bridge]: https://www.nuget.org/packages/LlmTornado.Microsoft.Extensions.AI/1.1.74
+[tornado-spec]: https://api.nuget.org/v3-flatcontainer/llmtornado/3.8.87/llmtornado.nuspec
+[tornado-diff]: https://github.com/lofcz/LlmTornado/compare/d014ceb7568e7871b5ddf45aafaeec4995e96419...0b6b2b0d7f8785d4535363e3c5dc1d454c616e11
+[tornado-build]: https://github.com/lofcz/LlmTornado/blob/0b6b2b0d7f8785d4535363e3c5dc1d454c616e11/.github/workflows/release.yml#L172-L201
 [tornado-client]: https://github.com/lofcz/LlmTornado/blob/d014ceb7568e7871b5ddf45aafaeec4995e96419/src/LlmTornado.Microsoft.Extensions.AI/TornadoChatClient.cs
 [tornado-auth]: https://github.com/lofcz/LlmTornado/blob/d014ceb7568e7871b5ddf45aafaeec4995e96419/src/LlmTornado/TornadoApi.cs#L51
 [tornado-list]: https://github.com/lofcz/LlmTornado/blob/d014ceb7568e7871b5ddf45aafaeec4995e96419/src/LlmTornado/Model/ModelsEndpoint.cs#L59-L97

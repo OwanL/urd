@@ -18,6 +18,7 @@
 - [Architecture audit](development/architecture-audit.md): source traces and owner decisions, including the CLI.
 - [Implementation plan](development/implementation-plan.md): delivery order, dependencies and verification gates.
 - [Error handling and diagnostics](development/error-handling-plan.md): working decisions, open questions and acceptance cases.
+- [Provider integration](development/provider-integration.md): working comparison of provider libraries, account discovery, model metadata and streaming transports.
 
 ## Features
 

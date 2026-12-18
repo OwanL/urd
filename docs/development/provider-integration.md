@@ -3,23 +3,21 @@
 19 December 2026 · Research and proposed trials, not a migration decision. [Providers](../features/providers.md)
 owns current behaviour and qualification; [usage](../features/usage.md) owns accounting.
 
-**Keep the connection and model picker in Urd. Compare libraries one protocol at a time.**
-None of the reviewed packages both discovers what a particular account can use and reliably
-supplies all the metadata, streaming and continuation behaviour Urd needs. A good stream
-adapter is still valuable. It shouldn't have to know how Urd stores a key, approves an edit
-or resumes a paused request.
+**Keep the Microsoft.Extensions.AI (MEAI) caller and existing logins. Fix stream validation
+before expanding provider coverage.** In offline tests Urd returned two tool calls despite
+an error in the stream, but rejected a scripted usage trailer matching OpenRouter's documented
+format. Neither failure requires a transport change to reproduce.
 
-- **Baseline:** the existing Microsoft.Extensions.AI (MEAI) boundary and official .NET clients.
-  Fix or rule out losses in Urd's own response capture before attributing them to an SDK.
-- **First challenger:** try PiSharp.AI offline on two-turn tool calls. Its source handles
-  several wire formats Urd needs, including two different kinds of private reasoning on Chat
-  Completions. Compare against the baseline, not against writing every protocol from scratch.
-- **Independent work:** improve per-account discovery and picker metadata regardless of the
-  stream library. Test warm continuation separately. Neither requires replacing working logins.
+1. Harden Chat Completions and scoped replay. Compare a repaired baseline with **PiSharp.AI**
+   first, not a blank implementation. Don't move working routes on source evidence alone.
+2. Make connect → discover → select one server-owned flow. A provider preset should be
+   sufficient for a known protocol and login. A new wire format needs a tested adapter.
+3. Measure draft visibility separately from request bytes. Keep HTTPS as the default.
 
-This compares repository code, package metadata, upstream source and provider documentation.
-No new candidate was installed or run inside Urd. The [earlier experiments](#what-the-experiments-show)
-used Urd's existing stack. No sign-in, paid test or account change is part of this review.
+The [offline experiments](#what-the-experiments-show) used Urd at `94f329e7` with scripted
+transports and dummy credentials. Catalog comparisons used public data. No competing package
+was installed or run, no account was accessed and no inference was requested for these tests.
+The older live observations below are separate.
 
 ## Comparison at a glance
 
@@ -52,13 +50,17 @@ Compare each option against one user journey, not the size of its provider list:
    reasoning choices and reveal limits, modalities, tools and prices [on demand][details].
    A refresh must not silently replace a saved choice or change an active request.
 
-**CLI qualification:** the reviewed checkout's in-progress `ProviderCommands` separates
-`providers list` / `inspect`, `add` / `add-custom`, `sign-in` / `sign-in-status` or `set-key`,
-cached `models`, network `refresh` and potentially billable `test`. `sign-in` prints a private
-handoff, so it is not a safe agent status query. Its model list is narrower than the picker.
-Check `urd providers --help` on the actual build: the older portable CLI inspected did not
-advertise this group. Aim for the same server-owned setup and discovery from either surface,
-not a second SDK-specific CLI or separate browser settings.
+**Current gaps.** `94f329e7` has [provider HTTP routes][routes], not a provider CLI.
+`ProviderCommands` was work in progress outside that commit; check `urd providers --help` on
+an actual installation. Separate a private sign-in handoff from a redacted status check,
+cached reads from network refresh, and both from a potentially billable model test. First
+setup must work without an agent, which may not have a model yet.
+
+[Saving a key][manager] cancels obsolete work but doesn't start discovery. [The picker][picker-read]
+can trigger it; Copilot has a post-login path. Reuse the manager's in-flight refresh and grant
+check, and trigger **once per newly ready binding or grant**, including keyless servers.
+Offer explicit retry. A manual ID also needs a path through selection: assigned models today
+require an exact catalog entry. Don't treat an unavailable list as permission to bypass a denial.
 
 ## Discovery is not a price list
 
@@ -82,10 +84,39 @@ announcements of support. Direct Claude subscription login is [not selected](../
 | GitHub Copilot | [Account `/models`][copilot] on the allowlisted service-token origin. Check picker flag, policy and supported endpoints. Keep per-model Responses, Chat Completions or Messages, context, output ceiling and adaptive thinking. | Undocumented standalone route. Don't enable models, infer tool support from visibility or switch protocol on failure. |
 | OpenAI API key | [List models][oa-list] with the configured credentials. Treat IDs as candidates; enrich exact matches. | The list isn't a chat-only catalog, price sheet or reasoning menu. A key doesn't grant plan access. |
 | Custom / Ollama | Compatible `/models` if present; Urd can read [Ollama tags][ollama] on the same server for cloud identity. | A custom endpoint can omit listing or return only IDs. Never send its credentials to another host to fill gaps. Distinguish local from cloud execution. |
-| OpenRouter | Compare [model metadata][router-list] (modalities, parameters, limits, pricing) with authenticated `/models/user` for that key and region. | A [Pi helper][router-helper] returns the full catalog on 401/403/404. Don't present that fallback as account access. Verify units and routing constraints. |
+| OpenRouter | Use [authenticated `/models/user`][router-user] for that key, region and routing policy. Compare with [public metadata][router-list]. | A [Pi helper][router-helper] returns the full catalog on 401/403/404. Don't present that fallback as account access. Verify units and routing constraints. |
 | Direct Anthropic API | [List models][anthropic-list] and read [capabilities and token limits][anthropic-info] when supplied. | Separate API key and Messages contract. A Copilot model named Claude doesn't grant direct access. |
 | Gemini / Vertex | [Gemini model metadata][gemini-list] includes generation methods and token limits. For Vertex, qualify the actual cloud project, region, identity and endpoint. | Public Gemini IDs are not a list of permitted Vertex deployments. Confirm the exact API and version for tools and thinking. |
 | Azure / Bedrock | Azure: [resource deployments][azure-list], not base model IDs. Bedrock: [regional list][aws-list] plus [availability][aws-access] for authorization, agreement and entitlement. | Management permissions may differ from inference. Allow explicit deployment/profile configuration rather than expanding access or treating a denied list as empty. |
+
+### What the generic model list misses
+
+On 19 December the public OpenRouter text-output snapshot had **475 unique IDs**. All reported
+context limits; 417 advertised `tools`, 347 accepted images and 260 supplied an effort list.
+Of 369 rows with reasoning metadata, 109 omitted that list. These are advertised features,
+not tested access. Returning this body from a fake `/v1/models` to Urd's generic [probe][probe]
+produced 475 IDs passing `CanSelect`, **none** with a distinct name, context, output limit,
+effort list, image flag or price before reference enrichment. A separate synthetic embedding-only
+row also passed. This measured the parser and predicate, not the final picker or an account.
+
+Compare exact IDs in the two C# **source** catalogs, not the number of providers on the box:
+
+| OpenRouter chat snapshot | IDs | Also in public list | Comparable rates | Different base rates | Different context limits¹ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [PiSharp.AI 1.9.0.2][sharp-rows] | 420 | 404 | 398 | 49 | 16 |
+| [Pi.Ai 1.10.0][net-rows] | 389 | 323 | 317 | 60 | 20 |
+
+¹ Both difference columns use only comparable rows. Join `chat:` entries by exact `id`, exclude
+negative public prompt or completion rates (six overlaps each), multiply each per-token USD
+rate by one million and compare the pair with `cost.input/output`; compare `context_length`
+with `contextWindow`. Zero is not a missing rate. Differences can reflect routing, effective
+date or pricing tiers; neither source is a bill. The public snapshot (`data`, 475 of 475,
+no next page) had SHA-256 `d682d700a1d82c2bebf49d721fd556ca2a5de69e1a4f5591f314220066799ad0`.
+
+**Parsing more fields alone won't fix selection.** With a synthetic model reporting `SupportsImages=false`
+and a price but no reference metadata, [`ReadModels`][provider] returned unknown images and no
+price; `ResolveSelection` allowed images. Preserve explicit route restrictions through enrichment
+and selection. Keep the reference estimate distinct from the provider's own rate.
 
 ### Merge rules for the picker and CLI
 
@@ -177,17 +208,53 @@ verified restore, dependency graph or live qualification.
 
 ## What the experiments show
 
-**Replay, offline.** On the 15 December portable build, scripted Chat Completions streams
-contained two indexed calls. Both IDs and result associations survived. The native SDK update
-exposed [OpenRouter `reasoning_details`][router-reasoning] and a Gemini-compatible
-`tool_calls[i].extra_content.google.thought_signature` in separate fixtures. Urd warned about
-unsupported data and lost those fields while rebuilding the assistant message. Restoring just
-the missing data in memory made [existing replay][projection] send it in the original scope,
-not after a generation change. This was a JSON round trip, not a database restart or provider
-acceptance test. [Native Google signatures][google-signatures] are a separate wire format.
-Test [capture][capture] and [stream state][state] before changing the transport.
+### Chat Completions: reject errors before releasing tools
 
-**Tool timing, live Urd probes on 18 December.** Ten cold first turns on public ChatGPT
+37 synthetic cases through [OpenAIInferenceClient][inference] with a scripted HTTP handler,
+then the same cases against an experimental change in a disposable copy. One initial send per
+case. No tool execution, session retry loop or real provider. The observation point was the
+adapter's final update, **not** an authorized or executed action.
+
+| Input | Urd at `94f329e7` | Experimental change only |
+| --- | --- | --- |
+| Two valid calls, ordinary `tool_calls` finish, top-level `error` before `[DONE]` | Returned both calls in **five** variants | Rejected all five |
+| `error` with explicit `finish_reason: "error"` | Rejected | Rejected |
+| [OpenRouter usage trailer][router-stream] repeating a successful finish, empty content, same ID | Rejected text and tool fixtures after observing usage | Accepted both, one usage observation each |
+| Wrong trailer ID, conflicting finish, late text or late call | Rejected | Rejected |
+| Malformed arguments, duplicate call ID, missing finish, duplicate plain finish or output limit | No successful final calls | Same |
+| Blocked body + Stop; HTTP 429 | Cancelled without releasing the body gate; rate limited without hidden resend | Same |
+
+To reproduce the first row, start with two indexed, interleaved calls and a usage-only frame.
+Insert `data: {"error":{"message":"synthetic","type":"server_error","code":"server_error"}}`
+before or after the finish, add `event: error` or `choices: []` to the latter, or put `error`
+on the finish itself. These intentionally contradictory streams test fail-closed behaviour,
+not the frequency of a vendor bug. A post-`[DONE]` frame wasn't consumed; clean EOF after a
+finish also succeeded without `[DONE]`. Define the completion boundary per protocol.
+
+**Don't ship the experiment.** The SDK exposed the pre-end errors, so [stream validation][state]
+could reject them. But throwing immediately lost subsequent usage. A second, conflicting
+usage-only frame after a matching trailer still produced two observations and success. The
+narrow match also rejected `native_finish_reason: "end_turn"` paired with normalized `stop`.
+Validate identity and both finish fields against the original event, not against each other.
+Only admit documented accounting trailers for the right route. Preserve known usage on failure
+without allowing further output, unbounded draining or double charging.
+
+### Replay: inspect the next request
+
+The 15 December portable result reproduced at `94f329e7`. Serialize `LlmProviderResponse`
+to a temporary SQLite table, close and reopen, restore the assistant, append both tool results
+and inspect the next outbound JSON. Interleaved calls kept their IDs and result associations;
+Copilot `reasoning_opaque` survived. The SDK exposed [OpenRouter `reasoning_details`][router-reasoning]
+and Gemini-compatible `tool_calls[i].extra_content.google.thought_signature`, but Urd's
+[capture][capture] lost them. With bounded capture of whole, ordered details and a signature
+on just one call, [existing replay][projection] sent the markers in the original scope only.
+Changing connection, generation, API or requested model independently removed them while both
+results remained. This wasn't a profile restart, split-record test, [native Gemini][google-signatures]
+round trip or provider acceptance test.
+
+### Tool drafts: distinguish provider, buffer and browser
+
+**Earlier live probes, 18 December.** Ten cold first turns on public ChatGPT
 Responses (`store:false`, same model and effort, synthetic edit declaration, no execution).
 The client recorded complete SSE lines or socket messages before SDK interpretation:
 
@@ -201,17 +268,29 @@ No adapter could show earlier argument prefixes for those seven batches. This sm
 doesn't establish a general batching rule, warm performance, browser paint times or the cause
 of the earlier ten-minute waits. No request in this comparison stalled.
 
-[ToolDraftBuffer][drafts] already tracks up to 16 preview slots, publishes initial identities
-and coalesces intermediate changes over 75 ms. [The transcript][tail] replaces previews with
-durable rows. Test first provider fragment → first draft → first visible row separately.
+**Offline adapter → [ToolDraftBuffer][drafts].** Two `edit` calls per response; send identity,
+55 bytes of arguments, then the final 6 bytes immediately or 150 ms later. Start B 160 ms
+after A's arguments. Three measured runs per spacing on each of Chat Completions, Responses
+and Copilot Messages. A draft callback exposed the **partial** arguments for **0/18** calls
+in the burst case and **18/18** with the gap. Identities still appeared in both. The buffer
+has 16 slots and coalesces changes over 75 ms. Responses and Messages marked A drafted before
+B began; Chat Completions marked both at finish. All final pairs followed body disposal.
+
+**Offline Chromium, separate component test.** With two synthetic `write` drafts in the real
+transcript viewport, both payloads were visible. Changing A to Drafted with identical argument
+text left its header, removed its [preview][preview] and moved B up 22 px (A: 48 → 26 px).
+This proves a UI transition, not server ordering or end-to-end latency. Test retaining a
+bounded last preview until [promotion or discard][tail], without implying execution. Trace
+first useful fragment → draft publication → synchronized frame → paint on the same turn.
+
 Multiple calls, fragmented arguments, legal interleaving and permission to run concurrently
-are four different properties. For example, [Claude eager input streaming][eager] is a
-per-tool option, not proof that Copilot forwards it. Never run partial JSON, a repaired `{}`
-or an apparently complete call before clean terminal validation, cleanup and Urd authorization.
+are different properties. [Claude eager input streaming][eager] is a per-tool option, not
+proof that Copilot forwards it. Never run partial JSON, a repaired `{}` or an apparently
+complete call before clean terminal validation, cleanup and Urd authorization.
 
 ## When a WebSocket actually saves work
 
-**Production ChatGPT inference uses HTTPS and full history.** The [server][server] uses the
+**At `94f329e7` the default ChatGPT path uses HTTPS and full history.** The [server][server] uses the
 public [ProviderManager constructor][manager], which leaves the internal `connectSocket`
 delegate null. [Inference][inference] checks it before opening a socket. [Socket run][socket]
 and [continuation][continuation] are injectable test paths. The pinned [.NET Responses client][oa-stream]
@@ -236,6 +315,23 @@ items against the new prefix. Only on a match send the prior response ID plus th
 (e.g. tool results). Urd's test path still serializes and hashes the full input locally.
 Smaller frames don't prove less CPU, fewer billed tokens, prompt-cache hits or earlier output.
 
+**Offline byte counts.** Twelve scripted tool exchanges, 64 KiB initial user message, 12 KiB
+function description, one reasoning item and one tool call per reply, `store:false`. Count
+UTF-8 request bodies or outgoing JSON frames, excluding headers and network framing. Nine
+measured loops per cell yielded identical counts:
+
+| Result per call | HTTP full history | Socket full history¹ | Socket with suffix reuse | Reduction vs HTTP |
+| --- | ---: | ---: | ---: | ---: |
+| 1 KiB | 1,025,148 B | 1,026,504 B | 229,942 B | 77.6% |
+| 16 KiB | 2,038,908 B | 2,040,264 B | 398,902 B | 80.4% |
+
+¹ Same byte counts with fresh sockets and with a single socket forced to miss by varying a
+fixed-length tool description. With stable inputs, requests 2–12 referenced the preceding
+response and sent just the new tool result as input. In separate runs a tool change or
+closing the socket **before** turn 7 sent full input on 7 and resumed reuse on 8. No real
+network, handshake or in-flight loss was simulated. The saving came from sending only the new input,
+not from keeping the socket open.
+
 Invalidate on credential or binding change, socket loss, mismatched tools/instructions,
 compaction, branch change, incomplete turn or restart. Keep local history authoritative.
 Use full history when reuse is unavailable **before send**. After an uncertain send, don't
@@ -244,17 +340,17 @@ Preserve separate transport-silence and model-progress checks; heartbeats aren't
 
 ## Qualification order and stopping rules
 
-1. **Reproduce before replacing.** Use scripted handlers, inert declarations, dummy credentials
-   and an owned temporary profile. Save, close, reopen and inspect the next outgoing body.
-   Include interleaved calls, ordered and encrypted reasoning, per-part signatures, opaque
-   Copilot data and old records. Allowlist and bound native data; don't persist arbitrary SDK
-   objects. Change connection, generation, API and requested model independently. Portable
-   text and paired calls remain; private data must not cross scopes.
-2. **Run the same fixtures against the baseline and PiSharp.AI.** Include absent, duplicate
-   and conflicting terminals, late usage and errors, malformed calls, cancellation at headers,
-   body and disposal, stale grants, slow consumers and disconnect. Require zero unauthorized
-   effects, no hidden sends, correct provisional retraction and one receipt per exchange.
-   Reject a route if it needs a second parser or weakens error, memory or cancellation bounds.
+1. **Turn the failing fixtures into regression tests.** Extend [stream tests][stream-tests]
+   through a real session with inert tools. Assert zero dispatch on errors, retracted drafts,
+   no hidden sends and one usage record per exchange. Verify [replay][replay-tests] after an
+   owned profile restart with old records, split details, per-part signatures and opaque
+   Copilot data. Bound and allowlist native data; never persist arbitrary SDK objects.
+2. **Run the same fixtures against the repaired baseline and PiSharp.AI.** First try
+   `length` followed by `stop`, malformed arguments on an all-optional tool, and absent vs
+   explicit zero vs partial usage. The [PiSharp reader][sharp-in] can represent broken JSON
+   as `{}` plus an error; require that error to reach Urd. Check late failures, body and
+   disposal cancellation, slow consumers and disconnects. Reject a route if preserving the
+   evidence requires parsing the stream twice or weakening safety or memory bounds.
 3. **Exercise setup and picker independently.** Two accounts with disjoint lists, new IDs
    absent from packaged data, scope changes during refresh, pagination, empty, denied, offline,
    stale, unknown and free prices. Compare UI and CLI choices. Verify no policy writes, probes,
@@ -267,10 +363,18 @@ Preserve separate transport-silence and model-progress checks; heartbeats aren't
    retries and disconnects. Record durations and counts, not payloads. Keep HTTPS unless warm
    reuse materially improves repeated turns without worse tail waits, privacy or recovery.
 
-**Decision after the trial:** adopt only where the candidate removes more provider-specific
-code than it adds and passes the same safety checks. Otherwise retain the current adapter.
-No existing account needs to move to make that decision.
+**Decision after the trial:** if the roadmap is compatible servers, prefer reviewed presets
+and small protocol differences. If it includes multiple native protocols, measure the cost of
+adding the **second** one and performing the **first upstream upgrade**. Count retained Urd
+code, conversion and compatibility layers, dependency changes, debugging and rollback work,
+not just lines deleted on the first route. Adopt a shared library only if it reduces that work
+and passes the same safety tests. No plugin loader, sidecar or account migration is needed to
+test this.
 
+[stream-tests]: ../../source/tests/Urd.Backend.Tests/providers/OpenAIInferenceClientTests.cs
+[replay-tests]: ../../source/tests/Urd.Backend.Tests/providers/LlmProviderContextTests.cs
+[routes]: ../../source/hosting/server/ProviderRoutes.cs
+[picker-read]: ../../source/ui/providers/models/useModelOptions.ts
 [manager]: ../../source/backend/harness/providers/ProviderManager.cs
 [provider]: ../../source/backend/harness/providers/Provider.cs
 [discovery]: ../../source/ui/providers/models/ProviderCatalogDiscovery.ts
@@ -296,6 +400,7 @@ No existing account needs to move to make that decision.
 [state]: ../../source/backend/harness/providers/openai/ProviderStreamState.cs
 [drafts]: ../../source/backend/harness/execution/ToolDraftBuffer.cs
 [tail]: ../../source/ui/chat/transcript/TranscriptTailDrafts.ts
+[preview]: ../../source/ui/chat/transcript/TranscriptTail.tsx
 [server]: ../../source/hosting/server/Program.cs
 [socket]: ../../source/backend/harness/providers/openai/ChatGptSocketRun.cs
 [bridge]: ../../source/backend/harness/providers/openai/ResponsesSocketStream.cs
@@ -308,6 +413,9 @@ No existing account needs to move to make that decision.
 [oa-list]: https://developers.openai.com/api/reference/resources/models/methods/list
 [oa-stream]: https://github.com/openai/openai-dotnet/blob/2e77b08828145f658ec04e49aec87abb1543c553/OpenAI.Responses/src/Custom/ResponsesClient.cs#L226-L271
 [router-list]: https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties
+[router-user]: https://openrouter.ai/docs/api/api-reference/models/list-models-filtered-by-user-provider-preferences-privacy-settings-and-guardrails
+[sharp-rows]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Catalogs/Releases/1.9.0/openrouter.json
+[net-rows]: https://github.com/AIDotNet/pi.net/blob/d40ba1240a96cfbd5e962294aac6e10328631ab6/src/Pi.Ai/ModelData/openrouter.json
 [router-helper]: https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/providers/openrouter.ts#L17-L49
 [anthropic-list]: https://github.com/anthropics/anthropic-sdk-csharp/blob/dd9fe8d2135a15430670af02d4422b336e824a01/src/Anthropic/Services/ModelService.cs#L141-L174
 [anthropic-info]: https://github.com/anthropics/anthropic-sdk-csharp/blob/dd9fe8d2135a15430670af02d4422b336e824a01/src/Anthropic/Models/Models/ModelInfo.cs#L32-L143
@@ -318,7 +426,7 @@ No existing account needs to move to make that decision.
 
 [sharp]: https://www.nuget.org/packages/PiSharp.AI/1.9.0.2
 [sharp-factory]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Providers/NativeProviderFactory.cs
-[sharp-in]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Providers/OpenAICompletionsWireSource.cs#L422-L539
+[sharp-in]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Providers/OpenAICompletionsWireSource.cs#L354-L566
 [sharp-out]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Protocols/OpenAICompletions/CompletionsTranscriptProjector.cs#L279-L347
 [sharp-catalog]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Catalogs/CurrentModelCatalog.cs
 [sharp-refresh]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.ModelRuntime/Models/RemoteModelCatalog.cs#L146-L258
@@ -361,6 +469,7 @@ No existing account needs to move to make that decision.
 [google-sdk]: https://github.com/googleapis/dotnet-genai/blob/e7fc858ec89c07eb8389c4fa458e12b21dccad9f/Google.GenAI/GoogleGenAIChatClient.cs#L622-L680
 [aws-sdk]: https://www.nuget.org/packages/AWS.Bedrock.MEAI/1.2.0
 [aws-stream]: https://github.com/aws/aws-dotnet-ai/blob/b6fe3433c8fdbe77833c40eedabd9c866c02ddf5/src/AWS.Bedrock.MEAI/BedrockChatClient.cs#L325-L468
+[router-stream]: https://openrouter.ai/docs/api_reference/streaming
 [router-reasoning]: https://openrouter.ai/docs/guides/best-practices/reasoning-tokens
 [google-signatures]: https://aistudio.google.com/docs/thought-signatures?generate-content=true#openai
 [eager]: https://platform.claude.com/docs/en/agents-and-tools/tool-use/fine-grained-tool-streaming

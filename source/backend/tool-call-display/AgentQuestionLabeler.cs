@@ -4,7 +4,12 @@ namespace Urd.Core.ToolCallDisplay;
 
 internal static class AgentQuestionLabeler {
   internal static ToolCallLabel CreateAsk(JsonElement arguments) {
-    if (!TryGetText(arguments, "recipient", out string recipient, out bool recipientTruncated) ||
+    bool hasRecipient = arguments.TryGetProperty("recipient", out JsonElement title);
+    if (hasRecipient && arguments.TryGetProperty("recipient_name", out JsonElement alias) && !JsonElement.DeepEquals(title, alias))
+      return FallbackAsk();
+
+    string key = hasRecipient ? "recipient" : "recipient_name";
+    if (!TryGetText(arguments, key, out string recipient, out bool recipientTruncated) ||
         string.IsNullOrWhiteSpace(recipient) ||
         !TryGetText(arguments, "prompt", out string prompt, out bool promptTruncated))
       return FallbackAsk();

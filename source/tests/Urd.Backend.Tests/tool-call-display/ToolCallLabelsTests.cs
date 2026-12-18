@@ -232,6 +232,18 @@ public sealed class ToolCallLabelsTests {
     Assert.Equal("answerAgent", answerJson.RootElement.GetProperty("icon").GetString());
   }
 
+  [Fact]
+  public void AgentQuestionLabelsRecogniseRecipientNameButNeverGuessBetweenConflictingTitles() {
+    ToolCallLabel ask = ToolCallLabels.Create("ask_agent",
+        """{"recipient_name":"Reviewer","prompt":"Check this"}""", null);
+    ToolCallLabel conflict = ToolCallLabels.Create("ask_agent",
+        """{"recipient":"One","recipient_name":"Two","prompt":"Check this"}""", null);
+
+    Assert.Equal("Reviewer", ask.Title);
+    Assert.Equal("Check this", ask.Detail);
+    Assert.Equal("ask_agent", conflict.Title);
+  }
+
   [Theory]
   [InlineData("ask_agent", ToolCallIcon.AskAgent)]
   [InlineData("answer_agent", ToolCallIcon.AnswerAgent)]

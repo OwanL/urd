@@ -270,6 +270,15 @@ void test("accepts Windows search line endings and signed shell exit codes", () 
   if (command.kind === "command") assert.equal(command.badge, "Command exited with code -1.");
 });
 
+void test("shows the ask_agent recipient alias without guessing between conflicting titles", () => {
+  const args = { recipient_name: "Reviewer", prompt: "Check" };
+  const ask = build("ask_agent", json(args), null, "running");
+  assert.equal(ask.kind, "agent");
+  assert.equal(ask.heading, "To Reviewer");
+  const conflict = build("ask_agent", json({ ...args, recipient: "Other" }), null, "failed");
+  assert.equal(conflict.kind, "generic");
+});
+
 void test("presents ask_user, agent coordination tools and empty generic args cleanly", () => {
   const ask = build(
     "ask_user",

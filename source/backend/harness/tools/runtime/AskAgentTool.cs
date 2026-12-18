@@ -32,7 +32,7 @@ internal sealed class AskAgentTool : HarnessTool {
       arguments.TryGetProperty("wake", out JsonElement wake) && wake.ValueKind == JsonValueKind.False;
 
   public override async Task<ToolOutput> RunAsync(JsonElement arguments, HarnessToolContext context, CancellationToken cancellation) {
-    string recipient = ToolArguments.RequireString(arguments, "recipient");
+    string recipient = ReadRecipient(arguments);
     string prompt = ToolArguments.RequireString(arguments, "prompt");
     // Unlike omission, an explicit null is rejected: the default wakes, and waking starts the recipient.
     if (arguments.TryGetProperty("wake", out JsonElement wakeValue) && wakeValue.ValueKind is JsonValueKind.Null)
@@ -42,5 +42,15 @@ internal sealed class AskAgentTool : HarnessTool {
     return result.Error is { } error
         ? new ToolOutput(error, [], IsError: true)
         : new ToolOutput(result.Answer ?? "The question was answered without an answer.", []);
+  }
+
+  private static string ReadRecipient(JsonElement arguments) {
+    if (!arguments.TryGetProperty("recipient_name", out _))
+      return ToolArguments.RequireString(arguments, "recipient");
+
+    string alias = ToolArguments.RequireString(arguments, "recipient_name");
+    if (arguments.TryGetProperty("recipient", out _) && ToolArguments.RequireString(arguments, "recipient") != alias)
+      throw new ArgumentException("recipient and recipient_name disagree. Supply only recipient.");
+    return alias;
   }
 }

@@ -15,13 +15,15 @@ namespace Urd.Backend.Tests.Execution;
 // background scheduling, the generic background option is honoured, and the decided mode
 // reaches the harness tool context.
 public sealed class AskAgentSchedulingTests {
-  [Fact]
-  public async Task WakeFalseForcesBackgroundBeforeTheDurableClaim() {
+  [Theory]
+  [InlineData("recipient")]
+  [InlineData("recipient_name")]
+  public async Task WakeFalseForcesBackgroundBeforeTheDurableClaim(string recipientKey) {
     ScheduleRun run = await RunSessionAsync(
     [
       new FunctionCallContent("probe", "probe", new Dictionary<string, object?> { ["background"] = true }),
       new FunctionCallContent("ask", "ask_agent", new Dictionary<string, object?> {
-        ["recipient"] = "other", ["prompt"] = "why?", ["wake"] = false
+        [recipientKey] = "other", ["prompt"] = "why?", ["wake"] = false
       })
     ]);
 
@@ -32,6 +34,35 @@ public sealed class AskAgentSchedulingTests {
     Assert.Equal("other", run.Questions.Recipient);
     Assert.Equal("why?", run.Questions.Prompt);
     Assert.Contains("the answer", run.AskResultJson, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task MatchingRecipientNamesAreAccepted() {
+    ScheduleRun run = await RunSessionAsync(
+    [
+      new FunctionCallContent("ask", "ask_agent", new Dictionary<string, object?> {
+        ["recipient"] = "parent", ["recipient_name"] = "parent", ["prompt"] = "why?"
+      })
+    ]);
+
+    Assert.Equal("parent", run.Questions.Recipient);
+    Assert.True(run.Questions.Wake);
+  }
+
+  [Theory]
+  [InlineData("reviewer", "Reviewer", "recipient_name")]
+  [InlineData(null, "Reviewer", "recipient must be a string")]
+  [InlineData("Reviewer", null, "recipient_name must be a string")]
+  public async Task ConflictingOrInvalidRecipientsDoNotSendAQuestion(string? recipient, string? alias, string error) {
+    ScheduleRun run = await RunSessionAsync(
+    [
+      new FunctionCallContent("ask", "ask_agent", new Dictionary<string, object?> {
+        ["recipient"] = recipient, ["recipient_name"] = alias, ["prompt"] = "why?"
+      })
+    ]);
+
+    Assert.Null(run.Questions.Recipient);
+    Assert.Contains(error, run.AskResultJson, StringComparison.Ordinal);
   }
 
   [Fact]

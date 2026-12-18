@@ -379,10 +379,13 @@ export function buildToolInspectionPresentation(
     };
   }
   if (name === "ask_agent" && typeof data.prompt === "string") {
+    if ("recipient" in data && "recipient_name" in data && data.recipient !== data.recipient_name)
+      return generic();
+    const recipient = data.recipient ?? data.recipient_name;
     return {
       ...common,
       kind: "agent",
-      heading: typeof data.recipient === "string" && data.recipient ? `To ${data.recipient}` : null,
+      heading: typeof recipient === "string" && recipient ? `To ${recipient}` : null,
       tag: data.wake === false ? "no wake" : null,
       prompt: data.prompt,
     };

@@ -5,6 +5,8 @@ using System.Text.Json.Serialization;
 namespace Urd.Core.Providers;
 
 internal enum ProviderArgumentRejection { MissingArguments, InvalidArgumentsJson, ArgumentsNotObject }
+internal sealed record ProviderStreamFailure(ProviderStreamTerminalErrorCode Code, ProviderFailureKind Classification,
+    string? FollowingUpdate);
 
 // Safe to persist: no exception messages, URLs, credentials or request content.
 public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, Guid? SessionId, string Transport,
@@ -14,6 +16,8 @@ public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, 
   public ProviderStreamActivity? StreamActivity { get; init; }
   public ProviderStreamTerminal? WireTerminal { get; init; }
   public ProviderStreamTerminalKind? SdkTerminal { get; init; }
+  [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  internal ProviderStreamFailure? StreamFailure { get; init; }
   public int? WebSocketCloseStatus { get; init; }
   public bool? WebSocketReused { get; init; }
   public CompletedOutputLimit? CompletedOutputLimit { get; init; }

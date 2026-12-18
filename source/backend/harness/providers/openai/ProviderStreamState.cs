@@ -28,6 +28,8 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   private ResponseItem[]? output;
   private ResponsesAnnotationObservations? annotations;
   private ChatResponseUpdate? terminal;
+  private string? responseId;
+  private bool allowFailureTrailer;
   private bool toolFinish;
   private string? reasoningField;
   private string? reasoningOpaque;
@@ -38,11 +40,12 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
 
   internal bool InvalidArgumentsJson { get; private set; }
   internal bool ChatHitOutputLimit { get; private set; }
+  internal ResponsesStreamError? ResponseFailure { get; private set; }
 
   internal ChatResponseUpdate? Accept(ChatResponseUpdate update) {
     if (scope.Api == LlmApi.OpenAIResponses) AcceptResponses(update);
     else AcceptChat(update);
-    if (ChatHitOutputLimit) return null;
+    if (ChatHitOutputLimit || ResponseFailure is not null) return null;
     foreach (var content in update.Contents) {
       switch (content) {
         case TextContent value:
@@ -76,11 +79,14 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   }
 
   private void AcceptResponses(ChatResponseUpdate update) {
-    if (terminal is not null) throw Invalid("response update after terminal");
+    if (terminal is not null || ResponseFailure is not null) throw Invalid("response update after terminal");
     if (update.RawRepresentation is StreamingResponseOutputTextDeltaUpdate or StreamingResponseFunctionCallArgumentsDeltaUpdate
         or StreamingResponseReasoningTextDeltaUpdate or StreamingResponseReasoningSummaryTextDeltaUpdate)
       consecutiveOpaqueItems = 0;
     switch (update.RawRepresentation) {
+      case StreamingResponseCreatedUpdate created:
+        responseId = created.Response?.Id;
+        break;
       case StreamingResponseCompletedUpdate completed:
         if (completed.Response?.Status != ResponseStatus.Completed) throw Invalid("response status is not completed");
         if (completed.Response.Error is not null) throw Invalid("completed response includes provider error");
@@ -99,10 +105,12 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       case StreamingResponseIncompleteUpdate:
         throw new ProviderOperationException(ProviderFailure.IncompleteResponse);
       case StreamingResponseFailedUpdate failed:
-        throw ProviderOperationException.FromProviderStreamError(failed.Response?.Error?.Code.ToString(),
-            failed.Response?.Error?.Message, failed.Response?.Error?.Param, credentials);
+        Reject(ResponsesStreamError.Read(failed, credentials));
+        break;
       case StreamingResponseErrorUpdate error:
-        throw ResponsesStreamError.Read(error, credentials);
+        Reject(ResponsesStreamError.Read(error, credentials));
+        allowFailureTrailer = true;
+        break;
       case StreamingResponseOutputItemAddedUpdate added:
         draftCapture?.Added(added.OutputIndex, added.Item);
         break;
@@ -132,6 +140,25 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       case null:
         throw Invalid("missing native response update");
     }
+  }
+
+  private void Reject(ResponsesStreamError error) {
+    if (!error.MatchesResponse(responseId)) throw Invalid("response ID mismatch");
+    ResponseFailure = error;
+  }
+
+  // Only a standalone error can be followed by a failure summary, never a second envelope.
+  internal void AcceptFailureTrailer(object? update) {
+    if (!allowFailureTrailer || ResponseFailure is null) throw Invalid("response update after terminal");
+    var trailer = update switch {
+      StreamingResponseErrorUpdate error => ResponsesStreamError.Read(error, credentials),
+      StreamingResponseFailedUpdate failed when failed.Response?.Status == ResponseStatus.Failed &&
+          !string.IsNullOrEmpty(failed.Response.Id) =>
+          ResponsesStreamError.Read(failed, credentials),
+      _ => null
+    };
+    if (trailer is null || !ResponseFailure.Matches(trailer, responseId)) throw Invalid("response update after terminal");
+    allowFailureTrailer = false;
   }
 
   private void AcceptChat(ChatResponseUpdate update) {
@@ -204,6 +231,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       native.Patch.TryGetJson(path, out ReadOnlyMemory<byte> json) ? JsonSerializer.Deserialize<string>(json.Span) : null;
 
   internal ChatResponseUpdate Complete() {
+    if (ResponseFailure is not null) throw ResponseFailure.Exception;
     if (ChatHitOutputLimit) throw new ProviderOperationException(ProviderFailure.IncompleteResponse);
     if (terminal is null) throw ProviderOperationException.StreamInterrupted();
     var calls = scope.Api == LlmApi.OpenAIResponses ? ResponseCalls() : chatCalls;

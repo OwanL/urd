@@ -183,6 +183,92 @@ public sealed class OpenAIInferenceClientTests {
       await Rejected(Responses([Message, Call], terminal), failure, options: Options(tools: true));
 
   [Theory]
+  [InlineData("response.completed")]
+  [InlineData("response.incomplete")]
+  [InlineData("response.output_text.delta")]
+  [InlineData("response.function_call_arguments.delta")]
+  [InlineData("response.failed", "insufficient_quota")]
+  [InlineData("error", "invalid_request_error")]
+  [InlineData("error", "api_error")]
+  [InlineData("error", "server_error", true)]
+  public async Task ConflictingUpdatesAfterErrorInvalidateTheStreamAndWithholdCalls(string type, string? code = null,
+      bool appendDelta = false) {
+    string wire = Responses([Message, Call], terminal: null) +
+        Event("error", new { type = "error", sequence_number = 4, code = "server_error", message = "private failure" });
+    string delta = Event("response.output_text.delta", new {
+      type = "response.output_text.delta", sequence_number = 6, item_id = "msg_fixture", output_index = 0,
+      content_index = 0, delta = "never show"
+    });
+    wire += type switch {
+      "error" => Event(type, new { type, sequence_number = 5, code, message = "private failure" }),
+      "response.output_text.delta" => delta,
+      "response.failed" => FailedResponse(5, code: code!),
+      "response.function_call_arguments.delta" => Event(type, new {
+        type, sequence_number = 5, output_index = 1, item_id = "fc_fixture", delta = "{}"
+      }),
+      _ => Event(type, new {
+        type, sequence_number = 5, response = new {
+          id = "resp_fixture", @object = "response", created_at = 1700000000, model = "fixture-model",
+          status = type.Split('.')[1], output = Array.Empty<object>()
+        }
+      })
+    };
+    if (appendDelta) wire += delta;
+    List<ProviderDiagnostic> diagnostics = [];
+    var failure = await Rejected(wire, ProviderFailure.InvalidProviderResponse, options: Options(tools: true),
+        reason: "response update after terminal", diagnose: diagnostics.Add, expectedText: "hello");
+    Assert.Equal(ProviderFailureKind.Permanent, failure.FailureKind);
+    var diagnostic = Assert.Single(diagnostics);
+    Assert.Equal(ProviderStreamTerminalKind.StandaloneError, diagnostic.SdkTerminal);
+    Assert.Equal(ProviderStreamTerminalErrorCode.ServerError, diagnostic.StreamFailure?.Code);
+    Assert.DoesNotContain("private failure", JsonSerializer.Serialize(diagnostic), StringComparison.Ordinal);
+  }
+
+  [Theory]
+  [InlineData("resp_other", null)]
+  [InlineData("resp_fixture", "different-field")]
+  public async Task RepeatedFailureMustReferToTheSameResponseAndParameter(string responseId, string? param) {
+    string wire = ResponseStream(terminal: "error") + Event("error", new {
+      type = "error", sequence_number = 3, response_id = responseId, code = "server_error", message = "synthetic-private", param
+    });
+    var failure = await Rejected(wire, ProviderFailure.InvalidProviderResponse, reason: "response update after terminal");
+    Assert.Equal(ProviderFailureKind.Permanent, failure.FailureKind);
+  }
+
+  [Theory]
+  [InlineData("error")]
+  [InlineData("response.failed")]
+  [InlineData("duplicate")]
+  public async Task UnrelatedOrRepeatedFailedEnvelopeCannotSupplyUsageOrAuthorizeRetry(string scenario) {
+    string wire = ResponseStream(terminal: null) + (scenario switch {
+      "error" => Event("error", new { type = "error", sequence_number = 2, response_id = "resp_other", code = "server_error" }),
+      "response.failed" => FailedResponse(2, "resp_other", 99),
+      _ => FailedResponse(2) + FailedResponse(3, totalTokens: 99)
+    });
+    using var handler = new ScriptedOpenAIHandler(wire);
+    using var http = new HttpClient(handler);
+    List<long?> totals = [];
+    var rejection = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
+      await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(State(), History(), Options(), default)) {
+        Assert.Null(update.FinishReason);
+        totals.AddRange(update.Contents.OfType<UsageContent>().Select(report => report.Details.TotalTokenCount));
+      }
+    });
+    Assert.Equal(ProviderFailure.InvalidProviderResponse, rejection.Failure);
+    Assert.Equal(ProviderFailureKind.Permanent, rejection.FailureKind);
+    if (scenario == "duplicate") Assert.Equal(13, Assert.Single(totals));
+    else Assert.Empty(totals);
+  }
+
+  [Fact]
+  public async Task ErrorAfterSuccessStillInvalidatesTheResponseAndWithholdsCalls() {
+    string error = Event("error", new { type = "error", sequence_number = 5, code = "server_error" });
+    var failure = await Rejected(Responses([Message, Call]) + error, ProviderFailure.InvalidProviderResponse,
+        options: Options(tools: true), reason: "response update after terminal");
+    Assert.Equal(ProviderFailureKind.Permanent, failure.FailureKind);
+  }
+
+  [Theory]
   [InlineData(ProviderRoute.ChatGpt, false, false)]
   [InlineData(ProviderRoute.ChatGpt, true, true)]
   [InlineData(ProviderRoute.Custom, true, false)]
@@ -330,6 +416,35 @@ public sealed class OpenAIInferenceClientTests {
     Assert.Equal(["stream-slow"], stages);
   }
 
+  [Theory]
+  [InlineData("server_error", "Transient")]
+  [InlineData("invalid_request_error", "Permanent")]
+  [InlineData("insufficient_quota", "Quota")]
+  public async Task BrokenStreamTailCannotChangeProviderRejection(string code, string kind) {
+    string wire = Event("error", new { type = "error", sequence_number = 0, code, message = "original error" });
+    using var handler = new ScriptedOpenAIHandler(wire) { FailAtEnd = true };
+    using var http = new HttpClient(handler);
+    var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
+      await foreach (var _ in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+          State(), History(), Options(), default)) Assert.Fail("Rejected stream yielded output.");
+    });
+    Assert.Equal(kind, error.FailureKind.ToString());
+    Assert.Contains("original error", error.Message, StringComparison.Ordinal);
+    Assert.Equal(1, handler.StreamDisposals);
+  }
+
+  [Fact]
+  public async Task FailedCleanupCannotRetryARejectedStream() {
+    using var handler = new ScriptedOpenAIHandler(ResponseStream(terminal: "error")) { FailOnDispose = true };
+    using var http = new HttpClient(handler);
+    var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
+      await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+          State(), History(), Options(), default)) Assert.Null(update.FinishReason);
+    });
+    Assert.Equal(ProviderFailureKind.Permanent, error.FailureKind);
+    Assert.Equal(1, handler.StreamDisposals);
+  }
+
   [Fact]
   public async Task FailedResponseAfterPartialTextIsTransientAfterDrain() {
     string wire = Responses(terminal: "response.failed", text: "discarded", itemDone: false);
@@ -358,10 +473,14 @@ public sealed class OpenAIInferenceClientTests {
   }
 
   [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task ChatLengthFinishBoundsTrailerReadAndWithholdsCalls(bool cancel) {
-    string wire = ChatCalls(finish: "length").Replace("data: [DONE]\n\n", "", StringComparison.Ordinal);
+  [InlineData(LlmApi.OpenAIChatCompletions, false)]
+  [InlineData(LlmApi.OpenAIChatCompletions, true)]
+  [InlineData(LlmApi.OpenAIResponses, false)]
+  [InlineData(LlmApi.OpenAIResponses, true)]
+  public async Task NegativeTerminalBoundsTrailerReadAndWithholdsCalls(LlmApi api, bool cancel) {
+    string wire = api == LlmApi.OpenAIResponses
+        ? Responses([Message, Call], terminal: null) + Event("error", new { type = "error", sequence_number = 4, code = "server_error" })
+        : ChatCalls(finish: "length").Replace("data: [DONE]\n\n", "", StringComparison.Ordinal);
     using var handler = new ScriptedOpenAIHandler(wire) { HoldAtEnd = true };
     using var http = new HttpClient(handler);
     using var stop = new CancellationTokenSource(TestTimeout);
@@ -376,7 +495,8 @@ public sealed class OpenAIInferenceClientTests {
     } else {
       clock.Advance(trailerDeadline);
       var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => request);
-      Assert.Equal(ProviderFailure.IncompleteResponse, failure.Failure);
+      Assert.Equal(api == LlmApi.OpenAIResponses ? ProviderFailure.ProviderUnavailable : ProviderFailure.IncompleteResponse,
+          failure.Failure);
     }
     Assert.Equal(TimeSpan.FromSeconds(1), trailerDeadline);
     Assert.Equal(1, handler.StreamDisposals);
@@ -386,7 +506,7 @@ public sealed class OpenAIInferenceClientTests {
 
     async Task ReadAsync() {
       await foreach (var update in new OpenAIInferenceClient(http, readClock: clock).GetStreamingResponseAsync(
-          State(LlmApi.OpenAIChatCompletions), History(), Options(tools: true), stop.Token))
+          State(api), History(), Options(tools: true), stop.Token))
         observed.Add(update);
     }
   }
@@ -688,7 +808,7 @@ public sealed class OpenAIInferenceClientTests {
   }
 
   private static async Task<ProviderOperationException> Rejected(string wire, ProviderFailure failure, ProviderState? state = null,
-      ChatOptions? options = null, string? reason = null, Action<ProviderDiagnostic>? diagnose = null) {
+      ChatOptions? options = null, string? reason = null, Action<ProviderDiagnostic>? diagnose = null, string? expectedText = null) {
     using var handler = new ScriptedOpenAIHandler(wire);
     using var http = new HttpClient(handler);
     List<ChatResponseUpdate> observed = [];
@@ -700,6 +820,7 @@ public sealed class OpenAIInferenceClientTests {
     });
 
     Assert.Equal(failure, error.Failure);
+    if (expectedText is not null) Assert.Equal(expectedText, string.Concat(observed.Select(update => update.Text)));
     if (reason is not null) {
       Assert.Equal(reason, error.Reason);
       Assert.Equal($"{failure}: {reason}", error.Message);

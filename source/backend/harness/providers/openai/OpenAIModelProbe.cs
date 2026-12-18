@@ -110,10 +110,9 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient, UsageStorage? usag
         case StreamingResponseIncompleteUpdate:
           throw new ProviderOperationException(ProviderFailure.IncompleteResponse);
         case StreamingResponseFailedUpdate failed:
-          throw ProviderOperationException.FromProviderStreamError(failed.Response?.Error?.Code.ToString(),
-              failed.Response?.Error?.Message, failed.Response?.Error?.Param, credentials);
+          throw ResponsesStreamError.Read(failed, credentials).Exception;
         case StreamingResponseErrorUpdate error:
-          throw ResponsesStreamError.Read(error, credentials);
+          throw ResponsesStreamError.Read(error, credentials).Exception;
       }
     }
     // Iteration disposes the SDK stream before success; partial text and ordinary EOF are not completion.
@@ -156,7 +155,7 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient, UsageStorage? usag
       foreach (var part in update.ContentUpdate) AppendPreview(text, part.Text, ref truncated);
       if (update.FinishReason is { } finish) {
         if (finish == ChatFinishReason.Length && observation is not null &&
-            await ChatUsageTrailer.ReadAsync(stream, static update => update, readStop, ct).ConfigureAwait(false) is { } trailer)
+            await OpenAIStreamTrailer.ReadChatUsageAsync(stream, static update => update, readStop, ct).ConfigureAwait(false) is { } trailer)
           ObserveUsage(observation, stream.Current, null, stream.Current.Model, trailer, afterChatFinish: true);
         if (finish != ChatFinishReason.Stop) {
           ct.ThrowIfCancellationRequested();

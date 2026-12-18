@@ -6,7 +6,9 @@ public enum ProviderStreamTerminalKind { Completed, Incomplete, ResponseFailed, 
 public enum ProviderStreamTerminalCorrelation { Matched, Missing, Mismatch, NotApplicable }
 public enum ProviderStreamTerminalStatus { Missing, Malformed, Completed, Incomplete, Failed, InProgress, Queued, Cancelled, Other }
 public enum ProviderStreamTerminalErrorShape { Missing, Null, ErrorObject, SiblingFields, Other }
-public enum ProviderStreamTerminalErrorCode { Missing, Malformed, ServerError, RateLimitExceeded, InvalidRequestError, Other }
+public enum ProviderStreamTerminalErrorCode {
+  Missing, Malformed, ServerError, RateLimitExceeded, InvalidRequestError, Other, OverloadedError, ApiError, ContextLengthExceeded
+}
 
 // Contains only bounded categories; never retain provider strings or identifiers.
 public sealed record ProviderStreamTerminal(ProviderStreamTerminalKind Kind, ProviderStreamTerminalCorrelation Correlation,
@@ -93,11 +95,17 @@ internal static class ResponsesTerminalObservation {
       return ProviderStreamTerminalErrorCode.Missing;
     if (value.ValueKind != JsonValueKind.String)
       return ProviderStreamTerminalErrorCode.Malformed;
-    return value.GetString() switch {
-      "server_error" => ProviderStreamTerminalErrorCode.ServerError,
-      "rate_limit_exceeded" => ProviderStreamTerminalErrorCode.RateLimitExceeded,
-      "invalid_request_error" => ProviderStreamTerminalErrorCode.InvalidRequestError,
-      _ => ProviderStreamTerminalErrorCode.Other
-    };
+    return ClassifyCode(value.GetString());
   }
+
+  internal static ProviderStreamTerminalErrorCode ClassifyCode(string? code) => code switch {
+    null or "" => ProviderStreamTerminalErrorCode.Missing,
+    "server_error" => ProviderStreamTerminalErrorCode.ServerError,
+    "rate_limit_exceeded" => ProviderStreamTerminalErrorCode.RateLimitExceeded,
+    "invalid_request_error" => ProviderStreamTerminalErrorCode.InvalidRequestError,
+    "overloaded_error" => ProviderStreamTerminalErrorCode.OverloadedError,
+    "api_error" => ProviderStreamTerminalErrorCode.ApiError,
+    "context_length_exceeded" => ProviderStreamTerminalErrorCode.ContextLengthExceeded,
+    _ => ProviderStreamTerminalErrorCode.Other
+  };
 }

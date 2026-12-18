@@ -213,6 +213,33 @@ public sealed class ResponsesTerminalDiagnosticsTests {
   }
 
   [Fact]
+  public async Task UnknownErrorCodeStaysInTheRedactedFailureNotTheDiagnostic() {
+    const string terminal = """{"type":"error","sequence_number":1,"code":"private-code","message":"private-message fixture-token"}""";
+    var (error, diagnostic) = await HttpFailure(terminal);
+
+    Assert.Equal("ProviderUnavailable: private-message [redacted]; code=private-code", error.Message);
+    Assert.Equal(new ProviderStreamFailure(ProviderStreamTerminalErrorCode.Other, ProviderFailureKind.Permanent, null),
+        diagnostic.StreamFailure);
+    string json = JsonSerializer.Serialize(diagnostic);
+    Assert.Contains("StreamFailure", json, StringComparison.Ordinal);
+    Assert.DoesNotContain("private-", json, StringComparison.Ordinal);
+    Assert.DoesNotContain("fixture-token", json, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task FailedDiagnosticCannotReplaceAStreamRejection() {
+    using var handler = new ScriptedOpenAIHandler(OpenAIStreams.ResponseStream(terminal: "error"));
+    using var http = new HttpClient(handler);
+    var inference = new OpenAIInferenceClient(http, diagnose: _ => throw new IOException());
+    var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
+      await foreach (var update in inference.GetStreamingResponseAsync(CreateState(ProviderRoute.Custom), History(), Options(), default))
+        Assert.Null(update.FinishReason);
+    });
+    Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
+    Assert.Contains("synthetic-private", error.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
   public async Task HttpFailureHasNativeTerminalButNoWireObservation() {
     var (error, diagnostic) = await HttpFailure(Failed);
 

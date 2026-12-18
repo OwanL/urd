@@ -76,6 +76,24 @@ public sealed class ProviderErrorDetailsTests {
   }
 
   [Theory]
+  [InlineData("server_error", ProviderFailure.ProviderUnavailable, "Transient")]
+  [InlineData("invalid_request_error", ProviderFailure.ProviderUnavailable, "Permanent")]
+  [InlineData("insufficient_quota", ProviderFailure.ProviderUnavailable, "Quota")]
+  [InlineData("context_length_exceeded", ProviderFailure.ContextWindowExceeded, "Permanent")]
+  [InlineData("rate_limit_exceeded", ProviderFailure.RateLimited, "Transient")]
+  public async Task RepeatedErrorPreservesTheFirstFailureAndItsClassification(string code, ProviderFailure expected, string kind) {
+    string wire = OpenAIStreams.ResponseStream(terminal: null) +
+        OpenAIStreams.Event("error", new { type = "error", sequence_number = 2, code, message = "first api-key-secret" }) +
+        OpenAIStreams.Event("error", new { type = "error", sequence_number = 3, code, message = "second" });
+    var failure = await StreamFailureAsync(wire);
+
+    Assert.Equal(expected, failure.Failure);
+    Assert.Equal($"{expected}: first [redacted]; code={code}", failure.Message);
+    Assert.Equal(kind, failure.FailureKind.ToString());
+    Assert.False(failure.IsRetryableRateLimit);
+  }
+
+  [Theory]
   [InlineData("{}", true)]
   [InlineData("{\"error\":{\"code\":\"rate_limit_exceeded\"}}", true)]
   [InlineData("{\"error\":{\"code\":\"insufficient_quota\"}}", false)]

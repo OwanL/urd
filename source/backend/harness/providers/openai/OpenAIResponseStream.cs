@@ -1,8 +1,8 @@
 namespace Urd.Core.Providers;
 
-// SSE comments never reach the SDK iterator. Watch actual pending body reads separately
-// so a heartbeat proves transport liveness without renewing the model's deadline.
-internal sealed class ChatGptResponseStream(Stream source, InferenceStreamProgress progress) : Stream {
+// The SDK can dispose the body inside MoveNext at EOF. Distinguish a failed cleanup
+// (never retry) from an interrupted read after a provider rejection.
+internal sealed class OpenAIResponseStream(Stream source, InferenceStreamProgress progress) : Stream {
   public override bool CanRead => source.CanRead;
   public override bool CanSeek => false;
   public override bool CanWrite => false;
@@ -17,7 +17,11 @@ internal sealed class ChatGptResponseStream(Stream source, InferenceStreamProgre
   public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
       ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-  public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
+  public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+      progress.ObserveBodyReads ? ReadChatGptAsync(buffer, cancellationToken) : source.ReadAsync(buffer, cancellationToken);
+
+  // SSE comments prove transport liveness without renewing the model's deadline.
+  private async ValueTask<int> ReadChatGptAsync(Memory<byte> buffer, CancellationToken cancellationToken) {
     progress.BeginBodyRead();
     int count;
     try {
@@ -30,7 +34,13 @@ internal sealed class ChatGptResponseStream(Stream source, InferenceStreamProgre
   }
 
   protected override void Dispose(bool disposing) {
-    if (disposing) source.Dispose();
-    base.Dispose(disposing);
+    try {
+      if (disposing) source.Dispose();
+    } catch (Exception) {
+      progress.BodyCleanupFailed = true;
+      throw;
+    } finally {
+      base.Dispose(disposing);
+    }
   }
 }

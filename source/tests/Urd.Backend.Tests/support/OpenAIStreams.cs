@@ -23,6 +23,15 @@ internal static class OpenAIStreams {
     return stream + Event(terminal, new { type = terminal, sequence_number = 2, response = Envelope(status ?? terminal.Split('.')[1]) });
   }
 
+  internal static string FailedResponse(int sequence, string id = "resp_fixture", int totalTokens = 13,
+      string code = "server_error") => Event("response.failed", new {
+    type = "response.failed", sequence_number = sequence, response = new {
+      id, @object = "response", created_at = 1700000000, model = "fixture-model", status = "failed",
+      output = Array.Empty<object>(), error = new { code, message = "failure summary" },
+      usage = new { input_tokens = totalTokens - 2, output_tokens = 2, total_tokens = totalTokens }
+    }
+  });
+
   internal static string ChatStream(string? finish = "stop", object? usage = null, bool done = true) {
     string Chunk(object[] choices, object? tokenUsage = null) => "data: " + JsonSerializer.Serialize(new {
       id = "chatcmpl_fixture", @object = "chat.completion.chunk", created = 1700000000, model = "fixture-model", choices, usage = tokenUsage

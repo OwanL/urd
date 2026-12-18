@@ -400,6 +400,49 @@ public sealed class ProviderSessionExecutionTests {
     }
   }
 
+  [Fact]
+  public async Task ChatGptErrorFollowedByFailedResponseRetractsAndRetriesTheSameRequest() {
+    using var database = new TemporaryDatabase();
+    using var identity = new FakeOpenAIIdentity();
+    using var store = TestProfileSecrets.Open(database.Path);
+    string stream = ProviderModelStreams.Responses(terminal: null, text: "discard", itemDone: false) +
+        OpenAIStreams.Event("error", new {
+          type = "error", sequence_number = 2, error = new { code = "server_error", message = "private details" }
+        }) + OpenAIStreams.FailedResponse(3) + "data: [DONE]\n\n";
+    using var first = new ScriptedOpenAIHandler(stream);
+    using var second = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    using var transport = new ChatGptLoopTransport(identity, first, second);
+    List<ProviderDiagnostic> diagnostics = [];
+    using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
+        diagnose: diagnostics.Add, retryClock: new ImmediateRetryClock());
+    ProviderConnection connection = await SignInChatGptAsync(manager, identity);
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
+        store, manager.GetModel, new ToolCatalog([]));
+    try {
+      var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
+      UserMessageReceipt receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
+      await AssertExecutionOutcomeAsync(session, Assert.IsType<Guid>(receipt.ExecutionId), ExecutionOutcome.Completed);
+      await AssertPublicTextAsync(session, "hello");
+      Assert.Equal(2, transport.Requests.Count);
+      Assert.Equal(transport.Requests[0].Body, transport.Requests[1].Body);
+      Assert.Equal(1, first.StreamDisposals);
+      var diagnostic = Assert.Single(diagnostics);
+      Assert.Equal(ProviderFailure.ProviderUnavailable, diagnostic.Failure);
+      Assert.Equal(ProviderStreamTerminalKind.StandaloneError, diagnostic.SdkTerminal);
+      Assert.Equal(new ProviderStreamFailure(ProviderStreamTerminalErrorCode.ServerError, ProviderFailureKind.Transient,
+          "StreamingResponseFailedUpdate"), diagnostic.StreamFailure);
+      Assert.DoesNotContain("private details", JsonSerializer.Serialize(diagnostic), StringComparison.Ordinal);
+      var usage = store.Usage.Read(session.Id, null, null).Recent;
+      Assert.Equal(2, usage.Count);
+      var failed = Assert.Single(usage, attempt => attempt.Id == diagnostic.StreamActivity?.UsageId);
+      Assert.Equal(13, failed.Tokens?.TotalTokens);
+    } finally {
+      await session.StopAcceptingUserMessagesAsync();
+      await session.StopExecutionAsync().WaitAsync(TestTimeout);
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]

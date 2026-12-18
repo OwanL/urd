@@ -11,6 +11,7 @@ internal sealed class ScriptedOpenAIHandler(string response, string contentType 
   internal Func<int, int>? BeforeRead { get; init; }
   internal bool HoldAtEnd { get; init; }
   internal bool FailAtEnd { get; init; }
+  internal bool FailOnDispose { get; init; }
   internal (int Offset, Task Release)? ReadGate { get; init; }
   internal int StreamDisposals => Volatile.Read(ref streamDisposals);
   internal TaskCompletionSource ReachedEnd { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -53,6 +54,7 @@ internal sealed class ScriptedOpenAIHandler(string response, string contentType 
       if (!disposed) {
         disposed = true;
         Interlocked.Increment(ref owner.streamDisposals);
+        if (owner.FailOnDispose) throw new IOException("Synthetic private cleanup failure");
       }
       base.Dispose(disposing);
     }

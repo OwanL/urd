@@ -50,18 +50,6 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         if (!await stream.MoveNextAsync().ConfigureAwait(false))
           break;
       } catch (ProviderOperationException failure) when (!cancellationToken.IsCancellationRequested) {
-        if (failure.HitOutputLimit || failure.ArgumentRejection is not null) {
-          try {
-            diagnose?.Invoke(CreateDiagnostic(state.Connection, sessionId, progress.Transport, progress.Stage,
-                failure.Failure, failure.DiagnosticCause, progress) with {
-              CompletedOutputLimit = failure.OutputLimit, RecoveryId = failure.OutputRecoveryId,
-              OpaqueReasoningItems = failure.OpaqueReasoningItems, ArgumentRejection = failure.ArgumentRejection
-            });
-          } catch (Exception) {
-            // Preserve the original failure even if the diagnostic cannot be delivered.
-          }
-          throw;
-        }
         string stage = failure.FailureKind switch {
           ProviderFailureKind.TransportStalled => "stream-transport-timeout",
           ProviderFailureKind.Stalled => "stream-idle-timeout",
@@ -69,12 +57,23 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         };
         ProviderDiagnostic? diagnostic = diagnose is null ? null : CreateDiagnostic(state.Connection, sessionId,
             progress.Transport, stage, failure.Failure, failure.DiagnosticCause, progress);
+        if (diagnostic is not null && (failure.HitOutputLimit || failure.ArgumentRejection is not null)) {
+          diagnostic = diagnostic with {
+            CompletedOutputLimit = failure.OutputLimit, RecoveryId = failure.OutputRecoveryId,
+            OpaqueReasoningItems = failure.OpaqueReasoningItems, ArgumentRejection = failure.ArgumentRejection
+          };
+        }
         if (diagnostic is not null && failure.FailureKind is ProviderFailureKind.Stalled or ProviderFailureKind.TransportStalled)
           diagnostic = diagnostic with { HttpStatus = progress.HttpStatus, StreamActivity = progress.ReadActivity() };
         if (failure.IsSocketConnectionLost && socketRun is not null && reportSocketLoss is not null)
           reportSocketLoss(new(state, socketRun, progress.StreamStarted, diagnostic));
-        else if (diagnostic is not null)
-          diagnose?.Invoke(diagnostic);
+        else if (diagnostic is not null) {
+          try {
+            diagnose?.Invoke(diagnostic);
+          } catch (Exception) {
+            // Diagnostics must not replace a classified provider failure.
+          }
+        }
         throw;
       }
       yield return stream.Current;
@@ -101,6 +100,8 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
           cause?.WebSocketError, cause?.WebSocketReceiveFailure) {
         WireTerminal = progress?.WireTerminal,
         SdkTerminal = progress?.SdkTerminal,
+        StreamFailure = progress?.StreamFailure,
+        StreamActivity = progress?.StreamFailure is null ? null : progress.ReadActivity(),
         WebSocketCloseStatus = cause?.WebSocketCloseStatus,
         WebSocketReused = progress?.WebSocketReused
       };
@@ -164,28 +165,25 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
           throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: state.Credentials,
               socketTransport: progress.Transport == "websocket", preStreamHttpStatus: progress.PreStreamHttpStatus, clock: clock);
         }
-        ProviderOperationException? terminalFailure = null;
         bool chatFinished = false;
         try {
           while (await MoveNextAsync(stream, progress, state.Credentials, clock, cancellationToken).ConfigureAwait(false)) {
             ChatResponseUpdate nativeUpdate = stream.Current;
-            if (terminalFailure is not null)
-              throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse, "response update after terminal");
             if (diagnose is not null) {
-              ProviderStreamTerminalKind? terminal = nativeUpdate.RawRepresentation switch {
+              progress.SdkTerminal ??= nativeUpdate.RawRepresentation switch {
                 StreamingResponseCompletedUpdate => ProviderStreamTerminalKind.Completed,
                 StreamingResponseIncompleteUpdate => ProviderStreamTerminalKind.Incomplete,
                 StreamingResponseFailedUpdate => ProviderStreamTerminalKind.ResponseFailed,
                 StreamingResponseErrorUpdate => ProviderStreamTerminalKind.StandaloneError,
                 _ => null
               };
-              if (terminal is not null) progress.SdkTerminal = terminal;
             }
             if (nativeUpdate.RawRepresentation is not null)
               progress.RecordUpdate(IsModelProgress(nativeUpdate.RawRepresentation), nativeUpdate.RawRepresentation.GetType());
             chatFinished |= nativeUpdate.RawRepresentation is StreamingChatCompletionUpdate { FinishReason: not null };
-            UsageDetails? usage = ProviderTokenUsage.Read(nativeUpdate.RawRepresentation);
-            if (usage is not null) {
+            // Charge a failed envelope only after the guard has checked its response ID.
+            if (nativeUpdate.RawRepresentation is not StreamingResponseFailedUpdate &&
+                ProviderTokenUsage.Read(nativeUpdate.RawRepresentation) is { } usage) {
               nativeUpdate.Contents = nativeUpdate.Contents.Where(content => content is not UsageContent).ToList();
               yield return UsageUpdate(nativeUpdate, usage, chatFinished);
             }
@@ -195,16 +193,20 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
             ChatResponseUpdate? update;
             try {
               update = guard.Accept(nativeUpdate);
-            } catch (ProviderOperationException error) when (nativeUpdate.RawRepresentation is
-                StreamingResponseFailedUpdate or StreamingResponseErrorUpdate) {
-              // Drain the native enumerator before retrying a terminal provider error.
-              terminalFailure = error;
-              continue;
             } catch (Exception error) when (CanClassify(error, cancellationToken)) {
               throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: state.Credentials);
             }
+            if (guard.ResponseFailure is { } rejection) {
+              if (diagnose is not null)
+                progress.StreamFailure = new(rejection.DiagnosticCode, rejection.Exception.FailureKind, null);
+              do {
+                if (ProviderTokenUsage.Read(stream.Current.RawRepresentation) is { } counts)
+                  yield return UsageUpdate(stream.Current, counts, chatFinished);
+              } while (await ReadFailureTrailerAsync(stream, readStop, progress, guard, cancellationToken).ConfigureAwait(false));
+              break;
+            }
             if (guard.ChatHitOutputLimit) {
-              if (await ChatUsageTrailer.ReadAsync(stream, static update => update.RawRepresentation,
+              if (await OpenAIStreamTrailer.ReadChatUsageAsync(stream, static update => update.RawRepresentation,
                   readStop, cancellationToken, readTimeout).ConfigureAwait(false) is { } trailer)
                 yield return UsageUpdate(stream.Current, trailer, chatFinished);
               break;
@@ -224,7 +226,6 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
           }
         }
         cancellationToken.ThrowIfCancellationRequested();
-        if (terminalFailure is not null) throw terminalFailure;
         ChatResponseUpdate final;
         try {
           final = guard.Complete();
@@ -306,6 +307,25 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       if (copilotRequest is not null)
         options.AddPolicy(copilotRequest, PipelinePosition.BeforeTransport);
       return options;
+    }
+  }
+
+  private async ValueTask<bool> ReadFailureTrailerAsync(IAsyncEnumerator<ChatResponseUpdate> stream,
+      ProviderCancellation stop, InferenceStreamProgress progress, ProviderStreamState guard, CancellationToken ct) {
+    try {
+      if (!await OpenAIStreamTrailer.MoveNextAsync(stream, stop, readTimeout, ct).ConfigureAwait(false)) return false;
+      object? native = stream.Current.RawRepresentation;
+      if (progress.StreamFailure is { FollowingUpdate: null } failure)
+        progress.StreamFailure = failure with { FollowingUpdate = native?.GetType().Name ?? "Adapted" };
+      if (native is not null) progress.RecordUpdate(IsModelProgress(native), native.GetType());
+      guard.AcceptFailureTrailer(native);
+      return true;
+    } catch (Exception error) when (CanClassify(error, ct)) {
+      ct.ThrowIfCancellationRequested();
+      if (progress.BodyCleanupFailed) throw ProviderOperationException.FromCleanupFailure(guard.ResponseFailure!.Exception);
+      if (error is IOException or HttpRequestException or SocketException or WebSocketException or OperationCanceledException)
+        return false; // Losing the tail cannot change a received rejection.
+      throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse, "invalid update after terminal");
     }
   }
 

@@ -21,7 +21,10 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   internal bool? WebSocketReused { get; set; }
   internal ProviderStreamTerminal? WireTerminal { get; set; }
   internal ProviderStreamTerminalKind? SdkTerminal { get; set; }
+  internal ProviderStreamFailure? StreamFailure { get; set; }
   internal bool StreamStarted => receivedUpdate || WireTerminal is not null;
+  internal bool ObserveBodyReads => transportStop is not null && Transport == "https";
+  internal bool BodyCleanupFailed { get; set; }
   internal string Stage => (httpStatus is not null, receivedUpdate) switch {
     (_, true) => "stream",
     (true, false) => "first-stream-event",
@@ -106,8 +109,8 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   private void RecordHeaders(PipelineResponse? response) {
     httpStatus = response?.Status;
     Activity?.RecordHeaders();
-    if (transportStop is not null && Transport == "https" && response is { Status: >= 200 and < 300, ContentStream: { } body })
-      response.ContentStream = new ChatGptResponseStream(body, this);
+    if (Transport is "http" or "https" && response is { Status: >= 200 and < 300, ContentStream: { } body })
+      response.ContentStream = new OpenAIResponseStream(body, this);
     BeginRead();
   }
 }

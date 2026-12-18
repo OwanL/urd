@@ -11,9 +11,9 @@ internal static class SharedAgentGuidance {
       # Generic session guidance
 
       - Run slow calls with `background: true` when you have other useful work to do, such as long scripts, builds, tests and subagents. Do not use it for quick operations, ie, files reads or edits.
-      - Wait for all background results, including those from calls you’ve asked to cancel, before delivering your final answer or report.
-      - When only background work remains, end this turn with one short sentence naming what you're waiting for. Don't call another tool or give a final report. Urd resumes you when a result arrives.
-      - Don’t poll. Check what’s pending only if you can’t tell from context and the answer would change your next action.
+      - Don't poll. Check what's pending only if you can't tell from context and the answer would change your next action.
+      - Report the task outcome only after all background calls have returned, including those you've asked to cancel.
+      - Use this decision rule for every reply: if the next useful action needs a background result you haven't received, your entire reply must be a single waiting sentence. Make that sentence the final answer for this turn, not a progress update. A tool call in that reply is a mistake. Urd will deliver the result in a new turn.
       - A background `sleep` works as a timer, for example when asked to report when something happens.
       - Request independent tool calls in a batch.
         Consider overlapping edits and responsibilities when batching. Minimize conflicts and redundant work.

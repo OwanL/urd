@@ -6,6 +6,8 @@ The browser uses one transcript watch per page. The disposable cache is versione
 
 ## Formatting and storage
 
+The response writer batches up to 16 KiB of UTF-8 on complete Unicode scalar boundaries. When the next provider read would block, the runner flushes the first pending text or reasoning preview without waiting for the normal 100 ms deadline. Updates already available can still share one write, including the final marker. A flushed prefix is provisional: a retry can retract it, and a replacement starts with its own first chunk.
+
 The server reads an indexed range of committed entries and batches the row facts needed for that range. It releases database reads before formatting or encoding replies. Tool labels, child titles/model/cost, work disclosure metadata and managed image dimensions travel with the row. Detailed tool output, compaction summaries and image bytes are read only on demand. One work disclosure can control several indexed spans of assistant activity; intervening user messages and other visible rows keep their order without adding extra disclosures. Metrics use their own usage summaries and lightweight events; formatting is not on the execution or metrics write path.
 
 Markdig parses each committed message as a whole, so references, fences and list/table structure are resolved before slicing. The server emits independently renderable Markdown blocks with stable IDs, content stamps, source ranges and container context. Blocks are limited to 16 KiB encoded. Large structures split on meaningful content boundaries. Exceptional link and presentation metadata are bounded; a giant reply still renders as Markdown. An unformattable reply reports a specific failure instead of flashing source text.

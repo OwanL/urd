@@ -411,11 +411,28 @@ has 16 slots and coalesces changes over 75 ms. Responses and Messages marked A d
 B began; Chat Completions marked both at finish. All final pairs followed body disposal.
 
 **Offline Chromium, separate component test.** With two synthetic `write` drafts in the real
-transcript viewport, both payloads were visible. Changing A to Drafted with identical argument
-text left its header, removed its [preview][preview] and moved B up 22 px (A: 48 → 26 px).
-This proves a UI transition, not server ordering or end-to-end latency. Test retaining a
-bounded last preview until [promotion or discard][tail], without implying execution. Trace
-first useful fragment → draft publication → synchronized frame → paint on the same turn.
+transcript viewport, changing A to Drafted used to remove its preview and move B up 22 px
+(A: 48 → 26 px), even when A's arguments were unchanged.
+The [transcript tail][preview] now shows the current bounded preview for both Drafting and
+Drafted, without a second argument cache. Promotion ends the preview; a [saved row][tail]
+supersedes the draft and discard removes it. The Chromium regression checks the next row,
+reading position and focus. A draft grants no permission to run a tool.
+
+**First text and write cost.** The runner drains available updates, then flushes the first
+complete text or reasoning prefix when the next read is pending. In 50 local session runs per
+case, one buffered update or 512 buffered one-character updates still produced one saved text
+chunk and 19 session notifications (medians). With a 20 ms gap after the first update, the
+earlier prefix cost one extra chunk and notification, and about 10–16 KiB of additional
+process-wide managed allocations per run. Later text still batches for up to 100 ms or 16 KiB.
+This does not make the provider start sending sooner.
+
+**Local SSE → Chromium, 19 December 2026.** A synthetic Chat Completions provider waited for
+visible text before sending the next fragment, then waited again before finishing. With the
+same UI assets, the median from the first SSE write to a visible transcript frame fell from
+141 to 46 ms (ten turns per build). The first turn of each fresh process did not improve.
+The next fragment still waited for batching (130 → 146 ms median); it was sent as soon as the
+first was visible, so the two builds received it at different times. These are visible text
+range checks followed by one animation frame, not compositor paint or live provider latency.
 
 Multiple calls, fragmented arguments, legal interleaving and permission to run concurrently
 are different properties. [Claude eager input streaming][eager] is a per-tool option, not

@@ -36,25 +36,50 @@ public sealed class LlmResponseWriterTests {
   }
 
   [Fact]
+  public async Task AlreadyBufferedReplyNeedsOnlyOneFinalWrite() {
+    using var client = new ScriptedChatClient(token => TextUpdates(["", "\ud83d", "\ude00", " hello"], token));
+    var saved = new List<LlmResponseChunk>();
+    var response = await LlmResponseRunner.RunAsync(new(TestLlmSelection.Default, client),
+        [new(ChatRole.User, "go")], new ChatOptions(), Guid.NewGuid(), chunk => {
+          saved.Add(chunk);
+          return Task.CompletedTask;
+        }, (_, _) => Task.CompletedTask, () => Task.CompletedTask, CancellationToken.None).WaitAsync(TestTimeout);
+
+    Assert.Null(response.Failure);
+    var final = Assert.Single(saved);
+    Assert.Equal("😀 hello", final.Text);
+    Assert.True(final.IsFinal);
+  }
+
+  [Fact]
   public async Task FlushesDeadlineWhileTheNextSourceReadIsPaused() {
+    var first = Signal();
     var waiting = Signal();
     var release = Signal();
-    var client = new ScriptedChatClient(token => Paused(waiting, release, token));
+    async IAsyncEnumerable<ChatResponseUpdate> Stream([EnumeratorCancellation] CancellationToken token) {
+      yield return Text("already ");
+      await first.Task.WaitAsync(token);
+      await foreach (var update in Paused(waiting, release, token))
+        yield return update;
+    }
+    var client = new ScriptedChatClient(Stream);
     await using var fixture = new ExecutionFixture(client);
     Guid executionId = await fixture.StartExecutionAsync("go");
     try {
-      await waiting.Task.WaitAsync(TestTimeout);
       await StoredLlmResponses.WaitForAnyAsync(fixture.Database);
-      Assert.Equal("visible", StoredLlmResponses.ReadText(fixture.Database));
+      first.TrySetResult();
+      await waiting.Task.WaitAsync(TestTimeout);
+      await WaitUntilAsync(() => StoredLlmResponses.ReadText(fixture.Database) == "already visible");
       Assert.All(StoredLlmResponses.Read(fixture.Database), row => Assert.False(row.Final));
       Assert.False(fixture.Session.WaitForExecutionFinishAsync(executionId).IsCompleted);
       Assert.Equal(1, client.Calls);
     } finally {
+      first.TrySetResult();
       release.TrySetResult();
     }
 
     await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
-    Assert.Equal("visible", StoredLlmResponses.ReadText(fixture.Database));
+    Assert.Equal("already visible", StoredLlmResponses.ReadText(fixture.Database));
     Assert.Single(StoredLlmResponses.Read(fixture.Database), row => row.Final);
   }
 

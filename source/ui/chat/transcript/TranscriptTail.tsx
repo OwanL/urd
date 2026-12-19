@@ -30,13 +30,13 @@ export const TranscriptTail = memo(function TranscriptTail({
     <>
       {pendingDrafts?.map(({ draft, batchedWithPrevious, batchedWithNext }) => {
         const presentation = presentToolDraft(draft);
+        const preview =
+          draft.state === "drafting" || draft.state === "drafted" ? presentation.preview : null;
         return (
           <ToolDraftRow
             key={draft.entryId}
             draftEntryId={draft.entryId}
-            preview={
-              draft.name !== "subagent" && draft.state === "drafting" ? presentation.preview : null
-            }
+            preview={draft.name !== "subagent" ? preview : null}
             continueBatch={batchedWithNext}
             immediateHeader={draft.name !== "subagent"}
           >
@@ -59,9 +59,7 @@ export const TranscriptTail = memo(function TranscriptTail({
                     </span>
                   </div>
                   <div class="subagent-preview" data-streaming-field="preview">
-                    {presentation.preview?.style === "prose"
-                      ? presentation.preview.text.replace(/\s+/g, " ").trim()
-                      : ""}
+                    {preview?.style === "prose" ? preview.text.replace(/\s+/g, " ").trim() : ""}
                   </div>
                 </div>
               </div>

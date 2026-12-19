@@ -142,7 +142,11 @@ internal static class LlmResponseRunner {
   private static async Task<bool> WaitForUpdateAndFlushAsync(LlmResponseWriter writer,
       LlmResponseWriter? reasoningWriter, Task<bool> pendingRead, RequestContextEstimate? contextEstimate,
       CancellationToken cancellation) {
-    Task? outputDelay = Earliest(writer.FlushDelay, reasoningWriter?.FlushDelay);
+    // Drain already available updates together. At the first gap, show text without
+    // waiting for the batching deadline or adding a write to a fully buffered reply.
+    bool flushFirst = !pendingRead.IsCompleted &&
+        (writer.FirstChunkPending || reasoningWriter?.FirstChunkPending == true);
+    Task? outputDelay = flushFirst ? Task.CompletedTask : Earliest(writer.FlushDelay, reasoningWriter?.FlushDelay);
     Task? contextDelay = contextEstimate?.FlushDelay;
     Task? delay = Earliest(outputDelay, contextDelay);
     while (delay is not null && (delay.IsCompleted || await Task.WhenAny(pendingRead, delay) != pendingRead)) {

@@ -70,11 +70,14 @@ public sealed class LlmResponseReasoningTests {
     }
   }
 
-  [Fact]
-  public async Task IdleProviderFlushesBothWritersBeforeTheNextUpdate() {
+  [Theory]
+  [InlineData("kept", "thought")]
+  [InlineData("kept", "")]
+  [InlineData("", "thought")]
+  public async Task FlushesFirstTextAsSoonAsTheProviderWaits(string answer, string preview) {
     var waiting = Signal();
     var release = Signal();
-    var client = new ScriptedChatClient(token => PausedReasoning(waiting, release, token));
+    using var client = new ScriptedChatClient(Stream);
     var output = new ConcurrentQueue<LlmResponseChunk>();
     var reasoning = new ConcurrentQueue<LlmResponseChunk>();
 
@@ -84,9 +87,11 @@ public sealed class LlmResponseReasoningTests {
         CancellationToken.None, chunk => CaptureAsync(reasoning, chunk));
 
     try {
-      await waiting.Task.WaitAsync(TestTimeout);
-      Assert.Equal("kept", await WaitTextAsync(output));
-      Assert.Equal("thought", await WaitTextAsync(reasoning));
+      // The source and saves are synchronous up to this gate. RunAsync must have
+      // published each available prefix before yielding to wait on the blocked read.
+      Assert.True(waiting.Task.IsCompletedSuccessfully);
+      Assert.Equal(answer, output.SingleOrDefault()?.Text ?? "");
+      Assert.Equal(preview, reasoning.SingleOrDefault()?.Text ?? "");
       Assert.All(output.Concat(reasoning), chunk => Assert.False(chunk.IsFinal));
       Assert.False(run.IsCompleted);
       Assert.Equal(1, client.Calls);
@@ -98,6 +103,13 @@ public sealed class LlmResponseReasoningTests {
     Assert.Null(response.Failure);
     Assert.Single(output, chunk => chunk.IsFinal);
     Assert.Single(reasoning, chunk => chunk.IsFinal);
+
+    async IAsyncEnumerable<ChatResponseUpdate> Stream([EnumeratorCancellation] CancellationToken token) {
+      yield return new() { Contents = [new TextContent(answer), new TextReasoningContent(preview)] };
+      waiting.TrySetResult();
+      await release.Task.WaitAsync(token);
+      yield return Finish();
+    }
   }
 
   [Fact]
@@ -128,15 +140,6 @@ public sealed class LlmResponseReasoningTests {
     yield return Finish();
   }
 
-  // Yields reasoned text, signals waiting, then finishes only after release.
-  private static async IAsyncEnumerable<ChatResponseUpdate> PausedReasoning(
-      TaskCompletionSource waiting, TaskCompletionSource release, [EnumeratorCancellation] CancellationToken token) {
-    yield return new() { Contents = [new TextContent("kept"), new TextReasoningContent("thought")] };
-    waiting.TrySetResult();
-    await release.Task.WaitAsync(token);
-    yield return Finish();
-  }
-
   // Reasoned content completes only with provider context on its final update.
   private static ChatResponseUpdate Finish() {
     ChatResponseUpdate update = new() { FinishReason = ChatFinishReason.Stop };
@@ -149,16 +152,6 @@ public sealed class LlmResponseReasoningTests {
   private static Task CaptureAsync(ConcurrentQueue<LlmResponseChunk> chunks, LlmResponseChunk chunk) {
     chunks.Enqueue(chunk);
     return Task.CompletedTask;
-  }
-
-  private static async Task<string> WaitTextAsync(ConcurrentQueue<LlmResponseChunk> chunks) {
-    using var timeout = new CancellationTokenSource(TestTimeout);
-    while (true) {
-      string text = string.Concat(chunks.Select(chunk => chunk.Text));
-      if (text.Length > 0)
-        return text;
-      await Task.Delay(20, timeout.Token);
-    }
   }
 }
 

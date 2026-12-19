@@ -21,6 +21,7 @@ internal sealed class LlmResponseWriter {
 
   // Completes when the oldest unsaved text is due; null while nothing is waiting.
   internal Task? FlushDelay { get; private set; }
+  internal bool FirstChunkPending => chunkIndex == 0 && chunkUtf8Bytes > 0;
 
   internal LlmResponseWriter(Guid requestId, Func<LlmResponseChunk, Task> saveChunkAsync,
       Func<string, string?, Task> recordToolCallAsync) {

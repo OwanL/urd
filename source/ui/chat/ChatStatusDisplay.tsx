@@ -2,8 +2,6 @@ import { useEffect, useState } from "preact/hooks";
 import { rateLimitLabel } from "./ChatStatus.ts";
 import type { ChatExecutionStatus, ChatStatus } from "./ChatStatus.ts";
 import type { SessionPause } from "../sessions/SessionSnapshot.ts";
-import type { ActivityPhase } from "../sessions/SessionActivity.ts";
-import { RunActivityLine } from "./RunActivityLine.tsx";
 import { pauseLabel, type providerWaitRows } from "./ProviderWaitPresentation.ts";
 import { WarningRow } from "../controls/WarningRow.tsx";
 
@@ -54,7 +52,7 @@ interface ChatStatusDisplayProps {
     | "pausedModelMessage"
     | "textError"
   >;
-  activity: ActivityPhase | null;
+  hasActivity: boolean;
   settlementError: string | null | undefined;
   rateLimitRetryTime: number | null;
   providerWait: ReturnType<typeof providerWaitRows>;
@@ -88,7 +86,7 @@ export function ChatStatusDisplay({
   onRefresh,
   provisioning,
   state,
-  activity,
+  hasActivity,
   settlementError,
   rateLimitRetryTime,
   providerWait,
@@ -156,9 +154,8 @@ export function ChatStatusDisplay({
         providerWait.length === 0 &&
         (rateLimitRetryTime !== null ? (
           <RateLimitStatus key={rateLimitRetryTime} retryAt={rateLimitRetryTime} />
-        ) : activity ? (
-          <RunActivityLine phase={activity} />
         ) : (
+          !hasActivity &&
           status &&
           status !== "running" &&
           status !== "paused" &&

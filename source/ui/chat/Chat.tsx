@@ -21,7 +21,7 @@ import { PendingInputQueue } from "./PendingInputQueue.tsx";
 import { usePromptQueue } from "./usePromptQueue.ts";
 import { canEnqueuePrompt, deriveChatStatus, rateLimitRetryTime } from "./ChatStatus.ts";
 import { ChatStatusDisplay } from "./ChatStatusDisplay.tsx";
-import { runActivity } from "./RunActivity.ts";
+import { quietPhase, runActivity } from "./RunActivity.ts";
 import { WarningRow } from "../controls/WarningRow.tsx";
 import { EmptyChatOverview } from "./EmptyChatOverview.tsx";
 import type { ResponseStatusContext } from "./prepass/PrepassRows.tsx";
@@ -371,6 +371,9 @@ export function Chat({
   const activeWork =
     watching && (executionStatus === "running" || executionStatus === "compacting");
   const activity = activeWork ? runActivity(observed) : null;
+  const retryAt = activeWork
+    ? rateLimitRetryTime(executionStatus, indicatorSnapshot?.rateLimitRetryAt)
+    : null;
   const providerWait =
     activeWork || (watching && executionPaused)
       ? providerWaitRows(providerHealth, sessionId, Date.now(), !executionPaused)
@@ -676,7 +679,7 @@ export function Chat({
         onRefresh={refreshSession}
         provisioning={provisioning}
         state={state}
-        activity={activity}
+        hasActivity={!!activity}
         settlementError={indicatorSnapshot?.lastSettlement?.error}
         providerWait={providerWait}
         providerResponseWarning={Boolean(indicatorSnapshot?.providerResponseWarning)}
@@ -689,11 +692,7 @@ export function Chat({
         interruptConfirmed={Boolean(
           interruptIntent ? stop?.interruptId : indicatorSnapshot?.interruptId,
         )}
-        rateLimitRetryTime={
-          activeWork
-            ? rateLimitRetryTime(executionStatus, indicatorSnapshot?.rateLimitRetryAt)
-            : null
-        }
+        rateLimitRetryTime={retryAt}
         continuationStatus={chat.pendingContinuation?.status ?? null}
         editStatus={
           chat.messageEdit?.submission
@@ -727,6 +726,9 @@ export function Chat({
             position={live.position}
             active={active}
             liveExecutionId={activity ? observed?.snapshot?.unsettledExecutionId : null}
+            activity={
+              providerWait.length || retryAt !== null ? null : quietPhase(activity, snapshot)
+            }
             seekingLatest={live.seekingLatest}
             drafts={live.ready?.drafts}
             stagedDrafts={incoming?.drafts}

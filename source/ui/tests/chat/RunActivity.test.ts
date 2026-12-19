@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runActivity } from "../../chat/RunActivity.ts";
+import { quietPhase, runActivity } from "../../chat/RunActivity.ts";
 import type { SessionSnapshot, WorkingTimePart } from "../../sessions/SessionSnapshot.ts";
 import {
   firstExecutionId,
@@ -57,6 +57,18 @@ void test("waits describe what is blocking the run, not previously started tools
   assert.equal(label({ category: "model", kind: "waitingForResponse" }), "Waiting for model");
   assert.equal(label({ category: "tools", kind: "bash" }), "Running command");
   assert.equal(label({ category: "retryWait", kind: "retryDelay" }), "Waiting to retry");
+});
+
+void test("model output stays live without a second activity line", () => {
+  for (const kind of ["generation", "toolCallsAndData", "waitingForResponse", "reasoning"]) {
+    const snapshot = phase({ category: "model", kind });
+    const activity = runActivity({ snapshot, drafts: [] });
+    assert.ok(activity);
+    assert.equal(
+      quietPhase(activity, snapshot),
+      kind === "generation" || kind === "toolCallsAndData" ? null : activity,
+    );
+  }
 });
 
 void test("a title-only wait has its own clock even when working time is paused", () => {

@@ -37,7 +37,8 @@ export const BlockContent = memo(function BlockContent({
   last,
   editable,
   subagent,
-  batchContinues = false,
+  joinsPrevious = row.entry.tool?.batchedWithPrevious ?? false,
+  batchContinues = row.entry.tool?.batchedWithNext ?? false,
   draftLabel,
   client,
   sessionId,
@@ -53,6 +54,7 @@ export const BlockContent = memo(function BlockContent({
   last: boolean;
   editable: boolean;
   subagent?: SubagentRowPresentation | undefined;
+  joinsPrevious?: boolean;
   batchContinues?: boolean;
   draftLabel?: ToolRowLabel | undefined;
   client: SessionClient;
@@ -211,6 +213,7 @@ export const BlockContent = memo(function BlockContent({
         client={client}
         sessionId={sessionId}
         viewport={viewport}
+        joinsPrevious={joinsPrevious}
         batchContinues={batchContinues}
         draftLabel={draftLabel}
       />
@@ -230,6 +233,7 @@ function TranscriptToolRow({
   client,
   sessionId,
   viewport,
+  joinsPrevious,
   batchContinues,
   draftLabel,
 }: {
@@ -237,6 +241,7 @@ function TranscriptToolRow({
   client: SessionClient;
   sessionId: string;
   viewport: ViewportActivity;
+  joinsPrevious: boolean;
   batchContinues: boolean;
   draftLabel?: ToolRowLabel | undefined;
 }) {
@@ -266,6 +271,7 @@ function TranscriptToolRow({
       completion={completion}
       root={root}
       paused={!root}
+      joinsPrevious={joinsPrevious}
       batchContinues={batchContinues}
     />
   );

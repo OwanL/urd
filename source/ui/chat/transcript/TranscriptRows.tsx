@@ -11,6 +11,17 @@ import { BlockContent } from "./BlockContent.tsx";
 import { mountedEditorOrder, type BlockRange, type TranscriptItem } from "./TranscriptLayout.ts";
 import type { ViewportActivity } from "./ViewportActivity.ts";
 
+// Only bridge a subagent card (or its empty paired result) between ordinary
+// tool icons. At a clipped window edge, trust the server's adjacency flag.
+function railNeighbor(items: readonly TranscriptItem[], index: number, direction: -1 | 1) {
+  const flag = direction === -1 ? "batchedWithPrevious" : "batchedWithNext";
+  while (items[index]?.row.entry.tool?.[flag]) {
+    index += direction;
+    if (items[index]?.row.entry.tool?.name !== "subagent") return true;
+  }
+  return false;
+}
+
 export const TranscriptRows = memo(function TranscriptRows({
   window,
   drafts,
@@ -62,6 +73,9 @@ export const TranscriptRows = memo(function TranscriptRows({
     const editable = editors.get(row.entryOrder) === block.id;
     if (!editable && block.kind !== "workedFor" && row.entryOrder === editorOrder) return null;
     const { entry, tool } = row.entry;
+    const index = range.start + relative;
+    const joinsPrevious = railNeighbor(items, index, -1);
+    const batchContinues = entry.entryId === batchContinuesFrom || railNeighbor(items, index, 1);
     // A call can be projected before its final label. Use the matching draft from
     // this frame, never a label cached from a different request or viewport.
     const draft =
@@ -81,16 +95,20 @@ export const TranscriptRows = memo(function TranscriptRows({
         class="transcript-block"
         key={block.id}
         data-transcript-block={block.id}
-        data-transcript-index={range.start + relative}
+        data-transcript-index={index}
         data-transcript-row={row.entry.entry.entryId}
         data-transcript-kind={block.kind}
+        data-rail-bridge={
+          (tool?.name === "subagent" && joinsPrevious && batchContinues) || undefined
+        }
       >
         <BlockContent
           {...item}
           draftLabel={draft ? presentToolDraft(draft) : undefined}
           editable={editable}
           subagent={subagents.get(row.entryOrder)}
-          batchContinues={row.entry.entry.entryId === batchContinuesFrom}
+          joinsPrevious={joinsPrevious}
+          batchContinues={batchContinues}
           client={client}
           sessionId={sessionId}
           viewport={viewport}

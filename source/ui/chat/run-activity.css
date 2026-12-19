@@ -1,12 +1,39 @@
 .run-activity {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 28px;
-  padding-left: 3px;
+  --arriving: 0px;
+  --inset: 32px;
+  --slide: 4px;
+  position: relative;
+  height: calc(30px * var(--open));
+  /* Incoming rows occupy the same slot as the retracting line. */
+  margin-bottom: max(calc(-30px * var(--open)), calc(-1 * var(--arriving)));
+  pointer-events: none;
   color: var(--text-secondary);
   font-size: 12.5px;
   white-space: nowrap;
+}
+
+.run-activity.is-batched {
+  --inset: 46px;
+  --slide: 10px;
+}
+
+.run-activity > svg {
+  position: absolute;
+  top: calc(-26px - var(--arriving));
+  left: -6px;
+  overflow: visible;
+  stroke-linecap: round;
+}
+
+.run-activity-caption {
+  position: absolute;
+  inset: calc(1px - var(--arriving)) 0 auto var(--inset);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 28px;
+  opacity: var(--open);
+  transform: translate(calc(var(--slide) * (var(--open) - 1)), calc(18px * (var(--open) - 1)));
 }
 
 .run-activity-label {
@@ -16,4 +43,56 @@
 
 .run-activity-time {
   font-variant-numeric: tabular-nums;
+}
+
+:where(:root:not([data-reduced-motion])) {
+  .run-activity-sweep {
+    stroke: #c8d9e6;
+    stroke-width: 2.1px;
+    stroke-dasharray: 29 150;
+    animation: activity-sweep 1.2s linear infinite;
+  }
+
+  .run-activity-time {
+    animation: activity-time 230ms ease-out;
+  }
+
+  .run-activity[aria-hidden="true"] .run-activity-caption {
+    opacity: 0;
+    transition: opacity 232ms ease-in-out;
+  }
+
+  [data-wait-leaving] ~ .transcript-block:not(:focus-within),
+  [data-wait-leaving] ~ .transcript-tail > .tool-call-motion:not(:focus-within) {
+    animation: activity-arrival 380ms ease-out;
+  }
+}
+
+@keyframes activity-sweep {
+  from {
+    stroke-dashoffset: 29;
+    opacity: 0;
+  }
+  13%,
+  85% {
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: -100;
+    opacity: 0;
+  }
+}
+
+@keyframes activity-time {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes activity-arrival {
+  from,
+  30% {
+    opacity: 0;
+    translate: 0 24px;
+  }
 }

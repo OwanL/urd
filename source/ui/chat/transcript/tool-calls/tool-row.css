@@ -1,3 +1,7 @@
+:root {
+  --tool-rail: #34373a;
+}
+
 .tool-row {
   position: relative;
   display: flex;
@@ -16,32 +20,30 @@
   padding-left: 20px;
 }
 
-.tool-row.is-batched::before {
+.tool-rail {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 7px;
+  inset: 0 auto auto 0;
+  overflow: visible;
+  pointer-events: none;
+  stroke: var(--tool-rail);
+  stroke-linecap: round;
+}
+
+[data-rail-bridge] {
+  position: relative;
+}
+
+[data-rail-bridge]::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 1px;
   width: 1px;
-  background: #2c2c2c;
-  content: "";
+  background: var(--tool-rail);
+  pointer-events: none;
 }
 
-.tool-row.is-batched[data-batched-with-previous="false"]::before {
-  top: 50%;
-}
-
-.tool-row.is-batched[data-batched-with-next="false"]::before {
-  bottom: 50%;
-}
-
-.tool-row.is-batched::after {
-  position: absolute;
-  top: 50%;
-  left: 7px;
-  width: 7px;
-  height: 1px;
-  background: #2c2c2c;
-  content: "";
+.tool-row[data-wait-rail] .tool-rail {
+  visibility: hidden;
 }
 
 /* Agent-exchange headers still use the original compact row elements. */
@@ -185,33 +187,11 @@
   position: absolute;
   inset: 26px auto 0 1px;
   width: 1px;
-  background: #2c2c2c;
+  background: var(--tool-rail);
   content: "";
 }
 
 :where(:root:not([data-reduced-motion])) {
-  .tool-row.is-batched[data-rail-draw="true"]:not(
-      [data-batched-with-previous="true"][data-batched-with-next="true"]
-    )::before {
-    transform-origin: top;
-    animation: tool-rail-draw 160ms ease-out;
-  }
-
-  .tool-row.is-batched[data-rail-draw="true"][data-batched-with-previous="true"][data-batched-with-next="true"]::before {
-    bottom: 50%;
-  }
-
-  .tool-row-rail-extension {
-    position: absolute;
-    top: 50%;
-    bottom: 0;
-    left: 7px;
-    width: 1px;
-    background: #2c2c2c;
-    transform-origin: top;
-    animation: tool-rail-draw 160ms ease-out;
-  }
-
   .tool-row-flash {
     position: absolute;
     inset: 0;
@@ -219,15 +199,6 @@
     background: #262626;
     pointer-events: none;
     animation: tool-row-flash 400ms ease-out forwards;
-  }
-}
-
-@keyframes tool-rail-draw {
-  from {
-    transform: scaleY(0);
-  }
-  to {
-    transform: scaleY(1);
   }
 }
 

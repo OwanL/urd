@@ -11,6 +11,8 @@ import {
 import { Icon } from "../../controls/Icon.tsx";
 import "../../controls/icon-button.css";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
+import type { ActivityPhase } from "../../sessions/SessionActivity.ts";
+import { RunActivityLine } from "../RunActivityLine.tsx";
 import {
   adjacentCoverage,
   type AdjacentCoverage,
@@ -75,6 +77,7 @@ export interface TranscriptViewportProps {
   // A prepared pane must be laid out at its final width even while inactive.
   active: boolean;
   liveExecutionId?: string | null | undefined;
+  activity?: ActivityPhase | null;
   seekingLatest?: boolean | undefined;
   loadingAdjacent?: Direction | null;
   historyUnavailable?: boolean;
@@ -1300,6 +1303,14 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               >
                 {props.children}
               </TranscriptTail>
+            )}
+            {endsHistory && rowActive && (
+              <RunActivityLine
+                phase={tail?.pending.length ? null : (props.activity ?? null)}
+                executionId={props.liveExecutionId}
+                items={content.items}
+                start={range.start}
+              />
             )}
           </ToolHandoffBoundary>
         </div>

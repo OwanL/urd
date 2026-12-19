@@ -207,9 +207,13 @@ and reasoning pickers and one play/stop control visible on one row at every widt
 a draft or invokes an eligible Continue; an initial empty chat cannot start. An explicitly
 interrupted chat offers Resume even with a draft. Active work always shows Stop, including while
 typing a steering message. A filled square means agent work; an
-outlined square means the execution is parked waiting for background tools. The conversation tail
-shows the current phase in primary and child chats, with elapsed time for that phase after three
-seconds. It uses the confirmed working-time breakdown, not a new Activity request. A question alone
+outlined square means the execution is parked waiting for background tools. In primary and child
+chats, the conversation tail shows the current phase after 320ms of otherwise quiet work. Drafts,
+pending or running tools, active subagents and streaming replies already show progress. A batch's
+bracket normally closes at its last call; during a quiet wait the lower bend extends to the phase
+label and folds back when work resumes. A standalone line does the same outside a batch. Reduced
+motion keeps the indicator static. Elapsed time appears after three seconds of the measured phase,
+using the confirmed working-time breakdown rather than a new Activity request. A question alone
 does not count as work. Provider waits and pauses take precedence. Hover or focus Stop to
 see the current Activity, including active calls and work nested under their delegations. On touch
 screens, tap the separate Activity button to open the panel without stopping the execution. The composer

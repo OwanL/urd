@@ -52,6 +52,21 @@ export function runActivity(
   return { label, startedAt: part.startedAt };
 }
 
+// Keep the execution live for row clocks even when output is its own feedback.
+export function quietPhase(
+  activity: ActivityPhase | null,
+  snapshot: SessionSnapshot | null | undefined,
+): ActivityPhase | null {
+  const part = snapshot?.workingTime?.breakdown?.active;
+  if (
+    part?.category === "model" &&
+    (part.kind === "generation" || part.kind === "toolCallsAndData")
+  )
+    return null;
+  if (snapshot?.pendingResponse?.preparation.some(({ state }) => state === "running")) return null;
+  return activity;
+}
+
 function phaseLabel(
   part: WorkingTimePart,
   snapshot: SessionSnapshot,

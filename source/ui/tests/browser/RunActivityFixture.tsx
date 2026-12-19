@@ -1,0 +1,142 @@
+import { render } from "preact";
+import { useState } from "preact/hooks";
+import { TranscriptViewport } from "../../chat/transcript/TranscriptViewport.tsx";
+import { startMotionPreference } from "../../preferences/MotionPreference.ts";
+import { SessionClient } from "../../sessions/SessionClient.ts";
+import type { ToolDraft } from "../../sessions/SessionEvents.ts";
+import type {
+  TranscriptRow,
+  TranscriptWindow,
+} from "../../sessions/transcript/TranscriptProtocol.ts";
+import {
+  promptBlock,
+  promptRow,
+  textRowAndBlock,
+  transcriptWindow,
+} from "./TranscriptFixtureData.ts";
+import "../../base.css";
+
+const client = new SessionClient(new URL(location.origin));
+const target = { kind: "tail" } as const;
+const waiting = {
+  label: "Waiting for model",
+  startedAt: new Date(Date.now() - 4_000).toISOString(),
+};
+const drafts: ToolDraft[] = [
+  {
+    session: "session",
+    boot: "boot",
+    version: 1,
+    executionId: "execution",
+    requestId: "next",
+    callId: "draft-call",
+    entryId: "draft",
+    name: "bash",
+    order: 0,
+    state: "drafting",
+    argumentBytes: 2,
+    head: "{}",
+    tail: "",
+  },
+];
+
+function calls(...states: ("completed" | "running" | "pending" | "skippedAgent")[]) {
+  const rows = states.map((status, index): TranscriptRow => {
+    const entryId = `call-${index}`;
+    return {
+      ...promptRow,
+      entryOrder: index + 1,
+      entry: {
+        ...promptRow.entry,
+        entry: { ...promptRow.entry.entry, entryId, kind: "tool" },
+        tool: {
+          requestId: "request",
+          callId: entryId,
+          name: status === "skippedAgent" ? "subagent" : "bash",
+          started: status !== "pending" && status !== "skippedAgent",
+          interrupted: false,
+          background: false,
+          batchedWithPrevious: index > 0,
+          batchedWithNext: index < states.length - 1,
+          outcome: status === "completed" ? "completed" : null,
+          isClosed: status === "completed" || status === "skippedAgent",
+          startedAt: null,
+          endedAt: null,
+        },
+      },
+      toolLabel: { icon: "terminal", title: entryId, detail: null, path: null },
+    };
+  });
+  const blocks = rows.map(({ entry, entryOrder }) => ({
+    id: entry.entry.entryId,
+    contentStamp: states[entryOrder - 1]!,
+    entryOrder,
+    kind: "tool" as const,
+  }));
+  return transcriptWindow([promptRow, ...rows], [promptBlock, ...blocks], 1);
+}
+
+const { row, block } = textRowAndBlock(1, "An unfinished reply", 1);
+const from = {
+  message: { ...promptRow.entry.entry, messageId: block.id, role: "assistant" as const },
+  segmentIndex: 0,
+  utf8Offset: 0,
+};
+const openText: TranscriptRow = {
+  ...row,
+  entry: {
+    ...row.entry,
+    entry: { ...row.entry.entry, executionId: "execution" },
+    text: {
+      from,
+      availableThrough: { ...from, utf8Offset: 19 },
+      isClosed: false,
+      finalOutputCommitted: false,
+    },
+  },
+};
+const group = calls("completed", "completed");
+const transcripts = {
+  group,
+  draft: group,
+  running: calls("running"),
+  pending: calls("pending"),
+  text: transcriptWindow([promptRow, openText], [promptBlock, block], 1),
+  solo: calls("skippedAgent", "completed"),
+  mixed: calls("completed", "skippedAgent", "completed"),
+};
+
+function Fixture() {
+  const [stage, setStage] = useState<keyof typeof transcripts>("group");
+  const [applied, setApplied] = useState<TranscriptWindow | null>(null);
+  return (
+    <>
+      {(["draft", "running", "pending", "text", "solo", "mixed"] as const).map((next) => (
+        <button onClick={() => setStage(next)}>{next}</button>
+      ))}
+      <main style={{ display: "grid", height: "480px", width: "720px" }}>
+        <TranscriptViewport
+          active
+          activity={waiting}
+          liveExecutionId="execution"
+          client={client}
+          sessionId="session"
+          window={transcripts[stage]}
+          target={target}
+          position={undefined}
+          appliedWindow={applied}
+          streamingEpoch="watch"
+          drafts={stage === "draft" ? drafts : undefined}
+          validateViewport={() => true}
+          onApplied={setApplied}
+          onIncomplete={() => {}}
+          onPositionChange={() => {}}
+          onSeek={() => {}}
+        />
+      </main>
+    </>
+  );
+}
+
+startMotionPreference();
+render(<Fixture />, document.body);

@@ -16,6 +16,7 @@ import {
   type ToolRowStatus,
 } from "./ToolRowPresentation.ts";
 import { subscribeToToolRowClock } from "./ToolRowClock.ts";
+import { ToolRail } from "./ToolRail.tsx";
 import "./tool-row.css";
 
 const statusLabels: Record<ToolRowStatus | "drafted" | "drafting", string> = {
@@ -43,17 +44,15 @@ export function ToolRow({
   label,
   draftRow,
   completion = false,
-  batchContinues = false,
+  joinsPrevious,
+  batchContinues,
   root,
   paused,
-  motion = false,
-  enter = false,
 }: {
   root: HTMLElement | null;
-  motion?: boolean;
-  enter?: boolean;
   paused: boolean;
   completion?: boolean;
+  joinsPrevious?: boolean;
   batchContinues?: boolean;
 } & (
   | { tool: TranscriptToolFacts; label: ToolCallLabel | ToolRowLabel | null; draftRow?: never }
@@ -65,26 +64,22 @@ export function ToolRow({
   const [now, setNow] = useState(() => Date.now());
   const rowStatus = tool ? toolRowStatus(tool, completion) : null;
   const status = rowStatus ?? (draftRow?.draft.state === "drafting" ? "drafting" : "drafted");
-  const batchedWithPrevious = draftRow?.batchedWithPrevious ?? tool?.batchedWithPrevious ?? false;
-  const next = draftRow?.batchedWithNext ?? (batchContinues || (tool?.batchedWithNext ?? false));
-  const previous = useRef({ status, next });
+  const batchedWithPrevious =
+    draftRow?.batchedWithPrevious ?? joinsPrevious ?? tool?.batchedWithPrevious ?? false;
+  const next = draftRow?.batchedWithNext ?? batchContinues ?? tool?.batchedWithNext ?? false;
+  const previous = useRef(status);
   const [flash, setFlash] = useState(false);
-  const [rail, setRail] = useState(() => motion && enter && batchedWithPrevious);
   useLayoutEffect(() => {
     const old = previous.current;
-    previous.current = { status, next };
+    previous.current = status;
     if (prefersReducedMotion()) return;
-    if (motion && !old.next && next) setRail(true);
-    if (old.status === "running" && status !== "running" && status !== "pending") setFlash(true);
-  }, [status, next, motion]);
+    if (old === "running" && status !== "running" && status !== "pending") setFlash(true);
+  }, [status]);
   useEffect(() => {
-    if (!flash && !rail) return;
-    const timer = window.setTimeout(() => {
-      setFlash(false);
-      setRail(false);
-    }, 400);
+    if (!flash) return;
+    const timer = window.setTimeout(() => setFlash(false), 400);
     return () => window.clearTimeout(timer);
-  }, [flash, rail]);
+  }, [flash]);
   const running = status === "running";
   const failed = status === "failed";
   useEffect(() => {
@@ -195,7 +190,6 @@ export function ToolRow({
     <div
       ref={row}
       class={rowClass}
-      data-rail-draw={rail}
       data-tool-row-kind={draftRow ? "draft" : completion ? "completion" : "call"}
       data-tool-name={tool?.name ?? draftRow?.draft.name ?? ""}
       data-tool-request-id={tool?.requestId}
@@ -207,9 +201,7 @@ export function ToolRow({
       data-batched-with-next={next}
       data-inspection-open={open || undefined}
     >
-      {rail && batchedWithPrevious && next && (
-        <span class="tool-row-rail-extension" aria-hidden="true" />
-      )}
+      {(batchedWithPrevious || next) && <ToolRail previous={batchedWithPrevious} next={next} />}
       {tool && flash && <span class="tool-row-flash" aria-hidden="true" />}
       {tool ? (
         <button

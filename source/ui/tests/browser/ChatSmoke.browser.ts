@@ -130,7 +130,8 @@ void test(
     const transcript = page.getByRole("region", { name: "Conversation" });
     await transcript.getByText("Here is the fixture answer.").waitFor();
     await stop.waitFor({ state: "hidden" });
-    assert.equal(await transcript.locator(".run-activity").count(), 0);
+    assert.equal(await transcript.locator('.run-activity:not([aria-hidden="true"])').count(), 0);
+    await transcript.locator(".run-activity").waitFor({ state: "detached" });
 
     await page.reload();
     await transcript.getByText(prompt, { exact: true }).waitFor();

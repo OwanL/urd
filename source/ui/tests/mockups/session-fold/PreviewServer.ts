@@ -5,6 +5,10 @@ import {
 } from "../../../workspace/WorkspaceTabs.ts";
 import { fetchFixtureSnapshot, FixtureTranscript } from "../../browser/FixtureTranscript.ts";
 import type {
+  MessageContentPage,
+  TranscriptTextFacts,
+} from "../../../sessions/transcript/Messages.ts";
+import type {
   TranscriptBlock,
   TranscriptRow,
 } from "../../../sessions/transcript/TranscriptProtocol.ts";
@@ -91,6 +95,7 @@ export function installPreviewServer({ tabs }: { tabs?: typeof sampleSessions } 
       new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
     );
   };
+  const histories = new Map(sessions.map(({ id, turns }) => [id, previewHistory(turns)]));
   const transcript = new FixtureTranscript(
     (event, frame) =>
       send(event, {
@@ -98,7 +103,7 @@ export function installPreviewServer({ tabs }: { tabs?: typeof sampleSessions } 
         metrics: { metrics: null, usage, snapshotFailed: false, usageFailed: false },
       }),
     (id) => (open.has(id) ? fetchFixtureSnapshot(window.fetch, id) : Promise.resolve(null)),
-    (id) => previewHistory(sessions.find((session) => session.id === id)?.turns ?? []),
+    (id) => histories.get(id) ?? { rows: [], blocks: [] },
   );
   window.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
@@ -247,6 +252,12 @@ export function installPreviewServer({ tabs }: { tabs?: typeof sampleSessions } 
     const session = sessions.find((s) => s.id === match?.[1]);
     if (session && match) {
       const operation = match[2]!;
+      if (operation === "content") {
+        const prompt = histories
+          .get(session.id)
+          ?.prompts.get(url.searchParams.get("messageId") ?? "");
+        if (prompt) return json(prompt);
+      }
       if (operation === "snapshot")
         return json({
           sessionId: session.id,
@@ -288,6 +299,7 @@ export function installPreviewServer({ tabs }: { tabs?: typeof sampleSessions } 
 function previewHistory(turns: readonly Turn[]) {
   const rows: TranscriptRow[] = [];
   const blocks: TranscriptBlock[] = [];
+  const prompts = new Map<string, MessageContentPage>();
   const messages = turns.flatMap(({ prompt, answer }) => [
     { kind: "user" as const, text: prompt },
     { kind: "text" as const, text: answer },
@@ -295,12 +307,26 @@ function previewHistory(turns: readonly Turn[]) {
   for (const [entryOrder, { kind, text }] of messages.entries()) {
     const id = `entry-${entryOrder}`;
     const source = { start: 0, end: new TextEncoder().encode(text).length };
+    // The inline editor reads the original prompt, not the rendered markdown.
+    let facts: TranscriptTextFacts | null = null;
+    if (kind === "user") {
+      const message = {
+        executionId: "preview",
+        messageId: id,
+        role: kind,
+        historyRevision: 1,
+      } as const;
+      const from = { message, segmentIndex: 0, utf8Offset: 0 };
+      const availableThrough = { ...from, utf8Offset: source.end };
+      facts = { from, availableThrough, isClosed: true, finalOutputCommitted: false };
+      prompts.set(id, { ...facts, text, next: availableThrough, hasMore: false });
+    }
     rows.push({
       entryOrder,
       entry: {
         entry: { executionId: "preview", entryId: id, kind, historyRevision: 1 },
         createdAt: null,
-        text: null,
+        text: facts,
         tool: null,
       },
       toolLabel: null,
@@ -328,5 +354,5 @@ function previewHistory(turns: readonly Turn[]) {
       },
     });
   }
-  return { rows, blocks };
+  return { rows, blocks, prompts };
 }

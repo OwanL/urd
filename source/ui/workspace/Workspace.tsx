@@ -454,7 +454,10 @@ export function Workspace({
             status: events.statuses[id],
             knownStatus: events.knownStatuses[id],
             questionStatus: events.questionStatuses[id],
-            closeAvailable: connected && commands.canClose(id, events.statuses[id]),
+            closeAvailable:
+              connected &&
+              !events.questionStatuses[id] &&
+              commands.canClose(id, events.statuses[id]),
             snoozeAvailable:
               connected &&
               events.statuses[id] === "idle" &&

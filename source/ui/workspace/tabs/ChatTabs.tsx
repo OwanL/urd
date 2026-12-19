@@ -321,11 +321,15 @@ export function ChatTabs({
         strip.scrollLeft = right - strip.clientWidth;
     });
   }
-  async function closeTab(id: string) {
-    setSwitcherOpen(false);
-    const closingTab = document.getElementById(tabButtonId(id));
+  async function closeTab(id: string, source: "tab" | "switcher" = "tab") {
+    const closingTab = source === "tab" ? document.getElementById(tabButtonId(id)) : null;
     const gesture = animateChanges ? closeTally.capture(closingTab) : null;
-    closingTab?.focus({ preventScroll: true });
+    if (source === "tab") {
+      setSwitcherOpen(false);
+      closingTab?.focus({ preventScroll: true });
+    } else if (tabs.length === 1) {
+      emptyFocusTarget.current?.focus({ preventScroll: true });
+    }
     const receipt = await onClose(id);
     if (receipt && gesture && closeTally.confirm(receipt, gesture))
       setAnnouncement(`${receipt.count} closed today`);
@@ -387,10 +391,9 @@ export function ChatTabs({
         : questionStatus === "last-known"
           ? "Updates paused; last observed answer needed"
           : "Answer needed";
-    const canClose = closeAvailable && !questionLabel;
     const shortcuts = canArrange && !attached ? ["Alt+Shift+ArrowLeft Alt+Shift+ArrowRight"] : []; // gitleaks:allow -- public keyboard shortcuts, not a credential
     if (attached || compact) shortcuts.push("ArrowDown");
-    if (canClose) shortcuts.push("Delete");
+    if (closeAvailable) shortcuts.push("Delete");
     shortcuts.push("Shift+F10");
     const pausedBusy = status === "updates-paused" && isBusySessionStatus(knownStatus);
     const hasActivitySlot = !!questionLabel || busy || pausedBusy;
@@ -513,7 +516,7 @@ export function ChatTabs({
             else setSwitcherOpen(true);
           } else if (event.key === "Delete" && !event.repeat) {
             event.preventDefault();
-            if (canClose) void closeTab(id);
+            if (closeAvailable) void closeTab(id);
           }
         }}
       >
@@ -730,6 +733,7 @@ export function ChatTabs({
             openingId={opening?.tabId}
             openingFailed={openingFailed}
             onOpen={onOpen}
+            onCloseChat={(id) => void closeTab(id, "switcher")}
             anchor={tabList}
             open={switcherOpen}
             setOpen={setSwitcherOpen}
@@ -758,7 +762,7 @@ export function ChatTabs({
                 : undefined
             }
             canSnooze={contextTab.snoozeAvailable}
-            canClose={contextTab.closeAvailable && !contextTab.questionStatus}
+            canClose={contextTab.closeAvailable}
             close={() => {
               setContext(null);
               void closeTab(context.id);

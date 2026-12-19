@@ -43,8 +43,10 @@ A selected working chat still joins the badge; tap either to cycle.
 The chevron beside **+** opens **Open chats** using the same dropdown as Working sessions,
 but lists all chats, including pins, pending questions and available work metrics. Tap the
 chevron or press Arrow Down on it, even from New chat. Tapping a regular tab also opens the
-list. Escape returns focus to the chevron. Long-press the tab or press Shift+F10 for actions
-such as Pin, Live agents and Snooze.
+list. Tap **×** beside an eligible chat, including a pinned chat, to close it without switching
+into it. This permanently deletes the chat without confirmation. The list stays open while
+other chats remain. Escape returns focus to the chevron. Long-press the tab or press Shift+F10
+for actions such as Pin, Live agents and Snooze.
 
 In the full layout tabs take the header's remaining width beside New chat, Settings and Snoozed chats.
 Each tab fits within its scroll strip; activation, title changes and strip resizing reveal the active

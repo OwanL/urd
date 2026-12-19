@@ -13,6 +13,7 @@ interface ChatSwitcherProps extends Pick<ChatTabsProps, "tabs" | "activeId" | "u
   anchor: RefObject<HTMLDivElement | null>;
   open: boolean;
   setOpen(open: boolean): void;
+  onCloseChat(id: string): void;
 }
 
 function chatStatus(tab: ChatTab, unread: ReadonlySet<string>) {
@@ -30,6 +31,7 @@ export function ChatSwitcher({
   openingId,
   openingFailed,
   onOpen,
+  onCloseChat,
   anchor,
   open,
   setOpen,
@@ -95,6 +97,7 @@ export function ChatSwitcher({
           tabs={tabs.map((tab) => ({
             id: tab.id,
             title: tab.title,
+            close: tab.closeAvailable ? () => onCloseChat(tab.id) : undefined,
             pinned: tab.pinned,
             statusLabel:
               tab.id === openingId

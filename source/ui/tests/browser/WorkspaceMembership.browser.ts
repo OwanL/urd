@@ -482,6 +482,7 @@ void test("mobile keeps the active tab and working sessions beside the all-chats
   await active.tap();
   await menu.getByRole("menuitem", { name: /Pinned Chat 1/ }).waitFor();
   await menu.getByRole("menuitem", { name: /Chat 4 Answer needed/ }).waitFor();
+  assert.equal(await menu.getByLabel(/^Close Chat [24]$/).count(), 0);
   assert.equal(await menu.locator('[aria-current="true"]').innerText(), longTitle);
   const working = menu.getByRole("menuitem", { name: "Chat 2 Running" });
   await working.getByText("$1.23").waitFor();
@@ -543,6 +544,43 @@ void test("mobile keeps the active tab and working sessions beside the all-chats
   assert.ok(await row.evaluate((el) => el === document.activeElement));
   await page.keyboard.press("Escape");
   assert.ok(await launcher.evaluate((el) => el === document.activeElement));
+});
+
+void test("Open chats closes a row directly and stays open until the last chat", async (t) => {
+  const [pinned, active, next] = [chatId(1), chatId(2), chatId(3)];
+  const host = await startMembershipHost(t, [pinned, active, next]);
+  host.pin(pinned);
+  const { page, url } = await host.view(active, { mobile: true });
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.goto(url);
+  const selected = page.getByRole("tab", { selected: true });
+  await selected.getByText("Chat 2").waitFor();
+  await page.getByRole("button", { name: "Open chats" }).tap();
+  const menu = page.getByRole("menu", { name: "Open chats" });
+  const closePin = menu.getByLabel("Close Chat 1");
+  const target = await closePin.boundingBox();
+  const title = await menu.getByRole("menuitem", { name: "Pinned Chat 1" }).boundingBox();
+  assert.ok(target && title && target.width >= 44 && target.height >= 44);
+  assert.ok(title.x + title.width <= target.x && target.x + target.width <= 320);
+  await closePin.tap();
+  await closePin.waitFor({ state: "hidden" });
+  assert.equal(await selected.innerText(), "Chat 2");
+  assert.ok(
+    await menu
+      .getByRole("menuitem", { name: "Chat 2" })
+      .evaluate((el) => el === document.activeElement),
+  );
+  await menu.getByLabel("Close Chat 2").tap();
+  await selected.getByText("Chat 3").waitFor();
+  await page.keyboard.press("Tab");
+  assert.ok(await menu.getByLabel("Close Chat 3").evaluate((el) => el === document.activeElement));
+  const closed = page.waitForResponse(`**/api/sessions/${next}/close`);
+  await page.keyboard.press("Enter");
+  await closed;
+  await menu.waitFor({ state: "hidden" });
+  const newChat = page.getByRole("button", { name: "New chat" });
+  assert.ok(await newChat.evaluate((el) => el === document.activeElement));
+  assert.deepEqual(host.closed, [pinned, active, next]);
 });
 
 void test("mobile cycles working sessions and keeps the next idle chat on close", async (t) => {

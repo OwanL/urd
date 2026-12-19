@@ -36,6 +36,8 @@ instead of showing the entire strip. A narrow window qualifies at up to 600px wi
 width-to-height ratio of 2:3 or less. For coarse, non-hovering pointers, the header stays compact
 up to 600px wide regardless of height, or up to 960px wide in landscape at 16:9 or wider.
 This keeps the same controls through phone rotation and keyboard resizes.
+When the layout changes, the selected tab moves into place as the chevron or the other tabs
+appear. Reduced motion switches layouts immediately.
 
 A selected working chat still joins the badge; tap either to cycle.
 The chevron beside **+** opens **Open chats** using the same dropdown as Working sessions,

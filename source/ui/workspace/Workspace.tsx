@@ -279,7 +279,6 @@ export function Workspace({
   // Keep the exposed tab in the strip during retries, even if its run is busy.
   const shownTabs =
     showingAcceptedDraft && !promotedFailed ? openTabs.filter((id) => id !== promotedId) : openTabs;
-  const compact = useCompactTabs();
   const { visibleTabs, menuTabs, workingTabs, workingTabId } = projectWorkspaceTabs(
     shownTabs,
     shownActiveId,
@@ -429,6 +428,7 @@ export function Workspace({
     (events.connected ? events.error : null);
 
   const viewport = useWorkspaceViewport();
+  const compact = useCompactTabs(viewport);
   // Switching layouts replaces the keyed tab bar, including any focused menu.
   const focusedBar = document.activeElement?.closest(".chat-tab-bar");
   useLayoutEffect(() => {

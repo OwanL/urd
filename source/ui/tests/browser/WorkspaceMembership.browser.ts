@@ -281,6 +281,67 @@ void test("desktop keeps the full tab strip unless the window is narrow and phon
   }
 });
 
+for (const status of ["idle", "running"]) {
+  void test(`the selected ${status} tab moves between layouts unless motion is reduced`, async (t) => {
+    const host = await startMembershipHost(t, [chatId(1), chatId(2)]);
+    host.status(chatId(2), status);
+    const { page, url } = await host.view(chatId(2));
+    const resize = async (height: number) => {
+      await page.setViewportSize({ width: 520, height });
+      await afterPaint(page);
+    };
+    await resize(779);
+    await page.goto(url);
+    const bar = page.locator(".chat-tab-bar");
+    const active = bar.getByRole("tab", { name: /Chat 2/, selected: true });
+    await active.waitFor();
+    if (status === "running") await active.locator(".activity-dot").waitFor();
+    const finish = () =>
+      bar.evaluate((el) => {
+        for (const animation of el.getAnimations({ subtree: true }))
+          if (animation.effect?.getComputedTiming().iterations !== Infinity) animation.finish();
+      });
+    await finish();
+    // Freeze each switch at the same point, independent of the browser's frame rate.
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (keyframes, options) {
+        const animation = animate.call(this, keyframes, options);
+        if (this.closest(".chat-tab-bar")) {
+          animation.pause();
+          animation.currentTime = Number(animation.effect?.getTiming().duration) / 4;
+        }
+        return animation;
+      };
+    });
+    const position = () =>
+      active.evaluate((el) => {
+        const tab = el.closest(".chat-tab")!;
+        const { left, right } = tab.getBoundingClientRect();
+        const edge = tab.parentElement!.getBoundingClientRect().right;
+        return { left, width: Math.min(edge, right) - left };
+      });
+    const full = await position();
+    await resize(780);
+    const expanding = await position();
+    await finish();
+    const compact = await position();
+    assert.ok(full.width < expanding.width && expanding.width < compact.width);
+    await resize(779);
+    const shrinking = await position();
+    assert.ok(full.width < shrinking.width && shrinking.width < compact.width);
+    if (status === "idle") {
+      assert.ok(compact.left < expanding.left && expanding.left < full.left);
+      assert.ok(compact.left < shrinking.left && shrinking.left < full.left);
+    }
+    await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
+    assert.deepEqual(await position(), full, "enabling reduced motion settles the current switch");
+    await resize(780);
+    assert.deepEqual(await position(), compact);
+    assert.equal(await bar.evaluate((el) => el.getAnimations({ subtree: true }).length), 0);
+  });
+}
+
 void test("mobile keeps the active tab and working sessions beside the all-chats chevron", async (t) => {
   const running = chatId(2);
   const other = chatId(3);

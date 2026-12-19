@@ -20,6 +20,14 @@ output used for replay. Optional fields and known metadata do not trigger warnin
 absent or present. These checks are bounded and cannot detect fields hidden by an SDK. Unsupported
 responses that cannot be processed safely still fail as before.
 
+On keyed custom Chat Completions routes, Urd keeps complete, ordered `reasoning_details`
+from `https://openrouter.ai/api/v1/` and associates Gemini `extra_content.google.thought_signature`
+with the original tool call from `https://generativelanguage.googleapis.com/v1beta/openai/`.
+Capture is bounded to 64 KiB of extension data. Urd discards conflicting or unsupported
+fragments rather than guessing how to join them. Native replay requires the same connection,
+credential generation, API and model. Switching any of them keeps portable text and tool
+exchanges but drops private reasoning and signatures.
+
 The first warning in a conversation turn remains visible through tool follow-ups. It clears
 on a new turn and is not saved in the transcript. The session snapshot identifies only the API
 format and the kind of field affected, never the provider's field name or value.
@@ -33,9 +41,8 @@ Under `source/backend/harness/providers/`:
 - `copilot/` reads the account's selectable model catalog and supplies request metadata.
 - `anthropic/` implements Anthropic Messages streaming for Copilot, not standalone Anthropic accounts.
 - `openai/` holds SDK-specific adapters and native response preservation. `OpenAIModelProbe`
-  discovers catalogs and sends diagnostic test prompts; `OpenAIInferenceClient` sends ordinary
-  model requests. Both use `ProviderTokenUsage` for optional native token counts; absent counts
-  remain unknown rather than becoming zero.
+  discovers catalogs. Diagnostic prompts and conversations use the same inference adapter,
+  stream validation and usage accounting. Absent counts remain unknown rather than becoming zero.
 
 These are source organisation boundaries, not a new provider framework. Shared async locking
 lives outside the session and provider domains.
@@ -117,6 +124,15 @@ are retained and the trailing slash is normalized. API-key input includes the co
 connection view read by the caller: a stale binding is rejected, while a rename is safe.
 Copilot connections use the canonical `openAIResponses` binding. Each catalog item declares its
 actual `api`, which a frozen model selection carries separately as `modelApi`.
+
+Custom Chat Completions connections with an API key at exactly `https://openrouter.ai/api/v1/`
+use `models/user`, not the public directory. A denied or paginated response does not replace
+the last good catalog. Urd skips rows whose advertised endpoints exclude Chat Completions
+or whose listed inputs or outputs exclude text. It reads image input, the smaller of the model
+and top-provider context limits, and the top provider's output limit. These fields do not prove
+tool support or billing terms. Other compatible routes retain their configured `models` path.
+For llama.cpp listings, Urd reads the runtime window when advertised, never `n_ctx_train`.
+OpenAI-compatible catalogs are limited to 8 MiB and 16,384 rows.
 
 ## Bucket suggestions
 
@@ -292,14 +308,23 @@ code, parameter and request ID. A Responses stream error can carry its message, 
 in a nested `error` object instead of top-level fields. When a standalone `error` is followed by
 one matching `response.failed` or repeated error, the original rejection determines whether to
 retry, pause or stop. They must agree on the code, parameter, rejection type and any known
-response ID. A failed envelope may supply final usage, never output or tool calls. A conflict,
+response ID. Completed and incomplete envelopes must also match a known response ID before
+usage is counted. A failed envelope may supply final usage, never output or tool calls. A conflict,
 further output, or any update after `response.failed` or `response.completed` invalidates the
 response without retrying.
 
+In Chat Completions, a choice or stream error invalidates the exchange even if it follows
+an apparent tool finish. Each raw choice is limited to 17 MiB, including framing, before
+Urd parses its fields. Only one final usage report is accepted. On the keyed OpenRouter
+route, a matching, otherwise empty repeated finish may carry that report; it cannot add
+output or authorize calls on its own.
+
 The local `provider-failure` diagnostic records the first `sdkTerminal`, a bounded error code
 category and classification (`streamFailure`), and the next SDK update type if observed.
-For ChatGPT, `streamActivity.usageId` links it to the individual attempt. It contains no
-provider messages, request content or raw event names.
+For ChatGPT, `streamActivity.usageId` links it to the individual attempt. Separate counts of
+SSE `event:` lines (status, output, terminal and other) help distinguish bytes received from
+updates surfaced by the SDK. These are wire observations, not validated progress; data-only
+frames have no event name to count. Diagnostics contain no request content or raw event names.
 
 A WebSocket peer close exposes its numeric close code when known, not the peer's free-form
 close description. Known connection credentials are redacted before normalization and
@@ -349,14 +374,16 @@ Catalog reads include matching Models.dev release dates, model series and canoni
 known. These describe models already discovered on the connection; they do not affect model
 availability. The maker's ID and series are separate from Urd's model-policy family.
 
-Image support defaults to what Models.dev lists for the serving provider's exact model, or to
-allowed when unknown. In particular, another provider's image support or the public OpenAI API's
-support on a ChatGPT plan is not evidence. An explicit provider rejection that says the model
+An explicit image restriction in the connection's model list (`imagesProhibited: true`) blocks
+image requests even with a saved override. Otherwise image support defaults to the provider's
+listing, then Models.dev for the serving provider's exact model, or allowed when unknown.
+Another provider's image support or the public OpenAI API's support on a ChatGPT plan is
+not evidence. An explicit provider rejection that says the model
 does not accept images can turn support off for that exact connection and model, but only after
 an image request (including a tool result) and only if there is no saved model setting. Learned
-rejections override catalog metadata and do not become family overrides. A saved Images setting
-always wins. Generic request failures and bad image formats do not change settings, and rejected
-requests are not retried with the image removed.
+rejections override reference hints and do not become family overrides. A saved Images setting
+can override these hints and learned rejections. Generic request failures and bad image
+formats do not change settings, and rejected requests are not retried with the image removed.
 
 Saved settings survive refresh/disconnect and are deleted only with their connection. Each
 submission freezes its selection. If the chat still has an older selection after a rejection,

@@ -3,22 +3,22 @@
 19 December 2026 · Research and offline trials, not a migration decision. [Providers](../features/providers.md)
 owns current behaviour and qualification; [usage](../features/usage.md) owns accounting.
 
-**Keep the Microsoft.Extensions.AI (MEAI) caller and existing logins. Fix stream validation
-before expanding provider coverage.** In offline tests Urd returned two tool calls despite
-an error in the stream, but rejected a scripted usage trailer matching OpenRouter's documented
-format. Neither failure requires a transport change to reproduce.
+**Keep the Microsoft.Extensions.AI (MEAI) caller and existing logins.** In offline tests the
+previous adapter returned two tool calls despite an error in the stream, but rejected a
+scripted usage trailer matching OpenRouter's documented format. Both cases now have
+[regression coverage](#verification-after-the-adapter-changes) without changing transports.
 
-1. Harden Chat Completions and scoped replay in Urd. **No tested package replaces those
+1. Keep Chat Completions validation and scoped replay in Urd. **No tested package replaces those
    checks.** [PiSharp.AI](#pinned-package-trials) caught the embedded errors but let an
    output limit followed by a tool finish become a successful tool response.
 2. Make connect → discover → select one server-owned flow. A provider preset should be
    sufficient for a known protocol and login. A new wire format needs a tested adapter.
 3. Measure draft visibility separately from request bytes. Keep HTTPS as the default.
 
-The [offline experiments](#what-the-experiments-show) used Urd at `94f329e7` and isolated
-.NET 10 package projects with scripted transports and dummy credentials. Catalog comparisons
-used public data. No account access, inference or tool execution in these tests. The older
-live observations below are separate.
+The original [offline experiments](#what-the-experiments-show) used Urd at `94f329e7` and
+isolated .NET 10 package projects with scripted transports and dummy credentials. Catalog
+comparisons used public data. The later `93bea96d` comparison, local trials and older live
+observations are reported separately.
 
 ## Comparison at a glance
 
@@ -51,11 +51,10 @@ Compare each option against one user journey, not the size of its provider list:
    reasoning choices and reveal limits, modalities, tools and prices [on demand][details].
    A refresh must not silently replace a saved choice or change an active request.
 
-**Current gaps.** `94f329e7` has [provider HTTP routes][routes], not a provider CLI.
-`ProviderCommands` was work in progress outside that commit; check `urd providers --help` on
-an actual installation. Separate a private sign-in handoff from a redacted status check,
-cached reads from network refresh, and both from a potentially billable model test. First
-setup must work without an agent, which may not have a model yet.
+**CLI availability.** `94f329e7` had [provider HTTP routes][routes] but no provider CLI.
+Current source includes `urd providers`; check `urd providers --help` on the installation.
+`models` reads the cached catalog, `refresh` contacts the provider and `test` sends a
+potentially billable model request. Keep private sign-in handoff separate from status checks.
 
 [Saving a key][manager] cancels obsolete work but doesn't start discovery. [The picker][picker-read]
 can trigger it; Copilot has a post-login path. Reuse the manager's in-flight refresh and grant
@@ -114,10 +113,16 @@ with `contextWindow`. Zero is not a missing rate. Differences can reflect routin
 date or pricing tiers; neither source is a bill. The public snapshot (`data`, 475 of 475,
 no next page) had SHA-256 `d682d700a1d82c2bebf49d721fd556ca2a5de69e1a4f5591f314220066799ad0`.
 
-**Parsing more fields alone won't fix selection.** With a synthetic model reporting `SupportsImages=false`
-and a price but no reference metadata, [`ReadModels`][provider] returned unknown images and no
-price; `ResolveSelection` allowed images. Preserve explicit route restrictions through enrichment
-and selection. Keep the reference estimate distinct from the provider's own rate.
+**After the adapter changes:** replaying the same public JSON as a fixture for the keyed
+`/models/user` route yielded 386 rows advertising Chat Completions, all with names, image
+flags and context windows; 380 had output limits. This is a parser check, not an account
+listing. The adapter does not import reasoning choices or prices from that endpoint. The
+same test on a generic custom endpoint still treats unrecognized fields as unknown.
+
+A separate synthetic model reporting `SupportsImages=false` and a price but no reference
+metadata previously lost both fields in [`ReadModels`][provider], and `ResolveSelection`
+allowed images. Both fields now survive enrichment. A saved preference cannot override a
+provider's explicit prohibition, but it can still override a reference hint.
 
 ### Merge rules for the picker and CLI
 
@@ -233,6 +238,44 @@ combined Urd dependency graph or an upgrade.
 
 ## What the experiments show
 
+### Verification after the adapter changes
+
+Rerunning the 37 scripted cases against `93bea96d` reproduced five false tool finishes.
+The revised adapter rejected all five. Each failure retained one matching 7 input / 4 output / 11 total report. A separate
+managed-session test injected an error **after** a tool finish: one send, zero tool effects,
+no stored call or native response, and 11 tokens accounted. An explicit `finish_reason: "error"`
+can still fail inside the pinned SDK before Urd can read subsequent usage. The SDK also
+exposes an omitted `choices` field and `choices: []` identically. An otherwise valid
+usage-only frame with matching identity is accepted in either form.
+
+In the SQLite close/reopen trial the next SDK request retained the Gemini signature on call A,
+ordered OpenRouter details and Copilot opaque data only in the original scope. Changing the
+connection, generation, API or model dropped the markers but retained both tool results.
+This covers whole records, not reconstruction of split signatures or encrypted fragments.
+
+Synthetic A/B medians, Linux x64 Release, pinned CPU, five paired rounds in shuffled order.
+These measure the in-process adapter with an intercepted HTTP handler, **not** provider
+latency, UI paint, resident memory or the cause of the ChatGPT pauses.
+
+| Fixture | Exchange time before → after | Managed bytes allocated per exchange before → after |
+| --- | --- | --- |
+| Eight Chat frames, two interleaved calls | 0.55 → 0.55 ms | 84,571 → 65,088 |
+| Responses, 100 restored calls with 2 KiB arguments | 4.15 → 3.82 ms | 2,097,002 → 1,629,791 |
+| Responses, 3 MiB text repeated in delta, item and final envelope | 24.59 → 16.76 ms | 103,846,000 → 72,387,200 |
+
+The first Chat draft arrived at frame 2 in all 12,000 measured exchanges per arm
+(0.23 → 0.24 ms). The history request remained 236,514 bytes. Responses compares and retains
+SDK-serialized UTF-8 items, not the provider's original wire bytes.
+
+**Local llama.cpp trial.** A fresh profile discovered Qwen3-4B-Instruct-2507 (Q4_K_M), an
+8,192-token runtime window and text-only input. A separate diagnostic succeeded. With two
+CPU threads and a gate advertising only `read`, the model requested one owned file and
+returned its exact random marker after the tool result. The marker was absent from the
+initial request. Both agent requests matched the usage ledger, including cached input.
+The round trip took 110 seconds, including 98 seconds of initial prompt evaluation. The gate
+buffered responses to check the tool and path before releasing them. This is not a streaming
+latency result. The full-tool prompt did not finish within the 480-second trial limit.
+
 ### Chat Completions: reject errors before releasing tools
 
 37 synthetic cases through [OpenAIInferenceClient][inference] with a scripted HTTP handler,
@@ -256,7 +299,7 @@ on the finish itself. These intentionally contradictory streams test fail-closed
 not the frequency of a vendor bug. A post-`[DONE]` frame wasn't consumed; clean EOF after a
 finish also succeeded without `[DONE]`. Define the completion boundary per protocol.
 
-**Don't ship the experiment.** The SDK exposed the pre-end errors, so [stream validation][state]
+**Why the initial experiment was insufficient.** The SDK exposed the pre-end errors, so [stream validation][state]
 could reject them. But throwing immediately lost subsequent usage. A second, conflicting
 usage-only frame after a matching trailer still produced two observations and success. The
 narrow match also rejected `native_finish_reason: "end_turn"` paired with normalized `stop`.
@@ -430,9 +473,9 @@ Preserve separate transport-silence and model-progress checks; heartbeats aren't
 
 ## Qualification order and stopping rules
 
-1. **Turn the failing fixtures into regression tests.** Extend [stream tests][stream-tests]
-   through a real session with inert tools. Assert zero dispatch on errors, retracted drafts,
-   no hidden sends and one usage record per exchange. Verify [replay][replay-tests] after an
+1. **Keep the regression tests.** Extend [stream tests][stream-tests] and session coverage
+   for each protocol. Assert zero dispatch on errors, retracted drafts, no hidden sends
+   and one usage record per exchange. Verify [replay][replay-tests] after an
    owned profile restart with old records, split details, per-part signatures and opaque
    Copilot data. Bound and allowlist native data; never persist arbitrary SDK objects.
 2. **Compare any replacement with the repaired baseline.** The native packages all need

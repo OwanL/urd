@@ -11,14 +11,16 @@ attempt is recorded, including direct calls without a session. Callers may attac
 and purpose (for example, `title` or `background`); this labels accounting rather than
 enabling it. Metadata is copied and removed before forwarding provider options.
 Unattributed calls use purpose `model` and still appear in global totals. Provider
-model tests use their separate native-stream observation path.
+model tests use the same inference adapter and accounting without joining a
+conversation's retry and pause policy.
 
 Conversation exchanges, tool-loop follow-ups, overflow retries and compaction
 summaries have separate attempt IDs. Each provider retry also gets its own attempt ID,
 without creating a new conversation request. Waiting does not create a usage record.
-Streaming checkpoints replace their own amount. Repeated OpenAI-compatible usage
+Streaming checkpoints replace their own amount. Provisional OpenAI-compatible usage
 snapshots replace earlier counts, even if the correction is lower. Final provider
-usage replaces the estimate rather than adding another charge.
+usage replaces the estimate rather than adding another charge. Chat Completions
+rejects a second final report and retains the first.
 SDK transport retries are disabled.
 Background tool operations do not themselves consume model tokens; model follow-ups
 use the ordinary execution path.
@@ -37,10 +39,12 @@ An open request is counted as estimated if that flag is set, unknown if it has n
 recorded problem, and active until finished. Those counts can overlap. Recovery settles a
 still-active request as estimated and unknown without changing its known cost.
 
-Provider usage is preserved before terminal response validation, including failed
-and incomplete responses. Stop and failure settle the best available counts: a
-terminal usage report can be measured even when the request fails, but a partial
-report does not become final just because the stream ends.
+Urd checks known response identities before accepting usage. A failed or incomplete
+response can still supply usage without authorizing output or tool calls. Stop and
+failure settle the best available counts. A terminal usage report can be measured
+even when the request fails, but a partial report does not become final just because
+the stream ends. After a Chat Completions error, a separate usage report must match a
+known response ID and model. It remains provisional unless Urd also sees a valid finish.
 Host recovery marks unfinished records incomplete without replaying requests or
 inventing final usage. Checkpoints are throttled to 250 ms; a crash can lose progress
 since the last checkpoint. Provider-reported usage lost in a disconnected stream

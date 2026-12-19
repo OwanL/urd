@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 800" preserveAspectRatio="none">
+  <defs>
+    <radialGradient id="sky" cx="53%" cy="73%" r="80%">
+      <stop stop-color="#645889"/><stop offset=".33" stop-color="#28385f"/>
+      <stop offset=".64" stop-color="#11203a"/><stop offset="1" stop-color="#080f1d"/>
+    </radialGradient>
+    <linearGradient id="light" x1="0" y1="0" x2=".12" y2="1">
+      <stop stop-color="#41ddfa" stop-opacity="0"/><stop offset=".72" stop-color="#3cffcb" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#71ffda" stop-opacity=".95"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".12" y2="1">
+      <stop stop-color="#7153fc" stop-opacity="0"/><stop offset=".8" stop-color="#7b7cf7" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#94efff"/>
+    </linearGradient>
+    <linearGradient id="lake" x2="0" y2="1">
+      <stop stop-color="#55548b"/><stop offset=".13" stop-color="#2d436b"/><stop offset=".55" stop-color="#131f38"/><stop offset="1" stop-color="#090f1f"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="30"/></filter>
+    <filter id="mist" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="7"/></filter>
+    <pattern id="stars" width="470" height="230" patternUnits="userSpaceOnUse" fill="#e4f6ff">
+      <path d="M110 68h2v2h-2z M203 174h1v1h-1z M416 143h1.5v1.5H416z M182 217h1v1h-1z M340 12h1v1h-1z M19 126h2v2h-2z M244 92h1v1h-1z M380 65h1v1h-1z"/>
+      <circle cx="153" cy="154" r="1.35"/><circle cx="325" cy="85" r=".9"/><circle cx="70" cy="22" r=".7"/>
+    </pattern>
+    <path id="star" d="M0-7Q.8-.7 5 0Q.7.7 0 7Q-.7.7-5 0Q-.8-.7 0-7" fill="#fff"/>
+    <path id="pine" d="M0-100l-6 29 3-1-9 24 5-2-10 25 6-2-12 24 20-3v6h6v-7l19 3-12-24 6 2-10-26 6 3-9-24 3 1z"/>
+    <g id="copse">
+      <use href="#pine" transform="scale(.55)"/><use href="#pine" x="22"/>
+      <use href="#pine" transform="translate(41) scale(.69)"/><use href="#pine" transform="translate(56) scale(.47)"/>
+      <use href="#pine" transform="translate(72) scale(.84)"/><use href="#pine" transform="translate(90) scale(.36)"/>
+    </g>
+    <linearGradient id="fade" x2="1" y2="0">
+      <stop stop-color="white"/><stop offset=".62" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="west"><rect x="-80" width="910" height="550" fill="url(#fade)"/></mask>
+    <mask id="east"><rect x="-160" width="1070" height="550" transform="translate(1600) scale(-1 1)" fill="url(#fade)"/></mask>
+    <g id="ribbons">
+      <path mask="url(#west)" fill="url(#light)" d="M-80-60H950L864 308C602 387 330 70 150 237S-18 270-80 292Z"/>
+      <path mask="url(#east)" fill="url(#ice)" d="M665 18H1710V54C1510 360 1360 111 1250 245S930 378 680 360Z"/>
+      <path mask="url(#east)" fill="url(#light)" opacity=".62" d="M730 10H1700V171C1515 395 1395 199 1295 285S1050 418 720 320Z"/>
+    </g>
+  </defs>
+  <rect width="1600" height="570" fill="url(#sky)"/>
+  <use href="#ribbons" filter="url(#glow)" opacity=".92"/>
+  <use href="#ribbons" filter="url(#mist)" opacity=".34"/>
+  <rect width="1600" height="460" fill="url(#stars)" opacity=".68"/>
+  <use href="#star" x="213" y="131"/><use href="#star" x="1270" y="105"/><use href="#star" x="1070" y="294"/>
+  <use href="#star" x="521" y="268"/><use href="#star" x="830" y="175"/><use href="#star" x="1468" y="317"/>
+  <g id="ridges">
+    <path fill="#393f6c" d="M0 359L166 409 278 368 354 419 427 414 499 384 581 457 750 517 833 489 883 503 1030 398 1084 418 1153 377 1372 465 1600 372V565H0Z"/>
+    <path fill="#615f91" d="M393 430L499 384 581 457 537 434 496 400 466 424 465 410ZM885 503L1030 398 1084 418 1153 377 1243 414 1157 388 1108 427 1060 422 1031 411 1002 456 1008 433Z"/>
+    <path fill="#202f54" d="M0 387L63 331 99 346 204 269 261 343 284 353 335 405 381 416 508 475 563 482 620 513 691 521 777 553 914 529 975 498 1003 496 1088 458 1180 446 1294 346 1338 357 1410 297 1441 323 1513 356 1600 311V568H0Z"/>
+    <path fill="#47507f" d="M204 269L261 343 284 353 335 405 381 416 508 475 373 431 345 411 325 414 277 367 245 346 254 378 218 339 207 310 183 337 195 303 139 333ZM1088 458L1180 446 1294 346 1338 357 1410 297 1381 347 1393 343 1340 397 1353 372 1322 396 1303 365 1265 411 1274 375 1222 432Z"/>
+    <path fill="#141f3d" d="M0 315L86 399 130 405 201 450 263 461 332 492 413 504 499 531 590 560H1032L1173 513 1224 511 1313 450 1355 438 1443 395 1482 392 1600 295V569H0Z"/>
+  </g>
+  <path fill="url(#lake)" d="M0 561H1600V800H0Z"/>
+  <use href="#ridges" transform="translate(0 925) scale(1 -.64)" opacity=".38"/>
+  <path fill="none" stroke="#d9c1ff" opacity=".36" d="M523 562h512M674 566h115m36 0h54m65 1h75M452 572h294m19 0h71M812 578h148m-412 2h69m-49 4h146m60 2h43M850 593h284m-326 3h84M494 602h256m31 0h83M839 613h121m-231 0h72M527 626h140m209-2h193M657 634h202M699 652h116m-23 20h173m-344 33h247"/>
+  <g fill="#0b152b">
+    <path d="M0 433L99 481 151 487 257 536 326 544 372 565 457 576 0 588ZM1600 397L1471 466 1374 495 1321 530 1244 551 1150 570 1600 581Z"/>
+    <use href="#copse" transform="translate(1290 551) scale(.4)"/><use href="#copse" transform="translate(1330 540) scale(.52)"/>
+    <use href="#copse" transform="translate(1370 518) scale(.69)"/><use href="#copse" transform="translate(1437 499) scale(.72)"/>
+    <use href="#copse" transform="translate(1504 462) scale(.92)"/>
+    <use href="#copse" transform="translate(193 535) scale(.43)"/><use href="#copse" transform="translate(139 520) scale(.6)"/>
+    <use href="#copse" transform="translate(62 511) scale(.83)"/>
+  </g>
+  <g fill="#080f1d">
+    <path d="M0 520L63 559 151 593 248 623 329 632 391 662 487 677 0 697ZM1600 550L1524 573 1444 607 1371 610 1313 638 1202 653 1600 672Z"/>
+    <use href="#copse" transform="translate(234 639) scale(.56)"/><use href="#copse" transform="translate(129 626) scale(1.12)"/>
+    <use href="#copse" transform="translate(0 598) scale(1.8)"/><use href="#pine" transform="translate(30 553) scale(2.36)"/>
+    <use href="#copse" transform="translate(1337 633) scale(.55)"/><use href="#copse" transform="translate(1381 632) scale(1.2)"/>
+    <use href="#copse" transform="translate(1487 599) scale(1.9)"/><use href="#pine" transform="translate(1578 591) scale(2.3)"/>
+  </g>
+</svg>

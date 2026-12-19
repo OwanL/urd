@@ -61,6 +61,16 @@ const preferences = {
   maxSubagentDepth: 3,
   ui: { alwaysAnimate: false, attentionSounds: false },
 };
+const usage = {
+  totals: {
+    costUsd: 0.42,
+    requests: 8,
+    estimatedRequests: 0,
+    unknownRequests: 0,
+    activeRequests: 0,
+  },
+  totalsComplete: true,
+};
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
     status,
@@ -82,7 +92,11 @@ export function installPreviewServer({ tabs }: { tabs?: typeof sampleSessions } 
     );
   };
   const transcript = new FixtureTranscript(
-    send,
+    (event, frame) =>
+      send(event, {
+        ...frame,
+        metrics: { metrics: null, usage, snapshotFailed: false, usageFailed: false },
+      }),
     (id) => (open.has(id) ? fetchFixtureSnapshot(window.fetch, id) : Promise.resolve(null)),
     (id) => previewHistory(sessions.find((session) => session.id === id)?.turns ?? []),
   );
@@ -218,13 +232,7 @@ export function installPreviewServer({ tabs }: { tabs?: typeof sampleSessions } 
       return json({ now: new Date().toISOString(), sessions: [] });
     if (path === "/api/usage")
       return json({
-        totals: {
-          costUsd: 0.42,
-          requests: 8,
-          estimatedRequests: 0,
-          unknownRequests: 0,
-          activeRequests: 0,
-        },
+        ...usage,
         breakdown: [],
         history: [],
         recent: [],

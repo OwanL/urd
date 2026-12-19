@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 248 100" fill="none">
+  <defs>
+    <pattern id="grid" width="12" height="12" x="4" y="2" patternUnits="userSpaceOnUse">
+      <path d="M0 12V0H12" stroke="#313a24" stroke-width=".8"/>
+      <circle r="1.2" fill="#57623b"/>
+    </pattern>
+    <path id="wave" d="M4 50H30C47 50 43 38 49 38S57 62 64 62 73 25 80 25 90 77 98 77 109 12 119 12 130 87 140 87 150 22 159 22 169 70 176 70 183 38 190 38 195 55 202 55 207 50 217 50H244"/>
+  </defs>
+  <rect x="4" y="2" width="240" height="96" fill="url(#grid)"/>
+  <path d="M4 11V2H13M235 2H244V11M4 89V98H13M235 98H244V89" stroke="#84935d"/>
+  <path d="M4 50H244" stroke="#647237" stroke-dasharray="2 3"/>
+  <g stroke="#d6f044" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#wave" stroke-width="8" opacity=".05"/>
+    <use href="#wave" stroke-width="4" opacity=".12"/>
+    <use href="#wave" stroke-width="1.7"/>
+    <use href="#wave" transform="translate(0 11) scale(1 .78)" opacity=".45"/>
+    <use href="#wave" transform="translate(0 22) scale(1 .56)" opacity=".25"/>
+    <use href="#wave" transform="translate(0 33) scale(1 .34)" opacity=".16"/>
+  </g>
+</svg>

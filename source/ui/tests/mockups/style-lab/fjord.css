@@ -1,0 +1,290 @@
+:root[data-style="fjord"] {
+  --surface-page: #0a1120;
+  --surface-input: #152239;
+  --surface-popover: #142035;
+  --surface-hover: #263752;
+  --text-primary: #ecf2ff;
+  --text-secondary: #adbed8;
+  --border-subtle: #334562;
+  --accent: #90eadf;
+  --focus-outline: 2px solid #c3d4f6;
+  --mark: url("./fjord-mark.svg");
+  --measure: 860px;
+  font-family: Inter, "Segoe UI", Arial, sans-serif;
+
+  .workspace {
+    background:
+      radial-gradient(ellipse at bottom, #142542 0%, transparent 70%), var(--surface-page);
+  }
+
+  .top-strip {
+    flex-basis: 56px;
+    gap: 8px;
+    padding-inline: 18px;
+    border-bottom: 1px solid #c5dcff13;
+  }
+
+  .top-strip::before {
+    content: "";
+    flex: none;
+    width: 26px;
+    height: 30px;
+    background: var(--mark) center / contain no-repeat;
+    margin-right: 12px;
+  }
+
+  .chat-tab {
+    background: transparent;
+    border-radius: 20px;
+  }
+
+  .chat-tab [role="tab"] {
+    padding-left: 14px;
+    font-size: 13px;
+  }
+
+  .chat-tab:hover {
+    background: #152338;
+  }
+
+  .chat-tab.is-active {
+    background: linear-gradient(115deg, #1d3745, #1a2a49);
+    color: #d4fff7;
+    border-color: #89fff12e;
+  }
+
+  .new-chat {
+    background: #203447;
+    color: var(--accent);
+    border-radius: 50%;
+  }
+
+  .chat-pane {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .chat-pane::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background: url("./fjord.svg") center bottom / 100% min(60vh, 550px) no-repeat;
+    mask-image: linear-gradient(transparent 45%, black);
+    opacity: 0.43;
+    pointer-events: none;
+  }
+
+  .chat-pane .transcript-viewport::after {
+    background: none;
+  }
+
+  .transcript-messages {
+    max-width: var(--measure);
+    margin-inline: auto;
+    padding-block: clamp(18px, 4vh, 48px) 12px;
+  }
+
+  .message {
+    font-size: 15px;
+  }
+
+  .message-user {
+    padding: 10px 18px;
+    background: linear-gradient(115deg, #243d5a, #34335a);
+    color: #f4f8ff;
+    border-color: #bad4ff22;
+    border-radius: 25px 25px 5px 25px;
+  }
+
+  .message-assistant {
+    position: relative;
+    max-width: 76ch;
+    padding: 20px 0 12px 38px;
+  }
+
+  .message-assistant::before {
+    content: "";
+    position: absolute;
+    inset: 21px auto auto 0;
+    width: 23px;
+    height: 23px;
+    background: var(--mark) center / contain no-repeat;
+  }
+
+  .message-edit-action {
+    margin-top: 4px;
+    border-radius: var(--radius-5);
+  }
+
+  .composer {
+    width: min(var(--measure), calc(100% - 32px));
+    margin: 0 auto clamp(12px, 3.8vh, 44px);
+    padding: 9px 12px 10px 15px;
+    border-radius: 30px;
+    border-color: transparent;
+    background:
+      linear-gradient(110deg, #17273b, #1b233c) padding-box,
+      var(--rim, linear-gradient(105deg, #45637c, #344460 36%, #594e80)) border-box;
+    box-shadow: 0 12px 32px #0004;
+  }
+
+  .composer:focus-within {
+    --rim: linear-gradient(105deg, #80ebd8, #5b8eab 48%, #ac8aff);
+  }
+
+  &:not([data-reduced-motion]) .composer .composer-action {
+    transition:
+      opacity 140ms ease,
+      box-shadow 140ms ease;
+    &:not([aria-disabled="true"], :disabled) {
+      box-shadow: 0 0 16px #62e6ea30;
+    }
+  }
+
+  .composer-input {
+    min-height: 48px;
+    font-size: 16px;
+  }
+
+  .composer-selections .model-picker-trigger {
+    color: #c9e8ff;
+    font-size: 13px;
+  }
+
+  .composer .composer-action {
+    margin-left: 6px;
+    background: linear-gradient(120deg, #7ff7d8, #96bcff);
+    color: #10243c;
+    border-radius: 50%;
+    corner-shape: round;
+  }
+
+  .composer .composer-action:hover:not(:disabled, [aria-disabled="true"]) {
+    background: #abfff2;
+    color: #10243c;
+  }
+
+  .composer-action[data-state="idle"] .composer-action-shape {
+    d: path("M4 11L12 3L20 11M12 3V21");
+    fill: none;
+    stroke-linecap: round;
+    stroke-width: 2.7;
+  }
+
+  .chat-view:has(.empty-transcript) {
+    justify-content: safe center;
+    background:
+      radial-gradient(ellipse at center, #080e1eb0, transparent 66%),
+      url("./fjord.svg") center / max(100%, 850px) 100% no-repeat;
+    padding: 0 0 min(6vh, 52px);
+    reading-flow: flex-visual;
+
+    &::before {
+      content: "Urd";
+      align-self: center;
+      background: var(--mark) left / 1.08em 1.08em no-repeat;
+      padding-left: 1.2em;
+      font:
+        600 clamp(36px, 7vh, 60px)/1.25 system-ui,
+        sans-serif;
+      letter-spacing: -0.06em;
+      margin: 0 0 clamp(15px, 4vh, 40px);
+    }
+
+    .composer {
+      margin-block-end: 0;
+      max-width: 720px;
+      box-shadow: 0 10px 50px #0005;
+    }
+
+    .transcript-area {
+      order: 1;
+      flex: 0 1 auto;
+    }
+  }
+
+  .empty-transcript {
+    padding: 10px 0 4px;
+  }
+
+  .empty-chat-overview,
+  .usage-overview,
+  .usage-overview-total {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0 6px;
+    color: #c6d7ed;
+  }
+
+  .empty-chat-overview {
+    max-width: 720px;
+    width: 100%;
+    justify-content: space-between;
+    padding-inline: 8px;
+    text-shadow: 0 1px 6px #060f24;
+  }
+
+  .chat-working-directory {
+    display: flex;
+    gap: 8px;
+    color: inherit;
+  }
+
+  .usage-overview {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    column-gap: 16px;
+  }
+
+  .usage-control-value,
+  .chat-working-directory-path {
+    color: #ebf7ff;
+  }
+
+  @media (max-width: 690px) {
+    .top-strip {
+      padding-inline: 8px;
+      gap: 4px;
+    }
+    .top-strip::before {
+      display: none;
+    }
+    .chat-view:has(.empty-transcript) {
+      background-size:
+        auto,
+        max(100%, 620px) 100%;
+    }
+    .empty-chat-overview {
+      justify-content: center;
+    }
+    .chat-working-directory {
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0 6px;
+    }
+    .message-assistant {
+      padding-left: 28px;
+    }
+    .message-assistant::before {
+      width: 19px;
+      height: 19px;
+    }
+    .composer {
+      width: calc(100% - 16px);
+      padding: 5px 6px 6px 8px;
+    }
+  }
+
+  @media (max-height: 530px) {
+    .chat-view:has(.empty-transcript) {
+      padding-bottom: 0;
+    }
+    .chat-view:has(.empty-transcript)::before {
+      display: none;
+    }
+  }
+}

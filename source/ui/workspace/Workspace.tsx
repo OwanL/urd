@@ -429,6 +429,15 @@ export function Workspace({
     (events.connected ? events.error : null);
 
   const viewport = useWorkspaceViewport();
+  // Switching layouts replaces the keyed tab bar, including any focused menu.
+  const focusedBar = document.activeElement?.closest(".chat-tab-bar");
+  useLayoutEffect(() => {
+    if (!focusedBar || focusedBar.isConnected || document.activeElement !== document.body) return;
+    const selected = viewport.current?.querySelector<HTMLButtonElement>(
+      '.chat-tab-bar [role="tab"][aria-selected="true"]',
+    );
+    (selected ?? newChatButton.current)?.focus({ preventScroll: true });
+  });
   const providerWarning = providerWarningVisible(providerHealth) && (
     <ProviderHealthWarning health={providerHealth} focusFallback={settingsAnchor} />
   );

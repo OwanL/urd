@@ -31,15 +31,20 @@ bucket and directory recovery.
 
 The workspace has closable, reorderable tabs, transcript, model and reasoning
 selectors, one contextual play/stop control and integrated [provider settings](../features/providers.md).
-At widths up to 600px the header keeps the selected tab and **Working sessions** instead of
-showing the entire strip. A selected working chat still joins the badge; tap either to cycle.
+On phones and in phone-shaped windows the header keeps the selected tab and **Working sessions**
+instead of showing the entire strip. A narrow window qualifies at up to 600px wide and a
+width-to-height ratio of 2:3 or less. For coarse, non-hovering pointers, the header stays compact
+up to 600px wide regardless of height, or up to 960px wide in landscape at 16:9 or wider.
+This keeps the same controls through phone rotation and keyboard resizes.
+
+A selected working chat still joins the badge; tap either to cycle.
 The chevron beside **+** opens **Open chats** using the same dropdown as Working sessions,
 but lists all chats, including pins, pending questions and available work metrics. Tap the
 chevron or press Arrow Down on it, even from New chat. Tapping a regular tab also opens the
 list. Escape returns focus to the chevron. Long-press the tab or press Shift+F10 for actions
 such as Pin, Live agents and Snooze.
 
-On wider screens tabs take the header's remaining width beside New chat, Settings and Snoozed chats.
+In the full layout tabs take the header's remaining width beside New chat, Settings and Snoozed chats.
 Each tab fits within its scroll strip; activation, title changes and strip resizing reveal the active
 tab without fighting a drag.
 Tab arrivals and moves settle with the same short squash and rebound, including selection,

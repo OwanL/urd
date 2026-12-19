@@ -187,6 +187,7 @@ void test("the composer follows the keyboard without losing the draft or transcr
   const baseline = await bottom();
   for (const size of [280, 330, 0]) {
     await setKeyboard(size);
+    assert.ok(await page.getByRole("button", { name: "Open chats" }).isVisible());
     assert.ok(Math.abs((await bottom()) - (baseline - size)) <= 1);
     const field = await input.evaluate((el) => ({
       height: el.clientHeight,
@@ -239,6 +240,45 @@ void test("the composer follows the keyboard without losing the draft or transcr
   assert.equal(await bottom(), baseline);
   assert.equal(await input.inputValue(), draft);
   assert.ok(await input.evaluate((el) => el === document.activeElement));
+});
+
+void test("desktop keeps the full tab strip unless the window is narrow and phone-shaped", async (t) => {
+  const host = await startMembershipHost(t, [chatId(1), chatId(2), chatId(3)]);
+  host.retitle(chatId(1), "Review the mobile navigation and simplify the chat header");
+  host.status(chatId(3), "running");
+  const { page, url } = await host.view(chatId(2));
+  await page.setViewportSize({ width: 480, height: 360 });
+  await page.goto(url);
+  const header = page.locator(".top-strip");
+  const picker = header.getByRole("button", { name: "Open chats" });
+  const active = header.getByRole("tab", { name: "Chat 2", selected: true });
+  await active.waitFor();
+  await header.getByRole("button", { name: "Working sessions: 1" }).waitFor();
+  assert.equal(await picker.count(), 0);
+  assert.equal(await header.getByRole("tab").count(), 2);
+  await active.focus();
+  await page.setViewportSize({ width: 480, height: 850 });
+  await picker.waitFor();
+  assert.ok(await active.evaluate((el) => el === document.activeElement));
+
+  const input = page.getByRole("textbox", { name: "Message" });
+  await input.fill("Keep this draft");
+  for (const [width, height, compact] of [
+    [320, 320, false],
+    [600, 899, false],
+    [600, 900, true],
+    [601, 1100, false],
+    [844, 390, false],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await afterPaint(page);
+    assert.equal(await picker.isVisible(), compact, `${width} × ${height}`);
+    assert.equal(await header.getByRole("tab").count(), compact ? 1 : 2);
+    assert.ok(await header.evaluate((el) => el.scrollHeight <= el.clientHeight));
+    assert.ok(await active.isVisible());
+    assert.ok(await input.evaluate((el) => el === document.activeElement));
+    assert.equal(await input.inputValue(), "Keep this draft");
+  }
 });
 
 void test("mobile keeps the active tab and working sessions beside the all-chats chevron", async (t) => {
@@ -323,9 +363,14 @@ void test("mobile keeps the active tab and working sessions beside the all-chats
   await page.keyboard.press("Escape");
   await page.keyboard.press("Enter");
   await menu.waitFor();
-  await page.setViewportSize({ width: 601, height: 480 });
+  await page.setViewportSize({ width: 844, height: 390 });
+  await afterPaint(page);
+  assert.ok(await menu.isVisible(), "rotating a phone should keep the chat list open");
+  assert.equal(await header.getByRole("tab").count(), 1);
+  await page.setViewportSize({ width: 768, height: 480 });
   await menu.waitFor({ state: "hidden" });
   assert.equal(await picker.count(), 0);
+  assert.ok(await active.evaluate((el) => el === document.activeElement));
   await page.getByRole("tab", { name: longTitle }).waitFor();
   assert.equal(await page.getByRole("tab").count(), 3);
   await launcher.press("ArrowDown");

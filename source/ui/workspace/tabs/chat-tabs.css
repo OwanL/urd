@@ -121,7 +121,16 @@
 
 .tab-title {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   overflow-wrap: anywhere;
+}
+
+/* Even the full strip must fit the header in a short, narrow window. */
+@media (max-width: 600px) {
+  .tab-title {
+    white-space: nowrap;
+  }
 }
 
 .tab-open-error {
@@ -313,8 +322,6 @@
 }
 
 .chat-tab-bar.is-compact .tab-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -346,10 +353,8 @@
   height: 11px;
 }
 
-@media (max-width: 600px) {
-  .chat-tab-menu {
-    --menu-item-height: 44px;
-  }
+.chat-tab-bar.is-compact .chat-tab-menu {
+  --menu-item-height: 44px;
 }
 
 .chat-tab.is-pinned {

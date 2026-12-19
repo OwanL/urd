@@ -118,8 +118,6 @@
 }
 
 .working-tab-slot .tab-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

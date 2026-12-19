@@ -2,7 +2,20 @@
 
 [Style lab](../../source/ui/tests/mockups/style-lab/) renders the real workspace with three sample chats. Use the top bar to change designs without remounting the workspace. **Current** removes the design overrides. The comparison bar isn't part of any design.
 
-From `source/ui`, run `npm exec -- vite --host 127.0.0.1 --port 5337 --strictPort` on a port reserved for the preview. Open [New chat](http://127.0.0.1:5337/tests/mockups/style-lab/#new) or [a conversation](http://127.0.0.1:5337/tests/mockups/style-lab/). Use the **+** button to return to New chat. `?style=folio` selects a starting design; use the lowercase name of any option.
+From `source/ui`, run `npm exec -- vite --host 127.0.0.1 --port 5337 --strictPort` on a port reserved for the preview. Open [a conversation](http://127.0.0.1:5337/tests/mockups/style-lab/) or [New chat](http://127.0.0.1:5337/tests/mockups/style-lab/#new). Use **+** to return to New chat. `?style=dock` selects a starting design; use the lowercase name of any option.
+
+Try switching tabs with a draft, opening the model picker and narrowing the window. Open a sample prompt to try the inline editor, then **Cancel**. **Reset** reloads the samples. The preview uses an in-page fixture, not a Urd server. It doesn't send prompts, save edits or settings, or access real chats.
+
+## Conversation layouts
+
+- **Spine** puts each prompt on a continuous reading line, with the latest turn filled in. The input sits at the same reading edge.
+- **Offset** pairs each prompt with its reply across two columns, then stacks them on narrow screens. The sample chats use alternating prompts and replies; this isn't a layout for arbitrary live tool and work rows.
+- **Halo** keeps the familiar chat layout and uses inset controls and warm metallic edges to distinguish the tabs and composer.
+- **Dock** brings tabs and the composer together at the bottom of the workspace. Try the chat picker at phone width.
+
+## Illustrated designs
+
+[Open the earlier set](http://127.0.0.1:5337/tests/mockups/style-lab/?set=illustrated#new). Direct links such as `?style=folio` also select this set.
 
 | Design | New chat | Conversation |
 | --- | --- | --- |
@@ -10,5 +23,3 @@ From `source/ui`, run `npm exec -- vite --host 127.0.0.1 --port 5337 --strictPor
 | Folio | A landscape print and italic masthead on warm paper. | Serif replies, ink accents and fine rules give the conversation a book-like rhythm. |
 | Relay | A signal trace on a dark instrument panel. | Bright tab markers and key-like controls keep the active chat and actions easy to find. |
 | Bloom | A cut-paper flower against a pale background. | Blue prompts and a small flower beside replies distinguish speakers. |
-
-Try switching tabs with a draft, opening the model picker and narrowing the window. **Reset** reloads the samples. The preview uses an in-page fixture, not a Urd server. It doesn't send prompts, save settings or access real chats. This is a visual study of the chat workspace, not a complete set of themes for all application screens.

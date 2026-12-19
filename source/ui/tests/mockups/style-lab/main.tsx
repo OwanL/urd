@@ -10,18 +10,29 @@ import "./fjord.css";
 import "./folio.css";
 import "./relay.css";
 import "./bloom.css";
+import "./spine.css";
+import "./offset.css";
+import "./halo.css";
+import "./dock.css";
 import "./lab.css";
 
-const styles = ["Fjord", "Folio", "Relay", "Bloom", "Current"];
-const url = new URL(location.href);
-const initial =
-  styles.find((name) => name.toLowerCase() === url.searchParams.get("style")) ?? "Fjord";
+const layouts = ["Spine", "Offset", "Halo", "Dock"];
+const illustrated = ["Fjord", "Folio", "Relay", "Bloom"];
+const query = new URL(location.href).searchParams;
+const requested = query.get("style");
+const designs =
+  query.get("set") === "illustrated" || illustrated.some((name) => name.toLowerCase() === requested)
+    ? illustrated
+    : layouts;
+const styles = [...designs, "Current"];
+const initial = styles.find((name) => name.toLowerCase() === requested) ?? designs[0]!;
 
 function StyleBar() {
   const [selected, select] = useState(initial);
   function choose(name: string) {
     document.documentElement.dataset.style = name.toLowerCase();
     const next = new URL(location.href);
+    if (designs === illustrated) next.searchParams.set("set", "illustrated");
     next.searchParams.set("style", name.toLowerCase());
     history.replaceState(null, "", next);
     select(name);

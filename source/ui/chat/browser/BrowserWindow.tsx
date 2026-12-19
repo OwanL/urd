@@ -15,7 +15,6 @@ interface BrowserWindowProps {
   audioControl: ComponentChildren;
   onSelect(id: string): void;
   onMinimize(): void;
-  onQuestion: (() => void) | undefined;
   children: ComponentChildren;
 }
 
@@ -30,7 +29,6 @@ export function BrowserWindow({
   audioControl,
   onSelect,
   onMinimize,
-  onQuestion,
   children,
 }: BrowserWindowProps) {
   const {
@@ -128,11 +126,6 @@ export function BrowserWindow({
             </span>
           )}
           <div class="browser-viewer-grip" aria-hidden="true" />
-          {onQuestion && (
-            <button type="button" class="browser-viewer-return" onClick={onQuestion}>
-              Question
-            </button>
-          )}
           {savedLoginControl}
           {audioControl}
           <IconButton icon={minimizeIcon} label="Minimize viewer" onClick={onMinimize} />

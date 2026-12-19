@@ -137,9 +137,12 @@ export function BrowserViewer({
   const audioControl: BrowserAudioControlModel | null = audioManager
     ? { ...audioState, toggle: toggleAudio, setVolume: setAudioVolume }
     : null;
-  const minimize = (focus = () => trigger.current?.focus({ preventScroll: true })) => {
+  const minimize = () => {
     finishLink();
-    returnFocus.current = focus;
+    returnFocus.current =
+      fromQuestion && onReturnToQuestion
+        ? onReturnToQuestion
+        : () => trigger.current?.focus({ preventScroll: true });
     setOpen(false);
   };
   const selected = pages.find((page) => page.id === selectedPageId) ?? pages[0];
@@ -232,10 +235,7 @@ export function BrowserViewer({
           finishLink();
           if (id !== selectedPageId) setSelectedPageId(id);
         }}
-        onMinimize={() => minimize()}
-        onQuestion={
-          fromQuestion && onReturnToQuestion ? () => minimize(onReturnToQuestion) : undefined
-        }
+        onMinimize={minimize}
       >
         {readFailure && (
           <p class="browser-viewer-notice" role="status">

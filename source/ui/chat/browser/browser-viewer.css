@@ -145,8 +145,7 @@
   overflow-x: auto;
   scrollbar-width: thin;
 }
-.browser-viewer-tab,
-.browser-viewer-return {
+.browser-viewer-tab {
   min-height: 26px;
   max-width: 180px;
   padding: 3px 8px;
@@ -157,7 +156,6 @@
   font-size: 12px;
 }
 .browser-viewer-tab:hover,
-.browser-viewer-return:hover,
 .browser-viewer-tab[aria-selected="true"] {
   background: var(--surface-hover);
   color: var(--text-primary);
@@ -483,8 +481,7 @@
     width: 36px;
     height: 36px;
   }
-  .browser-viewer-tab,
-  .browser-viewer-return {
+  .browser-viewer-tab {
     min-height: 36px;
   }
 }

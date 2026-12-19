@@ -50,7 +50,9 @@ void test("browser links target a live tab without submitting an answer or openi
   });
   const question = page.getByRole("region", { name: "Pending questions" });
   await button("Open browser").click();
-  await button("Question").click();
+  await viewer.getByRole("tab", { name: "Board", selected: true }).waitFor();
+  assert.equal(await button("Question").count(), 0);
+  await button("Minimize viewer").click();
   await viewer.waitFor({ state: "hidden" });
   await question.waitFor();
   assert.equal(await question.locator("button button").count(), 0);

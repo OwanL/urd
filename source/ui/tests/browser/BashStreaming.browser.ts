@@ -26,7 +26,9 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
     await page
       .locator('[data-fixture-stage="drafted"][data-fixture-applied-draft="drafted"]')
       .waitFor();
-    await draft.locator(".tool-row-draft-preview").waitFor({ state: "detached" });
+    assert.equal(await draft.locator(".tool-row-status").innerText(), "Drafted");
+    assert.ok(await preview.isVisible());
+    assert.equal(await preview.innerText(), command);
     await page.evaluate(() => {
       const animate = Element.prototype.animate;
       Element.prototype.animate = function (keyframes, options) {
@@ -99,14 +101,14 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
     });
   }
 
-  await t.test("long preview closes", async (t) => {
+  await t.test("a command received fully drafted stays open until promotion", async (t) => {
     const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
-    await page.goto(await fixture.url("?long"));
-    await page.getByRole("button", { name: "Chunk 2" }).click();
+    await page.goto(await fixture.url("?long&drafted"));
     const draft = page.locator(draftSelector);
     const preview = draft.locator(".tool-row-draft-preview");
     const expected = "second line";
-    await draft.getByText(expected, { exact: false }).waitFor();
+    await draft.getByText("Drafted", { exact: true }).waitFor();
+    assert.ok(await preview.isVisible());
     assert.match(await preview.innerText(), /\n.*second line/);
     assert.equal(await draft.locator("[data-tool-title]").innerText(), "Terminal");
     const dimensions = await preview.evaluate((node) => ({
@@ -130,11 +132,8 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
         return animation;
       };
     });
-    await page.getByRole("button", { name: "Finish arguments" }).click();
-    await page
-      .locator('[data-fixture-stage="drafted"][data-fixture-applied-draft="drafted"]')
-      .waitFor();
-    assert.equal(await draft.locator(".tool-row-status").innerText(), "Drafted");
+    await page.getByRole("button", { name: "Promote before row" }).click();
+    await page.locator('[data-fixture-applied-draft="promoted"]').waitFor();
     const outgoing = draft.locator("[data-live-height-outgoing]");
     await outgoing.waitFor();
     assert.equal(await outgoing.getAttribute("aria-hidden"), "true");

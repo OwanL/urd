@@ -159,18 +159,19 @@ void test("exposes a provisional Bash excerpt alongside the streaming preview", 
   }
 });
 
-void test("completed Bash draft labels are capped and do not absorb an omitted tail", () => {
+void test("drafted terminal commands keep their previews without extending the title", () => {
+  const command = "x".repeat(57);
   const complete = presentToolDraft({
-    ...draft("bash", `{"command":"${"x".repeat(57)}"}`),
+    ...draft("bash", JSON.stringify({ command })),
     state: "drafted",
   });
   assert.equal(complete.title, `${"x".repeat(55)}…`);
-  assert.equal(complete.preview, null);
+  assert.deepEqual(complete.preview, { style: "code", text: command });
 
-  const partialEvent = draft("bash", '{"command":"echo start', 'omitted tail"}');
+  const partialEvent = draft("shell", '{"command":"echo start', 'omitted tail"}');
   const partial = presentToolDraft({ ...partialEvent, state: "drafted" });
   assert.equal(partial.title, "echo start…");
-  assert.equal(partial.preview, null);
+  assert.deepEqual(partial.preview, { style: "code", text: "echo start\n…\nomitted tail" });
 
   const emojiEvent = draft("bash", `{"command":"${"x".repeat(54)}😀z"}`);
   assert.equal(presentToolDraft({ ...emojiEvent, state: "drafted" }).title, `${"x".repeat(54)}…`);

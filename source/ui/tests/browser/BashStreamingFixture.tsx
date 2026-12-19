@@ -13,10 +13,11 @@ import "../../base.css";
 
 const client = new SessionClient(new URL(location.origin));
 const target = { kind: "tail" } as const;
-const command = new URLSearchParams(location.search).has("long")
+const params = new URLSearchParams(location.search);
+const command = params.has("long")
   ? `printf '${"abcdefghijklmnopqrstuvwxyz".repeat(10)}'\nprintf 'second line'`
   : "printf abcdefghijklmnopqrstuvwxyz";
-const write = new URLSearchParams(location.search).has("write");
+const write = params.has("write");
 const writeContent = Array.from({ length: 8 }, (_, index) => `preview line ${index + 1}`).join(
   "\n",
 );
@@ -30,6 +31,7 @@ type Stage =
   | "chunk1"
   | "chunk2"
   | "drafted"
+  | "promoted"
   | "unlabeled"
   | "labeled"
   | "closed-labeled"
@@ -105,7 +107,7 @@ function snapshot(mode: Stage): TranscriptWindow {
     },
   };
   const rows =
-    mode === "chunk1" || mode === "chunk2" || mode === "drafted"
+    mode === "chunk1" || mode === "chunk2" || mode === "drafted" || mode === "promoted"
       ? [promptRow]
       : [
           promptRow,
@@ -125,7 +127,7 @@ function snapshot(mode: Stage): TranscriptWindow {
   return transcriptWindow(rows, blocks, positionVersion);
 }
 function Fixture() {
-  const [mode, setMode] = useState<Stage>("chunk1");
+  const [mode, setMode] = useState<Stage>(params.has("drafted") ? "drafted" : "chunk1");
   const drafts = useMemo<ToolDraft[]>(() => {
     if (mode === "closed-labeled") return [];
     const head = mode === "chunk1" ? firstChunk : fullArguments;
@@ -138,14 +140,11 @@ function Fixture() {
         head,
         argumentBytes: head.length,
         state:
-          mode === "drafted"
-            ? "drafted"
-            : mode === "unlabeled" ||
-                mode === "labeled" ||
-                mode === "wrong-request" ||
-                mode === "wrong-execution"
-              ? "promoted"
-              : "drafting",
+          mode === "chunk1" || mode === "chunk2"
+            ? "drafting"
+            : mode === "drafted"
+              ? "drafted"
+              : "promoted",
       },
     ];
   }, [mode]);
@@ -159,6 +158,7 @@ function Fixture() {
       <button onClick={() => setMode("chunk1")}>Chunk 1</button>
       <button onClick={() => setMode("chunk2")}>Chunk 2</button>
       <button onClick={() => setMode("drafted")}>Finish arguments</button>
+      <button onClick={() => setMode("promoted")}>Promote before row</button>
       <button onClick={() => setMode("unlabeled")}>Promote without label</button>
       <button onClick={() => setMode("labeled")}>Supply final label</button>
       <button onClick={() => setMode("closed-labeled")}>Close with label</button>

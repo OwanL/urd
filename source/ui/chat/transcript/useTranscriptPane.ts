@@ -48,6 +48,7 @@ export function useTranscriptPane(
     streamingEpoch: view.current ? view.ready?.cursor.epoch : undefined,
     placement: view.staging?.placement,
     loadingAdjacent: view.loadingAdjacent,
+    extendedReadAhead: sync.extendedReadAhead,
     historyUnavailable: !!(view.error || view.projection),
     onApplied: useCallback(
       (window: TranscriptWindow) => {

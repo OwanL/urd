@@ -21,6 +21,7 @@ import {
 import { markTranscript, measureTranscriptTiming } from "./TranscriptTiming.ts";
 import {
   growCoverage,
+  readAheadCoverage,
   type AdjacentCoverage,
   type TranscriptUnderfill,
 } from "./TranscriptCoverage.ts";
@@ -125,6 +126,7 @@ type Register = (
 ) => Promise<void>;
 
 interface Watch {
+  readonly started: number;
   readonly request: TranscriptWatch;
   readonly explicit: boolean;
   readonly coverage: CoveragePlan | undefined;
@@ -155,6 +157,7 @@ export class TranscriptSync {
   private watch: Watch | null = null;
   private deferred: TranscriptTarget | null = null;
   private command = 0;
+  private slowDelivery = false;
   private registration: AbortController | null = null;
   private pendingPosition: { session: string; position: TranscriptPosition } | null = null;
   private positionTimer: ReturnType<typeof setTimeout> | undefined;
@@ -182,6 +185,10 @@ export class TranscriptSync {
   // Older v4 hosts reject unknown watch properties. Support belongs to one connection.
   enableRowSplices(stream: string): void {
     this.rowSpliceStream = stream;
+  }
+
+  get extendedReadAhead(): boolean {
+    return this.slowDelivery;
   }
 
   read(session: string): TranscriptChatView {
@@ -372,6 +379,8 @@ export class TranscriptSync {
       sameTarget(watch.request.target, anchor)
     )
       return;
+    if (this.slowDelivery && !preserveMounted)
+      coverage = readAheadCoverage(direction, coverage.size.maximumBlocks);
     this.open(anchor, { coverage });
   }
 
@@ -453,7 +462,7 @@ export class TranscriptSync {
       const reading = this.readingTarget(session);
       if (!sameTarget(watch.request.target, reading)) this.open(reading);
     } else if (view.staging?.window) {
-      this.recenterAdjacent(watch, view.staging.window);
+      this.recenterReading(watch, view.staging.window);
     }
   }
 
@@ -685,6 +694,10 @@ export class TranscriptSync {
       (window ? { ...window, openWork: view.openWork } : (prior?.window ?? null));
     if (window && nextWindow && !confirmed) reusedByWindow.set(nextWindow, reused);
     if (!confirmed) this.admit(watch, bytes, window ? nextWindow : null);
+    // Time the complete first window, not the POST acknowledgement or later live updates.
+    // Ignore deferred formatting and leave a gap between switching on and off.
+    if (!prior && !view.projection)
+      this.slowDelivery = performance.now() - watch.started > (this.slowDelivery ? 80 : 150);
     watch.watermark = watermark;
     const snapshot = frame.snapshot ?? prior?.snapshot ?? null;
     watch.received = {
@@ -735,7 +748,7 @@ export class TranscriptSync {
   }
 
   private stage(watch: Watch, view: TranscriptChatView, staging: TranscriptPublication): void {
-    if (staging.window && !this.recenterAdjacent(watch, staging.window))
+    if (staging.window && !this.recenterReading(watch, staging.window))
       this.publish(watch.request.session, { ...view, staging });
   }
 
@@ -752,10 +765,10 @@ export class TranscriptSync {
     });
   }
 
-  // An overlapping read extends the current view; it must not restore an old scroll position.
-  private recenterAdjacent(watch: Watch, window: TranscriptWindow): boolean {
+  // The reader can outscroll the first watch away from latest as well as an adjacent page.
+  private recenterReading(watch: Watch, window: TranscriptWindow): boolean {
     const { coverage, request } = watch;
-    if (!coverage || coverage.repair) return false;
+    if (watch.explicit || coverage?.repair || request.target.kind !== "anchor") return false;
     const reading = this.readingTarget(request.session);
     if (
       reading.kind !== "anchor" ||
@@ -938,6 +951,15 @@ export class TranscriptSync {
             blocks: blocks.map(({ id, contentStamp }) => ({ id, contentStamp })),
           }
         : null;
+    // Treat detaching from the tail as an older-edge read so a selection can upgrade it.
+    if (
+      this.slowDelivery &&
+      !explicit &&
+      !coverage &&
+      target.kind === "anchor" &&
+      retained?.target.kind === "tail"
+    )
+      coverage = readAheadCoverage("before");
     const request: TranscriptWatch = {
       version: 4,
       ...(stream === this.rowSpliceStream ? { rowSplices: true } : {}),
@@ -957,6 +979,7 @@ export class TranscriptSync {
       ...(retry ? { retry: true } : {}),
     };
     const watch: Watch = {
+      started: performance.now(),
       request,
       explicit,
       coverage,

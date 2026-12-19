@@ -80,6 +80,7 @@ export interface TranscriptViewportProps {
   activity?: ActivityPhase | null;
   seekingLatest?: boolean | undefined;
   loadingAdjacent?: Direction | null;
+  extendedReadAhead?: boolean;
   historyUnavailable?: boolean;
   beforeNavigate?: (() => boolean) | undefined;
   onPositionChange: (position: TranscriptPosition) => void;
@@ -855,8 +856,11 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           ? loadingAdjacent
           : null,
       );
-      const before = top < edgeMargin && (range.start > 0 || window.hasBefore);
-      const after = bottom < edgeMargin && (range.end < items.length || window.hasAfter);
+      // Start network reads earlier without mounting extra DOM or changing selection growth.
+      const lead = props.extendedReadAhead && !selectionDrag.current ? 2000 : edgeMargin;
+      const before = range.start > 0 ? top < edgeMargin : window.hasBefore && top < lead;
+      const after =
+        range.end < items.length ? bottom < edgeMargin : window.hasAfter && bottom < lead;
       const direction =
         before && after
           ? (heading.current ?? (bottom < top ? "after" : "before"))
@@ -923,6 +927,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       loadingAdjacent,
       measuredHistory,
       onLoadAdjacent,
+      props.extendedReadAhead,
       props.seekingLatest,
       staging,
     ],

@@ -47,6 +47,14 @@ export function adjacentCoverage(
   };
 }
 
+// Leave room for the visible rows and a reversal, but favor the direction of travel.
+export function readAheadCoverage(direction: "before" | "after", requested = 0): AdjacentCoverage {
+  const maximumBlocks = Math.min(maximumViewportBlocks, Math.max(96, requested));
+  const third = Math.floor(maximumBlocks / 3);
+  const beforeBlocks = direction === "before" ? 2 * third : third;
+  return { size: { maximumBlocks, beforeBlocks }, direction, preserveMounted: false };
+}
+
 export function growCoverage(
   windowBlocks: number,
   underfill: TranscriptUnderfill,

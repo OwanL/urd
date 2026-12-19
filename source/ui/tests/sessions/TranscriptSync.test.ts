@@ -73,6 +73,7 @@ function fixture(register?: (request: Request) => Promise<void>) {
     const window = sync.read(session).staging?.window;
     assert.ok(window);
     sync.apply(session, window);
+    return window;
   }
   const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
   return { sync, posted, saved, watch, frame, apply, settled };
@@ -1215,49 +1216,83 @@ void test("an overlapping history watch survives scrolling but not an explicit s
   }
 });
 
-void test("an adjacent offer cannot replace the reader's position outside its overlap", () => {
+void test("a late reading window cannot pull the reader back to its original anchor", () => {
   const reading = (entryOrder: number) =>
     ({
       target: { kind: "anchor", entry: row(entryOrder).entry.entry, utf8Offset: 0 },
       viewportOffset: 20,
       followsLatest: false,
     }) as const;
-  for (const alreadyStaged of [false, true]) {
+  for (const phase of ["leaving latest", "paging", "staged"]) {
     const { sync, frame, watch, apply } = fixture();
     const edge = reading(2);
     const reversed = reading(1);
     try {
       sync.select({ session: "chat", stream: "stream" });
-      sync.setPosition("chat", edge, false);
       sync.receive("transcriptSnapshot", board(frame(1), body(1), body(2)), 100);
       apply("chat");
       const displayed = sync.read("chat").ready?.window;
       assert.ok(displayed);
-      sync.loadAdjacent("chat", displayed, edge.target, adjacentCoverage(10, "after")!);
-      const adjacent = watch();
+      if (phase === "leaving latest") sync.recordPosition("chat", edge);
+      else {
+        sync.setPosition("chat", edge, false);
+        sync.loadAdjacent("chat", displayed, edge.target, adjacentCoverage(10, "after")!);
+      }
+      const pending = watch();
       const projected = board(frame(1), body(2));
       const offer = {
         ...projected,
         anchor: edge.target,
         window: { ...projected.window, rows: [row(2)] },
       };
-      if (alreadyStaged) {
+      if (phase === "staged") {
         sync.receive("transcriptSnapshot", offer, 100);
         assert.ok(sync.read("chat").staging?.window);
       }
       sync.recordPosition("chat", reversed);
-      if (!alreadyStaged) sync.receive("transcriptSnapshot", offer, 100);
+      if (phase !== "staged") sync.receive("transcriptSnapshot", offer, 100);
 
       assert.equal(sync.read("chat").ready?.window, displayed);
       assert.equal(sync.read("chat").staging, null);
       assert.equal(watch().target, reversed.target);
       assert.equal(sync.read("chat").error, null);
-      assert.deepEqual(watch().coverage, adjacent.coverage);
-      assert.equal(sync.read("chat").loadingAdjacent, "after");
+      assert.deepEqual(watch().coverage, pending.coverage);
+      if (phase !== "leaving latest") assert.equal(sync.read("chat").loadingAdjacent, "after");
     } finally {
       sync.select({ session: null, stream: null });
     }
   }
+});
+
+void test("slow transcript delivery widens reading windows until fast reads resume", (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const { sync, frame, watch, apply } = fixture();
+  sync.select({ session: "chat", stream: "stream" });
+  t.after(() => sync.select({ session: null, stream: null }));
+  const target = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
+  function deliverAfter(ms: number) {
+    now += ms;
+    const snapshot = board(frame(1), body(1));
+    const anchor = watch().target.kind === "anchor" ? target : null;
+    sync.receive("transcriptSnapshot", { ...snapshot, anchor }, 100);
+    return apply("chat");
+  }
+
+  assert.equal(watch().coverage, undefined);
+  const tail = deliverAfter(250);
+  sync.recordPosition("chat", { target, viewportOffset: -5, followsLatest: false });
+  assert.equal(sync.read("chat").loadingAdjacent, "before");
+  assert.deepEqual(watch().coverage, { maximumBlocks: 96, beforeBlocks: 64 });
+  const selection = adjacentCoverage(20, "before", true)!;
+  sync.loadAdjacent("chat", tail, target, selection);
+  assert.deepEqual(watch().coverage, selection.size);
+
+  sync.loadAdjacent("chat", deliverAfter(110), target, adjacentCoverage(10, "after")!);
+  assert.deepEqual(watch().coverage, { maximumBlocks: 96, beforeBlocks: 32 });
+  const compact = adjacentCoverage(10, "before")!;
+  sync.loadAdjacent("chat", deliverAfter(10), target, compact);
+  assert.deepEqual(watch().coverage, compact.size);
 });
 
 void test("an opposite adjacent direction supersedes a pending read at the same anchor", () => {

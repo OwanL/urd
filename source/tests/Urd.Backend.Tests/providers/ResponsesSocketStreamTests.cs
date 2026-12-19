@@ -144,7 +144,7 @@ public sealed class ResponsesSocketStreamTests {
     Frame created = Frame.Text("{\"type\":\"response.created\",\"response\":{\"id\":\"ok\"}}");
     Frame duplicate = Frame.Text("{\"type\":\"response.delta\",\"data\":1,\"data\":2}");
     var socket = new ScriptedSocket(created, duplicate);
-    var activity = new ChatGptStreamActivity(TimeProvider.System, null, null, null);
+    var activity = new ResponsesStreamActivity(TimeProvider.System, null, null, null);
     using var stream = new ResponsesSocketStream(socket, _ => { }, activity: activity);
     await Assert.ThrowsAnyAsync<IOException>(() => stream.CopyToAsync(Stream.Null));
     ProviderStreamActivity snapshot = activity.Snapshot(ProviderHealth.OutageWindow);

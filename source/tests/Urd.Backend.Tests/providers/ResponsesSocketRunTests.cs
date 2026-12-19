@@ -1,3 +1,4 @@
+using System.IO.Pipelines;
 using System.Net.WebSockets;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
@@ -6,7 +7,7 @@ using Xunit;
 
 namespace Urd.Backend.Tests.Providers;
 
-public sealed class ChatGptSocketRunTests {
+public sealed class ResponsesSocketRunTests {
   private const string Request = "{\"model\":\"model\",\"input\":[{\"role\":\"user\",\"content\":\"hello\"}]}";
   private const string Created = "{\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}";
   private const string Completion = "{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[{\"type\":\"message\"}]}}";
@@ -28,17 +29,17 @@ public sealed class ChatGptSocketRunTests {
 
   [Fact]
   public async Task PendingFallbackBelongsOnlyToTheNextMatchingSessionRun() {
-    var recovery = new ChatGptSocketFallback();
+    var recovery = new ResponsesSocketFallback();
     var state = CreateState();
     Guid session = Guid.NewGuid();
-    using (var interrupted = new ChatGptSocketRun(fallback: recovery))
+    using (var interrupted = new ResponsesSocketRun(fallback: recovery))
       interrupted.ScheduleHttpFallback(state);
 
     await AssertSocketAsync(new(), state, Guid.NewGuid());
     await AssertSocketAsync(recovery, state with { Generation = state.Generation + 1 }, session);
     await AssertSocketAsync(recovery, state with { CredentialVersion = state.CredentialVersion + 1 }, session);
     await AssertSocketAsync(recovery, CreateState(), session);
-    using (var resumed = new ChatGptSocketRun(fallback: recovery)) {
+    using (var resumed = new ResponsesSocketRun(fallback: recovery)) {
       Assert.Null(await resumed.OpenTurnAsync(state, session, Connect, default));
       Assert.Null(await resumed.OpenTurnAsync(state, session, Connect, default));
       using var renewed = await resumed.OpenTurnAsync(state with { CredentialVersion = state.CredentialVersion + 1 }, session, Connect, default);
@@ -50,8 +51,8 @@ public sealed class ChatGptSocketRunTests {
     static Task<WebSocket> Connect(string token, Guid? id, CancellationToken ct) =>
         Task.FromResult<WebSocket>(new ScriptedWebSocket());
 
-    static async Task AssertSocketAsync(ChatGptSocketFallback recovery, ProviderState state, Guid session) {
-      using var run = new ChatGptSocketRun(fallback: recovery);
+    static async Task AssertSocketAsync(ResponsesSocketFallback recovery, ProviderState state, Guid session) {
+      using var run = new ResponsesSocketRun(fallback: recovery);
       using HttpClient? turn = await run.OpenTurnAsync(state, session, Connect, default);
       Assert.NotNull(turn);
       run.EndTurn(false);
@@ -61,7 +62,7 @@ public sealed class ChatGptSocketRunTests {
   [Fact]
   public async Task HandshakeTimeoutLatchesHttpAndDisposesLateSocket() {
     var clock = new ManualProviderClock();
-    using var run = new ChatGptSocketRun(clock);
+    using var run = new ResponsesSocketRun(clock);
     var pending = new TaskCompletionSource<WebSocket>(TaskCreationOptions.RunContinuationsAsynchronously);
     int attempts = 0;
     Task<WebSocket> Connect(string token, Guid? id, CancellationToken cancellationToken) { attempts++; return pending.Task; }
@@ -81,7 +82,7 @@ public sealed class ChatGptSocketRunTests {
 
   [Fact]
   public async Task CallerCancellationDuringHandshakePropagatesWithoutLatchingHttp() {
-    using var run = new ChatGptSocketRun();
+    using var run = new ResponsesSocketRun();
     using var cancellation = new CancellationTokenSource();
     var pending = new TaskCompletionSource<WebSocket>(TaskCreationOptions.RunContinuationsAsynchronously);
     var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -108,7 +109,7 @@ public sealed class ChatGptSocketRunTests {
   [InlineData("generation")]
   [InlineData("closed")]
   public async Task StaleScopeOrSocketDisposesAndResetsContinuation(string change) {
-    using var run = new ChatGptSocketRun();
+    using var run = new ResponsesSocketRun();
     ProviderState state = CreateState();
     Guid session = Guid.NewGuid();
     var first = new ScriptedWebSocket(Created, Completion);
@@ -150,7 +151,7 @@ public sealed class ChatGptSocketRunTests {
   [InlineData(3_300_000, 0, true)]
   public async Task ReuseExpiresBeforeNextTurn(int replyAtMs, int idleMs, bool expired) {
     var clock = new ManualProviderClock();
-    using var run = new ChatGptSocketRun(clock);
+    using var run = new ResponsesSocketRun(clock);
     ProviderState state = CreateState();
     Guid session = Guid.NewGuid();
     var first = new ScriptedWebSocket(Created, Completion);
@@ -191,7 +192,7 @@ public sealed class ChatGptSocketRunTests {
   [Fact]
   public async Task ExpiredSocketHandshakeFailureLatchesHttpFallback() {
     var clock = new ManualProviderClock();
-    using var run = new ChatGptSocketRun(clock);
+    using var run = new ResponsesSocketRun(clock);
     ProviderState state = CreateState();
     Guid session = Guid.NewGuid();
     var socket = new ScriptedWebSocket(Created, Completion);
@@ -211,9 +212,68 @@ public sealed class ChatGptSocketRunTests {
     Assert.Single(socket.Frames);
   }
 
+  [Theory]
+  [InlineData(Request, -1)]
+  [InlineData(Request, 1)]
+  [InlineData("{", 0)]
+  public async Task WrongLengthOrMalformedJsonFailsBeforeSend(string body, int lengthError) {
+    using var run = new ResponsesSocketRun();
+    var socket = new ScriptedWebSocket(Created, Completion);
+    using var turn = await run.OpenTurnAsync(CreateState(), Guid.NewGuid(), (_, _, _) => Task.FromResult<WebSocket>(socket), default);
+    using var content = new StringContent(body);
+    content.Headers.ContentLength += lengthError;
+
+    var error = await Assert.ThrowsAsync<HttpRequestException>(() => turn!.PostAsync("http://local/", content));
+    if (lengthError > 0)
+      Assert.IsType<InvalidDataException>(error.InnerException); // Short writes must fail before parsing unwritten bytes.
+    Assert.False(run.SendStarted);
+    Assert.Empty(socket.Frames);
+    Assert.True(socket.Disposed.Task.IsCompleted);
+  }
+
+  [Fact]
+  public async Task CancellationDuringRequestCopyAbandonsTheTurnBeforeSend() {
+    using var run = new ResponsesSocketRun();
+    var socket = new ScriptedWebSocket();
+    using var turn = await run.OpenTurnAsync(CreateState(), Guid.NewGuid(), (_, _, _) => Task.FromResult<WebSocket>(socket), default);
+    using var stop = new CancellationTokenSource();
+    var pipe = new Pipe();
+    await using var writer = pipe.Writer.AsStream();
+    using var content = new StreamContent(pipe.Reader.AsStream());
+    content.Headers.ContentLength = Request.Length;
+    await writer.WriteAsync("{"u8.ToArray());
+
+    var pending = turn!.PostAsync("http://local/", content, stop.Token);
+    Assert.False(pending.IsCompleted);
+    await stop.CancelAsync();
+    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+    Assert.False(run.SendStarted);
+    Assert.Empty(socket.Frames);
+    Assert.True(socket.Disposed.Task.IsCompleted);
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task LargeOrUnsizedRequestsStillSendTheFullInput(bool knownLength) {
+    using var run = new ResponsesSocketRun();
+    var socket = new ScriptedWebSocket(Created, Completion);
+    using var turn = await run.OpenTurnAsync(CreateState(), Guid.NewGuid(), (_, _, _) => Task.FromResult<WebSocket>(socket), default);
+    string input = knownLength ? new string('x', 1024 * 1024) : "unsized";
+    using var content = new StringContent(Request.Replace("hello", input, StringComparison.Ordinal));
+    if (!knownLength) {
+      content.Headers.ContentLength = null;
+      Assert.Null(content.Headers.ContentLength);
+    }
+    using var response = await turn!.PostAsync("http://local/", content);
+
+    using var frame = JsonDocument.Parse(Assert.Single(socket.Frames));
+    Assert.Equal(input, frame.RootElement.GetProperty("input")[0].GetProperty("content").GetString());
+  }
+
   [Fact]
   public async Task LossBeforeSendLeavesTheRequestSafeForHttps() {
-    using var run = new ChatGptSocketRun();
+    using var run = new ResponsesSocketRun();
     var socket = new ScriptedWebSocket();
     using var turn = await run.OpenTurnAsync(CreateState(), Guid.NewGuid(), (_, _, _) => Task.FromResult<WebSocket>(socket), default);
     socket.Close();
@@ -230,7 +290,7 @@ public sealed class ChatGptSocketRunTests {
   [InlineData("receive")]
   [InlineData("interrupted")]
   public async Task UncertainTurnFailsWithoutHttpRetryAndResets(string failure) {
-    using var run = new ChatGptSocketRun();
+    using var run = new ResponsesSocketRun();
     var first = new ScriptedWebSocket { RejectSend = failure == "send", FailReceive = failure == "receive" };
     var second = new ScriptedWebSocket();
     int attempts = 0;
@@ -262,7 +322,7 @@ public sealed class ChatGptSocketRunTests {
   [InlineData("created")]
   [InlineData("completion-after-created")]
   public async Task ReusedSocketRejectsDelayedCompletionOrRepeatedCreated(string late) {
-    using var run = new ChatGptSocketRun();
+    using var run = new ResponsesSocketRun();
     string oldCompletion = "{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"output\":[{\"type\":\"function_call\",\"name\":\"stale\",\"call_id\":\"call_old\",\"arguments\":\"{}\"}]}}";
     string lateMessage = late == "created" ? Created : oldCompletion;
     string[] messages = late == "completion-after-created" ?

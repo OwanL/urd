@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
@@ -6,15 +7,15 @@ using System.Text.Json;
 namespace Urd.Core.Providers;
 
 // Owns a socket and its continuation for one sequential agent run.
-internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGptSocketFallback? fallback = null) : IDisposable {
-  internal const string PropertyName = "urd.chatgpt.socket-run";
+internal sealed class ResponsesSocketRun(TimeProvider? timeProvider = null, ResponsesSocketFallback? fallback = null) : IDisposable {
+  internal const string PropertyName = "urd.responses.socket-run";
   private static readonly TimeSpan handshakeTimeout = TimeSpan.FromSeconds(10);
   // Client reuse limits, not provider timeout guarantees.
   private static readonly TimeSpan idleReuseLimit = TimeSpan.FromSeconds(55);
   private static readonly TimeSpan connectionReuseLimit = TimeSpan.FromMinutes(55);
   private const int MaximumResponseIds = 1024;
   private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
-  private readonly ChatGptContinuation continuation = new();
+  private readonly ResponsesContinuation continuation = new();
   private readonly HashSet<string> responseIds = new(StringComparer.Ordinal);
   private WebSocket? socket;
   private (Guid Session, Guid Connection, long Generation, long CredentialVersion)? scope;
@@ -34,7 +35,7 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGp
   internal async Task<HttpClient?> OpenTurnAsync(ProviderState state, Guid sessionId,
       Func<string, Guid?, CancellationToken, Task<WebSocket>> connect, CancellationToken ct,
       Action<Exception>? handshakeFailed = null, Action<ProviderStreamTerminal>? observeTerminal = null,
-      ChatGptStreamActivity? activity = null) {
+      ResponsesStreamActivity? activity = null) {
     ObjectDisposedException.ThrowIf(disposed, this);
     if (turnOpen)
       throw new InvalidOperationException("A socket turn is already open.");
@@ -145,9 +146,34 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGp
     }
   }
 
-  private sealed class TurnHandler(ChatGptSocketRun run, Action<ProviderStreamTerminal>? observeTerminal,
-      ChatGptStreamActivity? activity) : HttpMessageHandler {
+  private sealed class TurnHandler(ResponsesSocketRun run, Action<ProviderStreamTerminal>? observeTerminal,
+      ResponsesStreamActivity? activity) : HttpMessageHandler {
+    private const int MaximumPooledRequestBytes = 1024 * 1024;
     private int sent;
+
+    private async ValueTask<ReadOnlyMemory<byte>> CreateFrameAsync(HttpContent content, CancellationToken cancellation) {
+      // ReadAsStreamAsync buffers the full SDK request, even when only its suffix goes on the wire.
+      if (content.Headers.ContentLength is not long length || length is <= 0 or > MaximumPooledRequestBytes) {
+        Stream stream = await content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellation).ConfigureAwait(false);
+        return run.continuation.CreateFrame(document.RootElement);
+      }
+
+      int size = (int)length;
+      byte[] buffer = ArrayPool<byte>.Shared.Rent(size);
+      try {
+        using var body = new MemoryStream(buffer, 0, size, writable: true);
+        body.SetLength(0);
+        await content.CopyToAsync(body, cancellation).ConfigureAwait(false);
+        if (body.Length != size)
+          throw new InvalidDataException("Unexpected Responses request size.");
+        // The frame owns its bytes. Dispose the borrowed JSON before clearing the full rental.
+        using var document = JsonDocument.Parse(buffer.AsMemory(0, size));
+        return run.continuation.CreateFrame(document.RootElement);
+      } finally {
+        ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+      }
+    }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
       if (Interlocked.Exchange(ref sent, 1) != 0 || !run.turnOpen) {
@@ -157,9 +183,7 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGp
       try {
         if (request.Content is null)
           throw new InvalidOperationException();
-        using var document = await JsonDocument.ParseAsync(await request.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false),
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        ReadOnlyMemory<byte> frame = run.continuation.CreateFrame(document.RootElement);
+        ReadOnlyMemory<byte> frame = await CreateFrameAsync(request.Content, cancellationToken).ConfigureAwait(false);
         run.UsedContinuation = run.continuation.UsedContinuation;
         run.RequestBytes = frame.Length;
         cancellationToken.ThrowIfCancellationRequested();

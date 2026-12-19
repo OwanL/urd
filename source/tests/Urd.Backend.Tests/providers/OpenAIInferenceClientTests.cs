@@ -402,7 +402,7 @@ public sealed class OpenAIInferenceClientTests {
 
   [Fact]
   public void SplitEventFieldsDistinguishWireOutputFromSdkProgressWithoutRecordingContent() {
-    var activity = new ChatGptStreamActivity(TimeProvider.System, null, null, null);
+    var activity = new ResponsesStreamActivity(TimeProvider.System, null, null, null);
     byte[] bytes = System.Text.Encoding.UTF8.GetBytes(
         ": ping\r\nevent: response.in_progress\r\ndata: private\n\nevent:response.function_call_arguments.delta\n" +
         $"event: private.{new string('x', 100)}\nevent: response.completed\r");
@@ -958,12 +958,12 @@ public sealed class OpenAIInferenceClientTests {
     var state = new ProviderState(new(Guid.NewGuid(), "ChatGPT", ProviderRoute.ChatGpt, LlmApi.OpenAIResponses,
         new Uri("https://api.openai.com/v1/"), AuthenticationMethod.OAuth),
         1, 1, null, new(null, "fixture-token", null, null, null, []), false, null);
-    using var run = new ChatGptSocketRun();
+    using var run = new ResponsesSocketRun();
     var options = Options();
     Guid session = Guid.NewGuid();
     options.AdditionalProperties = new() {
       [ModelConversation.SessionIdProperty] = session,
-      [ChatGptSocketRun.PropertyName] = run
+      [ResponsesSocketRun.PropertyName] = run
     };
     using var handler = new ScriptedOpenAIHandler("{}", "application/json", HttpStatusCode.ServiceUnavailable);
     using var http = new HttpClient(handler);

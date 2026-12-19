@@ -56,9 +56,9 @@ public sealed class ResponsesSocketConnectorTests {
         await manager.SetApiKeyAsync(connection, Token);
       }
       Guid sessionId = Guid.NewGuid();
-      using var socket = new ChatGptSocketRun();
+      using var socket = new ResponsesSocketRun();
       var options = new ChatOptions { ModelId = "fixture-model", AdditionalProperties = new() {
-        [ModelConversation.SessionIdProperty] = sessionId, [ChatGptSocketRun.PropertyName] = socket
+        [ModelConversation.SessionIdProperty] = sessionId, [ResponsesSocketRun.PropertyName] = socket
       } };
       using var client = manager.CreateChatClient(connection);
       var response = await client.GetResponseAsync([new(ChatRole.User, "Hi")], options, deadline.Token);

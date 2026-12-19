@@ -446,11 +446,15 @@ public [ProviderManager constructor][manager] with a [fixed-origin connector][co
 [Inference][inference] opens a [socket run][socket] with [continuation][continuation] for
 main agent requests on the built-in ChatGPT and OpenAI API-key routes. The pinned
 [.NET Responses client][oa-stream] consumes server-sent events (SSE); Urd's [socket bridge][bridge]
-presents frames as SSE **in process**, not via a second network request. Test transports
-must explicitly supply a connector. [Recovery rules](../features/providers.md) distinguish
-failed upgrades, explicit rejections and uncertain sends. This is a request-volume decision,
-not a live latency result. A prior [two-turn adapter check][qualification] and the fresh probes
-above do not qualify the new production path or explain historical stalls.
+presents frames as SSE **in process**, not via a second network request. The SDK still
+serializes the full history on each turn. To avoid another full-body allocation, the adapter
+copies known-length requests up to 1 MiB into a pooled buffer. It checks the length, builds
+an independently owned frame and clears the buffer before returning it, including on failure.
+Larger or unknown-length bodies use the original stream reader. Test transports must explicitly
+supply a connector. [Recovery rules](../features/providers.md) distinguish failed upgrades,
+explicit rejections and uncertain sends. This is a request-volume decision, not a live latency
+result. A prior [two-turn adapter check][qualification] and the fresh probes above do not
+qualify the new production path or explain historical stalls.
 
 | Route | Continuation rules |
 | --- | --- |
@@ -490,12 +494,18 @@ not from keeping the socket open.
 **TLS loopback check, 19 December 2026.** The SDK sent synthetic ChatGPT requests to a local
 fixture over pooled HTTPS/SSE or a single WebSocket through the fixed-origin connector.
 Each timed loop opened its own connection and returned one function call per response.
-With 1 KiB synthetic tool results, five runs per transport and length gave these medians:
+With 1 KiB synthetic tool results, five runs per transport and length gave these medians
+after pooling the request buffer:
 
 | Turns | HTTPS request JSON | WebSocket request JSON | Elapsed HTTPS / WSS | WSS client allocations vs HTTPS |
 | ---: | ---: | ---: | ---: | ---: |
-| 3 | 5,529 B | 3,558 B | 5.76 / 9.58 ms | +29% |
-| 64 | 2,741,440 B | 96,576 B | 156.61 / 150.06 ms | +39% |
+| 3 | 5,529 B | 3,558 B | 6.41 / 9.90 ms | +31% |
+| 64 | 2,741,440 B | 96,576 B | 160.20 / 153.27 ms | +14% |
+
+Rerunning the same fixture against the previous assembly gave 15,844,336 allocated bytes
+per 64-turn socket loop versus 13,085,952 with pooling (−17%). Request sizes were identical.
+Three-turn socket allocations barely changed (287,328 → 288,728 B). The short loop was
+slower than HTTPS, and elapsed times varied across runs.
 
 The fixture checked the previous ID and tool-result suffix. Closing before a reply or
 mid-response, resetting the connection, returning a stale completion or rejecting a different
@@ -578,10 +588,10 @@ test this.
 [tail]: ../../source/ui/chat/transcript/TranscriptTailDrafts.ts
 [preview]: ../../source/ui/chat/transcript/TranscriptTail.tsx
 [server]: ../../source/hosting/server/Program.cs
-[socket]: ../../source/backend/harness/providers/openai/ChatGptSocketRun.cs
+[socket]: ../../source/backend/harness/providers/openai/ResponsesSocketRun.cs
 [connector]: ../../source/backend/harness/providers/openai/ResponsesSocketConnector.cs
 [bridge]: ../../source/backend/harness/providers/openai/ResponsesSocketStream.cs
-[continuation]: ../../source/backend/harness/providers/openai/ChatGptContinuation.cs
+[continuation]: ../../source/backend/harness/providers/openai/ResponsesContinuation.cs
 [qualification]: ../features/providers.md#qualification-and-open-gates
 [resilience]: ../architecture/provider-resilience.md
 

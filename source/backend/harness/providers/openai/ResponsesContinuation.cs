@@ -8,7 +8,7 @@ namespace Urd.Core.Providers;
 
 // Match the SDK's stable request bytes, but compare the most recent provider output
 // structurally: the SDK can reorder properties and use different JSON escapes on replay.
-internal sealed class ChatGptContinuation {
+internal sealed class ResponsesContinuation {
   private sealed record Prefix(int Count, byte[] Digest);
   private sealed record Checkpoint(Prefix Input, Prefix Output, string ResponseId);
 

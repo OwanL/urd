@@ -37,7 +37,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       options.AdditionalProperties = new(properties);
     }
     Guid? sessionId = TakeProperty(options, ModelConversation.SessionIdProperty) as Guid?;
-    ChatGptSocketRun? socketRun = TakeProperty(options, ChatGptSocketRun.PropertyName) as ChatGptSocketRun;
+    ResponsesSocketRun? socketRun = TakeProperty(options, ResponsesSocketRun.PropertyName) as ResponsesSocketRun;
     var progress = new InferenceStreamProgress(readStop, readTimeout ?? defaultReadTimeout, chatGpt ? sessionId : null,
         transportStop, readClock) { Transport = state.Connection.Endpoint.Scheme };
     if ((transportStop is not null || socketRun is not null && connectSocket is not null) && (diagnose is not null || onSlowStream is not null))
@@ -102,7 +102,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
     }
   }
 
-  internal readonly record struct SocketLoss(ChatGptSocketRun Run, ProviderDiagnostic? Diagnostic);
+  internal readonly record struct SocketLoss(ResponsesSocketRun Run, ProviderDiagnostic? Diagnostic);
 
   private static ProviderDiagnostic CreateDiagnostic(ProviderConnection connection, Guid? sessionId, string transport,
       string stage, ProviderFailure? failure, ProviderDiagnostic.Cause? cause, InferenceStreamProgress? progress = null) =>
@@ -121,7 +121,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
 
   private async IAsyncEnumerable<ChatResponseUpdate> ReadExchangeAsync(ProviderState state,
       IEnumerable<ChatMessage> messages, ChatOptions options, ProviderCancellation readStop,
-      InferenceStreamProgress progress, Guid? sessionId, ChatGptSocketRun? socketRun, PromptCacheCapture? promptCache,
+      InferenceStreamProgress progress, Guid? sessionId, ResponsesSocketRun? socketRun, PromptCacheCapture? promptCache,
       TimeProvider? clock, [EnumeratorCancellation] CancellationToken cancellationToken) {
     HttpClient? turnClient = null;
     bool accepted = false;

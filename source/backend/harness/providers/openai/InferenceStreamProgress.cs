@@ -12,13 +12,13 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   private int? httpStatus;
   private bool receivedUpdate;
 
-  internal ChatGptStreamActivity? Activity { get; set; }
+  internal ResponsesStreamActivity? Activity { get; set; }
   internal ProviderStreamActivity? ReadActivity() => Activity?.Snapshot(remaining);
   internal int? HttpStatus => httpStatus;
   internal CancellationToken Token => stop.Token;
   internal int? PreStreamHttpStatus => !receivedUpdate && Transport is "http" or "https" ? httpStatus : null;
   internal string Transport { get; set; } = "https";
-  internal ChatGptSocketRun? Socket { get; set; }
+  internal ResponsesSocketRun? Socket { get; set; }
   internal bool IsHttpsFallback { get; set; }
   internal ProviderStreamTerminal? WireTerminal { get; set; }
   internal ProviderStreamTerminalKind? SdkTerminal { get; set; }

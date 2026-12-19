@@ -4,9 +4,9 @@ namespace Urd.Core.Providers;
 internal sealed class ModelConversation {
   internal const string SessionIdProperty = "urd.conversation.session-id";
 
-  private ChatGptSocketFallback? fallback;
+  private ResponsesSocketFallback? fallback;
 
-  internal ChatGptSocketRun? OpenTransport(LlmSelection selection) =>
+  internal ResponsesSocketRun? OpenTransport(LlmSelection selection) =>
       selection.Connection.SupportsResponsesSocket
-          ? new ChatGptSocketRun(fallback: fallback ??= new()) : null;
+          ? new ResponsesSocketRun(fallback: fallback ??= new()) : null;
 }

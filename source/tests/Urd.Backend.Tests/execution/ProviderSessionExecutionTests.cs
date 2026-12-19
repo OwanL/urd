@@ -545,9 +545,9 @@ public sealed class ProviderSessionExecutionTests {
       ProviderConnection connection = await SignInChatGptAsync(manager, identity);
       connectionId = connection.Id;
       using var client = manager.CreateChatClient(connection);
-      using var run = new ChatGptSocketRun();
+      using var run = new ResponsesSocketRun();
       var options = new ChatOptions { ModelId = "fixture-model", AdditionalProperties = new() {
-        [ModelConversation.SessionIdProperty] = Guid.NewGuid(), [ChatGptSocketRun.PropertyName] = run
+        [ModelConversation.SessionIdProperty] = Guid.NewGuid(), [ResponsesSocketRun.PropertyName] = run
       } };
       var failure = await Assert.ThrowsAsync<ProviderOperationException>(() =>
           client.GetResponseAsync([new(ChatRole.User, "go")], options).WaitAsync(TestTimeout));

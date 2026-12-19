@@ -72,7 +72,7 @@ internal static class AnthropicRequest {
         options.FrequencyPenalty is not null || options.PresencePenalty is not null || options.Seed is not null ||
         options.MaxOutputTokens is <= 0 || options.Reasoning?.Effort is { } effort && !Enum.IsDefined(effort) ||
         options.AdditionalProperties?.Keys.Any(key => key is not (ModelConversation.SessionIdProperty or
-            ToolDraftBuffer.PropertyName or RequestContextEstimate.PropertyName or ChatGptSocketRun.PropertyName or
+            ToolDraftBuffer.PropertyName or RequestContextEstimate.PropertyName or ResponsesSocketRun.PropertyName or
             UsageContext.PropertyName or ProviderRequests.RateLimitStatusProperty or
             ProviderRequests.RetractPartialResponseProperty or ModelReasoning.NativeEffortProperty)) == true)
       throw Invalid("unsupported Anthropic chat options");

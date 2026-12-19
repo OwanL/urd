@@ -4,7 +4,7 @@ namespace Urd.Core.Providers;
 
 // One exchange. Observe provider bytes and the SDK iterator independently: SSE comments
 // never reach the iterator, while status events can reach it without advancing the model.
-internal sealed class ChatGptStreamActivity(TimeProvider clock, Guid? usageId, Action<DateTimeOffset?>? onSlowStream,
+internal sealed class ResponsesStreamActivity(TimeProvider clock, Guid? usageId, Action<DateTimeOffset?>? onSlowStream,
     Action<string, ProviderStreamActivity>? report) {
   private static readonly TimeSpan warningAfter = TimeSpan.FromMinutes(2);
   private readonly long started = clock.GetTimestamp();

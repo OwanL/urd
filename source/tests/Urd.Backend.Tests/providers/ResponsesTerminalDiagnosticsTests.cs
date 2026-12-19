@@ -98,7 +98,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
   public async Task CloseOnNextTurnIdentifiesReusedConnection() {
     const string completed = """{"type":"response.completed","sequence_number":1,"response":{"id":"sentinel-id","object":"response","created_at":1700000000,"model":"fixture-model","status":"completed","output":[]}}""";
     var socket = Socket(Created, completed);
-    using var run = new ChatGptSocketRun();
+    using var run = new ResponsesSocketRun();
     using var handler = new ScriptedOpenAIHandler("unexpected");
     using var http = new HttpClient(handler);
     List<ProviderDiagnostic> diagnostics = [];
@@ -108,7 +108,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     var options = Options();
     options.AdditionalProperties = new() {
       [ModelConversation.SessionIdProperty] = Guid.NewGuid(),
-      [ChatGptSocketRun.PropertyName] = run
+      [ResponsesSocketRun.PropertyName] = run
     };
     ProviderState state = CreateState(ProviderRoute.ChatGpt);
 
@@ -135,7 +135,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
       CloseAfterMessages = true,
       FailureAfterSend = ioFailure ? new IOException() : new SocketException((int)SocketError.ConnectionAborted)
     };
-    using var run = new ChatGptSocketRun();
+    using var run = new ResponsesSocketRun();
     using var handler = new ScriptedOpenAIHandler("unexpected");
     using var http = new HttpClient(handler);
     List<ProviderDiagnostic> diagnostics = [];
@@ -143,7 +143,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     var options = Options();
     options.AdditionalProperties = new() {
       [ModelConversation.SessionIdProperty] = Guid.NewGuid(),
-      [ChatGptSocketRun.PropertyName] = run
+      [ResponsesSocketRun.PropertyName] = run
     };
 
     var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
@@ -323,7 +323,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
   private static async Task<(ProviderOperationException, ProviderDiagnostic, ScriptedWebSocket)> SocketFailure(
       string[] messages, AgentTool? tool = null) {
     var socket = Socket(messages);
-    using var run = new ChatGptSocketRun();
+    using var run = new ResponsesSocketRun();
     using var handler = new ScriptedOpenAIHandler("unexpected");
     using var http = new HttpClient(handler);
     List<ProviderDiagnostic> diagnostics = [];
@@ -333,7 +333,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
       options.Tools = [AgentToolDeclaration.Create(tool)];
     options.AdditionalProperties = new() {
       [ModelConversation.SessionIdProperty] = Guid.NewGuid(),
-      [ChatGptSocketRun.PropertyName] = run
+      [ResponsesSocketRun.PropertyName] = run
     };
     var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
       await foreach (var _ in inference.GetStreamingResponseAsync(CreateState(ProviderRoute.ChatGpt), History(), options, default)) { /* Drain to the terminal. */ }

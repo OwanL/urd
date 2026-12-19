@@ -4,14 +4,14 @@ using Xunit;
 
 namespace Urd.Backend.Tests.Providers;
 
-public sealed class ChatGptContinuationTests {
+public sealed class ResponsesContinuationTests {
   private const string User = "{\"role\":\"user\",\"content\":\"hello\"}";
   private const string Output = "{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"hi\"}]}";
   private const string Next = "{\"role\":\"user\",\"content\":\"next\"}";
 
   [Fact]
   public void AppendsOnlyNewInputAfterNativeOutput() {
-    var continuation = new ChatGptContinuation();
+    var continuation = new ResponsesContinuation();
     Frame(continuation, Request(User));
     Assert.False(continuation.UsedContinuation);
     continuation.Complete(Response(Output));
@@ -38,7 +38,7 @@ public sealed class ChatGptContinuationTests {
   public void ReorderedAndDifferentlyEscapedOutputMatches() {
     string native = """{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"hi 😀 \"quoted\""}]}""";
     string replay = """{"content":[{"text":"h\u0069 \uD83D\uDE00 \u0022quoted\u0022","type":"output_text"}],"role":"assistant","type":"message","id":"msg_1"}""";
-    var continuation = new ChatGptContinuation();
+    var continuation = new ResponsesContinuation();
     Frame(continuation, Request(User));
     continuation.Complete(Response(native));
     JsonElement frame = Frame(continuation, Request($"{User},{replay},{Next}"));
@@ -61,11 +61,11 @@ public sealed class ChatGptContinuationTests {
 
   [Fact]
   public void ChangedNestedContentAndArrayOrderFallBack() {
-    var continuation = new ChatGptContinuation();
+    var continuation = new ResponsesContinuation();
     Frame(continuation, Request(User));
     continuation.Complete(Response("{\"data\":[{\"a\":1,\"b\":\"hi\"},2]}"));
     AssertFull(Frame(continuation, Request($"{User},{{\"data\":[{{\"b\":\"changed\",\"a\":1}},2]}},{Next}")), 3);
-    continuation = new ChatGptContinuation();
+    continuation = new ResponsesContinuation();
     Frame(continuation, Request(User));
     continuation.Complete(Response("{\"data\":[1,2]}"));
     AssertFull(Frame(continuation, Request($"{User},{{\"data\":[2,1]}},{Next}")), 3);
@@ -89,7 +89,7 @@ public sealed class ChatGptContinuationTests {
   [InlineData("{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[]}")]
   [InlineData("{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"output\":[{}]}}")]
   public void InvalidCompletionResets(string response) {
-    var continuation = new ChatGptContinuation();
+    var continuation = new ResponsesContinuation();
     Frame(continuation, Request(User));
     continuation.Complete(Parse(response));
     AssertFull(Frame(continuation, Request($"{User},{Output},{Next}")), 3);
@@ -116,7 +116,7 @@ public sealed class ChatGptContinuationTests {
   public void LargeFieldsRemainIntactAcrossIncrementalHashing() {
     string largeValue = new('x', 70_000);
     string request = $"{{\"model\":\"model\",\"metadata\":\"{largeValue}\",\"input\":[{{\"role\":\"user\",\"content\":\"{largeValue}\"}}]}}";
-    var continuation = new ChatGptContinuation();
+    var continuation = new ResponsesContinuation();
     Frame(continuation, request);
     continuation.Complete(Response(Output));
     JsonElement frame = Frame(continuation,
@@ -128,7 +128,7 @@ public sealed class ChatGptContinuationTests {
 
   [Fact]
   public void OversizedResponseIdDoesNotLeaveCheckpoint() {
-    var continuation = new ChatGptContinuation();
+    var continuation = new ResponsesContinuation();
     Frame(continuation, Request(User));
     string id = new('x', 4097);
     continuation.Complete(Parse($"{{\"id\":\"{id}\",\"status\":\"completed\",\"output\":[{Output}]}}"));
@@ -155,8 +155,8 @@ public sealed class ChatGptContinuationTests {
     AssertFull(Frame(continuation, Request($"{User},{Output},{User},{Output},{Next}")), 5);
   }
 
-  private static ChatGptContinuation Ready() {
-    var continuation = new ChatGptContinuation();
+  private static ResponsesContinuation Ready() {
+    var continuation = new ResponsesContinuation();
     Frame(continuation, Request(User));
     continuation.Complete(Response(Output));
     return continuation;
@@ -164,7 +164,7 @@ public sealed class ChatGptContinuationTests {
 
   private static string Request(string input) => $"{{\"model\":\"model\",\"input\":[{input}]}}";
   private static JsonElement Response(string output) => Parse($"{{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[{output}]}}");
-  private static JsonElement Frame(ChatGptContinuation continuation, string request) => Parse(continuation.CreateFrame(Parse(request)));
+  private static JsonElement Frame(ResponsesContinuation continuation, string request) => Parse(continuation.CreateFrame(Parse(request)));
   private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement.Clone();
   private static JsonElement Parse(ReadOnlyMemory<byte> json) => JsonDocument.Parse(json).RootElement.Clone();
   private static void AssertFull(JsonElement frame, int count) {

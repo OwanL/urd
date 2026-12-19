@@ -8,7 +8,7 @@ namespace Urd.Core.Providers;
 // Adapts one Responses WebSocket turn to the SSE stream consumed by the native SDK.
 // The completion callback borrows the parsed response only for the duration of the call.
 internal sealed class ResponsesSocketStream(WebSocket socket, Action<JsonElement> completed, Func<string, bool>? acceptId = null,
-    Action<ProviderStreamTerminal>? observeTerminal = null, ChatGptStreamActivity? activity = null) : Stream {
+    Action<ProviderStreamTerminal>? observeTerminal = null, ResponsesStreamActivity? activity = null) : Stream {
   // A completed response can contain the full native output plus response metadata.
   internal const int MaximumMessageBytes = LlmProviderContext.MaximumEnvelopeBytes;
   // Leave room for the SSE header and delimiter so compact events need no copy or reserialization.

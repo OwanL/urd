@@ -52,6 +52,13 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
     await outgoing.waitFor({ state: "detached" });
     assert.equal(await incoming.count(), 0);
     assert.equal(await row.getAttribute("data-tool-status"), "running");
+    const running = row.getByRole("img", { name: "Running" });
+    await running.waitFor();
+    assert.equal(
+      await page.getByRole("img", { name: "Running" }).count(),
+      1,
+      "only this execution",
+    );
     assert.equal(await row.locator("[data-tool-title]").innerText(), command);
     assert.equal(
       await row.locator(".tool-row-arguments").innerText(),
@@ -71,6 +78,7 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
       .locator('[data-fixture-stage="closed-labeled"][data-fixture-applied-draft="none"]')
       .waitFor();
     assert.equal(await row.getAttribute("data-tool-status"), "completed");
+    assert.equal(await running.count(), 0);
     assert.equal(await row.locator("[data-tool-title]").innerText(), "printf abcdefg…");
   });
 

@@ -48,6 +48,7 @@ interface SettingsProps {
   onClose: (returnFocus: boolean) => void;
   onChanged: () => void;
   onProviderReady?: (connectionId: string) => Promise<boolean>;
+  profileConfigurationRevision?: number;
 }
 
 // Keep this owner mounted; closing the surface stops reads, not accepted commands.
@@ -62,8 +63,9 @@ export function Settings({
   onClose,
   onChanged,
   onProviderReady,
+  profileConfigurationRevision = 0,
 }: SettingsProps) {
-  const mcp = useMcpSettings(open && tab === "mcp");
+  const mcp = useMcpSettings(open && tab === "mcp", profileConfigurationRevision);
   const state = useProviderSettings(
     client,
     open,
@@ -71,6 +73,8 @@ export function Settings({
     tab === "providers",
     onProviderReady,
     preferences.refresh,
+    true,
+    profileConfigurationRevision,
   );
   const [search, setSearch] = useState("");
   const compactionTrigger = useCompactionTrigger(preferences);
@@ -193,6 +197,7 @@ export function Settings({
           buttonRef={workingDirectoryButton}
           compactionTrigger={compactionTrigger}
           maxSubagentDepth={maxSubagentDepth}
+          profileConfigurationRevision={profileConfigurationRevision}
         />
       </section>
       <section

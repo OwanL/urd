@@ -29,10 +29,14 @@ public sealed class SetupRoutesTests {
       AssertStatus(await StatusAsync(server.Client), true, false, false, false);
       await AssertIncompleteAsync(server.Client);
 
+      async Task SetBucketAsync(string bucket, params object[] models) {
+        var settings = await GetJsonAsync(server.Client, "/api/preferences");
+        var expected = settings.GetProperty("modelChoices").GetProperty(bucket);
+        await PostOkAsync(server.Client, "/api/preferences/model-bucket/edit", new { bucket, expected, models });
+      }
+
       foreach (string bucket in new[] { "small", "medium", "large" }) {
-        await PostOkAsync(server.Client, "/api/preferences/model-bucket", new {
-          bucket, models = new[] { new { connectionId, modelId = $"{bucket}-model" } }
-        });
+        await SetBucketAsync(bucket, new { connectionId, modelId = $"{bucket}-model" });
         // Even all buckets do not implicitly confirm the default directory.
         await AssertIncompleteAsync(server.Client);
       }
@@ -53,33 +57,27 @@ public sealed class SetupRoutesTests {
       AssertStatus(await StatusAsync(server.Client), true, false, false, false);
       await AssertIncompleteAsync(server.Client);
       database.Execute($"UPDATE provider_connections SET authentication = {(int)AuthenticationMethod.None} WHERE connection_id = '{connectionId:D}';");
-      await PostOkAsync(server.Client, "/api/preferences/working-directory", new { workingDirectory = directory });
+      await PostOkAsync(server.Client, "/api/preferences/working-directory", new { workingDirectory = directory, expected = (string?)null });
       AssertStatus(await StatusAsync(server.Client), true, true, true, true);
       foreach (var stale in new[] {
           new { connectionId, modelId = "missing-model" },
           new { connectionId = Guid.NewGuid(), modelId = "small-model" }
       }) {
-        await PostOkAsync(server.Client, "/api/preferences/model-bucket", new { bucket = "small", models = new[] { stale } });
+        await SetBucketAsync("small", stale);
         AssertStatus(await StatusAsync(server.Client), true, true, false, true);
         await AssertIncompleteAsync(server.Client);
       }
-      await PostOkAsync(server.Client, "/api/preferences/model-bucket", new {
-        bucket = "small", models = new[] {
-          new { connectionId = Guid.NewGuid(), modelId = "missing-model" },
-          new { connectionId, modelId = "small-model" }
-        }
-      });
+      await SetBucketAsync("small", new { connectionId = Guid.NewGuid(), modelId = "missing-model" },
+          new { connectionId, modelId = "small-model" });
       AssertStatus(await StatusAsync(server.Client), true, true, true, true);
       database.Execute($"UPDATE provider_connections SET disconnecting = 1 WHERE connection_id = '{connectionId:D}';");
       AssertStatus(await StatusAsync(server.Client), true, false, false, true);
       await AssertIncompleteAsync(server.Client);
       database.Execute($"UPDATE provider_connections SET disconnecting = 0 WHERE connection_id = '{connectionId:D}';");
       foreach (string bucket in new[] { "small", "medium", "large" }) {
-        await PostOkAsync(server.Client, "/api/preferences/model-bucket", new { bucket, models = Array.Empty<object>() });
+        await SetBucketAsync(bucket);
         await AssertIncompleteAsync(server.Client);
-        await PostOkAsync(server.Client, "/api/preferences/model-bucket", new {
-          bucket, models = new[] { new { connectionId, modelId = $"{bucket}-model" } }
-        });
+        await SetBucketAsync(bucket, new { connectionId, modelId = $"{bucket}-model" });
       }
       Directory.Delete(directory);
       AssertStatus(await StatusAsync(server.Client), true, true, true, false);

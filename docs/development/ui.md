@@ -189,7 +189,10 @@ and reasoning pickers and one play/stop control visible on one row at every widt
 a draft or invokes an eligible Continue; an initial empty chat cannot start. An explicitly
 interrupted chat offers Resume even with a draft. Active work always shows Stop, including while
 typing a steering message. A filled square means agent work; an
-outlined square means the execution is parked waiting for background tools. Hover or focus Stop to
+outlined square means the execution is parked waiting for background tools. The conversation tail
+shows the current phase in primary and child chats, with elapsed time for that phase after three
+seconds. It uses the confirmed working-time breakdown, not a new Activity request. A question alone
+does not count as work. Provider waits and pauses take precedence. Hover or focus Stop to
 see the current Activity, including active calls and work nested under their delegations. On touch
 screens, tap the separate Activity button to open the panel without stopping the execution. The composer
 reads live Activity only while the overlay is open, scoped to the execution shown by Stop. A call's
@@ -395,7 +398,8 @@ The card shows a tool-specific preview and a **Raw** disclosure. Only **Show mor
 full transcript; the request is abortable and scoped to the call and its history revision.
 
 Subagent calls use single-line rows showing the child title, model, elapsed assignment time, and
-cost including descendants. Visible rows refresh pending titles and live metrics. Selecting a
+cost including descendants. Visible rows refresh pending titles, live metrics and the current phase
+alongside the most recent tool or output preview. Selecting a
 resolved child opens its read-only transcript within the primary tab, including after the child
 completes. The elapsed-time control opens the report for failed or unresolved calls. Breadcrumbs
 navigate back to the primary or an ancestor, and nested children open in turn. The tab's agent menu

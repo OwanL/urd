@@ -38,8 +38,9 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
     try {
       string command = ToolArguments.RequireString(arguments, "command");
       double timeoutSeconds = TimeoutSeconds(arguments);
+      string directory = WorkingDirectory(arguments, context.WorkingDirectory);
       cancellation.ThrowIfCancellationRequested();
-      (int? exitCode, bool timedOut, bool stopConfirmed) = await RunShellAsync(command, context.WorkingDirectory,
+      (int? exitCode, bool timedOut, bool stopConfirmed) = await RunShellAsync(command, directory,
           timeoutSeconds, output.Append, cancellation).ConfigureAwait(false);
       output.Finish();
       return output.Result(elapsed.ElapsedMilliseconds, exitCode, timedOut, timeoutSeconds, processes.Executable,
@@ -95,6 +96,22 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
     cancellation.ThrowIfCancellationRequested();
     shell.KeepBackgroundProcesses();
     return (exitCode, false, true);
+  }
+
+  private static string WorkingDirectory(JsonElement arguments, string savedDirectory) {
+    if (!arguments.TryGetProperty("workdir", out _))
+      return savedDirectory;
+
+    string workdir = ToolArguments.RequireString(arguments, "workdir");
+    string directory;
+    try {
+      directory = ToolPaths.ResolveLexically(workdir, savedDirectory);
+    } catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException) {
+      throw new ArgumentException("workdir must be a valid, nonempty directory path.", error);
+    }
+    if (!Directory.Exists(directory))
+      throw new DirectoryNotFoundException($"workdir is not an accessible directory: {directory}");
+    return directory;
   }
 
   private static double TimeoutSeconds(JsonElement arguments) {

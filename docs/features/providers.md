@@ -88,8 +88,8 @@ Paths below start with `/api/providers`:
 | POST `/openai` | `{name}` → 201 connection |
 | POST `/custom` | `{name, api, endpoint, authentication}` → 201 connection |
 | GET `/{id}` | Connection |
-| POST `/{id}/rename` | `{name}` → connection |
-| POST `/{id}/custom-settings` | Custom settings → connection |
+| POST `/{id}/rename` | `{name, expectedName}` → connection. 409 if the saved name changed. |
+| POST `/{id}/custom-settings` | `{expected, settings}` → connection. `expected` is the reviewed connection; 409 if it changed. |
 | POST `/{id}/remove` | `{}` → 204; deletes local configuration and credentials |
 | POST `/{id}/api-key` | `{connection, apiKey}` → credential status |
 | GET `/{id}/credentials` | Credential status, not credential values |

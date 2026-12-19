@@ -11,6 +11,7 @@ internal sealed class ProviderSignIns(
     Func<Guid, CancellationToken, Task<ProviderModelCatalog>> refreshCopilotCatalog) {
   private readonly Dictionary<Guid, ProviderSignInAttempt> attempts = [];
   private bool stopping;
+  internal event Action? CredentialsSaved;
 
   internal async Task<ProviderSignIn> BeginAsync(Guid connectionId) {
     ProviderSignInAttempt attempt;
@@ -134,6 +135,8 @@ internal sealed class ProviderSignIns(
       }
     } finally {
       await FinishAsync(attempt);
+      if (attempt.CredentialsSaved)
+        CredentialsSaved?.Invoke();
     }
   }
 

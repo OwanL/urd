@@ -18,6 +18,7 @@ interface GeneralSettingsProps {
   buttonRef: RefObject<HTMLButtonElement | null>;
   compactionTrigger: CompactionTrigger;
   maxSubagentDepth: ComponentProps<typeof MaxSubagentDepth>;
+  profileConfigurationRevision?: number;
 }
 
 export function GeneralSettings({
@@ -27,6 +28,7 @@ export function GeneralSettings({
   buttonRef,
   compactionTrigger,
   maxSubagentDepth,
+  profileConfigurationRevision = 0,
 }: GeneralSettingsProps) {
   const id = useId();
   return (
@@ -47,7 +49,7 @@ export function GeneralSettings({
         <MaxSubagentDepth {...maxSubagentDepth} />
         <DefaultSubagentProviders providers={providers} state={state} />
       </section>
-      <SourceSettings active={active} />
+      <SourceSettings active={active} profileConfigurationRevision={profileConfigurationRevision} />
       {location.hostname === "127.0.0.1" && <LanHostingSetting />}
       <UiPreferenceCheckbox state={state} preference="alwaysAnimate" label="Always animate" />
     </section>

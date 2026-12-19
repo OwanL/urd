@@ -29,6 +29,8 @@ public sealed class PreferencesRoutesTests {
     using HttpResponseMessage missing = await RequestAsync(server.Client, HttpMethod.Post,
         "/api/preferences/model-bucket/edit", JsonBody("""{"bucket":"small","models":[]}"""));
     Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+    await AssertStatusAsync(server.Client, HttpMethod.Post, "/api/preferences/model-bucket/edit", HttpStatusCode.BadRequest,
+        JsonBody("""{"bucket":"small","models":[],"expected":null}"""));
     Assert.Equal(HttpStatusCode.OK, await EditAsync([], [a]));
     Assert.Equal(HttpStatusCode.OK, await EditAsync([a], [a, b]));
     HttpStatusCode stale = await EditAsync([a], [edited]);
@@ -61,7 +63,7 @@ public sealed class PreferencesRoutesTests {
     }
 
     using (HttpResponseMessage invalid = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/working-directory", JsonBody("{\"workingDirectory\":\"relative\"}"))) {
+        "/api/preferences/working-directory", JsonBody("""{"workingDirectory":"relative","expected":null}"""))) {
       Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
       AssertPrivateResponse(invalid);
       using JsonDocument error = JsonDocument.Parse(await invalid.Content.ReadAsStringAsync());
@@ -72,7 +74,7 @@ public sealed class PreferencesRoutesTests {
     Assert.False(File.Exists(index));
 
     using (HttpResponseMessage saved = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/working-directory", JsonBody(JsonSerializer.Serialize(new { workingDirectory })))) {
+        "/api/preferences/working-directory", JsonBody(JsonSerializer.Serialize(new { workingDirectory, expected = (string?)null })))) {
       Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
       AssertPrivateResponse(saved);
       Assert.Equal(workingDirectory,
@@ -101,7 +103,7 @@ public sealed class PreferencesRoutesTests {
     await server.WaitForReadyAsync();
 
     using (HttpResponseMessage saved = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/compaction-trigger", JsonBody("{\"compactionTriggerTokenCount\":32768}"))) {
+        "/api/preferences/compaction-trigger", JsonBody("""{"compactionTriggerTokenCount":32768,"expected":null}"""))) {
       Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
       AssertPrivateResponse(saved);
       JsonElement preferences = await saved.Content.ReadFromJsonAsync<JsonElement>();
@@ -111,13 +113,14 @@ public sealed class PreferencesRoutesTests {
 
     string[] invalidBodies = [
       "{}",
-      "{\"compactionTriggerTokenCount\":\"32768\"}",
-      "{\"compactionTriggerTokenCount\":true}",
-      "{\"compactionTriggerTokenCount\":0}",
-      "{\"compactionTriggerTokenCount\":-1}",
-      "{\"compactionTriggerTokenCount\":2147483648}",
-      "{\"compactionTriggerTokenCount\":-2147483649}",
-      "{\"compactionTriggerTokenCount\":1.5}",
+      """{"compactionTriggerTokenCount":1}""",
+      """{"compactionTriggerTokenCount":"32768","expected":32768}""",
+      """{"compactionTriggerTokenCount":true,"expected":32768}""",
+      """{"compactionTriggerTokenCount":0,"expected":32768}""",
+      """{"compactionTriggerTokenCount":-1,"expected":32768}""",
+      """{"compactionTriggerTokenCount":2147483648,"expected":32768}""",
+      """{"compactionTriggerTokenCount":-2147483649,"expected":32768}""",
+      """{"compactionTriggerTokenCount":1.5,"expected":32768}""",
       "[]"
     ];
     foreach (string invalidBody in invalidBodies) {
@@ -131,8 +134,10 @@ public sealed class PreferencesRoutesTests {
       Assert.Equal(32768, preferences.GetProperty("compactionTriggerTokenCount").GetInt32());
     }
 
+    await AssertStatusAsync(server.Client, HttpMethod.Post, "/api/preferences/compaction-trigger", HttpStatusCode.Conflict,
+        JsonBody("""{"compactionTriggerTokenCount":null,"expected":null}"""));
     using (HttpResponseMessage reset = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/compaction-trigger", JsonBody("{\"compactionTriggerTokenCount\":null}"))) {
+        "/api/preferences/compaction-trigger", JsonBody("""{"compactionTriggerTokenCount":null,"expected":32768}"""))) {
       Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
       AssertPrivateResponse(reset);
       JsonElement preferences = await reset.Content.ReadFromJsonAsync<JsonElement>();
@@ -163,18 +168,20 @@ public sealed class PreferencesRoutesTests {
       Assert.Equal(JsonValueKind.Array, catalog.GetProperty("instructions").ValueKind);
     }
 
+    var initial = new[] {
+      new { connectionId, modelId = "small-model", reasoningEffort = (string?)"extraHigh" },
+      new { connectionId, modelId = "another-small-model", reasoningEffort = (string?)null }
+    };
     using (HttpResponseMessage bucket = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/model-bucket", JsonBody(JsonSerializer.Serialize(new {
-          bucket = "small", models = new[] {
-            new { connectionId, modelId = "small-model", reasoningEffort = (string?)"extraHigh" },
-            new { connectionId, modelId = "another-small-model", reasoningEffort = (string?)null }
-          }
+        "/api/preferences/model-bucket/edit", JsonBody(JsonSerializer.Serialize(new {
+          bucket = "small", expected = Array.Empty<object>(), models = initial
         }))))
       Assert.Equal(HttpStatusCode.OK, bucket.StatusCode);
 
     using (HttpResponseMessage choice = await RequestAsync(server.Client, HttpMethod.Post,
         "/api/preferences/model-choice", JsonBody(JsonSerializer.Serialize(new {
-          purpose = "skills", choice = new { bucket = (string?)null, connectionId, modelId = "skills-model" }
+          purpose = "skills", choice = new { bucket = (string?)null, connectionId, modelId = "skills-model" },
+          expected = new { bucket = "small", connectionId = (Guid?)null, modelId = (string?)null }
         }))))
       Assert.Equal(HttpStatusCode.OK, choice.StatusCode);
 
@@ -203,11 +210,13 @@ public sealed class PreferencesRoutesTests {
     }
 
     using (HttpResponseMessage invalid = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/model-bucket", JsonBody("""{"bucket":"small","models":null}""")))
+        "/api/preferences/model-bucket/edit", JsonBody("""{"bucket":"small","expected":[],"models":null}""")))
       Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
     using (HttpResponseMessage cleared = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/model-bucket", JsonBody("""{"bucket":"small","models":[]}"""))) {
+        "/api/preferences/model-bucket/edit", JsonBody(JsonSerializer.Serialize(new {
+          bucket = "small", expected = initial, models = Array.Empty<object>()
+        })))) {
       Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
       JsonElement preferences = await cleared.Content.ReadFromJsonAsync<JsonElement>();
       Assert.Empty(preferences.GetProperty("modelChoices").GetProperty("small").EnumerateArray());

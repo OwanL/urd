@@ -1,5 +1,6 @@
 import type { LlmApi } from "../providers/ProviderConnection.ts";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
+import type { ActivityPhase } from "./SessionActivity.ts";
 import type { SessionExecutionResult } from "./SessionExecutionResult.ts";
 import type { StopAction } from "./inputs/Stop.ts";
 import type { PendingResponse } from "./transcript/Prepass.ts";
@@ -22,7 +23,7 @@ export type WorkingTimeCategory =
   | "other"
   | "unattributed";
 
-interface WorkingTimePart {
+export interface WorkingTimePart {
   readonly category: WorkingTimeCategory;
   readonly kind?: string | null;
   readonly overlap?: boolean;
@@ -108,6 +109,7 @@ export interface SessionSnapshot {
   readonly isCompacting?: boolean;
   readonly isWaitingForBackgroundTools?: boolean;
   readonly backgroundTools?: BackgroundTools | null;
+  readonly auxiliaryWait?: ActivityPhase | null;
   readonly rateLimitRetryAt?: string | null;
   readonly pauses?: readonly SessionPause[] | null;
   readonly providerResponseWarning?: { readonly api: LlmApi; readonly location: string } | null;

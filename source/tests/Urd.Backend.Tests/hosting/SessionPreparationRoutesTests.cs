@@ -40,7 +40,7 @@ public sealed class SessionPreparationRoutesTests {
           JsonContent.Create(new { workingDirectory, connectionIds = Array.Empty<Guid>() })))
         Assert.Equal(HttpStatusCode.Conflict, different.StatusCode);
       using (HttpResponseMessage setDefault = await RequestAsync(server.Client, HttpMethod.Post,
-          "/api/preferences/working-directory", JsonContent.Create(new { workingDirectory = Path.GetDirectoryName(workingDirectory) })))
+          "/api/preferences/working-directory", JsonContent.Create(new { workingDirectory = Path.GetDirectoryName(workingDirectory), expected = workingDirectory })))
         Assert.Equal(HttpStatusCode.OK, setDefault.StatusCode);
     }
     Directory.Delete(workingDirectory);

@@ -21,15 +21,17 @@ public sealed class ProfileCommandTests {
     await using var builds = new BuildManagement(root, () => Task.FromResult(0), () => Assert.Fail(),
         null, null, null, null, null, null);
     using var store = TestStore.Open(profile);
-    var operations = new ProfileOperations(root, builds, new Urd.Core.Preferences.PreferenceManager(store), store);
-    await using var listener = ProfileDiscovery.Listen(root, lease, 12345, CancellationToken.None, operations);
+    using var secrets = new ProfileSecrets(TestProfileSecrets.Protector);
+    var operations = new ProfileOperations(root, () => Assert.Fail(),
+        new DiagnosticCommands(root, new Uri("http://127.0.0.1:12345"), builds, store, secrets));
+    await using var listener = ProfileDiscovery.Listen(root, lease, 12345, operations, CancellationToken.None);
     Assert.Equal(0, await Run("status"));
     Assert.Equal("http://127.0.0.1:12345", output.ToString().Trim());
     Assert.Null(opened);
     Assert.Equal(0, await Run("open"));
     Assert.Equal(new Uri("http://127.0.0.1:12345"), opened);
     Assert.Equal(0, await Run("builds"));
-    Assert.Contains("\"Supervised\":false", output.ToString(), StringComparison.Ordinal);
+    Assert.Contains("\"supervised\":false", output.ToString(), StringComparison.Ordinal);
     Assert.DoesNotContain("Log", output.ToString(), StringComparison.Ordinal);
     Assert.DoesNotContain(root, output.ToString(), StringComparison.Ordinal);
   }

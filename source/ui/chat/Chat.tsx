@@ -21,6 +21,7 @@ import { PendingInputQueue } from "./PendingInputQueue.tsx";
 import { usePromptQueue } from "./usePromptQueue.ts";
 import { canEnqueuePrompt, deriveChatStatus, rateLimitRetryTime } from "./ChatStatus.ts";
 import { ChatStatusDisplay } from "./ChatStatusDisplay.tsx";
+import { runActivity } from "./RunActivity.ts";
 import { WarningRow } from "../controls/WarningRow.tsx";
 import { EmptyChatOverview } from "./EmptyChatOverview.tsx";
 import type { ResponseStatusContext } from "./prepass/PrepassRows.tsx";
@@ -369,6 +370,7 @@ export function Chat({
     state.selectedProviderUnavailable && !executionPaused ? null : selection;
   const activeWork =
     watching && (executionStatus === "running" || executionStatus === "compacting");
+  const activity = activeWork ? runActivity(observed) : null;
   const providerWait =
     activeWork || (watching && executionPaused)
       ? providerWaitRows(providerHealth, sessionId, Date.now(), !executionPaused)
@@ -674,6 +676,7 @@ export function Chat({
         onRefresh={refreshSession}
         provisioning={provisioning}
         state={state}
+        activity={activity}
         settlementError={indicatorSnapshot?.lastSettlement?.error}
         providerWait={providerWait}
         providerResponseWarning={Boolean(indicatorSnapshot?.providerResponseWarning)}
@@ -723,6 +726,7 @@ export function Chat({
             target={incoming?.target ?? { kind: "tail" }}
             position={live.position}
             active={active}
+            liveExecutionId={activity ? observed?.snapshot?.unsettledExecutionId : null}
             seekingLatest={live.seekingLatest}
             drafts={live.ready?.drafts}
             stagedDrafts={incoming?.drafts}

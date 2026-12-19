@@ -47,14 +47,14 @@ internal sealed class UnixCommandSetup {
   }
 
   internal static int Run(string[] args) {
-    if (args is not (["setup" or "remove"] or ["setup", "--master", _])) {
+    if (args is not ["setup" or "remove"]) {
       Console.Error.WriteLine(CommandLine.Usage);
       return 2;
     }
     try {
       bool remove = args is ["remove"];
       if (!remove)
-        CheckTarget(args.Length == 3 ? args[2] : null);
+        CheckTarget();
       var setup = new UnixCommandSetup();
       setup.Apply(remove, automatic: false);
       return 0;
@@ -67,20 +67,16 @@ internal sealed class UnixCommandSetup {
   private static bool Expected(Exception error) => error is IOException or UnauthorizedAccessException or
       ArgumentException or JsonException or EntryPointNotFoundException or NotSupportedException;
 
-  private static void CheckTarget(string? repository) {
+  private static void CheckTarget() {
     string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
     string server = Path.Combine(root, "app/Urd.Server");
     if (Environment.ProcessPath != server || server.Any(char.IsControl))
-      throw new IOException();
-    if (repository is not null && (!Path.IsPathFullyQualified(repository) ||
-        Path.GetDirectoryName(root) != Path.Combine(Path.GetFullPath(repository), "builds") ||
-        !File.Exists(Path.Combine(repository, "source/Urd.slnx"))))
       throw new IOException();
   }
 
   internal static void Install() {
     try {
-      CheckTarget(null);
+      CheckTarget();
       new UnixCommandSetup().Apply(remove: false, automatic: true);
     } catch (Exception failure) when (Expected(failure)) {
       Console.Error.WriteLine(Failure);

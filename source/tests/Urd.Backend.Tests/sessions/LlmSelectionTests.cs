@@ -131,14 +131,14 @@ public sealed class LlmSelectionTests {
       ProviderConnection connection = await providers.AddCustomAsync(new("original", LlmApi.OpenAIResponses,
           new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));
       LlmSelection selection = TestLlmSelection.Create(connection);
-      await providers.RenameAsync(connection.Id, "renamed");
+      ProviderConnection renamed = await providers.RenameAsync(connection.Id, "renamed", connection.Name);
       PrimarySession session = await manager.CreatePrimaryAsync();
       sessionId = session.Id;
       accepted = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
       Assert.Equal(ExecutionOutcome.Completed,
           (await session.WaitForExecutionFinishAsync(accepted.ExecutionId!.Value).WaitAsync(TestTimeout)).Outcome);
       Assert.Equal(accepted, await session.SubmitUserMessageAsync(accepted.Submission));
-      await providers.UpdateCustomAsync(connection.Id, new("renamed", connection.Api,
+      await providers.UpdateCustomAsync(renamed, new("renamed", connection.Api,
           new Uri("https://changed.invalid/v1/"), connection.Authentication));
       failed = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "old binding", selection));
       Assert.Equal(MessageAcceptance.Accepted, failed.Acceptance);

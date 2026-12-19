@@ -10,7 +10,13 @@ import type {
 
 type ConnectionState = Pick<
   ProviderSettingsSnapshot,
-  "connections" | "drafts" | "add" | "selectedId" | "modelSettings" | "modelDrafts"
+  | "connections"
+  | "drafts"
+  | "reviewedConnections"
+  | "add"
+  | "selectedId"
+  | "modelSettings"
+  | "modelDrafts"
 >;
 
 // Applies connection commands through the controller's admission and publication boundaries.
@@ -52,26 +58,28 @@ export function connectionCommands(
   }
 
   async function save(connection: ProviderConnection): Promise<void> {
-    if (connection.route !== "custom") return;
+    const expected = snapshot().reviewedConnections[connection.id] ?? connection;
+    if (expected.route !== "custom") return;
     const draft = snapshot().drafts[connection.id];
     if (!draft) return;
     const name =
-      connection.name === providerHostname(connection.endpoint)
+      expected.name === providerHostname(expected.endpoint)
         ? providerHostname(draft.endpoint)
-        : connection.name;
+        : draft.name;
     const settings = { ...draft, name };
     const bindingChanged =
-      settings.endpoint !== connection.endpoint ||
-      settings.api !== connection.api ||
-      settings.authentication !== connection.authentication;
+      settings.endpoint !== expected.endpoint ||
+      settings.api !== expected.api ||
+      settings.authentication !== expected.authentication;
     if (bindingChanged) {
-      publish({ confirmation: { kind: "binding", connection, settings } });
+      publish({ confirmation: { kind: "binding", connection: expected, settings } });
       return;
     }
     await command(
       "save",
-      () => client.updateCustom(connection.id, settings),
+      () => client.updateCustom(expected.id, expected, settings),
       (updated) => publish(recordConnection(snapshot(), updated)),
+      { connectionId: expected.id },
     );
   }
 
@@ -80,11 +88,12 @@ export function connectionCommands(
     if (kind === "binding" && settings) {
       await command(
         "changeBinding",
-        () => client.updateCustom(id, settings),
+        () => client.updateCustom(id, connection, settings),
         (updated) => {
           publish(recordConnection(snapshot(), updated));
           forgetStatus(connection, kind);
         },
+        { connectionId: id },
       );
     } else if (kind === "remove") {
       await command(

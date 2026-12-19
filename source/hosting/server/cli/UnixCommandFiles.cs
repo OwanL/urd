@@ -35,11 +35,6 @@ internal static class UnixCommandFiles {
       fstat(file.SafeFileHandle, out var held) == 0 && lstat(path, out var current) == 0 && Matches(current, Regular) &&
       held.Device == current.Device && held.Inode == current.Inode;
 
-  internal static bool TakeReleasedLease(FileStream file, string path) {
-    const int exclusiveNonBlocking = 2 | 4;
-    return flock(file.SafeFileHandle, exclusiveNonBlocking) == 0 && StillNamed(file, path);
-  }
-
   internal static SafeFileHandle LockDirectory(string path) {
     if (!OperatingSystem.IsMacOS())
       return LinuxProfileLease.LockDirectory(path);

@@ -40,6 +40,49 @@ void test("working directory reset is available in the picker and can recover fr
   await picker.getByRole("button", { name: "Cancel" }).click();
 });
 
+void test("folder drafts keep their original expected path across a preference refresh", async (t) => {
+  const page = await fixture.newPage(t, { viewport: { width: 720, height: 500 } });
+  await page.route("**/api/files/directories**", (route) =>
+    route.fulfill({
+      json: { ...empty, directories: [{ path: `${work}\\child`, name: "child" }] },
+    }),
+  );
+  await page.goto(await url());
+  const general = page.getByRole("region", { name: "General" });
+  await general.getByRole("button", { name: "Edit…" }).click();
+  const picker = page.getByRole("dialog", { name: "Default working directory" });
+  const child = picker.getByRole("treeitem", { name: "child", exact: true });
+  await child.waitFor();
+  await child.locator(".file-tree-name").click();
+  const path = picker.getByRole("textbox", { name: "Folder path" });
+  assert.equal(await path.inputValue(), `${work}\\child`);
+
+  await page.evaluate(() => window.dispatchEvent(new Event("refresh-directory")));
+  await page.waitForFunction(
+    () => document.querySelector(".general-settings-path")?.textContent === "C:\\peer",
+  );
+  assert.equal(await path.inputValue(), `${work}\\child`);
+  assert.equal(await child.getAttribute("aria-selected"), "true");
+
+  await picker.getByRole("button", { name: "Select folder" }).click();
+  await picker
+    .getByRole("alert")
+    .filter({ hasText: "Working directory changed elsewhere" })
+    .waitFor();
+  assert.equal(await path.inputValue(), `${work}\\child`);
+  await picker.getByText("Current saved directory: C:\\peer").waitFor();
+  assert.deepEqual(JSON.parse((await page.getByLabel("Save expectations").textContent()) ?? "[]"), [
+    { path: `${work}\\child`, expected: work },
+  ]);
+  await picker.getByRole("button", { name: "Review current setting" }).click();
+  await picker.getByRole("button", { name: "Select folder" }).click();
+  await picker.waitFor({ state: "detached" });
+  assert.deepEqual(JSON.parse((await page.getByLabel("Save expectations").textContent()) ?? "[]"), [
+    { path: `${work}\\child`, expected: work },
+    { path: `${work}\\child`, expected: "C:\\peer" },
+  ]);
+});
+
 void test("settings and chat pickers trap Tab and return focus on Escape or Cancel", async (t) => {
   const page = await fixture.newPage(t, { viewport: { width: 320, height: 400 } });
   let releaseRead!: () => void;

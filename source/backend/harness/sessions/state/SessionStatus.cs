@@ -45,6 +45,7 @@ internal sealed class SessionStatus(long historyRevision) {
       AdmissionFenced = fenced,
       StopRequested = stopping,
       WorkingTime = ReadWorkingTime(stored.WorkingTime, ownsExecution ? execution : null),
+      AuxiliaryWait = ownsExecution && !fenced && !stopping ? execution!.AuxiliaryWait : null,
       RateLimitRetryAt = ownsExecution && !fenced && !stopping ? execution!.RateLimitRetryAt : null,
       IsWaitingForBackgroundTools = waitingForBackgroundTools,
       BackgroundTools = waitingForBackgroundTools && !stopping ? execution!.ReadBackgroundTools() : null,

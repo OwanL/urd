@@ -180,6 +180,7 @@ export function ToolRow({
       ? null
       : formatElapsedTime(measuredElapsed);
   const showStatus = status !== "completed" && !running;
+  const showRunning = running && !paused && display.kind !== "askUser";
   const showBackground = tool?.background && !completion;
   const rowClass = [
     "tool-row is-call-row",
@@ -261,8 +262,9 @@ export function ToolRow({
           </span>
         )}
       </div>
-      {(showStatus || showBackground || timeText !== null) && (
+      {(showStatus || showRunning || showBackground || timeText !== null) && (
         <span class="tool-row-trailing">
+          {showRunning && <span class="activity-dot" role="img" aria-label="Running" />}
           {showStatus && (
             <span class={`tool-row-status${failed ? " is-failed" : ""}`}>
               {statusLabels[status]}

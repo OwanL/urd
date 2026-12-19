@@ -14,7 +14,13 @@ type Common = {
 export type ToolInspectionPresentation = Common &
   (
     | { kind: "generic"; rows: Row[] | null; rawInput: string | null }
-    | { kind: "command"; command: string; timeout: number | null; badge: string | null }
+    | {
+        kind: "command";
+        command: string;
+        workdir: string | null;
+        timeout: number | null;
+        badge: string | null;
+      }
     | { kind: "read"; path: string; lines: NumberedLine[]; range: string | null; omitted: number }
     | {
         kind: "write";
@@ -218,6 +224,7 @@ export function buildToolInspectionPresentation(
       ...common,
       kind: "command",
       command: data.command,
+      workdir: typeof data.workdir === "string" ? data.workdir : null,
       timeout:
         typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0 && timeout !== 120
           ? timeout

@@ -13,6 +13,9 @@ public sealed record SubagentCall(Guid Id, Guid ParentId, string Title, bool Tit
     bool WaitingForBackgroundTools = false, BackgroundToolActivity? BackgroundTools = null,
     SubagentActivityValue? Activity = null) {
   public long? PriorElapsedMilliseconds { get; init; }
+
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public string? PhaseLabel { get; init; }
 }
 
 public sealed record SubagentActivityValue(string Kind, string Text, string? ToolName = null, ToolCallLabel? ToolLabel = null) {

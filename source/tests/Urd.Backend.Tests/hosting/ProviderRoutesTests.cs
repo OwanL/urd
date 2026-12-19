@@ -84,7 +84,9 @@ public sealed class ProviderRoutesTests {
     Assert.Equal(settings, Assert.Single(await GetAsync<ModelSettings[]>(server.Client, settingsPath)));
 
     ProviderConnection renamed = await PostAsync<ProviderConnection>(server.Client,
-        PathFor(connection, "/rename"), new { name = "Renamed fixture" });
+        PathFor(connection, "/rename"), new { name = "Renamed fixture", expectedName = connection.Name });
+    using var staleRename = await SendAsync(server.Client, HttpMethod.Post, PathFor(connection, "/rename"),
+        new { name = "Stale", expectedName = connection.Name }, HttpStatusCode.Conflict);
     Assert.Equal("Renamed fixture", renamed.Name);
     Assert.Equal(renamed, await GetAsync<ProviderConnection>(server.Client, PathFor(connection)));
     using (HttpResponseMessage removed = await SendAsync(server.Client, HttpMethod.Post,
@@ -359,8 +361,8 @@ public sealed class ProviderRoutesTests {
     Assert.Empty(before.ModelChoices.Medium);
     Assert.Single(handler.Requests);
 
-    await PostAsync<UserPreferences>(server.Client, "/api/preferences/model-bucket",
-        new { bucket = ModelBucket.Small, models = new[] { new ConfiguredModel(connection.Id, "manual") } });
+    await PostAsync<UserPreferences>(server.Client, "/api/preferences/model-bucket/edit",
+        new { bucket = ModelBucket.Small, expected = before.ModelChoices.Small, models = new[] { new ConfiguredModel(connection.Id, "manual") } });
     using var rejected = await SendAsync(server.Client, HttpMethod.Post, path, proposal, HttpStatusCode.Conflict);
     UserPreferences stale = await GetAsync<UserPreferences>(server.Client, "/api/preferences");
     Assert.Equal("manual", Assert.Single(stale.ModelChoices.Small).ModelId);
@@ -373,6 +375,20 @@ public sealed class ProviderRoutesTests {
     Assert.Equal("gpt-2.10-terra", Assert.Single(saved.ModelChoices.Medium).ModelId);
     using var replay = await SendAsync(server.Client, HttpMethod.Post, path, revised, HttpStatusCode.Conflict);
     using var malformed = await SendAsync(server.Client, HttpMethod.Post, path, new { connection }, HttpStatusCode.BadRequest);
+  }
+
+  [Fact]
+  public async Task CustomProviderEditsRequireTheReviewedConnection() {
+    using var database = new TemporaryDatabase();
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+    var settings = new CustomProviderSettings("First", LlmApi.OpenAIResponses, new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None);
+    var expected = await PostAsync<ProviderConnection>(server.Client, "/api/providers/custom", settings, HttpStatusCode.Created);
+    string path = PathFor(expected, "/custom-settings");
+    var saved = await PostAsync<ProviderConnection>(server.Client, path, new { expected, settings = settings with { Name = "Second" } });
+    using var stale = await SendAsync(server.Client, HttpMethod.Post, path, new { expected, settings }, HttpStatusCode.Conflict);
+    using var missing = await SendAsync(server.Client, HttpMethod.Post, path, new { settings }, HttpStatusCode.BadRequest);
+    Assert.Equal(saved, await GetAsync<ProviderConnection>(server.Client, PathFor(expected)));
   }
 
   private static string PathFor(ProviderConnection connection, string suffix = "") => $"/api/providers/{connection.Id:D}{suffix}";

@@ -39,7 +39,7 @@ internal sealed class ToolCatalog {
         continue;
       AgentTool target = selected[entry.Slot];
       if (target.Name == definition.Name) {
-        bool refresh = target is BashTool && BashTool.HasLegacyTimeout(definition.JsonSchema)
+        bool refresh = target is BashTool && BashTool.HasPreviousSchema(definition.JsonSchema)
             || PreviousToolDeclarations.For(target) is { } previous && AgentToolDeclaration.Matches(previous, definition);
         restored.Add(refresh ? AgentToolDeclaration.Create(target) : definition);
       } else if (AgentToolDeclaration.Matches(entry.Surface, definition)) {

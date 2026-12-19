@@ -66,9 +66,16 @@ export interface WorkspaceProps {
   providerClient: ProviderClient;
   // The first Send waits for setup so it starts with the chosen defaults.
   setup?: SetupState;
+  profileConfigurationRevision?: number;
+  onProfileConfigurationChanged?: () => void;
 }
 
-export function Workspace({ providerClient: providers, setup = "complete" }: WorkspaceProps) {
+export function Workspace({
+  providerClient: providers,
+  setup = "complete",
+  profileConfigurationRevision = 0,
+  onProfileConfigurationChanged,
+}: WorkspaceProps) {
   const [sync] = useState(() => createTranscriptSync(new URL(location.href)));
   const [persistence] = useState(
     () =>
@@ -83,7 +90,14 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   const setupComplete = setup === "complete";
   const models = useModelOptions(providers, setupComplete);
   const preferences = usePreferences(preferencesClient);
+  const refreshPreferences = preferences.refresh;
+  const refreshProviderOptions = models.providersChanged;
   useMotionPreference(preferences.ui.alwaysAnimate);
+  useEffect(() => {
+    if (profileConfigurationRevision === 0) return;
+    void refreshPreferences();
+    refreshProviderOptions();
+  }, [profileConfigurationRevision, refreshPreferences, refreshProviderOptions]);
   const [promotedChat, setPromotedChat] = useState<{
     id: string;
     operationId: string;
@@ -114,7 +128,6 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   const { chats: snoozedChats, isSnoozed, refresh: refreshSnoozed } = snoozed;
   const requestSnoozeRefresh = useCallback(() => void refreshSnoozed(), [refreshSnoozed]);
   const previousSetup = useRef(setup);
-  const { refresh: refreshPreferences } = preferences;
   useEffect(() => {
     if (previousSetup.current === "required" && setupComplete) void refreshPreferences();
     previousSetup.current = setup;
@@ -209,15 +222,16 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     workspace.updateTitle,
     navigation.forget,
     isClosed,
-    loaded !== null,
+    loaded !== null || setup === "required",
     openTabs,
     activeId,
     requestSnoozeRefresh,
     playAttentionSound,
     sync,
-    tabSync,
-    navigation.membership,
+    setupComplete ? tabSync : undefined,
+    setupComplete ? navigation.membership : undefined,
     metricsCandidates,
+    onProfileConfigurationChanged,
   );
   const [inspection, setInspection] = useState<Conversation | null>(null);
   const destination = useMemo(
@@ -513,6 +527,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
         onClose={() => setSettingsOpen(false)}
         onChanged={models.providersChanged}
         onProviderReady={models.providerReady}
+        profileConfigurationRevision={profileConfigurationRevision}
       />
       {error && (
         <div class="workspace-error" role="alert">

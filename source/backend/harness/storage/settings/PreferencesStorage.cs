@@ -51,7 +51,7 @@ internal sealed class PreferencesStorage(Database database) {
               model_favorites_json = excluded.model_favorites_json,
               hidden_models_json = excluded.hidden_models_json,
               ui_preferences_json = excluded.ui_preferences_json;
-          """, ("$directory", updated.WorkingDirectory),
+          """, ("$directory", updated.SavedWorkingDirectory),
             ("$compactionTriggerTokenCount", updated.CompactionTriggerTokenCount),
             ("$modelChoices", JsonSerializer.Serialize(updated.ModelChoices, JsonOptions)),
             ("$protectedResources", JsonSerializer.Serialize(updated.ProtectedResources, JsonOptions)),

@@ -59,19 +59,22 @@ export class ProviderClient {
     return requestJson(this.url("/custom"), "POST", settings);
   }
 
-  rename(connectionId: string, name: string): Promise<ProviderConnection> {
-    return requestJson(this.url(`/${encodeURIComponent(connectionId)}/rename`), "POST", { name });
+  rename(connectionId: string, name: string, expectedName: string): Promise<ProviderConnection> {
+    return requestJson(this.url(`/${encodeURIComponent(connectionId)}/rename`), "POST", {
+      name,
+      expectedName,
+    });
   }
 
   updateCustom(
     connectionId: string,
+    expected: ProviderConnection,
     settings: CustomProviderSettings,
   ): Promise<ProviderConnection> {
-    return requestJson(
-      this.url(`/${encodeURIComponent(connectionId)}/custom-settings`),
-      "POST",
+    return requestJson(this.url(`/${encodeURIComponent(connectionId)}/custom-settings`), "POST", {
+      expected,
       settings,
-    );
+    });
   }
 
   remove(connectionId: string): Promise<void> {

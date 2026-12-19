@@ -176,6 +176,7 @@ function Fixture() {
       >
         <TranscriptViewport
           active
+          liveExecutionId="execution"
           client={client}
           sessionId="session"
           window={window}

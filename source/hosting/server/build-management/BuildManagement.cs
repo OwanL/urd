@@ -19,12 +19,11 @@ internal sealed class BuildManagement : IAsyncDisposable {
   private readonly BuildHostStateStore? stateStore;
   private readonly BuildRunner? runner;
   private BuildTrialState? pending;
-  private int requestedExit;
   private bool stopping;
   private bool rollingBack;
 
-  internal BuildManagement(string dataRoot, Func<Task<int>> activeSessions, Action requestShutdown)
-      : this(dataRoot, activeSessions, requestShutdown, SupervisedStatePath(),
+  internal BuildManagement(string dataRoot, Func<Task<int>> activeSessions, Action requestShutdown, string? statePath)
+      : this(dataRoot, activeSessions, requestShutdown, statePath,
           Environment.GetEnvironmentVariable(BuildHostProtocol.BuildsRoot), Environment.GetEnvironmentVariable(BuildHostProtocol.SourceRoot),
           Environment.GetEnvironmentVariable(BuildHostProtocol.BuildId), Environment.GetEnvironmentVariable(BuildHostProtocol.AttemptId),
           Environment.GetEnvironmentVariable(BuildHostProtocol.SupervisorBuildId)) { }
@@ -96,7 +95,7 @@ internal sealed class BuildManagement : IAsyncDisposable {
       if (entry is null || !entry.SchemaCompatible)
         return Error(400, "The selected build is not compatible with this profile.");
       string id = Guid.NewGuid().ToString("N");
-      string backupPath = Path.Combine(dataRoot, "host-backups", id + ".sqlite");
+      string backupPath = BuildHostRestore.DatabaseBackupPath(dataRoot, id);
       pending = new BuildTrialState(id, target, state.CurrentBuildId, DateTimeOffset.UtcNow, null, null, null,
           BuildHostProtocol.Pending, backupPath);
       stopping = true;
@@ -147,61 +146,8 @@ internal sealed class BuildManagement : IAsyncDisposable {
     return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
   }
 
-  internal bool Portable { get; init; }
-  internal string? StopId { get; private set; }
-
-  internal string? StopPortable() {
-    lock (gate) {
-      if (!Portable || stateStore is not null || stopping)
-        return null;
-      StopId = Guid.NewGuid().ToString("N");
-      stopping = true;
-      requestShutdown();
-      return StopId;
-    }
-  }
-
-  internal async Task<string?> ApplyAsync(string[] args) {
-    if (args is ["keep", var keep]) {
-      IResult result = await ConfirmAsync(keep);
-      return result is IStatusCodeHttpResult { StatusCode: 200 } ? keep : null;
-    }
-    lock (gate) {
-      if (stateStore is null || stopping || runner?.IsRunning() == true)
-        return null;
-      if (args is ["switch", var target]) {
-        Switch(target);
-        return pending?.AttemptId;
-      }
-      BuildHostState state = stateStore.Read();
-      if (args is ["rollback", var attempt] && attempt == attemptId) {
-        Rollback();
-        return rollingBack ? attempt : null;
-      }
-      if (args is not ["stop" or "restart"])
-        return null;
-      if (state.ActiveTrial is { } trial) {
-        if (!CanDecide(trial) || state.CurrentBuildId != trial.PreviousBuildId)
-          return null;
-        Rollback();
-        if (!rollingBack)
-          return null;
-      } else {
-        if (state.CurrentBuildId != buildId)
-          return null;
-        stopping = true;
-        requestShutdown();
-      }
-      requestedExit = args[0] == "stop" ? BuildHostProtocol.StopRequestedExitCode : BuildHostProtocol.RestartRequestedExitCode;
-      return args[0] == "restart" ? state.CurrentBuildId : buildId;
-    }
-  }
-
-  internal Task<IResult> ConfirmAsync() => ConfirmAsync(null);
-
-  private async Task<IResult> ConfirmAsync(string? expectedAttempt) {
-    string? backup = null;
-    BuildCookieBackup? cookieBackup = null;
+  internal async Task<IResult> ConfirmAsync() {
+    BuildTrialState? confirmed = null;
     IResult? error = null;
     lock (gate) {
       if (stateStore is null)
@@ -210,18 +156,18 @@ internal sealed class BuildManagement : IAsyncDisposable {
         return Error(409, "Shutdown is already in progress.");
       stateStore.Update(state => {
         BuildTrialState? trial = state.ActiveTrial;
-        if (trial is null || !CanDecide(trial) || (expectedAttempt is not null && trial.AttemptId != expectedAttempt)) {
+        if (trial is null || !CanDecide(trial)) {
           error = Error(409, "There is no confirmable trial for this server.");
           return state;
         }
-        backup = trial.DbBackupPath;
-        cookieBackup = trial.CookieBackup;
+        confirmed = trial;
         return state.Promote(trial);
       });
     }
     if (error is not null)
       return error;
-    BuildHostRestore.TryDeleteBackup(backup, cookieBackup);
+    if (confirmed is not null)
+      BuildHostRestore.TryDeleteBackup(dataRoot, confirmed);
     return Results.Ok(await StatusAsync());
   }
 
@@ -251,19 +197,19 @@ internal sealed class BuildManagement : IAsyncDisposable {
   // Called only after sessions and listeners have drained, while the store is still open.
   internal int FinishShutdown(UrdStore store) {
     lock (gate) {
-      if (requestedExit != 0)
-        return requestedExit;
       if (rollingBack)
         return BuildHostProtocol.RollbackRequestedExitCode;
       if (pending is null || stateStore is null)
         return 0;
-      BuildHostRestore.EnsureBackupDirectory(pending.DbBackupPath);
-      store.BackupTo(pending.DbBackupPath);
+      string backupPath = BuildHostRestore.EnsureBackupDirectory(dataRoot, pending.AttemptId);
+      if (!string.Equals(backupPath, pending.DbBackupPath, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        throw new InvalidOperationException("Pending build backup path is invalid.");
+      store.BackupTo(backupPath);
       BuildCookieBackup cookieBackup;
       try {
-        cookieBackup = BuildHostRestore.CaptureCookies(dataRoot, BuildHostRestore.CookieBackupPath(pending.DbBackupPath));
+        cookieBackup = BuildHostRestore.CaptureCookies(dataRoot, pending);
       } catch {
-        BuildHostRestore.TryDeleteBackup(pending.DbBackupPath, null);
+        BuildHostRestore.TryDeleteBackup(dataRoot, pending);
         throw;
       }
       BuildTrialState readyTrial = pending with { CookieBackup = cookieBackup };
@@ -275,7 +221,7 @@ internal sealed class BuildManagement : IAsyncDisposable {
         return state with { ActiveTrial = readyTrial };
       });
       if (!published) {
-        BuildHostRestore.TryDeleteBackup(readyTrial.DbBackupPath, readyTrial.CookieBackup);
+        BuildHostRestore.TryDeleteBackup(dataRoot, readyTrial);
         throw new InvalidOperationException("Build state changed before the switch could be published.");
       }
       return BuildHostProtocol.SwitchRequestedExitCode;
@@ -285,11 +231,11 @@ internal sealed class BuildManagement : IAsyncDisposable {
   private bool CanDecide(BuildTrialState trial) => trial.AttemptId == attemptId && trial.CandidateBuildId == buildId &&
       trial.Phase == BuildHostProtocol.AwaitingConfirmation && trial.DeadlineUtc > DateTimeOffset.UtcNow;
 
-  private static string? SupervisedStatePath() {
+  internal static string? SupervisedStatePath() {
     string? path = Environment.GetEnvironmentVariable(BuildHostProtocol.State);
     if (string.IsNullOrEmpty(path) || !File.Exists(path) ||
         !int.TryParse(Environment.GetEnvironmentVariable(BuildHostProtocol.Pid), NumberStyles.None,
-            CultureInfo.InvariantCulture, out int pid) || pid <= 1 || pid == Environment.ProcessId)
+            CultureInfo.InvariantCulture, out int pid) || pid <= 1 || pid != ProcessParent.Id())
       return null;
     try {
       using Process host = Process.GetProcessById(pid);

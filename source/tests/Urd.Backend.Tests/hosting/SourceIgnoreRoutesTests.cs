@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
+using Urd.Core.Preferences;
 using Xunit;
 using static Urd.Backend.Tests.Support.HttpTest;
 
@@ -36,7 +37,7 @@ public sealed class SourceIgnoreRoutesTests {
     Assert.Equal(0, ignored.GetProperty("eligibleCount").GetInt32());
 
     await PostAsync(server.Client, "/api/preferences/source-ignores", new {
-      category = "instructions", paths = new[] { file }, filenames = Array.Empty<string>()
+      category = "instructions", expected = new SourceIgnoreRules(), paths = new[] { file }, filenames = Array.Empty<string>()
     });
     await AssertSavedAsync(server.Client, file);
   }
@@ -55,11 +56,11 @@ public sealed class SourceIgnoreRoutesTests {
     });
     Assert.Equal(1, preview.GetProperty("eligibleCount").GetInt32());
     await PostAsync(server.Client, "/api/preferences/source-ignores", new {
-      category = "instructions", paths = new[] { root, root }, includes = new[] { child }, filenames = new[] { "claude.md" }
+      category = "instructions", expected = new SourceIgnoreRules(), paths = new[] { root, root }, includes = new[] { child }, filenames = new[] { "claude.md" }
     });
     string skill = Path.Combine(root, "skill");
     JsonElement saved = await PostAsync(server.Client, "/api/preferences/source-ignores", new {
-      category = "skills", paths = new[] { skill }, includes = new[] { root }, filenames = Array.Empty<string>()
+      category = "skills", expected = new SourceIgnoreRules(), paths = new[] { skill }, includes = new[] { root }, filenames = Array.Empty<string>()
     });
     JsonElement rules = saved.GetProperty("sourceIgnores");
     Assert.Equal(root, Assert.Single(rules.GetProperty("instructions").EnumerateArray()).GetString());
@@ -68,7 +69,7 @@ public sealed class SourceIgnoreRoutesTests {
     Assert.Equal(child, Assert.Single(rules.GetProperty("instructionIncludes").EnumerateArray()).GetString());
     Assert.Equal(root, Assert.Single(rules.GetProperty("skillIncludes").EnumerateArray()).GetString());
     await AssertStatusAsync(server.Client, HttpMethod.Post, "/api/preferences/source-ignores", HttpStatusCode.BadRequest,
-        JsonBody("""{"category":"skills","paths":[],"includes":["relative"],"filenames":[]}"""));
+        JsonBody("""{"category":"skills","expected":{},"paths":[],"includes":["relative"],"filenames":[]}"""));
   }
 
   [Fact]
@@ -78,14 +79,14 @@ public sealed class SourceIgnoreRoutesTests {
     await server.WaitForReadyAsync();
     string file = Path.Combine(Path.GetDirectoryName(database.Path)!, "workspace", "AGENTS.md");
     await PostAsync(server.Client, "/api/preferences/source-ignores", new {
-      category = "instructions", paths = new[] { file }, filenames = Array.Empty<string>()
+      category = "instructions", expected = new SourceIgnoreRules(), paths = new[] { file }, filenames = Array.Empty<string>()
     });
 
     foreach (object invalid in new object[] {
-      new { category = "tools", paths = Array.Empty<string>(), filenames = Array.Empty<string>() },
-      new { category = "instructions", paths = new[] { "relative" }, filenames = Array.Empty<string>() },
-      new { category = "instructions", paths = Array.Empty<string>(), filenames = new[] { "notes/AGENTS.md" } },
-      new { category = "instructions", paths = (string[]?)null, filenames = Array.Empty<string>() }
+      new { category = "tools", expected = new SourceIgnoreRules(), paths = Array.Empty<string>(), filenames = Array.Empty<string>() },
+      new { category = "instructions", expected = new SourceIgnoreRules(), paths = new[] { "relative" }, filenames = Array.Empty<string>() },
+      new { category = "instructions", expected = new SourceIgnoreRules(), paths = Array.Empty<string>(), filenames = new[] { "notes/AGENTS.md" } },
+      new { category = "instructions", expected = new SourceIgnoreRules(), paths = (string[]?)null, filenames = Array.Empty<string>() }
     }) {
       await AssertStatusAsync(server.Client, HttpMethod.Post, "/api/preferences/source-ignores", HttpStatusCode.BadRequest,
           JsonBody(JsonSerializer.Serialize(invalid)));

@@ -10,7 +10,7 @@ export interface McpServer {
 }
 
 export interface McpOperation {
-  state: "connecting" | "signIn" | "connected" | "failed";
+  state: "connecting" | "signIn" | "connected" | "failed" | "cancelling" | "cancelled";
   authorizationUrl: string | null;
   message: string | null;
 }

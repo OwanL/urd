@@ -1,0 +1,19 @@
+.run-activity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 28px;
+  padding-left: 3px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.run-activity-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.run-activity-time {
+  font-variant-numeric: tabular-nums;
+}

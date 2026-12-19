@@ -24,11 +24,11 @@ internal static class DarwinProfileLease {
     return null;
   }
 
-  internal static bool Owns(string root, int pid, bool hostLease) {
+  internal static bool Owns(string root, int pid) {
     if (RuntimeInformation.ProcessArchitecture != Architecture.Arm64)
       return false;
     const int getLock = 7;
-    string path = Path.Combine(root, hostLease ? "urd-host.lock" : "urd.lock");
+    string path = Path.Combine(root, "urd.lock");
     using var file = UnixCommandFiles.OpenRegularFile(path);
     var request = new RecordLock { Type = ReadLock };
     return Lock(file.SafeFileHandle, getLock, 0, 0, 0, 0, 0, 0, ref request) == 0 &&

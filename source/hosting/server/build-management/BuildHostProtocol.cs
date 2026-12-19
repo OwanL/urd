@@ -1,9 +1,6 @@
 namespace Urd.Server;
 
 internal static class BuildHostProtocol {
-  internal const int StopRequestedExitCode = 44;
-  internal const int RestartRequestedExitCode = 45;
-  internal const string Generation = "URD_HOST_GENERATION";
   internal const int SwitchRequestedExitCode = 42;
   internal const int RollbackRequestedExitCode = 43;
 

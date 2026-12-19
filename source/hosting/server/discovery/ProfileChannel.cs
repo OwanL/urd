@@ -14,9 +14,9 @@ internal sealed class ProfileChannel : IDisposable {
   private readonly string? name;
   private NamedPipeServerStream? first;
 
-  internal ProfileChannel(string root, string? generation = null) {
+  internal ProfileChannel(string root) {
     if (!OperatingSystem.IsLinux()) {
-      name = PipeName(root, generation);
+      name = PipeName(root);
       if (OperatingSystem.IsMacOS()) {
         // On Unix FirstPipeInstance blocks recovery after a crash leaves a stale socket.
         // The lease excludes other servers. Prevent duplicate listeners inside this process too.
@@ -33,7 +33,7 @@ internal sealed class ProfileChannel : IDisposable {
     }
     socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
     try {
-      socket.Bind(Endpoint(root, generation));
+      socket.Bind(LinuxProfileLease.Endpoint(root));
       socket.Listen(4);
     } catch {
       socket.Dispose();
@@ -41,11 +41,8 @@ internal sealed class ProfileChannel : IDisposable {
     }
   }
 
-  private static UnixDomainSocketEndPoint Endpoint(string root, string? generation) => generation is null
-      ? LinuxProfileLease.Endpoint(root) : new($"\0urd.host.{generation}");
-
-  private static string PipeName(string root, string? generation) {
-    string pipe = generation is null ? $"urd.{DirectoryId(root)}" : $"urd.host.{generation}";
+  private static string PipeName(string root) {
+    string pipe = $"urd.{DirectoryId(root)}";
     if (!OperatingSystem.IsMacOS())
       return pipe;
     // The shell, Finder and service manager may have different TMPDIR values.
@@ -91,18 +88,18 @@ internal sealed class ProfileChannel : IDisposable {
     }
   }
 
-  internal static async Task<Stream> ConnectAsync(string root, string? generation, CancellationToken cancellation) {
+  internal static async Task<Stream> ConnectAsync(string root, CancellationToken cancellation) {
     if (OperatingSystem.IsLinux()) {
       var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
       try {
-        await client.ConnectAsync(Endpoint(root, generation), cancellation);
+        await client.ConnectAsync(LinuxProfileLease.Endpoint(root), cancellation);
         return new NetworkStream(client, ownsSocket: true);
       } catch {
         client.Dispose();
         throw;
       }
     }
-    var pipe = new NamedPipeClientStream(".", PipeName(root, generation), PipeDirection.InOut, Options, TokenImpersonationLevel.Identification);
+    var pipe = new NamedPipeClientStream(".", PipeName(root), PipeDirection.InOut, Options, TokenImpersonationLevel.Identification);
     try {
       await pipe.ConnectAsync(cancellation);
       return pipe;
@@ -126,18 +123,18 @@ internal sealed class ProfileChannel : IDisposable {
     return ok ? pid : 0;
   }
 
-  internal static bool Verify(Stream connection, string root, int descriptor, bool hostLease = false) =>
-      connection is NetworkStream stream ? LinuxProfileLease.Verify(stream.Socket, root, descriptor, hostLease)
-          : Owns(root, Peer(connection), descriptor, hostLease);
+  internal static bool Verify(Stream connection, string root, int descriptor) =>
+      connection is NetworkStream stream ? LinuxProfileLease.Verify(stream.Socket, root, descriptor)
+          : Owns(root, Peer(connection), descriptor);
 
-  internal static bool Owns(string root, int pid, int descriptor, bool hostLease = false) {
+  internal static bool Owns(string root, int pid, int descriptor) {
     if (pid <= 0 || descriptor < 0)
       return false;
     if (OperatingSystem.IsWindows())
-      return WindowsProfileLease.Owns(root, pid, descriptor, hostLease);
+      return WindowsProfileLease.Owns(root, pid, descriptor);
     if (OperatingSystem.IsMacOS())
-      return DarwinProfileLease.Owns(root, pid, hostLease);
-    return !hostLease && LinuxProfileLease.OwnsProfile(root, pid, descriptor);
+      return DarwinProfileLease.Owns(root, pid);
+    return LinuxProfileLease.OwnsProfile(root, pid, descriptor);
   }
 
   public void Dispose() {

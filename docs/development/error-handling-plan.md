@@ -14,7 +14,7 @@ Design discussion, 2026-12-12. Decisions below guide the work; proposals are not
 - Follow the [session failure ownership decision](../architecture/sessions.md#failure-handling) when dividing responsibilities between `SessionLoop`, `SessionExecution` and the individual session types.
 - Combine named, structured diagnostics with automatic recording through shared operation behaviour. An implementation describes a rejection or fault once. The shared path supplies identity and records it without a logging call in every tool or provider. This does not require every operation to inherit from a logging base class.
 - Make the flow readable in one place, give each decision a clear owner, and make common safeguards automatic for new operations. Refactoring for all three is in scope. Prefer names that explain the domain over generic layers that just forward calls.
-- Point agents to `urd doctor` and `urd logs` in the [Urd skill](../../source/backend/harness/context/skills/urd/SKILL.md) for log availability and recent events.
+- Point agents to `urd status --verbose` and `urd logs` in the [Urd skill](../../source/backend/harness/context/skills/urd/SKILL.md) for log availability and recent events.
 
 ## Which events matter?
 

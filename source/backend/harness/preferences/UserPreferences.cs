@@ -1,6 +1,8 @@
 namespace Urd.Core.Preferences;
 
-public sealed record UserPreferences(string? WorkingDirectory, int? CompactionTriggerTokenCount) {
+public sealed record UserPreferences(string? SavedWorkingDirectory, int? CompactionTriggerTokenCount) {
+  internal string? FallbackWorkingDirectory { get; init; }
+  public string? WorkingDirectory => SavedWorkingDirectory ?? FallbackWorkingDirectory;
   public const int DefaultMaxSubagentDepth = 4;
   public int MaxSubagentDepth { get; init; } = DefaultMaxSubagentDepth;
   public bool LanHostingEnabled { get; init; }

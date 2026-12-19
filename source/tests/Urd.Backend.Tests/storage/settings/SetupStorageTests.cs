@@ -43,7 +43,7 @@ public sealed class SetupStorageTests {
         new ProviderModelCatalog(connection.Id, DateTimeOffset.UtcNow, [new ProviderModel("model", "Model")])));
     var assignment = new ConfiguredModel(connection.Id, "model");
     store.Preferences.Update(current => current with {
-      WorkingDirectory = existing,
+      SavedWorkingDirectory = existing,
       ModelChoices = new() { Small = [assignment], Medium = [assignment], Large = [assignment] }
     });
 
@@ -63,7 +63,7 @@ public sealed class SetupStorageTests {
     Task concurrentWork = Task.Run(async () => {
       await probing.Task.WaitAsync(TimeSpan.FromSeconds(5));
       Assert.False(store.IsSetupComplete());
-      store.Preferences.Update(current => current with { WorkingDirectory = missing });
+      store.Preferences.Update(current => current with { SavedWorkingDirectory = missing });
     });
     try {
       await concurrentWork.WaitAsync(TimeSpan.FromSeconds(10));

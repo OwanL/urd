@@ -1222,21 +1222,24 @@ public sealed class SubagentRunTests {
     await using var fixture = await SubagentRunFixture.OpenAsync(client, [tool]);
     PrimarySession parent = await fixture.Manager.GetPrimaryAsync(fixture.ParentSessionId);
     Guid execution = await StartParentAsync(parent);
+    Guid requestId;
     try {
       await toolEntered.Task.WaitAsync(TestTimeout);
-      SessionRecord child = ChildForCall(fixture, childCall);
-      Guid requestId = child.OwningRequestId!.Value;
+      requestId = ChildForCall(fixture, childCall).OwningRequestId!.Value;
       AssertLabel(await ReadCallAsync(requestId), "runningTool");
 
       toolRelease.TrySetResult();
       await followUpEntered.Task.WaitAsync(TestTimeout);
-      AssertLabel(await ReadCallAsync(requestId), "lastTool");
+      SubagentCall followingUp = await ReadCallAsync(requestId);
+      AssertLabel(followingUp, "lastTool");
+      Assert.Equal("Waiting for model", followingUp.PhaseLabel);
     } finally {
       toolRelease.TrySetResult();
       followUpRelease.TrySetResult();
     }
     Assert.Equal(ExecutionOutcome.Completed,
         (await parent.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+    Assert.Null((await ReadCallAsync(requestId)).PhaseLabel);
 
     void AssertLabel(SubagentCall call, string kind) {
       SubagentActivityValue activity = Assert.IsType<SubagentActivityValue>(call.Activity);

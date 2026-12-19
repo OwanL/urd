@@ -65,6 +65,15 @@ void test("diffs edits exactly when bounded and caps all rendered lines", () => 
   assert.equal(multi.kind, "edit");
   assert.equal(multi.danger, true);
 });
+void test("Bash shows the requested workdir separately from the command", () => {
+  const command = "git status";
+  for (const workdir of ["../other repo", undefined]) {
+    const call = build("bash", json({ command, workdir }), null, "running");
+    assert.equal(call.kind, "command");
+    assert.equal(call.command, command);
+    assert.equal(call.workdir, workdir ?? null);
+  }
+});
 void test("Bash shows custom timeouts in seconds and omits the default", () => {
   for (const timeoutSeconds of [0.5, 120, 3600]) {
     const call = build("bash", json({ command: "ls", timeoutSeconds }), null, "completed");

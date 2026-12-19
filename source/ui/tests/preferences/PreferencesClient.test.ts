@@ -7,6 +7,7 @@ import { startHttpServer } from "../support/HttpTestServer.ts";
 void test("preferences use the browser API contract", { timeout: 5_000 }, async (t) => {
   const saved = {
     workingDirectory: "C:\\work\\project",
+    savedWorkingDirectory: "C:\\work\\project",
     compactionTriggerTokenCount: 4_096,
     modelChoices: {
       tools: { bucket: null, connectionId: "connection-1", modelId: "tool-model" },
@@ -57,20 +58,27 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
     compactionTriggerTokenCount: null,
   });
   assert.deepEqual(await client.getSelectableResources(), resources);
-  assert.deepEqual(await client.setWorkingDirectory(saved.workingDirectory), saved);
-  assert.deepEqual(await client.setWorkingDirectory(null), saved);
-  assert.deepEqual(await client.setCompactionTriggerTokenCount(4_096), saved);
-  assert.deepEqual(await client.setCompactionTriggerTokenCount(null), saved);
   assert.deepEqual(
-    await client.setModelChoice("tools", {
-      bucket: null,
-      connectionId: "connection-1",
-      modelId: "tool-model",
-    }),
+    await client.setWorkingDirectory(saved.workingDirectory, saved.savedWorkingDirectory),
     saved,
   );
-  assert.deepEqual(await client.setBucketModels("small", saved.modelChoices.small), saved);
-  assert.deepEqual(await client.setBucketModels("medium", []), saved);
+  assert.deepEqual(await client.setWorkingDirectory(null, saved.savedWorkingDirectory), saved);
+  assert.deepEqual(await client.setCompactionTriggerTokenCount(4_096, null), saved);
+  assert.deepEqual(await client.setCompactionTriggerTokenCount(null, 4_096), saved);
+  assert.deepEqual(
+    await client.setModelChoice(
+      "tools",
+      {
+        bucket: null,
+        connectionId: "connection-1",
+        modelId: "tool-model",
+      },
+      saved.modelChoices.tools,
+    ),
+    saved,
+  );
+  assert.deepEqual(await client.editBucketModels("small", [], saved.modelChoices.small), saved);
+  assert.deepEqual(await client.editBucketModels("medium", [], []), saved);
   assert.deepEqual(await client.editBucketModels("small", saved.modelChoices.small, []), saved);
   for (const ids of [null, [], ["connection-2"]]) {
     assert.deepEqual(await client.setSubagentProviders(ids), saved);
@@ -78,7 +86,7 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
   assert.deepEqual(await client.setModelFavorites(saved.modelFavorites), saved);
   assert.deepEqual(await client.setHiddenModels(saved.hiddenModels, true), saved);
   assert.deepEqual(await client.setHiddenModels(saved.hiddenModels, false), saved);
-  assert.deepEqual(await client.setMaxSubagentDepth(0), saved);
+  assert.deepEqual(await client.setMaxSubagentDepth(0, 4), saved);
   assert.deepEqual(await client.setUiPreferences({ alwaysAnimate: true }), saved);
   assert.deepEqual(await client.setUiPreferences({ attentionSounds: false }), saved);
   assert.deepEqual(
@@ -94,22 +102,25 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
       {
         method: "POST",
         url: "/api/preferences/working-directory",
-        body: JSON.stringify({ workingDirectory: saved.workingDirectory }),
+        body: JSON.stringify({
+          workingDirectory: saved.workingDirectory,
+          expected: saved.savedWorkingDirectory,
+        }),
       },
       {
         method: "POST",
         url: "/api/preferences/working-directory",
-        body: JSON.stringify({ workingDirectory: null }),
+        body: JSON.stringify({ workingDirectory: null, expected: saved.savedWorkingDirectory }),
       },
       {
         method: "POST",
         url: "/api/preferences/compaction-trigger",
-        body: JSON.stringify({ compactionTriggerTokenCount: 4_096 }),
+        body: JSON.stringify({ compactionTriggerTokenCount: 4_096, expected: null }),
       },
       {
         method: "POST",
         url: "/api/preferences/compaction-trigger",
-        body: JSON.stringify({ compactionTriggerTokenCount: null }),
+        body: JSON.stringify({ compactionTriggerTokenCount: null, expected: 4_096 }),
       },
       {
         method: "POST",
@@ -117,23 +128,18 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
         body: JSON.stringify({
           purpose: "tools",
           choice: { bucket: null, connectionId: "connection-1", modelId: "tool-model" },
+          expected: saved.modelChoices.tools,
         }),
       },
       {
         method: "POST",
-        url: "/api/preferences/model-bucket",
-        body: JSON.stringify({
-          bucket: "small",
-          models: [
-            { connectionId: "connection-1", modelId: "small-model", reasoningEffort: "low" },
-            { connectionId: "connection-2", modelId: "small-model" },
-          ],
-        }),
+        url: "/api/preferences/model-bucket/edit",
+        body: JSON.stringify({ bucket: "small", expected: [], models: saved.modelChoices.small }),
       },
       {
         method: "POST",
-        url: "/api/preferences/model-bucket",
-        body: JSON.stringify({ bucket: "medium", models: [] }),
+        url: "/api/preferences/model-bucket/edit",
+        body: JSON.stringify({ bucket: "medium", expected: [], models: [] }),
       },
       {
         method: "POST",
@@ -169,7 +175,7 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
       {
         method: "POST",
         url: "/api/preferences/subagent-depth",
-        body: '{"maxSubagentDepth":0}',
+        body: '{"maxSubagentDepth":0,"expected":4}',
       },
       { method: "POST", url: "/api/preferences/ui", body: '{"alwaysAnimate":true}' },
       {
@@ -207,7 +213,7 @@ void test("preference validation responses retain the provider error envelope", 
   t.after(() => server.close());
 
   await assert.rejects(
-    new PreferencesClient(server.origin).setWorkingDirectory("relative"),
+    new PreferencesClient(server.origin).setWorkingDirectory("relative", null),
     (error) => {
       assert.ok(error instanceof RequestError);
       assert.equal(error.status, 400);

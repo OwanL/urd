@@ -7,11 +7,15 @@ description: "Use for Urd itself: investigating sessions, agent behaviour or too
 
 Start with `urd --help`. In a portable copy, use `./app/Urd.Server --cli --help` (`.\app\Urd.Server.exe --cli --help` on Windows). The CLI, running server and source checkout can be different builds.
 
+## Configure a running profile
+
+Use `urd status --verbose` to verify the target, setup, credential storage and log availability. In Urd Bash, profile commands default to the invoking profile. Elsewhere they default to the OS user's profile. Append `--data-root <absolute directory>` to select one. The working directory never selects a profile. Failed verification does not prove Urd is stopped. Launch a fresh portable copy with `Start.sh` or `Start.exe`; use the original host for supervised builds.
+
+Prefer the CLI over UI automation or database edits. See `urd providers --help`, `urd settings --help`, `urd mcp --help` and `urd onboarding --help`. Inspect saved IDs before changing them. Keep credentials out of arguments, chat and ordinary JSON. Hand sign-in or protected credential input to the user. Check the saved state before repeating a change after a lost reply.
+
 ## Investigate a running session
 
-Profile commands target a verified running profile. Use `urd start` to resume a previously enrolled launch. The working directory never selects a profile. Append `--data-root <absolute directory>` to select one. Commands default to the OS user's profile, except `urd sql` in Urd Bash, which defaults to the invoking profile.
-
-`urd doctor` checks connectivity and log availability. `urd logs` lists recent server events, not the conversation. For prompts and tool calls, see `urd sql --help`, `urd sql --tables` and `urd sql --schema execution_tools`.
+`urd logs` lists recent server events, not the conversation. For prompts and tool calls, see `urd sql --help`, `urd sql --tables` and `urd sql --schema execution_tools`.
 
 SQL is read-only and profile-wide. In Urd Bash, single-quote the query so SQLite binds `$session` to the current chat or subagent. To count tool calls in its current history:
 

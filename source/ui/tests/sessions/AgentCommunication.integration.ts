@@ -39,18 +39,16 @@ async function setup(t: TestContext) {
   const secondConnection = await second.install(server.origin);
   const auxiliaryConnection = await auxiliary.install(server.origin);
   const titleConnection = await titles.install(server.origin);
-  for (const purpose of ["tools", "skills", "instructions"] as const)
-    await preferences.setModelChoice(purpose, {
-      bucket: null,
-      connectionId: auxiliaryConnection.id,
-      modelId: "fixture-a",
-    });
-  await preferences.setModelChoice("title", {
-    bucket: null,
-    connectionId: titleConnection.id,
-    modelId: "fixture-a",
-  });
-  await preferences.setBucketModels("small", [
+  const { modelChoices } = await preferences.get();
+  for (const purpose of ["tools", "skills", "instructions", "title"] as const) {
+    const connectionId = purpose === "title" ? titleConnection.id : auxiliaryConnection.id;
+    await preferences.setModelChoice(
+      purpose,
+      { bucket: null, connectionId, modelId: "fixture-a" },
+      modelChoices[purpose],
+    );
+  }
+  await preferences.editBucketModels("small", modelChoices.small, [
     { connectionId: secondConnection.id, modelId: "fixture-a" },
   ]);
 

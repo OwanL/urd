@@ -11,13 +11,16 @@ import "./sourceIgnorePicker.css";
 export function SourceIgnorePicker({
   active = true,
   onBusyChange,
+  profileConfigurationRevision = 0,
 }: {
   active?: boolean;
   onBusyChange?: (busy: boolean) => void;
+  profileConfigurationRevision?: number;
 }) {
   const { preview, busy, readFailed, error, refreshing, save } = useSourcePreferences(
     active,
     onBusyChange,
+    profileConfigurationRevision,
   );
   // Unmount the tree and its branch cache, but retain pending writes and errors.
   if (!active) return null;

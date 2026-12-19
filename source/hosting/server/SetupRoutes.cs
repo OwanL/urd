@@ -16,7 +16,7 @@ internal static class SetupRoutes {
     }));
   }
 
-  private static object Response(SetupStatus status) => new {
+  internal static object Response(SetupStatus status) => new {
     required = !status.Completed,
     providerConfigured = status.HasProvider,
     bucketsConfigured = status.HasModelBuckets,

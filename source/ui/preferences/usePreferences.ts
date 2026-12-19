@@ -42,7 +42,7 @@ export function usePreferences(client: PreferencesClient) {
 export function createPreferenceStore(client: PreferencesClient, notify: () => void) {
   let preferences: Preferences | null = null;
   let readError: string | null = null;
-  let saveError: { preference: PreferenceKey; message: string } | null = null;
+  let saveError: { preference: PreferenceKey; message: string; conflict?: boolean } | null = null;
   let pending: { key: PreferenceKey; ui?: UiPreferencePatch } | null = null;
   let read: AbortController | null = null;
   let refreshAfterSave = false;
@@ -127,11 +127,16 @@ export function createPreferenceStore(client: PreferencesClient, notify: () => v
       );
       return true;
     } catch (cause) {
-      if (key.startsWith("modelBucket:") && cause instanceof RequestError && cause.status === 409) {
-        saveError = {
-          preference: key,
-          message: "Bucket changed elsewhere. Review it and try again.",
-        };
+      if (cause instanceof RequestError && cause.status === 409) {
+        const message =
+          key === "workingDirectory"
+            ? "Working directory changed elsewhere. Review it and try again."
+            : key.startsWith("modelChoice:")
+              ? "Model choice changed elsewhere. Review it and try again."
+              : key.startsWith("modelBucket:")
+                ? "Bucket changed elsewhere. Review it and try again."
+                : "Setting changed elsewhere. Review it and try again.";
+        saveError = { preference: key, message, conflict: true };
         refreshAfterSave = true;
       } else {
         saveError = {
@@ -171,12 +176,14 @@ export function createPreferenceStore(client: PreferencesClient, notify: () => v
     saveBlocks: (command: "prepare" | "execute") =>
       preferenceSaveBlocks(pending?.key ?? null, command),
     getSelectableResources: (signal?: AbortSignal) => client.getSelectableResources(signal),
-    saveWorkingDirectory: (path: string | null) =>
-      save("workingDirectory", () => client.setWorkingDirectory(path)),
-    saveCompactionTriggerTokenCount: (value: number | null) =>
-      save("compactionTriggerTokenCount", () => client.setCompactionTriggerTokenCount(value)),
-    saveModelChoice: (purpose: AuxiliaryModelPurpose, choice: ModelChoice) =>
-      save(`modelChoice:${purpose}`, () => client.setModelChoice(purpose, choice)),
+    saveWorkingDirectory: (path: string | null, expected: string | null) =>
+      save("workingDirectory", () => client.setWorkingDirectory(path, expected)),
+    saveCompactionTriggerTokenCount: (value: number | null, expected: number | null) =>
+      save("compactionTriggerTokenCount", () =>
+        client.setCompactionTriggerTokenCount(value, expected),
+      ),
+    saveModelChoice: (purpose: AuxiliaryModelPurpose, choice: ModelChoice, expected: ModelChoice) =>
+      save(`modelChoice:${purpose}`, () => client.setModelChoice(purpose, choice, expected)),
     saveBucketModels: (
       bucket: ModelBucket,
       expected: readonly ConfiguredModel[],
@@ -188,8 +195,8 @@ export function createPreferenceStore(client: PreferencesClient, notify: () => v
       save("modelFavorites", () => client.setModelFavorites(favorites)),
     saveHiddenModels: (models: readonly ModelIdentity[], hidden: boolean) =>
       save("hiddenModels", () => client.setHiddenModels(models, hidden)),
-    saveMaxSubagentDepth: (value: number) =>
-      save("maxSubagentDepth", () => client.setMaxSubagentDepth(value)),
+    saveMaxSubagentDepth: (value: number, expected: number) =>
+      save("maxSubagentDepth", () => client.setMaxSubagentDepth(value, expected)),
     saveUiPreference(preference: UiPreference, enabled: boolean) {
       const patch = { [preference]: enabled };
       return save(`ui:${preference}`, () => client.setUiPreferences(patch), patch);
@@ -217,6 +224,8 @@ export function createPreferenceStore(client: PreferencesClient, notify: () => v
       pending: pending !== null,
       pendingFor: pending?.key ?? null,
       error: loadError ?? error?.message ?? null,
+      conflictFor: (key: PreferenceKey) =>
+        saveError?.preference === key && saveError.conflict === true,
       errorFor: (key: PreferenceKey) => (error?.preference === key ? error.message : loadError),
     };
   }

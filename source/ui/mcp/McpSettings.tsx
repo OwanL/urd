@@ -184,7 +184,9 @@ export function McpSettings({ state }: { state: McpSettingsState }) {
               ? "Sign in to continue."
               : state.operation?.state === "failed"
                 ? "Connection failed."
-                : "Connecting…"}
+                : state.operation?.state === "cancelling"
+                  ? "Cancelling…"
+                  : "Connecting…"}
           </p>
           {state.operation?.message && <p>{state.operation.message}</p>}
           {state.operation?.state === "signIn" &&
@@ -195,7 +197,11 @@ export function McpSettings({ state }: { state: McpSettingsState }) {
             ) : (
               <p>Sign-in link unavailable.</p>
             ))}
-          <button type="button" disabled={state.busy} onClick={() => void state.actions.cancel()}>
+          <button
+            type="button"
+            disabled={state.busy || state.operation?.state === "cancelling"}
+            onClick={() => void state.actions.cancel()}
+          >
             {state.operation?.state === "failed" ? "Dismiss" : "Cancel"}
           </button>
         </div>

@@ -9,10 +9,12 @@ async function openSetup(t: TestContext, failure?: "save" | "check", configured 
   const page = await fixture.newPage(t, { viewport: { width: 720, height: 700 } });
   let directory: string | null = configured ? "/work" : null;
   let setupReads = 0;
+  let externallyCompleted = false;
   const writes: unknown[] = [];
   const reads: (string | null)[] = [];
   const preferences = () => ({
     workingDirectory: directory,
+    savedWorkingDirectory: directory,
     modelChoices: { small: [], medium: [], large: [] },
     protectedResources: { instructions: [], skills: [] },
     sourceIgnores: { instructions: [], skills: [], filenames: [] },
@@ -35,16 +37,22 @@ async function openSetup(t: TestContext, failure?: "save" | "check", configured 
         body = { error: "Setup check failed" };
       } else {
         body = {
-          required: true,
+          required: !externallyCompleted,
           workingDirectoryConfigured: directory !== null,
           providerConfigured: configured,
           bucketsConfigured: configured,
         };
       }
     } else if (path === "/api/preferences/working-directory") {
-      const write = request.postDataJSON() as { workingDirectory: string };
+      const write = request.postDataJSON() as {
+        workingDirectory: string;
+        expected: string | null;
+      };
       writes.push(write);
-      if (failure === "save" && writes.length === 1) {
+      if (write.expected !== directory) {
+        status = 409;
+        body = { error: "Working directory changed elsewhere." };
+      } else if (failure === "save" && writes.length === 1) {
         status = 500;
         body = { error: "Save failed" };
       } else {
@@ -95,7 +103,18 @@ async function openSetup(t: TestContext, failure?: "save" | "check", configured 
     await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
   });
   await page.goto(await fixture.url());
-  return { page, writes, reads, setupReads: () => setupReads };
+  return {
+    page,
+    writes,
+    reads,
+    setupReads: () => setupReads,
+    completeSetupExternally: () => {
+      externallyCompleted = true;
+    },
+    changeDirectoryExternally: (path: string) => {
+      directory = path;
+    },
+  };
 }
 
 async function assertProgress(page: Page, current: number) {
@@ -146,6 +165,55 @@ async function directoryDialog(page: Page) {
   return dialog;
 }
 
+void test("setup closes after another client completes the profile", async (t) => {
+  const { page, setupReads, completeSetupExternally } = await openSetup(t);
+  const dialog = await directoryDialog(page);
+  completeSetupExternally();
+  await page.evaluate(() => window.dispatchEvent(new Event("test-profile-configuration-changed")));
+
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(setupReads(), 2);
+});
+
+void test("setup keeps a folder draft's original expected path across CLI refresh", async (t) => {
+  const { page, writes, changeDirectoryExternally } = await openSetup(t);
+  const dialog = await directoryDialog(page);
+  const project = dialog.getByRole("treeitem", { name: "project", exact: true });
+  await project.locator(".file-tree-name").click();
+  const preferencesRead = page.waitForResponse((response) => {
+    const request = response.request();
+    return (
+      new URL(response.url()).pathname === "/api/preferences" &&
+      request.method() === "GET" &&
+      response.status() === 200
+    );
+  });
+  changeDirectoryExternally("/cli");
+  await page.evaluate(() => window.dispatchEvent(new Event("test-profile-configuration-changed")));
+  await preferencesRead;
+  await page.waitForFunction(
+    () => document.querySelector(".folder-picker-save")?.getAttribute("aria-disabled") === "false",
+  );
+  await dialog.getByRole("button", { name: "Select folder" }).click();
+  await dialog
+    .getByRole("alert")
+    .filter({ hasText: "Working directory changed elsewhere" })
+    .waitFor();
+  assert.equal(
+    await dialog.getByRole("textbox", { name: "Folder path" }).inputValue(),
+    "/work/project",
+  );
+  await dialog.getByText("Current saved directory: /cli").waitFor();
+  assert.deepEqual(writes, [{ workingDirectory: "/work/project", expected: null }]);
+  await dialog.getByRole("button", { name: "Review current setting" }).click();
+  await dialog.getByRole("button", { name: "Select folder" }).click();
+  await page.getByRole("dialog", { name: "Set up a provider" }).waitFor();
+  assert.deepEqual(writes, [
+    { workingDirectory: "/work/project", expected: null },
+    { workingDirectory: "/work/project", expected: "/cli" },
+  ]);
+});
+
 void test("setup selects a folder inline, browsing without saving before advancing", async (t) => {
   const { page, reads, writes, setupReads } = await openSetup(t);
   await page.setViewportSize({ width: 320, height: 700 });
@@ -195,7 +263,7 @@ void test("setup selects a folder inline, browsing without saving before advanci
       .evaluate((element) => element.contains(document.activeElement)),
     true,
   );
-  assert.deepEqual(writes, [{ workingDirectory: "/work/project" }]);
+  assert.deepEqual(writes, [{ workingDirectory: "/work/project", expected: null }]);
   assert.equal(setupReads(), 2);
   assert.equal(await page.locator("dialog[open]").count(), 1);
 });
@@ -210,12 +278,12 @@ void test("setup preserves the listing and selection after a failed save and ret
   await assertProgress(page, 1);
   assert.equal(await project.getAttribute("aria-selected"), "true");
   assert.equal(setupReads(), 1);
-  assert.deepEqual(writes, [{ workingDirectory: "/work/project" }]);
+  assert.deepEqual(writes, [{ workingDirectory: "/work/project", expected: null }]);
   await dialog.getByRole("button", { name: "Select folder" }).click();
   await page.getByRole("dialog", { name: "Set up a provider" }).waitFor();
   assert.deepEqual(writes, [
-    { workingDirectory: "/work/project" },
-    { workingDirectory: "/work/project" },
+    { workingDirectory: "/work/project", expected: null },
+    { workingDirectory: "/work/project", expected: null },
   ]);
   assert.equal(setupReads(), 2);
 });
@@ -236,7 +304,7 @@ void test("setup retries its status check without resaving the confirmed folder"
   await assertProgress(page, 1);
   await select.click();
   await page.getByRole("dialog", { name: "Set up a provider" }).waitFor();
-  assert.deepEqual(writes, [{ workingDirectory: "/work/project" }]);
+  assert.deepEqual(writes, [{ workingDirectory: "/work/project", expected: null }]);
   assert.equal(setupReads(), 3);
 });
 

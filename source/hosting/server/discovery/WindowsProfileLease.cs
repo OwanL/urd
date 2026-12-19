@@ -11,7 +11,6 @@ internal static class WindowsProfileLease {
   private const uint ProcessDuplicateHandle = 0x0040;
   private const uint DuplicateSameAccess = 0x0002;
   private const uint GenericRead = 0x80000000;
-  private const uint GenericWrite = 0x40000000;
   private const uint FileReadData = 0x0001;
   private const uint FileWriteData = 0x0002;
   private const uint FileReadAttributes = 0x0080;
@@ -36,14 +35,14 @@ internal static class WindowsProfileLease {
     return Identity(info);
   }
 
-  internal static bool Owns(string root, int pid, int descriptor, bool hostLease) {
+  internal static bool Owns(string root, int pid, int descriptor) {
     uint remoteHandle = unchecked((uint)descriptor);
     if (pid <= 0 || remoteHandle is 0 or uint.MaxValue)
       return false;
 
     try {
       string directory = Identity(root);
-      string path = Path.Combine(root, hostLease ? "urd-host.lock" : "urd.lock");
+      string path = Path.Combine(root, "urd.lock");
       using var process = OpenProcess(ProcessDuplicateHandle, false, (uint)pid);
       if (process.IsInvalid || !DuplicateHandle(process, (nint)(nuint)remoteHandle, GetCurrentProcess(),
           out nint localHandle, 0, false, DuplicateSameAccess))
@@ -86,28 +85,6 @@ internal static class WindowsProfileLease {
     } catch {
       handle.Dispose();
       throw;
-    }
-  }
-
-  internal static bool Released(string path, string identity, out FileStream? acquired) {
-    acquired = null;
-    SafeFileHandle? handle = null;
-    try {
-      handle = Open(path, GenericRead | GenericWrite | ReadControl, 0, OpenReparsePoint);
-      var info = Inspect(handle);
-      if (!IsRegularFile(info) || !OwnedByCurrentUser(handle) || Identity(info) != identity ||
-          FileIdentity(path) != identity)
-        return false;
-
-      var stream = new FileStream(handle, FileAccess.ReadWrite);
-      handle = null;
-      acquired = stream;
-      return true;
-    } catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
-        InvalidOperationException or System.Security.SecurityException or NotSupportedException or Win32Exception) {
-      return false;
-    } finally {
-      handle?.Dispose();
     }
   }
 

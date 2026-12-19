@@ -304,8 +304,9 @@ void test("binding edits, disconnect and removal require confirmation", async ()
   let removes = 0;
   const { state } = setup({
     list: async () => [custom],
-    updateCustom: async (_id, settings) => {
+    updateCustom: async (_id, expected, settings) => {
       updates++;
+      assert.deepEqual(expected, custom);
       assert.equal(settings.name, "new.example");
       return { ...custom, ...settings };
     },

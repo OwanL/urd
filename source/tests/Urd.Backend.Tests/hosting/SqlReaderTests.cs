@@ -19,7 +19,7 @@ public sealed class SqlReaderTests {
 #pragma warning restore S3869
     var reader = new SqlReader(root);
     using var listener = new ProfileChannel(root);
-    using var caller = await ProfileChannel.ConnectAsync(root, null, CancellationToken.None);
+    using var caller = await ProfileChannel.ConnectAsync(root, CancellationToken.None);
     using var client = await listener.AcceptAsync(CancellationToken.None);
     using var stopping = new CancellationTokenSource();
     const string slow = "WITH RECURSIVE r(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM r) SELECT sum(x) FROM r";

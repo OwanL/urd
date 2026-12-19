@@ -14,6 +14,7 @@ void test("parses chunked SSE events and sends the browser registration", async 
   const created: string[] = [];
   let membershipChanges = 0;
   let healthAlerts = 0;
+  let profileConfigurationChanges = 0;
   const errors: string[] = [];
   let disconnected = 0;
 
@@ -35,6 +36,7 @@ void test("parses chunked SSE events and sends the browser registration", async 
               'event: change\ndata: {"session":"s1","boot":"boot-a","version":3}\n\n',
               'event: session-created\ndata: {"session":"session-雪"}\n\n',
               "event: provider-health\ndata: {}\n\n",
+              "event: profile-configuration-changed\ndata: {}\n\n",
               "event: sessions-changed\ndata: {}\n\n",
             ].join("");
             const bytes = encoder.encode(wire);
@@ -71,6 +73,9 @@ void test("parses chunked SSE events and sends the browser registration", async 
     providerHealthAttention() {
       healthAlerts++;
     },
+    profileConfigurationChanged() {
+      profileConfigurationChanges++;
+    },
     sessionsChanged() {
       membershipChanges++;
     },
@@ -89,11 +94,13 @@ void test("parses chunked SSE events and sends the browser registration", async 
       connected.length === 1 &&
       created.length === 1 &&
       membershipChanges === 1 &&
+      profileConfigurationChanges === 1 &&
       calls.some((call) => call.options?.method === "POST"),
   );
 
   assert.deepEqual(features, [{ providerHealthHints: true, rowSplices: false }]);
   assert.equal(healthAlerts, 1);
+  assert.equal(profileConfigurationChanges, 1);
   assert.deepEqual(connected, ["boot-a"]);
   assert.deepEqual(streamIds, ["stream-a"]);
   assert.deepEqual(changes, [["s1", "1:boot-a:3:1"]]);

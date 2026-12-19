@@ -1,7 +1,13 @@
 import { useState } from "preact/hooks";
 import { SourceIgnorePicker } from "../setup/SourceIgnorePicker.tsx";
 
-export function SourceSettings({ active }: { active: boolean }) {
+export function SourceSettings({
+  active,
+  profileConfigurationRevision = 0,
+}: {
+  active: boolean;
+  profileConfigurationRevision?: number;
+}) {
   const [expanded, setExpanded] = useState(false);
   const showPicker = active && expanded;
 
@@ -12,7 +18,10 @@ export function SourceSettings({ active }: { active: boolean }) {
     >
       <summary>Instruction &amp; skill sources</summary>
       <div class="settings-disclosure-body">
-        <SourceIgnorePicker active={showPicker} />
+        <SourceIgnorePicker
+          active={showPicker}
+          profileConfigurationRevision={profileConfigurationRevision}
+        />
       </div>
     </details>
   );

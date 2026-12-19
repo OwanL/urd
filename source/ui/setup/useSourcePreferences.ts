@@ -2,7 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import { PreferencesClient, type SourcesPreview } from "../preferences/PreferencesClient.ts";
 import { applySourceChange, type SourceChange } from "./sourceRules.ts";
 
-export function useSourcePreferences(active: boolean, onBusyChange?: (busy: boolean) => void) {
+export function useSourcePreferences(
+  active: boolean,
+  onBusyChange?: (busy: boolean) => void,
+  profileConfigurationRevision = 0,
+) {
   const client = useMemo(() => new PreferencesClient(new URL(window.location.origin)), []);
   const [preview, setPreview] = useState<SourcesPreview | null>(null);
   const [readFailed, setReadFailed] = useState(false);
@@ -75,7 +79,7 @@ export function useSourcePreferences(active: boolean, onBusyChange?: (busy: bool
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [active, client, busy, revision]);
+  }, [active, client, busy, profileConfigurationRevision, revision]);
 
   async function save(change: SourceChange) {
     if (!preview || saving.current) return;

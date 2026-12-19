@@ -65,6 +65,11 @@ export type ProviderSettingsNotice =
       readonly errorCode?: "copilotNotConfigured" | "credentialsUnavailable";
     }
   | {
+      readonly operation: "save" | "changeBinding";
+      readonly outcome: "conflict";
+      readonly connectionId: string;
+    }
+  | {
       readonly operation: ProviderSettingsOperation;
       readonly outcome: "uncertain";
       readonly httpStatus?: number;
@@ -109,6 +114,7 @@ export interface ProviderSettingsSnapshot {
   readonly signIns: Readonly<Record<string, ProviderSignIn>>;
   readonly blockedSignIns: Readonly<Record<string, boolean>>;
   readonly drafts: Readonly<Record<string, ConnectionDraft>>;
+  readonly reviewedConnections: Readonly<Record<string, ProviderConnection>>;
   readonly add: AddDraft;
   readonly apiKey: string;
   readonly confirmation: Confirmation | null;

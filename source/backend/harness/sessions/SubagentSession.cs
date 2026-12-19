@@ -48,7 +48,8 @@ public sealed class SubagentSession : SessionBase {
           ? new(tokens, SessionContextUsageSource.Estimated) : stored.Call.ContextUsage,
       WaitingForBackgroundTools = backgroundTools is not null,
       BackgroundTools = backgroundTools,
-      Activity = execution.ReadSubagentActivity()
+      Activity = execution.ReadSubagentActivity(),
+      PhaseLabel = execution.Activity.Read()?.Label
     };
   }
 

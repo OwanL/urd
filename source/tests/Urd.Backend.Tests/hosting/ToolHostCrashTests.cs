@@ -75,7 +75,7 @@ public sealed class ToolHostCrashTests {
       providerResponse.EnsureSuccessStatusCode();
       ProviderConnection connection = (await providerResponse.Content.ReadFromJsonAsync<ProviderConnection>(json))!;
       using HttpResponseMessage preferenceResponse = await client.PostAsJsonAsync(
-          "/api/preferences/working-directory", new { workingDirectory }, json);
+          "/api/preferences/working-directory", new { workingDirectory, expected = (string?)null }, json);
       preferenceResponse.EnsureSuccessStatusCode();
 
       using HttpResponseMessage sessionResponse = await client.PostAsJsonAsync("/api/sessions", new { }, json);

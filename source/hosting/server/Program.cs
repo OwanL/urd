@@ -99,7 +99,17 @@ internal static class Program {
     // A portable start must not slip between a host's old and new children.
     var portableLease = options.Portable ? ProfileLease.Acquire(Path.Combine(options.DataRoot, "urd-host.lock")) : null;
     var directoryLock = ProfileLease.Acquire(Path.Combine(options.DataRoot, "urd.lock"));
-    var launch = ProfileLaunch.Begin(options);
+    bool standalone;
+    string? hostState;
+    try {
+      hostState = !options.Portable && createBuildManagement is null ? BuildManagement.SupervisedStatePath() : null;
+      standalone = StandaloneLaunch.Begin(options, hostState);
+    } catch {
+      await directoryLock.DisposeAsync();
+      if (portableLease is not null)
+        await portableLease.DisposeAsync();
+      throw;
+    }
     var errorLog = new ServerErrorLog(options.DataRoot);
     var systemdCredential = keyVault is null && testProfileProtector is null ? SystemdProfileCredential.Detect() : null;
     var profileSecrets = testProfileProtector is not null ? new ProfileSecrets(testProfileProtector)
@@ -125,10 +135,8 @@ internal static class Program {
     try {
       string databasePath = Path.Combine(options.DataRoot, "urd.sqlite");
       store = UrdStore.Open(databasePath, profileSecrets);
-      if (launch is not null && store.ProfileSecrets.ReadKeyBinding()?.Backend == ProfileKeyBackend.SystemdCredentialV1) {
-        ProfileLaunch.Revoke(options.DataRoot);
+      if (standalone && store.ProfileSecrets.ReadKeyBinding()?.Backend == ProfileKeyBackend.SystemdCredentialV1)
         throw new InvalidOperationException("Use the service manager for a systemd credential profile.");
-      }
       store.RecoverInterruptedExecutions();
       if (createClient is not null)
         client = createClient() ?? throw new InvalidOperationException("The client factory returned no client.");
@@ -152,7 +160,7 @@ internal static class Program {
             .Where(entry => !environmentNames.Equals((string)entry.Key, SystemdProfileCredential.EnrollmentVariable))
             .ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!, environmentNames);
         if (ProfileDiscovery.Supported)
-          environment["URD_SQL_ROOT"] = options.DataRoot;
+          environment[ProfileCommand.RootVariable] = options.DataRoot;
         commandSetup = CommandSetup.Prepare(environment, intent);
         tools = new AgentToolSettings(options.GitBashPath, environment);
       }
@@ -175,10 +183,13 @@ internal static class Program {
           (id, failure) => errorLog.Write("transcript-sync-read", new { session = id, error = failure.GetType().Name }));
       eventHub = new SessionEventHub(manager, sessionMetrics, transcriptSync);
       providers.HealthAttention += eventHub.ProviderHealthAttention;
+      providers.SignedIn += eventHub.ProfileConfigurationChanged;
+      providers.CatalogRefreshed += eventHub.ProfileConfigurationChanged;
+      mcp.Connected += eventHub.ProfileConfigurationChanged;
       var lanAccess = new LanAccess();
       Action requestShutdown = () => app?.Lifetime.StopApplication();
       buildManagement = createBuildManagement is null
-          ? new BuildManagement(options.DataRoot, manager.CountActiveSessionsAsync, requestShutdown) { Portable = launch?.Launcher is not null }
+          ? new BuildManagement(options.DataRoot, manager.CountActiveSessionsAsync, requestShutdown, hostState)
           : createBuildManagement(options.DataRoot, manager.CountActiveSessionsAsync, requestShutdown);
       app = CreateApplication([IPAddress.Loopback], options.Port, manager, providers, eventHub, preferences, store,
           () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, buildManagement, lan: false, logins);
@@ -222,13 +233,17 @@ internal static class Program {
       }
       if (options.LauncherPipe is not null)
         launcherPipe = new LauncherPipe(options.LauncherPipe, origin);
-      // A concurrent `urd start` treats the discovery reply itself as readiness.
       stopping.ThrowIfCancellationRequested();
-      Action? install = commandSetup is null ? null : commandSetup.Install;
-      launch?.Publish(options.DataRoot, install);
-      stopping.ThrowIfCancellationRequested();
+      var operations = new ProfileOperations(options.DataRoot, eventHub.ProfileConfigurationChanged,
+          new DiagnosticCommands(options.DataRoot, origin, buildManagement, store, profileSecrets),
+          new ProviderCommands(providers, preferences), new SettingsCommands(preferences, store, manager),
+          new McpCommands(mcp));
       await using var discovery = ProfileDiscovery.Listen(options.DataRoot, directoryLock, origin.Port,
-          app.Lifetime.ApplicationStopping, new ProfileOperations(options.DataRoot, buildManagement, preferences, store));
+          operations, app.Lifetime.ApplicationStopping);
+      stopping.ThrowIfCancellationRequested();
+      if (standalone && commandSetup is not null && StandaloneLaunch.DefaultProfile(options.DataRoot))
+        commandSetup.Install();
+      stopping.ThrowIfCancellationRequested();
       launcherPipe?.Ready();
       onReady(origin, lanHosting);
       if (launcherPipe is null)
@@ -255,8 +270,13 @@ internal static class Program {
       }
     }
     Volatile.Write(ref servedOrigin, null);
-    if (providers is not null && eventHub is not null)
+    if (providers is not null && eventHub is not null) {
       providers.HealthAttention -= eventHub.ProviderHealthAttention;
+      providers.SignedIn -= eventHub.ProfileConfigurationChanged;
+      providers.CatalogRefreshed -= eventHub.ProfileConfigurationChanged;
+    }
+    if (mcp is not null && eventHub is not null)
+      mcp.Connected -= eventHub.ProfileConfigurationChanged;
     eventHub?.Dispose();
     if (sessionMetrics is not null && store is not null)
       store.Usage.Changed -= sessionMetrics.InvalidateUsage;
@@ -299,8 +319,6 @@ internal static class Program {
           errorLog.Close();
         }
       }
-      if (buildManagement?.StopId is { } stop)
-        launch?.Drained(options.DataRoot, stop);
       return code;
     }
   }
@@ -370,7 +388,7 @@ internal static class Program {
     app.MapFiles();
     app.MapEvents(manager, eventHub);
     app.MapProviders(providers, preferences, store);
-    app.MapPreferences(preferences, manager, store);
+    app.MapPreferences(preferences, manager);
     app.MapSetup(store);
     app.MapUsage(store, manager);
     app.MapBuildRoutes(buildManagement);

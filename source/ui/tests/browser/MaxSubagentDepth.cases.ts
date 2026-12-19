@@ -48,3 +48,20 @@ void test("max subagent depth autosaves native slider positions", async (t) => {
   assert.equal(await slider.getAttribute("aria-valuetext"), "Off");
   assert.equal(await commits.textContent(), "7,2147483647,0,1");
 });
+
+void test("a peer edit during a drag does not become the expected depth", async (t) => {
+  const page = await fixture.newPage(t);
+  await page.goto(await fixture.url());
+  const slider = page.getByRole("slider");
+  const bounds = await slider.boundingBox();
+  assert.ok(bounds);
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  await page.getByRole("button", { name: "Peer edit" }).dispatchEvent("click");
+  const saved = page.getByRole("status", { name: "Saved value" });
+  await saved.filter({ hasText: "3" }).waitFor();
+  await page.mouse.up();
+  await page.getByText("Stale selection.").waitFor();
+  assert.equal(await saved.textContent(), "3");
+  assert.equal(await slider.inputValue(), "3");
+});

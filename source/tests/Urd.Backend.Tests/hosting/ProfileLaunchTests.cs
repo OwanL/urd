@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Urd.Backend.Tests.Support;
 using Urd.Server;
 using Xunit;
@@ -5,123 +6,17 @@ using Xunit;
 namespace Urd.Backend.Tests.Hosting;
 
 public sealed class ProfileLaunchTests {
-  [Fact]
-  public async Task StartDoesNotInventALaunchForAnUnknownProfile() {
-    using var profile = new TemporaryDatabase("urd-unknown");
-    string root = Path.GetDirectoryName(profile.Path)!;
-    using var error = new StringWriter();
-    Assert.Equal(1, await ProfileCommand.RunAsync(["start", "--data-root", root], TextWriter.Null, error));
-    Assert.Contains("launch", error.ToString(), StringComparison.OrdinalIgnoreCase);
-    Assert.False(File.Exists(Path.Combine(root, "urd.lock")));
-  }
-
-  [Fact]
-  public async Task ConcurrentStartWaitsForTheLeaseOwnerToPublishDiscovery() {
-    if (!ProfileDiscovery.Supported)
-      return;
-    using var profile = new TemporaryDatabase("urd-concurrent-start");
-    string root = Path.GetDirectoryName(profile.Path)!;
-    using var lease = ProfileLease.Acquire(Path.Combine(root, "urd.lock"));
-    using var output = new StringWriter();
-    var start = ProfileLifecycle.RunAsync(root, ["start"], output, TextWriter.Null, null);
-    await Task.Delay(1200); // Outlast the initial discovery query, including named pipe connection attempts.
-    Assert.False(start.IsCompleted);
-    Assert.Empty(output.ToString());
-
-    await using var discovery = ProfileDiscovery.Listen(root, lease, 12345, CancellationToken.None);
-    Assert.Equal(0, await start.WaitAsync(TimeSpan.FromSeconds(5)));
-    Assert.Equal("http://127.0.0.1:12345", output.ToString().Trim());
-  }
-
   [Theory]
-  [InlineData("stop")]
-  [InlineData("restart")]
-  public async Task AgentCannotDrainItsOwnProfileThroughAnAlias(string action) {
-    using var profile = new TemporaryDatabase("urd-agent");
+  [InlineData("URD_EXPECTED_LAUNCH")]
+  [InlineData("URD_LAUNCH_ID")]
+  public async Task OldResumeRequestsAreRejectedBeforeOpeningTheStore(string variable) {
+    using var profile = new TemporaryDatabase("urd-stale-resume");
     string root = Path.GetDirectoryName(profile.Path)!;
-    using var error = new StringWriter();
-    Assert.Equal(1, await ProfileLifecycle.RunAsync(Path.Combine(root, "."), [action], TextWriter.Null, error, root));
-    Assert.Contains("external terminal", error.ToString(), StringComparison.Ordinal);
-  }
-
-  [Fact]
-  public async Task OnlyAnEnrolledPortableLaunchCanAdmitDirectShutdownOnce() {
-    using var profile = new TemporaryDatabase("urd-control");
-    string root = Path.GetDirectoryName(profile.Path)!;
-    int stops = 0;
-    BuildManagement Create(bool portable) => new(root, () => Task.FromResult(0), () => stops++,
-        null, null, null, null, null, null) { Portable = portable };
-    await using var ordinary = Create(false);
-    await using var enrolled = Create(true);
-    Assert.Null(ordinary.StopPortable());
-    Assert.Equal(0, stops);
-    Assert.NotNull(enrolled.StopPortable());
-    Assert.Null(enrolled.StopPortable());
-    Assert.Equal(1, stops);
-  }
-
-  [Fact]
-  public void LaunchMarkerIsPublishedAfterCommandSetup() {
-    using var profile = new TemporaryDatabase("urd-publish-after-setup");
-    string root = Path.GetDirectoryName(profile.Path)!;
-    string home = Path.Combine(root, "home");
-    var launch = new ProfileLaunch(Path.Combine(root, "Start"), ["--no-open"], false, Guid.NewGuid().ToString("N"), 42);
-    bool setupCompleted = false;
-
-    launch.Publish(root, () => {
-      Assert.False(File.Exists(Path.Combine(root, ".urd-launch-id")));
-      setupCompleted = true;
-    }, home);
-
-    Assert.True(setupCompleted);
-    Assert.True(ProfileLaunch.Published(root, launch.Id));
-    Assert.Equal(launch.Id, ProfileLaunch.Read(root, home).Id);
-  }
-
-  [Fact]
-  public void StopReceiptMustMatchItsLaunchAndTakeoverRevokesIt() {
-    using var profile = new TemporaryDatabase("urd-receipt");
-    string root = Path.GetDirectoryName(profile.Path)!;
-    string home = Path.Combine(root, "home");
-    var launch = new ProfileLaunch(Path.Combine(root, "Start"), ["--no-open"], false, Guid.NewGuid().ToString("N"), 42);
-    launch.Save(root, home);
-    Assert.Equal(launch.Id, ProfileLaunch.Read(root, home).Id);
-    Assert.False(launch.DrainedSuccessfully(root, "stop"));
-    launch.Drained(root, "stop");
-    Assert.True(launch.DrainedSuccessfully(root, "stop"));
-    Assert.False(launch.DrainedSuccessfully(root, "other"));
-    var next = launch with { Id = Guid.NewGuid().ToString("N") };
-    next.Save(root, home);
-    Assert.False(launch.DrainedSuccessfully(root, "stop"));
-    ProfileLaunch.Revoke(root);
-    Assert.ThrowsAny<IOException>(() => ProfileLaunch.Read(root, home));
-  }
-
-  [Fact]
-  public void RestartRequiresBothLauncherAndRunnableServer() {
-    using var profile = new TemporaryDatabase("urd-restart");
-    string root = Path.GetDirectoryName(profile.Path)!;
-    string launcher = Path.Combine(root, OperatingSystem.IsWindows() ? "Start.exe" : "Start.sh");
-    string server = Path.Combine(root, "app", OperatingSystem.IsWindows() ? "Urd.Server.exe" : "Urd.Server");
-    Directory.CreateDirectory(Path.GetDirectoryName(server)!);
-    File.WriteAllText(launcher, "");
-    if (!OperatingSystem.IsWindows())
-      File.SetUnixFileMode(launcher, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-    var launch = new ProfileLaunch(launcher, ["--no-open"], false, Guid.NewGuid().ToString("N"), 42);
-    Assert.Throws<IOException>(() => launch.StartInfo(root, "next"));
-    File.WriteAllText(server, "");
-    if (!OperatingSystem.IsWindows())
-      File.SetUnixFileMode(server, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-    var start = launch.StartInfo(root, "next");
-    string expected = Assert.IsType<string>(start.Environment["URD_EXPECTED_LAUNCH"]);
-    string home = Path.Combine(root, "home");
-    launch.Save(root, home);
-    launch.Drained(root, "stop");
-    ProfileLaunch.RequireLaunch(root, expected);
-    (launch with { Id = Guid.NewGuid().ToString("N") }).Save(root, home);
-    Assert.Throws<IOException>(() => ProfileLaunch.RequireLaunch(root, expected));
-    File.Delete(launcher);
-    Assert.Throws<IOException>(() => launch.StartInfo(root, "next"));
+    await using var server = new ServerProcess(["--portable", "--data-root", root, "--port", "0"],
+        new Dictionary<string, string> { [variable] = Guid.NewGuid().ToString("N") });
+    Assert.Equal(1, await server.WaitForExitAsync());
+    Assert.Contains("saved launch", await server.ReadErrorsAsync(), StringComparison.Ordinal);
+    Assert.False(File.Exists(Path.Combine(root, "urd.sqlite")));
   }
 
   [Fact]
@@ -143,56 +38,92 @@ public sealed class ProfileLaunchTests {
       CurrentBuildId = "A",
       ActiveTrial = new("trial", "B", "A", DateTimeOffset.UtcNow, null, null, null, BuildHostProtocol.Pending, "backup")
     });
-    Assert.Throws<InvalidOperationException>(() => ProfileLaunch.CheckRecovery(root));
+    Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root));
     store.Update(current => current with { ActiveTrial = null });
-    ProfileLaunch.CheckRecovery(root);
+    HostRecovery.Check(root);
   }
 
   [Fact]
-  public void InterruptedTrialUsesEnrolledHostsCustomStatePath() {
+  public void AnUntrustedBackupDirectoryIsNotEvidenceOfACleanInstall() {
+    if (OperatingSystem.IsWindows()) return;
+    using var profile = new TemporaryDatabase("urd-backup-link");
+    string root = Path.GetDirectoryName(profile.Path)!;
+    string target = Directory.CreateDirectory(Path.Combine(root, "unrelated")).FullName;
+    Directory.CreateSymbolicLink(Path.Combine(root, "host-backups"), target);
+    Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root));
+    Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root, Path.Combine(root, "host-state.json")));
+  }
+
+  [Fact]
+  public void ManagerCannotOptIn() {
+    Assert.False(StandaloneLaunch.Managed(["HOME", "PATH"]));
+    foreach (string key in new[] { "INVOCATION_ID", "NOTIFY_SOCKET", "SUPERVISOR_ENABLED", "URD_HOST_PID", "URD_SYSTEMD_PROFILE_KEY" })
+      Assert.True(StandaloneLaunch.Managed([key]));
+  }
+
+  [Fact]
+  public void LegacyCustomStateSurvivesRetiringLaunchData() {
     using var profile = new TemporaryDatabase("urd-custom-interrupted");
     string root = Path.GetDirectoryName(profile.Path)!;
     string home = Path.Combine(root, "home");
-    string builds = Path.Combine(root, "builds");
-    string statePath = Path.Combine(root, "state", "host.json");
-    string[] arguments = ["--host", "--data-root", root, "--builds-root", builds, "--state-file", statePath, "--port", "0"];
-    BuildHostOptions options = BuildHostOptions.Parse(arguments);
-    new BuildHostStateStore(options.StatePath).Update(current => current with {
+    string state = Path.Combine(root, "state", "custom.json");
+    string legacy = HostRecovery.UserFile(root, "launches", home);
+    Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+    string id = Guid.NewGuid().ToString("N");
+    string[] args = ["--host", "--standalone", "--data-root", root, "--builds-root", root, "--state-file", state, "--port", "0"];
+    File.WriteAllText(legacy, JsonSerializer.Serialize(new { Id = id, Arguments = args }));
+    string marker = Path.Combine(root, ".urd-launch-id");
+    File.WriteAllText(marker, id);
+    Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root, home: home));
+    var store = new BuildHostStateStore(state);
+    string attempt = Guid.NewGuid().ToString("N");
+    store.Update(current => current with {
       CurrentBuildId = "A",
-      ActiveTrial = new("trial", "B", "A", DateTimeOffset.UtcNow, null, null, null, BuildHostProtocol.Pending, "backup")
+      ActiveTrial = new(attempt, "B", "A", DateTimeOffset.UtcNow, null, null, null, BuildHostProtocol.Starting, profile.Path)
     });
-    new ProfileLaunch(null, arguments, false, Guid.NewGuid().ToString("N"), 42).Save(root, home);
-
-    Assert.Throws<InvalidOperationException>(() => ProfileLaunch.CheckRecovery(root, home));
+    Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root, state, home));
+    Assert.True(File.Exists(legacy));
+    store.Update(current => current with {
+      ActiveTrial = current.ActiveTrial! with { DbBackupPath = BuildHostRestore.DatabaseBackupPath(root, attempt) }
+    });
+    Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root, home: home));
+    Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root, Path.Combine(root, "host-state.json"), home));
+    HostRecovery.Check(root, state, home);
+    Assert.False(File.Exists(legacy));
+    Assert.False(File.Exists(marker));
+    Assert.DoesNotContain("Arguments", File.ReadAllText(HostRecovery.UserFile(root, "hosts", home)), StringComparison.Ordinal);
+    Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root, home: home));
+    store.Update(current => current with { ActiveTrial = null });
+    HostRecovery.Check(root, home: home);
+    File.Delete(state);
+    Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root, home: home));
+    Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root, state, home));
   }
 
-  [Fact]
-  public void SupervisorFollowsConfirmedStateNotLastHostOrNewestBuild() {
-    using var profile = new TemporaryDatabase("urd-supervisor");
+  [Theory]
+  [InlineData("missing")]
+  [InlineData("mismatch")]
+  [InlineData("binding")]
+  [InlineData("broken")]
+  [InlineData("empty")]
+  public void InconsistentRecoveryRecordsAreNotFirstRun(string failure) {
+    using var profile = new TemporaryDatabase("urd-recovery");
     string root = Path.GetDirectoryName(profile.Path)!;
-    var options = new BuildHostOptions(root, 0, Path.Combine(root, "builds"), null, Path.Combine(root, "state"),
-        TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1), true, null);
-    var state = new BuildHostStateStore(options.StatePath);
-    string AddBuild(string id) {
-      string app = Path.Combine(options.BuildsRoot, id, "app");
-      Directory.CreateDirectory(Path.Combine(app, "wwwroot"));
-      File.WriteAllText(Path.Combine(app, "wwwroot", "index.html"), "");
-      string server = Path.Combine(app, OperatingSystem.IsWindows() ? "Urd.Server.exe" : "Urd.Server");
-      File.WriteAllText(server, "");
-      if (!OperatingSystem.IsWindows())
-        File.SetUnixFileMode(server, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-      return server;
+    string state = Path.Combine(root, "custom.json");
+    string home = Path.Combine(root, "home");
+    HostRecovery.Check(root, home: home);
+    File.WriteAllText(state, "{\"currentBuildId\":\"A\"}");
+    HostRecovery.Bind(root, state, home);
+    string marker = Path.Combine(root, ".urd-host-id");
+    switch (failure) {
+      case "missing": File.Delete(marker); break;
+      case "mismatch": File.WriteAllText(marker, Guid.NewGuid().ToString("N")); break;
+      case "binding": File.Delete(HostRecovery.UserFile(root, "hosts", home)); break;
+      case "broken": File.WriteAllText(state, "{"); break;
+      case "empty": File.WriteAllText(state, "{}"); break;
     }
-    string first = AddBuild("A");
-    string second = AddBuild("B");
-    AddBuild("C");
-    Assert.Throws<IOException>(() => ProfileLaunch.Supervisor(options));
-    state.Update(current => current with { CurrentBuildId = "A" });
-    Assert.Equal(first, ProfileLaunch.Supervisor(options));
-    state.Update(current => current with { CurrentBuildId = "B" });
-    File.Delete(first);
-    Assert.Equal(second, ProfileLaunch.Supervisor(options));
-    File.Delete(second);
-    Assert.Throws<IOException>(() => ProfileLaunch.Supervisor(options));
+    Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root, home: home));
+    if (failure != "missing")
+      Assert.Throws<InvalidOperationException>(() => HostRecovery.Check(root, state, home));
   }
 }

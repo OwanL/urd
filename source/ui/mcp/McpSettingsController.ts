@@ -42,6 +42,7 @@ export class McpSettingsController {
   private disposed = false;
   private readToken = 0;
   private pollToken = 0;
+  private refreshAfterPending = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly listeners = new Set<() => void>();
   private readonly client: McpSettingsClient;
@@ -74,8 +75,20 @@ export class McpSettingsController {
     this.listeners.clear();
   }
 
+  refresh(): void {
+    if (this.disposed || !this.active) return;
+    this.readToken++;
+    if (this.pending) {
+      this.refreshAfterPending = true;
+      return;
+    }
+    void this.read();
+  }
+
   async read(): Promise<void> {
     if (this.disposed) return;
+    if (this.pending && this.refreshAfterPending) return;
+    this.refreshAfterPending = false;
     const token = ++this.readToken;
     try {
       const servers = await this.client.list();
@@ -206,6 +219,15 @@ export class McpSettingsController {
         this.forgetOperation();
         this.patch({ operationId: null, operation: null, form: emptyForm(), screen: "list" });
         void this.read();
+      } else if (operation.state === "cancelled") {
+        this.forgetOperation();
+        this.patch({
+          operationId: null,
+          operation: null,
+          form: this.dropCredential(),
+          error: "Connection cancelled.",
+        });
+        void this.read();
       } else if (operation.state !== "failed") {
         this.schedule(operationId, token, 1000);
       }
@@ -260,8 +282,15 @@ export class McpSettingsController {
 
   private patch(update: Partial<McpSettingsSnapshot>): void {
     if (this.disposed) return;
+    const wasPending = this.pending;
     this.currentSnapshot = { ...this.currentSnapshot, ...update };
     for (const listener of this.listeners) listener();
+    if (wasPending && !this.pending && this.refreshAfterPending)
+      queueMicrotask(() => {
+        if (!this.refreshAfterPending) return;
+        this.refreshAfterPending = false;
+        if (!this.disposed && this.active) void this.read();
+      });
   }
 }
 

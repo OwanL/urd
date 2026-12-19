@@ -6,62 +6,64 @@ launch() {
   local copy=$1
   shift
   : >"$work/origin"
-  "${sandbox[@]}" URD_SKIP_CLI_SETUP="${skip:-}" /bin/bash -ec 'source ~/.bashrc; exec "$@"' bash \
-    "$copy/Start.sh" --no-open "$@" >"$work/origin" &
+  : >"$work/stderr"
+  "${sandbox[@]}" /bin/bash "$copy/Start.sh" --no-open "$@" >"$work/origin" 2>"$work/stderr" &
   server=$!
   await_ready '^http://127\.0\.0\.1:'
 }
 
-launch "$master"
-bound_to "$master"
-[[ $(cli status) == "$(<"$work/origin")" ]]
-# Materialize a second runnable build, without invoking build tools or restoring packages.
+check_ui_host() {
+  node --input-type=module - "$(<"$work/origin")" <<'NODE'
+import assert from 'node:assert/strict';
+
+const [origin] = process.argv.slice(2);
+const response = await fetch(`${origin}/health`, { signal: AbortSignal.timeout(5000) });
+assert.equal(response.status, 204, `Unexpected /health response: ${response.status}`);
+NODE
+}
+
 mkdir -p "$stage"
-cp -R "$master"/{Start.sh,app} "$stage/"
-bound_to "$master"
-cli stop
-await_exit
-launch "$stage"
-bound_to "$stage"
-cli logs >/dev/null
-cli stop
-await_exit
-# Keep the first launcher outside the server lease while a second cold start joins.
-sed -i '2i echo started >>"$HOME/spawns"; /bin/sleep 1' "$stage/Start.sh"
-cli start >"$work/restarted" &
-first=$!
-cli start >"$work/joined" &
-second=$!
-wait "$first"
-wait "$second"
-[[ $(<"$home/spawns") == started ]]
-cmp "$work/restarted" "$work/joined"
-cp "$master/Start.sh" "$stage/Start.sh"
-origin=$(<"$work/restarted")
-[[ $origin == http://127.0.0.1:* && $origin == "$(cli status)" ]]
-previous=$(server_pids "$stage")
-[[ -n $previous && $(cli start) == "$origin" && $(server_pids "$stage") == "$previous" ]]
-restarted=$(cli restart)
-[[ $restarted == http://127.0.0.1:* && $restarted == "$(cli status)" ]]
-[[ -n $(server_pids "$stage") && $(server_pids "$stage") != "$previous" ]]
-bound_to "$stage"
-cli stop
-skip=1 launch "$master"
-bound_to "$stage"
+cp -R -- "$master"/{Start.sh,app} "$stage/"
+launch "$master"
+check_ui_host
+
+# A second copy must not select another port or replace the default-profile server.
+status=0
+timeout 30 "${sandbox[@]}" /bin/bash "$stage/Start.sh" --no-open >"$work/second-origin" 2>"$work/second-stderr" || status=$?
+if [[ $status == 0 || $status == 124 || -n $(server_pids "$stage") ]]; then
+  echo 'A second portable copy started against the active profile.' >&2
+  exit 1
+fi
+[[ $(server_pids "$master") == "$server" ]]
+check_ui_host
+primary=$server
+default_origin=$(<"$work/origin")
+default_root="$home/.local/share/urd/profile"
+[[ $("${sandbox[@]}" "$home/.local/bin/urd" status) == "$default_origin" ]]
+
+# Urd Bash inherits its own profile, even when the default profile is also running.
+launch "$stage" --isolated-profile
+check_ui_host
+isolated=("$work"/urd-isolated-*)
+[[ ${#isolated[@]} == 1 && -d ${isolated[0]} ]]
+session=42c2ae43-cb1b-400e-95b8-b8b96ec3569f
+cli=("${sandbox[@]}" URD_PROFILE_ROOT="${isolated[0]}" URD_SESSION_ID="$session" "$stage/app/agent-bin/urd")
+[[ $("${cli[@]}" status) == "$(<"$work/origin")" ]]
+[[ $("${cli[@]}" status --data-root "$default_root") == "$default_origin" ]]
+[[ $("${cli[@]}" settings set maxSubagentDepth 37) == '{"saved":true}' ]]
+[[ $("${cli[@]}" settings) == *'"maxSubagentDepth":37'* ]]
+[[ $("${cli[@]}" settings --data-root "$default_root") != *'"maxSubagentDepth":37'* ]]
+[[ $("${cli[@]}" sql 'SELECT $session') == *"$session"* ]]
+if "${cli[@]}" sql 'SELECT $session' --data-root "$default_root" 2>"$work/sql-error"; then exit 1; fi
+grep -Fq '$session requires' "$work/sql-error"
+[[ $(<"$home/.local/bin/.urd-target") == "$master/app/Urd.Server" ]]
 kill "$server"
 await_exit
-launch "$master" --isolated-profile
-bound_to "$stage"
+[[ -z $(server_pids "$stage") ]]
+# Never silently fall back to the default after the inherited profile exits.
+if "${cli[@]}" status 2>"$work/status-error"; then exit 1; fi
+grep -q 'Could not verify' "$work/status-error"
+server=$primary
 kill "$server"
 await_exit
-# A non-portable owner revokes the earlier automatic start, even after exit.
-: >"$work/origin"
-"${sandbox[@]}" INVOCATION_ID=owned-test "$master/app/Urd.Server" --data-root "$home/.local/share/urd/profile" \
-  --port 0 --no-tray >"$work/origin" &
-server=$!
-await_ready '"event":"urd-ready"'
-cli status >/dev/null
-if cli stop 2>/dev/null; then exit 1; fi
-kill "$server"
-await_exit
-if cli start 2>/dev/null; then exit 1; fi
+[[ -z $(server_pids "$master") ]]

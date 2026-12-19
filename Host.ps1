@@ -1,4 +1,4 @@
-# Launch a supervised build from this source root. Use --standalone for CLI control.
+# Launch a supervised build from this source root. Use --standalone outside a service manager.
 $ErrorActionPreference = 'Stop'
 # Only resolve bootstrap inputs here. Pass all other options through to BuildHostOptions.
 function Get-HostPath([string]$Name, [string]$Default) {
@@ -41,7 +41,7 @@ if (!$node) { $node = 'node.exe' }
 $encoding = [Console]::OutputEncoding
 try {
   [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-  $selected = & $node (Join-Path $PSScriptRoot 'scripts\host-bootstrap.cjs') $builds $state
+  $selected = & $node (Join-Path $PSScriptRoot 'scripts\host-bootstrap.cjs') $builds $state $data $local
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
   [Console]::OutputEncoding = $encoding

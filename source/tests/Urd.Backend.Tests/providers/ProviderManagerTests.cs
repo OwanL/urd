@@ -290,6 +290,8 @@ public sealed class ProviderManagerTests {
       return providerDeniesAccess ? new(HttpStatusCode.Forbidden) : CatalogResponse("fixture-model");
     });
     var manager = Manager(store, handler);
+    int notifications = 0;
+    manager.CatalogRefreshed += () => notifications++;
     Task<ProviderModelCatalog>? first = null;
     Task<ProviderModelCatalog>? observer = null;
     try {
@@ -298,6 +300,9 @@ public sealed class ProviderManagerTests {
       await entered.Task.WaitAsync(TestTimeout);
       observer = manager.RefreshOrObserveModelCatalogAsync(connection.Id, CancellationToken.None);
       Assert.False(observer.IsCompleted);
+      var joined = await manager.StartModelCatalogRefreshAsync(connection.Id).WaitAsync(TestTimeout);
+      Assert.Equal(ProviderModelRefreshStatus.Running, joined.Status);
+      Assert.Equal(0, notifications);
       if (callerLeaves) {
         await caller.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TestTimeout));
@@ -313,10 +318,78 @@ public sealed class ProviderManagerTests {
         if (!callerLeaves)
           Assert.Same(await first.WaitAsync(TestTimeout), result);
       }
+      var status = await manager.GetModelCatalogRefreshStatusAsync(joined.OperationId);
+      Assert.Equal(providerDeniesAccess ? ProviderModelRefreshStatus.Failed : ProviderModelRefreshStatus.Completed, status.Status);
+      Assert.Equal(providerDeniesAccess ? 0 : 1, notifications);
       Assert.Single(handler.Requests);
     } finally {
       release.TrySetResult();
       await CloseAsync(manager, first, observer);
+    }
+  }
+
+  [Fact]
+  public async Task RemovalDuringCatalogNotificationInvalidatesOnlyTheActiveRefresh() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    var manager = Manager(store, new ScriptedOpenAIHandler(CatalogBody(), "application/json"));
+    Task? removal = null;
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
+      var started = await manager.StartModelCatalogRefreshAsync(connection.Id);
+      await WaitUntilAsync(async () => (await manager.GetModelCatalogRefreshStatusAsync(started.OperationId)).Status
+          != ProviderModelRefreshStatus.Running);
+      Assert.Equal(ProviderModelRefreshStatus.Completed, (await manager.GetModelCatalogRefreshStatusAsync(started.OperationId)).Status);
+
+      var invalidated = Signal();
+      manager.CatalogRefreshed += () => {
+        removal = manager.RemoveAsync(connection.Id);
+        invalidated.TrySetResult();
+      };
+      var next = await manager.StartModelCatalogRefreshAsync(connection.Id);
+      await invalidated.Task.WaitAsync(TestTimeout);
+      await removal!.WaitAsync(TestTimeout);
+      var result = await manager.GetModelCatalogRefreshStatusAsync(next.OperationId);
+      Assert.Equal(ProviderModelRefreshStatus.Failed, result.Status);
+      Assert.Equal(nameof(ProviderFailure.ConnectionChanged), result.Reason);
+      Assert.Equal(ProviderModelRefreshStatus.Completed, (await manager.GetModelCatalogRefreshStatusAsync(started.OperationId)).Status);
+    } finally {
+      await CloseAsync(manager, removal);
+    }
+  }
+
+  [Fact]
+  public async Task CatalogRefreshResultsExpireWithoutStartingMoreWork() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    var clock = new ManualProviderClock();
+    var handler = new ScriptedOpenAIHandler(CatalogBody(), "application/json");
+    var manager = new ProviderManager(store, () => new Uri("http://localhost:54321/api/providers/callback"),
+        handler, retryClock: clock);
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
+      async Task<Guid> RefreshAsync() {
+        var started = await manager.StartModelCatalogRefreshAsync(connection.Id);
+        await WaitUntilAsync(async () => (await manager.GetModelCatalogRefreshStatusAsync(started.OperationId)).Status
+            != ProviderModelRefreshStatus.Running);
+        return started.OperationId;
+      }
+
+      Guid first = await RefreshAsync();
+      Guid second = await RefreshAsync();
+      Guid latest = second;
+      for (int i = 0; i < 64; i++)
+        latest = await RefreshAsync();
+      await Assert.ThrowsAsync<KeyNotFoundException>(() => manager.GetModelCatalogRefreshStatusAsync(first));
+      await Assert.ThrowsAsync<KeyNotFoundException>(() => manager.GetModelCatalogRefreshStatusAsync(second));
+      clock.MoveWallTime(TimeSpan.FromHours(1));
+      clock.Advance(TimeSpan.FromMinutes(9));
+      Assert.Equal(ProviderModelRefreshStatus.Completed, (await manager.GetModelCatalogRefreshStatusAsync(latest)).Status);
+      clock.Advance(TimeSpan.FromMinutes(1));
+      await Assert.ThrowsAsync<KeyNotFoundException>(() => manager.GetModelCatalogRefreshStatusAsync(latest));
+      Assert.Equal(66, handler.Requests.Count);
+    } finally {
+      await CloseAsync(manager);
     }
   }
 

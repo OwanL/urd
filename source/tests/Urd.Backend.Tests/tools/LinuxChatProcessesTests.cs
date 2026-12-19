@@ -4,6 +4,8 @@ using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
+using Urd.Core.Execution;
+using Urd.Core.Providers;
 using Urd.Core.Tools;
 using Xunit;
 
@@ -24,11 +26,11 @@ public sealed class LinuxChatProcessesTests {
     using var folder = new LinuxShellTestFolder();
     var environment = EnvironmentVariables();
     environment["URD_SESSION_ID"] = "inherited";
-    environment["URD_SQL_ROOT"] = folder.Path;
+    environment["URD_PROFILE_ROOT"] = folder.Path;
     foreach (Guid id in new[] { Guid.NewGuid(), Guid.NewGuid() }) {
       await using var chat = new LinuxChatProcesses(Bash, SupervisorStartInfo, sessionId: id);
       using var output = new MemoryStream();
-      await using var call = chat.StartBash("printf '%s' \"$URD_SESSION_ID:$URD_SQL_ROOT\"", folder.Path,
+      await using var call = chat.StartBash("printf '%s' \"$URD_SESSION_ID:$URD_PROFILE_ROOT\"", folder.Path,
           environment, bytes => output.Write(bytes.Span));
       Assert.Equal(0, await call.WaitForExitAsync().WaitAsync(Deadline));
       Assert.Equal($"{id:D}:{folder.Path}", Encoding.UTF8.GetString(output.ToArray()));
@@ -214,6 +216,58 @@ public sealed class LinuxChatProcessesTests {
         await backend.WaitForExitAsync().WaitAsync(Deadline);
       }
     }
+  }
+
+  [Fact]
+  public async Task BashWorkdirOverridesOnlyOneCallAndResolvesFromTheSavedDirectory() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    const string child = "a dir with $spaces";
+    string absolute = Directory.CreateDirectory(Path.Combine(folder.Path, child)).FullName;
+    await using var chat = NewChat();
+    var tool = new BashTool(chat, EnvironmentVariables());
+    const string command = "printf '%s' \"$PWD\"";
+    Assert.Equal(absolute, await Run(new { command, workdir = child, background = true, timeoutSeconds = 10 }, true));
+    Assert.Equal(folder.Path, await Run(new { command }));
+    Assert.Equal(absolute, await Run(new { command, workdir = absolute, timeout = 10 }));
+    Assert.Equal(folder.Path, await Run(new { command }));
+
+    async Task<string> Run(object arguments, bool background = false) {
+      var call = new LlmToolCall("workdir", "bash", JsonSerializer.SerializeToElement(arguments));
+      var result = await ToolInvoker.InvokeAsync(Guid.NewGuid(), call, [tool], [AgentToolDeclaration.Create(tool)],
+          folder.Path, false, background, static () => false, CancellationToken.None).WaitAsync(Deadline);
+      Assert.NotNull(result);
+      Assert.False(result.Output.IsError, result.Output.Text);
+      return result.Output.Text;
+    }
+  }
+
+  [Theory]
+  [InlineData(null)]
+  [InlineData(1)]
+  [InlineData("")]
+  [InlineData("  ")]
+  [InlineData("bad\0path")]
+  [InlineData("missing")]
+  [InlineData("file.txt")]
+  public async Task InvalidWorkdirRejectsTheCallBeforeStartingBash(object? workdir) {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    await File.WriteAllTextAsync(Path.Combine(folder.Path, "file.txt"), "not a directory");
+    bool started = false;
+    await using var chat = new LinuxChatProcesses(Bash, () => {
+      started = true;
+      return SupervisorStartInfo();
+    });
+    var tool = new BashTool(chat, EnvironmentVariables());
+    var context = new ToolContext(folder.Path, Guid.NewGuid(), "workdir-test", false, _ => { });
+    JsonElement arguments = JsonSerializer.SerializeToElement(new { command = ":", workdir });
+    ToolOutput result = await tool.RunAsync(arguments, context, CancellationToken.None).WaitAsync(Deadline);
+    Assert.False(started);
+    Assert.True(result.IsError, result.Text);
+    Assert.Contains("workdir", result.Text, StringComparison.Ordinal);
   }
 
   [Theory]

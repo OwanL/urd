@@ -64,6 +64,7 @@ export class ProviderSettingsController {
     signIns: {},
     blockedSignIns: {},
     drafts: {},
+    reviewedConnections: {},
     add: { choice: "chatGpt", ...customDefaults },
     apiKey: "",
     confirmation: null,
@@ -80,6 +81,7 @@ export class ProviderSettingsController {
   private active = false;
   private visible = false;
   private readAbort: AbortController | null = null;
+  private refreshQueued = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly listeners = new Set<() => void>();
   private readonly client: ProviderSettingsClient;
@@ -304,6 +306,17 @@ export class ProviderSettingsController {
     if (this.canMutate) this.modelCommands.edit(settings, update);
   }
 
+  reviewConnection(id: string): void {
+    if (!this.canMutate || this.snapshot.confirmation) return;
+    const connection = this.snapshot.connections.find((item) => item.id === id);
+    if (!connection) return;
+    const notice = this.snapshot.notice;
+    this.patch({
+      reviewedConnections: { ...this.snapshot.reviewedConnections, [id]: connection },
+      ...(notice?.outcome === "conflict" && notice.connectionId === id ? { notice: null } : {}),
+    });
+  }
+
   setApiKey(apiKey: string): void {
     this.patch({ apiKey });
   }
@@ -329,6 +342,7 @@ export class ProviderSettingsController {
 
   async read(): Promise<void> {
     if (!this.canRead || this.readAbort) return;
+    this.refreshQueued = false;
     this.stopReads();
     const abort = new AbortController();
     this.readAbort = abort;
@@ -351,6 +365,17 @@ export class ProviderSettingsController {
         this.schedulePoll();
       }
     }
+  }
+
+  async refresh(): Promise<void> {
+    if (this.disposed || !this.active || !this.visible) return;
+    if (this.snapshot.pending !== null) {
+      this.refreshQueued = true;
+      return;
+    }
+    this.refreshQueued = false;
+    this.stopReads();
+    await this.read();
   }
 
   refreshAfterSecrets(): void {
@@ -390,9 +415,12 @@ export class ProviderSettingsController {
       changed = true;
       afterSuccess = () => options?.afterSuccess?.(result) ?? false;
     } catch (error) {
-      const notice = commandFailureNotice(operation, error);
+      const notice = commandFailureNotice(operation, error, options?.connectionId);
       if (notice.outcome === "rejected") this.patch({ notice });
-      else {
+      else if (notice.outcome === "conflict") {
+        this.patch({ notice });
+        changed = true;
+      } else {
         this.uncertainModelConnectionId = options?.modelConnectionId ?? null;
         this.patch({ notice, uncertain: true, connectionsReloadedAfterUncertainty: false });
         changed = true;
@@ -400,8 +428,9 @@ export class ProviderSettingsController {
     } finally {
       this.patch({ pending: null });
     }
-    if (changed && !afterSuccess?.()) this.changed();
-    if (changed && this.canRead) await this.read();
+    const refreshAfterCommand = changed && !afterSuccess?.();
+    if (refreshAfterCommand) this.changed();
+    if (this.canRead && (refreshAfterCommand || this.refreshQueued)) await this.refresh();
     else this.schedulePoll();
   };
 

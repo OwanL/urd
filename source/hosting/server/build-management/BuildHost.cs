@@ -47,24 +47,27 @@ internal static class BuildHost {
     Directory.CreateDirectory(options.DataRoot);
     Directory.CreateDirectory(Path.GetDirectoryName(options.StatePath)!);
     using var hostLease = ProfileLease.Acquire(Path.Combine(options.DataRoot, "urd-host.lock"));
-    ProfileLaunch.CheckPredecessor(options.DataRoot);
+    StandaloneLaunch.RejectResume();
+    bool firstRun = HostRecovery.Check(options.DataRoot, options.StatePath);
     using var stateLease = new FileStream(options.StatePath + ".host.lock",
         FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     var store = new BuildHostStateStore(options.StatePath);
-    using var control = options.Standalone ? new HostControl(options.DataRoot, hostLease, store) : null;
     string? hostId = HostBuildId(options.BuildsRoot);
-    IReadOnlyList<BuildEntry> builds = BuildCatalog.ListBuilds(options.BuildsRoot);
-    string? fallbackBuildId = hostId ?? (builds.Count > 0 ? builds[0].BuildId : null);
-    store.Update(state => state.CurrentBuildId is not null ? state : state with {
-      CurrentBuildId = fallbackBuildId ?? throw new InvalidOperationException("No valid build is available.")
-    });
+    if (firstRun) {
+      IReadOnlyList<BuildEntry> builds = BuildCatalog.ListBuilds(options.BuildsRoot);
+      string? initial = hostId ?? (builds.Count > 0 ? builds[0].BuildId : null);
+      store.Update(state => state.CurrentBuildId is not null ? state : state with {
+        CurrentBuildId = initial ?? throw new InvalidOperationException("No valid build is available.")
+      });
+    }
+    HostRecovery.Bind(options.DataRoot, options.StatePath, managed: !options.Standalone);
     BuildTrialState? interrupted = store.Read().ActiveTrial;
     if (interrupted is not null) {
       string attempt = interrupted.AttemptId;
       BuildHostState reconciled = store.Update(state => state.ActiveTrial?.AttemptId == attempt && state.ActiveTrial.Phase != BuildHostProtocol.Confirmed
           ? state with { ActiveTrial = state.ActiveTrial with { Phase = BuildHostProtocol.RollingBack } } : state);
       if (reconciled.ActiveTrial?.AttemptId == attempt && reconciled.ActiveTrial.Phase == BuildHostProtocol.Confirmed)
-        FinishConfirmed(store, reconciled.ActiveTrial);
+        FinishConfirmed(options.DataRoot, store, reconciled.ActiveTrial);
       else if (reconciled.ActiveTrial?.AttemptId == attempt && reconciled.ActiveTrial.Phase == BuildHostProtocol.RollingBack)
         RollBack(options, store, reconciled.ActiveTrial, RestartReason, null);
     }
@@ -77,7 +80,7 @@ internal static class BuildHost {
       BuildTrialState? trial = state.ActiveTrial;
       if (trial is not null && trial.Phase != BuildHostProtocol.Pending)
         throw new InvalidOperationException("Unexpected active build trial.");
-      if (control is not null && launchedAttempt != trial?.AttemptId && trial is not null)
+      if (options.Standalone && launchedAttempt != trial?.AttemptId && trial is not null)
         throw new InvalidOperationException("Trial did not originate from this host.");
       string id = trial?.CandidateBuildId ?? state.CurrentBuildId
           ?? throw new InvalidOperationException("No current build is selected.");
@@ -94,8 +97,7 @@ internal static class BuildHost {
         bool capturedByHost = false;
         if (capturedCookies is null) {
           using var lease = AcquireProfileLease(options.DataRoot, options.ProfileLeaseTimeout);
-          capturedCookies = BuildHostRestore.CaptureCookies(options.DataRoot,
-              BuildHostRestore.CookieBackupPath(trial.DbBackupPath));
+          capturedCookies = BuildHostRestore.CaptureCookies(options.DataRoot, trial);
           capturedByHost = true;
         }
         string attempt = trial.AttemptId;
@@ -107,12 +109,11 @@ internal static class BuildHost {
             ? state.ActiveTrial : null;
         if (trial is null) {
           if (capturedByHost)
-            BuildHostRestore.TryDeleteBackup(null, capturedCookies);
+            BuildHostRestore.TryDeleteCookieBackup(options.DataRoot, attempt, capturedCookies);
           throw new InvalidOperationException("Trial changed before startup.");
         }
       }
       using var child = new Process { StartInfo = StartInfo(options, executable, id, hostId, trial) };
-      control?.Prepare(child, id, trial?.AttemptId);
       launchedAttempt = null;
       var log = new BuildLog(64, 8192);
       var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -133,13 +134,6 @@ internal static class BuildHost {
         Task error = DrainAsync(child.StandardError, Console.Error, log);
         Task exited = child.WaitForExitAsync(CancellationToken.None);
         string? rollbackReason = null;
-        if (control?.Draining == true && trial is null) {
-          Task launch = await Task.WhenAny(ready.Task, exited, Task.Delay(options.StartupTimeout, stopping));
-          if (launch == ready.Task)
-            await control.ReadyAsync(child, stopping);
-          else
-            control.Reset();
-        }
         if (trial is not null) {
           Task started = await Task.WhenAny(ready.Task, exited, Task.Delay(options.StartupTimeout, stopping));
           if (!stopping.IsCancellationRequested && started == ready.Task) {
@@ -149,30 +143,21 @@ internal static class BuildHost {
                 ? current with { ActiveTrial = current.ActiveTrial with { Phase = BuildHostProtocol.AwaitingConfirmation,
                     ReadyAtUtc = now, DeadlineUtc = now + options.TrialTimeout } } : current);
             var elapsed = Stopwatch.StartNew();
-            if (control is not null)
-              await control.ReadyAsync(child, stopping);
             while (!stopping.IsCancellationRequested && !child.HasExited && elapsed.Elapsed < options.TrialTimeout) {
               BuildTrialState? current = store.Read().ActiveTrial;
               if (current is null || current.AttemptId != attempt || current.Phase == BuildHostProtocol.Confirmed ||
-                  (control is not null && current.Phase == BuildHostProtocol.RollingBack))
+                  options.Standalone && current.Phase == BuildHostProtocol.RollingBack)
                 break;
-              Task tick = Task.Delay(TimeSpan.FromMilliseconds(250), stopping);
-              if (control is null)
-                await Task.WhenAny(exited, tick);
-              else {
-                await control.WaitAsync(child, exited, tick, stopping);
-                if (control.Draining)
-                  break;
-              }
+              await Task.WhenAny(exited, Task.Delay(TimeSpan.FromMilliseconds(250), stopping));
             }
             BuildTrialState? latest = store.Read().ActiveTrial;
             if (latest?.AttemptId == attempt && latest.Phase == BuildHostProtocol.Confirmed) {
-              FinishConfirmed(store, latest);
+              FinishConfirmed(options.DataRoot, store, latest);
               trial = null;
             } else if (latest is null || latest.AttemptId != attempt) {
               trial = null;
-            } else if (!stopping.IsCancellationRequested && !child.HasExited && control?.Draining != true &&
-                (control is null || latest.Phase != BuildHostProtocol.RollingBack) && elapsed.Elapsed >= options.TrialTimeout) {
+            } else if (!stopping.IsCancellationRequested && !child.HasExited &&
+                (!options.Standalone || latest.Phase != BuildHostProtocol.RollingBack) && elapsed.Elapsed >= options.TrialTimeout) {
               rollbackReason = "Confirmation timed out (dead-man's-switch)";
             }
           } else if (!stopping.IsCancellationRequested && started != exited) {
@@ -190,7 +175,7 @@ internal static class BuildHost {
               ? current with { ActiveTrial = current.ActiveTrial with { Phase = BuildHostProtocol.RollingBack } } : current);
           if (state.ActiveTrial?.AttemptId != attempt || state.ActiveTrial.Phase != BuildHostProtocol.RollingBack) {
             if (state.ActiveTrial?.Phase == BuildHostProtocol.Confirmed)
-              FinishConfirmed(store, state.ActiveTrial);
+              FinishConfirmed(options.DataRoot, store, state.ActiveTrial);
             trial = null;
             rollbackReason = null;
           }
@@ -199,8 +184,6 @@ internal static class BuildHost {
           await StopAsync(child);
         else {
           Task signal = Task.Delay(Timeout.InfiniteTimeSpan, stopping);
-          if (control is not null && !control.Draining)
-            await control.WaitAsync(child, exited, signal, stopping);
           await Task.WhenAny(exited, signal);
         }
         if (stopping.IsCancellationRequested)
@@ -209,39 +192,23 @@ internal static class BuildHost {
         if (stopping.IsCancellationRequested)
           return 0;
         int code = child.ExitCode;
-        // A failed drain is not permission to restore over the profile or launch another child.
-        if (control?.ObserveExit(code, timedOut: rollbackReason is not null) == false)
-          return 1;
         if (trial is not null) {
           BuildTrialState? latest = store.Read().ActiveTrial;
           if (latest?.AttemptId == trial.AttemptId && latest.Phase == BuildHostProtocol.Confirmed) {
-            FinishConfirmed(store, latest);
+            FinishConfirmed(options.DataRoot, store, latest);
           } else if (latest?.AttemptId == trial.AttemptId) {
             string attempt = trial.AttemptId;
             state = store.Update(current => current.ActiveTrial?.AttemptId == attempt && current.ActiveTrial.Phase != BuildHostProtocol.Confirmed
                 ? current with { ActiveTrial = current.ActiveTrial with { Phase = BuildHostProtocol.RollingBack } } : current);
             if (state.ActiveTrial?.AttemptId == attempt && state.ActiveTrial.Phase == BuildHostProtocol.RollingBack) {
-              rollbackReason ??= (code == BuildHostProtocol.RollbackRequestedExitCode || control?.Stopping == true || control?.Restarting == true) ? "Rolled back by user" : $"Candidate exited with code {code} during trial";
+              rollbackReason ??= code == BuildHostProtocol.RollbackRequestedExitCode ? "Rolled back by user" : $"Candidate exited with code {code} during trial";
               RollBack(options, store, state.ActiveTrial, rollbackReason, log.Snapshot());
-              if (control?.Restarting == true && !control.Restored(trial))
-                return 1;
-              if (control?.Stopping != true)
-                continue;
+              continue;
             }
             if (state.ActiveTrial?.AttemptId == attempt && state.ActiveTrial.Phase == BuildHostProtocol.Confirmed)
-              FinishConfirmed(store, state.ActiveTrial);
+              FinishConfirmed(options.DataRoot, store, state.ActiveTrial);
           }
         }
-        if (control?.Stopping == true) {
-          if (trial is not null && !control.Restored(trial))
-            return 1;
-          await stateLease.DisposeAsync();
-          await hostLease.DisposeAsync();
-          await control.StoppedAsync();
-          return 0;
-        }
-        if (control?.Restarting == true)
-          continue;
         if (code == BuildHostProtocol.SwitchRequestedExitCode) {
           var pending = store.Read().ActiveTrial;
           if (pending?.Phase == BuildHostProtocol.Pending) {
@@ -283,8 +250,7 @@ internal static class BuildHost {
       start.ArgumentList.Add(Urd.Launcher.LauncherPipeName.ForProfile(options.DataRoot));
     }
     if (options.GitBash is not null) { start.ArgumentList.Add("--git-bash"); start.ArgumentList.Add(options.GitBash); }
-    ProfileLaunch.PrepareChild(start, options);
-    start.Environment.Remove(BuildHostProtocol.Generation);
+    StandaloneLaunch.PrepareChild(start, options);
     start.Environment[BuildHostProtocol.State] = options.StatePath;
     start.Environment[BuildHostProtocol.BuildsRoot] = options.BuildsRoot;
     start.Environment[BuildHostProtocol.SourceRoot] = options.SourceRoot;
@@ -322,21 +288,21 @@ internal static class BuildHost {
     }
   }
 
-  private static void FinishConfirmed(BuildHostStateStore store, BuildTrialState trial) {
+  private static void FinishConfirmed(string dataRoot, BuildHostStateStore store, BuildTrialState trial) {
     BuildHostState result = store.Update(state => state.ActiveTrial?.AttemptId == trial.AttemptId && state.ActiveTrial.Phase == BuildHostProtocol.Confirmed
         ? state.Promote(trial) : state);
     if (result.ActiveTrial?.AttemptId != trial.AttemptId)
-      BuildHostRestore.TryDeleteBackup(trial.DbBackupPath, trial.CookieBackup);
+      BuildHostRestore.TryDeleteBackup(dataRoot, trial);
   }
 
   private static void RollBack(BuildHostOptions options, BuildHostStateStore store, BuildTrialState trial, string reason, string? tail) {
     using var lease = AcquireProfileLease(options.DataRoot, options.ProfileLeaseTimeout);
-    BuildHostRestore.Profile(options.DataRoot, trial.DbBackupPath, trial.CookieBackup);
+    BuildHostRestore.Profile(options.DataRoot, trial);
     BuildHostState result = store.Update(state => state.ActiveTrial?.AttemptId == trial.AttemptId
         ? state with { CurrentBuildId = trial.PreviousBuildId, ActiveTrial = null,
             LastOutcome = new(trial.AttemptId, trial.CandidateBuildId, trial.PreviousBuildId, "rolled-back", reason, DateTimeOffset.UtcNow, tail) } : state);
     if (result.ActiveTrial?.AttemptId != trial.AttemptId)
-      BuildHostRestore.TryDeleteBackup(trial.DbBackupPath, trial.CookieBackup);
+      BuildHostRestore.TryDeleteBackup(options.DataRoot, trial);
   }
 
   private static FileStream AcquireProfileLease(string dataRoot, TimeSpan timeout) {

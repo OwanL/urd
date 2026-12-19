@@ -10,6 +10,13 @@ internal sealed partial class McpConnections {
   private bool lanPaused;
   private int activeAgentOperations;
 
+  internal bool AgentToolsPaused {
+    get {
+      lock (gate)
+        return lanPaused || stopping;
+    }
+  }
+
   private SemaphoreSlim ServerMutex(Guid id) => serverLocks[(int)((uint)id.GetHashCode() % serverLocks.Length)];
 
   internal IDisposable PauseAgentToolsForLan() {

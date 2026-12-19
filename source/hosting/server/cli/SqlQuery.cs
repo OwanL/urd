@@ -165,8 +165,11 @@ internal static class SqlQuery {
       return ReadOnly;
     if (message.StartsWith("no such table:", StringComparison.Ordinal))
       return "No such table or view in the selected database. Check --tables. Only read-only queries are allowed.";
-    if (message.Length > 256 || message.Any(char.IsControl))
-      return "Invalid read-only query. Check the syntax and selected database schema.";
-    return $"SQLite could not run the read-only query: {message}";
+    // SQLite diagnostics can quote tokens from private stdin. Return only known, fixed messages.
+    if (message.EndsWith(": syntax error", StringComparison.Ordinal) || message == "incomplete input")
+      return "SQL syntax error. Check the read-only query.";
+    if (message.StartsWith("no such column:", StringComparison.Ordinal))
+      return "No such column. Check --schema for the selected database.";
+    return "Invalid read-only query. Check the syntax and selected database schema.";
   }
 }

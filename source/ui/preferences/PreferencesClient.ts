@@ -100,6 +100,7 @@ export interface SavedSourcePathRule {
 
 export interface Preferences {
   readonly workingDirectory: string | null;
+  readonly savedWorkingDirectory: string | null;
   readonly compactionTriggerTokenCount: number | null;
   readonly modelChoices: AuxiliaryModelPreferences;
   readonly protectedResources: ProtectedResourcePreferences;
@@ -148,20 +149,26 @@ export class PreferencesClient {
     return this.post("source-path-rule/remove", rule);
   }
 
-  setWorkingDirectory(workingDirectory: string | null): Promise<Preferences> {
-    return this.post("working-directory", { workingDirectory });
+  setWorkingDirectory(
+    workingDirectory: string | null,
+    expected: string | null,
+  ): Promise<Preferences> {
+    return this.post("working-directory", { workingDirectory, expected });
   }
 
-  setCompactionTriggerTokenCount(compactionTriggerTokenCount: number | null): Promise<Preferences> {
-    return this.post("compaction-trigger", { compactionTriggerTokenCount });
+  setCompactionTriggerTokenCount(
+    compactionTriggerTokenCount: number | null,
+    expected: number | null,
+  ): Promise<Preferences> {
+    return this.post("compaction-trigger", { compactionTriggerTokenCount, expected });
   }
 
-  setModelChoice(purpose: AuxiliaryModelPurpose, choice: ModelChoice): Promise<Preferences> {
-    return this.post("model-choice", { purpose, choice });
-  }
-
-  setBucketModels(bucket: ModelBucket, models: readonly ConfiguredModel[]): Promise<Preferences> {
-    return this.post("model-bucket", { bucket, models });
+  setModelChoice(
+    purpose: AuxiliaryModelPurpose,
+    choice: ModelChoice,
+    expected: ModelChoice,
+  ): Promise<Preferences> {
+    return this.post("model-choice", { purpose, choice, expected });
   }
 
   editBucketModels(
@@ -191,8 +198,8 @@ export class PreferencesClient {
     return this.post("ui", patch);
   }
 
-  setMaxSubagentDepth(maxSubagentDepth: number): Promise<Preferences> {
-    return this.post("subagent-depth", { maxSubagentDepth });
+  setMaxSubagentDepth(maxSubagentDepth: number, expected: number): Promise<Preferences> {
+    return this.post("subagent-depth", { maxSubagentDepth, expected });
   }
 
   setProtectedItems(

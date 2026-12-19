@@ -271,8 +271,8 @@ try {
   const catalog = await api(`/api/providers/${connection.id}/models/refresh`, {});
   assert.deepEqual(catalog.models.map(item => item.id), [model]);
   await api(`/api/providers/${connection.id}/model-settings`, { connectionId: connection.id, modelId: model, family: 'other', supportsImages: false, contextWindow: 32768, familyExplicit: true });
-  for (const bucket of ['small', 'medium', 'large']) await api('/api/preferences/model-bucket', { bucket, models: [{ connectionId: connection.id, modelId: model }] });
-  await api('/api/preferences/working-directory', { workingDirectory: work });
+  for (const bucket of ['small', 'medium', 'large']) await api('/api/preferences/model-bucket/edit', { bucket, expected: [], models: [{ connectionId: connection.id, modelId: model }] });
+  await api('/api/preferences/working-directory', { workingDirectory: work, expected: null });
   await api('/api/setup/complete', {});
   const { sessionId } = await api('/api/sessions', {});
   const state = await api(`/api/sessions/${sessionId}/snapshot`);

@@ -112,7 +112,7 @@ internal static class WindowsCommandSetup {
     store.WriteReceipt(StateValue, JsonSerializer.Serialize(nextState));
     Directory.CreateDirectory(directory);
     CheckDirectory(directory);
-    // Keep a stable dispatcher. On Windows it may still be executing during `urd start`.
+    // Keep a stable dispatcher while the server is running.
     if (oldHash is null)
       AtomicWrite(command, temporary => File.Copy(launcher, temporary), overwrite: false);
     if (target != oldTarget)

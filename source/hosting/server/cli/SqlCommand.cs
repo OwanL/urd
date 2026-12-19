@@ -35,7 +35,7 @@ internal static class SqlCommand {
 
   internal static async Task<int> RunAsync(string[] args, string? root, TextWriter output, TextWriter error,
       TextReader? input = null) {
-    if (args is ["--help"]) {
+    if (args is ["--help" or "-h"]) {
       await output.WriteLineAsync(Help);
       return 0;
     }
@@ -72,7 +72,7 @@ internal static class SqlCommand {
     };
     if (string.IsNullOrWhiteSpace(query) || query.Contains('\0'))
       return Fail("Expected one query, --tables or --schema [table]. See urd sql --help.");
-    string? inherited = Environment.GetEnvironmentVariable("URD_SQL_ROOT");
+    string? inherited = Environment.GetEnvironmentVariable(ProfileCommand.RootVariable);
     string session = inherited is not null && Path.IsPathFullyQualified(inherited) && ProfileChannel.SameDirectory(root, inherited)
         ? Environment.GetEnvironmentVariable("URD_SESSION_ID") ?? "" : "";
     string[] request = ["sql", target, query, session, args.Length == 2 ? args[1] : ""];

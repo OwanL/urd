@@ -19,7 +19,7 @@ internal sealed record BuildHostOptions(
         throw new ArgumentException($"Duplicate option '{name}'.");
       if (name == "--standalone") {
         if (!StandaloneLaunch.Allowed())
-          throw new ArgumentException("Standalone control is unavailable for a managed launch.");
+          throw new ArgumentException("Standalone mode is unavailable for a managed launch.");
         continue;
       }
       if (name == "--no-tray") {

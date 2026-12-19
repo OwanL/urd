@@ -20,7 +20,11 @@ function cacheFor(client: SessionClient) {
 function remember(client: SessionClient, key: string, child: SubagentCall) {
   const cache = cacheFor(client);
   cache.delete(key);
-  cache.set(key, child);
+  // Keep the preview and metrics across remounts, but never replay a live phase.
+  cache.set(
+    key,
+    child.live ? { ...child, phaseLabel: null, waitingForBackgroundTools: false } : child,
+  );
   if (cache.size > maxCachedChildren) cache.delete(cache.keys().next().value!);
 }
 
@@ -44,15 +48,15 @@ export function useSubagentCall(
     () => ({ client, sessionId, requestId, callId, key }),
     [client, sessionId, requestId, callId, key],
   );
-  const [resolved, setResolved] = useState<{ key: string; child: SubagentCall } | null>(() => {
-    const child = cacheFor(client).get(key);
-    return child ? { key, child } : null;
-  });
+  const [resolved, setResolved] = useState<{ key: string; child: SubagentCall } | null>(null);
   const child = resolved?.key === key ? resolved.child : (cacheFor(client).get(key) ?? null);
 
   useEffect(() => {
     // The transcript publishes the link on creation. A call can fail before it has a child.
-    if (!visible || !childId || (!started && !isClosed)) return;
+    if (!visible || !childId || (!started && !isClosed)) {
+      setResolved(null);
+      return;
+    }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
@@ -65,8 +69,9 @@ export function useSubagentCall(
       void lookup.client
         .getSubagentForCall(lookup.sessionId, lookup.requestId, lookup.callId, controller.signal)
         .then((link) => {
-          if (controller.signal.aborted || !link) return;
-          if (link.parentId !== lookup.sessionId || link.id !== childId) return;
+          if (controller.signal.aborted) return;
+          if (!link || link.parentId !== lookup.sessionId || link.id !== childId)
+            return setResolved(null);
           const current = lastLink;
           const updated: SubagentCall = current
             ? {
@@ -77,6 +82,7 @@ export function useSubagentCall(
                 contextUsage: link.contextUsage ?? current.contextUsage ?? null,
                 contextWindow: link.contextWindow ?? current.contextWindow ?? null,
                 activity: link.activity ?? current.activity ?? null,
+                phaseLabel: link.phaseLabel ?? null,
                 backgroundTools:
                   link.backgroundTools !== undefined
                     ? link.backgroundTools
@@ -91,8 +97,9 @@ export function useSubagentCall(
             timer = setTimeout(read, 2_000);
         })
         .catch((failure: unknown) => {
+          if (controller.signal.aborted) return;
+          setResolved(null);
           if (
-            !controller.signal.aborted &&
             (!isClosed || lastLink?.live || attempt < childRetryDelays.length) &&
             (!(failure instanceof RequestError) || failure.status >= 500)
           )

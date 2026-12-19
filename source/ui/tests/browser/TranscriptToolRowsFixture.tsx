@@ -221,7 +221,7 @@ render(
         path: null,
       }}
       root={null}
-      paused
+      paused={false}
     />
     <ToolRow
       tool={{

@@ -1,5 +1,9 @@
+import { createContext } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { TranscriptImageBlobs } from "./TranscriptImageBlobs.ts";
+
+// Rows can outlive the connection or execution that reported them as running.
+export const LiveExecutionContext = createContext<string | null>(null);
 
 // The staged subtree keeps its host and props when revealed. Only leaves that
 // need external resources subscribe to activation; static markup stays mounted.

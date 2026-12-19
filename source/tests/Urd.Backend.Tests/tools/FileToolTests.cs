@@ -110,7 +110,7 @@ public sealed class FileToolTests : IDisposable {
 
   [Theory]
   [InlineData(false, "")]
-  [InlineData(true, "Edit 2: ")]
+  [InlineData(true, "Edit 2 of 2: ")]
   public async Task AmbiguousEditReportsFirstTwoMatchingLines(bool batch, string prefix) {
     string path = Path.Combine(directory, "ambiguous.txt");
     byte[] original = Encoding.UTF8.GetBytes("header\r\ntarget\r\nmiddle\r\ntarget\r\ntarget\r\n");
@@ -121,6 +121,43 @@ public sealed class FileToolTests : IDisposable {
     Assert.True(result.IsError, result.Text);
     Assert.Equal($"edit failed: {prefix}oldText matches more than once (first matches: lines 2 and 4). "
         + "Include more surrounding text. No changes were written.", result.Text);
+    Assert.Equal(original, await File.ReadAllBytesAsync(path));
+  }
+
+  [Theory]
+  [InlineData("null", "Expected an object.")]
+  [InlineData("{}", "oldText is required.")]
+  [InlineData("""{"oldText":"", "newText":"x"}""", "oldText must not be empty.")]
+  [InlineData("""{"oldText":"middle", "newText":false}""", "newText must be a string.")]
+  [InlineData("""{"oldText":"changed", "newText":"x"}""", "oldText was not found in the original file.")]
+  public async Task FailedEditIdentifiesItsPositionWithoutApplyingEarlierEdits(string invalid, string reason) {
+    string path = Path.Combine(directory, "batch.txt");
+    byte[] original = Encoding.UTF8.GetBytes("first\r\nmiddle\r\nlast\r\n");
+    await File.WriteAllBytesAsync(path, original);
+    object[] edits = [new { oldText = "last", newText = "changed" }, JsonElement.Parse(invalid),
+        new { oldText = "first", newText = "start" }];
+    var result = await Run(new EditTool(files), new { path, edits });
+    Assert.True(result.IsError, result.Text);
+    Assert.StartsWith($"edit failed: Edit 2 of 3: {reason} No changes were written.", result.Text, StringComparison.Ordinal);
+    Assert.Equal(original, await File.ReadAllBytesAsync(path));
+  }
+
+  [Fact]
+  public async Task OverlapReportsBothInputPositionsAfterSortingByFileOffset() {
+    string path = Path.Combine(directory, "overlap.txt");
+    byte[] original = Encoding.UTF8.GetBytes("first\r\nmiddle\r\nlast\r\n");
+    await File.WriteAllBytesAsync(path, original);
+    var result = await Run(new EditTool(files), new {
+      path,
+      edits = new[] {
+        new { oldText = "ddle", newText = "one" },
+        new { oldText = "first", newText = "two" },
+        new { oldText = "middle\nlast", newText = "three" }
+      }
+    });
+    Assert.True(result.IsError, result.Text);
+    Assert.Contains("Edits 1 and 3 overlap in the original file.", result.Text, StringComparison.Ordinal);
+    Assert.Contains("No changes were written.", result.Text, StringComparison.Ordinal);
     Assert.Equal(original, await File.ReadAllBytesAsync(path));
   }
 

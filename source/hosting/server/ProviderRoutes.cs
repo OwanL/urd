@@ -36,11 +36,17 @@ internal static class ProviderRoutes {
     routes.MapGet("/{connectionId:guid}", async (HttpContext http, Guid connectionId) =>
         Results.Ok(await providers.GetAsync(connectionId, http.RequestAborted)));
     routes.MapPost("/{connectionId:guid}/rename", async (HttpContext http, Guid connectionId) => {
-      NameRequest body = await ReadAsync<NameRequest>(http);
-      return Results.Ok(await providers.RenameAsync(connectionId, body.Name));
+      var body = await ReadAsync<RenameRequest>(http);
+      if (body.ExpectedName is null)
+        return Results.BadRequest();
+      return Results.Ok(await providers.RenameAsync(connectionId, body.Name, body.ExpectedName));
     });
-    routes.MapPost("/{connectionId:guid}/custom-settings", async (HttpContext http, Guid connectionId) =>
-        Results.Ok(await providers.UpdateCustomAsync(connectionId, await ReadAsync<CustomProviderSettings>(http))));
+    routes.MapPost("/{connectionId:guid}/custom-settings", async (HttpContext http, Guid connectionId) => {
+      var edit = await ReadAsync<CustomProviderEdit>(http);
+      if (edit.Expected?.Id != connectionId)
+        return Results.BadRequest();
+      return Results.Ok(await providers.UpdateCustomAsync(edit.Expected, edit.Settings));
+    });
     routes.MapPost("/{connectionId:guid}/remove", async (HttpContext http, Guid connectionId) => {
       await HttpJson.RequireEmptyAsync(http.Request, http.RequestAborted);
       await providers.RemoveAsync(connectionId);
@@ -148,7 +154,9 @@ internal static class ProviderRoutes {
   private static bool CanHaveBody(HttpContext http) =>
       http.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true;
 
+  internal sealed record CustomProviderEdit(ProviderConnection Expected, CustomProviderSettings Settings);
   private sealed record NameRequest(string Name);
+  private sealed record RenameRequest(string Name, string ExpectedName);
   private sealed record ModelTestRequest(string ModelId);
   private sealed record ApiKeyRequest(ProviderConnection Connection, string ApiKey) {
     public override string ToString() => "[API key request]";

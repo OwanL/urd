@@ -53,6 +53,7 @@ export interface SessionEventCallbacks {
   error?(message: string): void;
   provisioning?(stage: BrowserProvisioningStage, detail: string | null): void;
   providerHealthAttention?(): void;
+  profileConfigurationChanged?(): void;
   snoozeChanged?(): void;
   workspaceTabsChanged?(): void;
   workspaceTabReturned?(sessionId: string, revision: number): void;
@@ -331,6 +332,11 @@ export class SessionEvents {
 
     if (message.event === "provider-health") {
       this.call(() => this.callbacks.providerHealthAttention?.());
+      return;
+    }
+
+    if (message.event === "profile-configuration-changed") {
+      this.call(() => this.callbacks.profileConfigurationChanged?.());
       return;
     }
 

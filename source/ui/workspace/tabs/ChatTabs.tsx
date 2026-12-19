@@ -504,7 +504,7 @@ export function ChatTabs({
                 ?
               </span>
             ) : busy ? (
-              <span class="tab-activity-dot" />
+              <span class="activity-dot" />
             ) : null}
           </span>
         )}

@@ -11,7 +11,6 @@ public sealed class LauncherOptionsTests {
     var options = LauncherOptions.Parse([], local);
 
     Assert.Equal(Path.Combine(local, "Urd", "profile"), options.DataRoot);
-    Assert.False(options.IsolatedProfile);
     Assert.True(options.DefaultProfile);
     Assert.False(options.NoOpen);
     Assert.False(options.NoTray);
@@ -27,7 +26,6 @@ public sealed class LauncherOptionsTests {
         ["--no-tray", "--data-root", profile, "--staged", "--no-open"], local);
 
     Assert.Equal(Path.GetFullPath(profile), options.DataRoot);
-    Assert.False(options.IsolatedProfile);
     Assert.False(options.DefaultProfile);
     Assert.True(options.NoOpen);
     Assert.True(options.NoTray);
@@ -44,7 +42,7 @@ public sealed class LauncherOptionsTests {
     var second = LauncherOptions.Parse(["--isolated-profile"], "", temporary);
 
     Assert.False(first.DefaultProfile);
-    Assert.True(first.IsolatedProfile);
+    Assert.False(second.DefaultProfile);
     Assert.True(first.NoOpen);
     Assert.Equal(temporary, Path.GetDirectoryName(first.DataRoot));
     Assert.StartsWith("urd-isolated-", Path.GetFileName(first.DataRoot), StringComparison.Ordinal);

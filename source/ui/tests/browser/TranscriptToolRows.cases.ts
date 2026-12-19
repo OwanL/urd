@@ -32,6 +32,7 @@ void test("transcript rows batch drafts, pair subagent results, and keep metrics
   assert.doesNotMatch(await drafts.nth(1).innerText(), /private/);
   assert.equal(await browser.getByRole("img", { name: "Background call" }).count(), 0);
   const background = page.locator('[data-tool-call-id="background-call"]');
+  assert.equal(await background.getByRole("img", { name: "Running" }).count(), 0);
   const glyph = background.getByRole("img", { name: "Background call" });
   await glyph.waitFor();
   assert.match(await glyph.locator("+ .tool-row-time").innerText(), /\ds$/);

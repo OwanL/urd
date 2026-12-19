@@ -1,6 +1,7 @@
 import type { SubagentCall, SubagentCostAmount } from "../../sessions/SubagentCall.ts";
 import type { TranscriptToolFacts } from "../../sessions/transcript/Messages.ts";
 import { formatCostUsd } from "../../usage/UsagePresentation.ts";
+import { formatLiveDuration } from "../LiveDuration.ts";
 
 export function shortSubagentModel(name: string): string {
   return name.replace(/^Claude[ -](?=(?:Opus|Sonnet|Haiku)\b)/i, "");
@@ -9,15 +10,6 @@ export function shortSubagentModel(name: string): string {
 export function subagentCostLabel(amount: SubagentCostAmount): string {
   const value = formatCostUsd(amount.usd);
   return amount.usd !== null && Number.isFinite(amount.usd) && amount.partial ? `~${value}` : value;
-}
-
-export function subagentDuration(milliseconds: number): string {
-  const seconds = Math.floor(milliseconds / 1_000);
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
 export function subagentElapsed(
@@ -48,7 +40,7 @@ export function subagentElapsed(
     return { text: "—", description, running };
   }
 
-  const duration = subagentDuration(milliseconds);
+  const duration = formatLiveDuration(milliseconds);
   const scope = incomplete ? "Elapsed time incomplete" : "Elapsed time";
   return {
     text: incomplete ? `≥${duration}` : duration,

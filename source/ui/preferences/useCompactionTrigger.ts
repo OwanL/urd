@@ -1,26 +1,16 @@
-import { useCallback } from "preact/hooks";
 import { defaultCompactionTriggerTokenCount } from "./CompactionTrigger.ts";
 import type { PreferencesState } from "./usePreferences.ts";
 import { useSliderPreference } from "./useSliderPreference.ts";
 
 export function useCompactionTrigger(state: PreferencesState) {
-  const saved =
-    state.preferences?.compactionTriggerTokenCount ?? defaultCompactionTriggerTokenCount;
-  const { saveCompactionTriggerTokenCount } = state;
-  const save = useCallback(
-    (tokens: number) =>
-      saveCompactionTriggerTokenCount(
-        tokens === defaultCompactionTriggerTokenCount ? null : tokens,
-      ),
-    [saveCompactionTriggerTokenCount],
-  );
   const { value, ...controls } = useSliderPreference(
     state,
     "compactionTriggerTokenCount",
-    saved,
-    save,
+    state.preferences?.compactionTriggerTokenCount,
+    state.saveCompactionTriggerTokenCount,
+    (tokens) => (tokens === defaultCompactionTriggerTokenCount ? null : tokens),
   );
-  return { tokens: value ?? saved, ...controls };
+  return { tokens: value ?? defaultCompactionTriggerTokenCount, ...controls };
 }
 
 export type CompactionTrigger = ReturnType<typeof useCompactionTrigger>;

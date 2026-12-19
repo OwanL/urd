@@ -87,6 +87,31 @@ public sealed class BuildRoutesTests {
   }
 
   [Theory]
+  [InlineData("database")]
+  [InlineData("cookies")]
+  public async Task ConfirmDoesNotDeleteDamagedBackupPaths(string damagedPath) {
+    using var fixture = new Fixture();
+    fixture.AddBuild("old");
+    fixture.AddBuild("new");
+    BuildTrialState trial = fixture.Trial(DateTimeOffset.UtcNow.AddMinutes(1));
+    string external = System.IO.Path.Combine(fixture.Root, "not-a-host-backup");
+    await File.WriteAllTextAsync(external, "must remain untouched");
+    if (damagedPath == "database")
+      trial = trial with { DbBackupPath = external };
+    else
+      trial = trial with { CookieBackup = new BuildCookieBackup(true, external) };
+    fixture.Store.Update(_ => new("old", null, trial));
+    if (damagedPath == "cookies")
+      await File.WriteAllTextAsync(trial.DbBackupPath, "database backup");
+    await using var management = fixture.Management();
+
+    Assert.Equal(200, StatusCode(await management.ConfirmAsync()));
+    Assert.Equal("must remain untouched", await File.ReadAllTextAsync(external));
+    if (damagedPath == "cookies")
+      Assert.True(File.Exists(trial.DbBackupPath));
+  }
+
+  [Theory]
   [InlineData(BuildHostProtocol.AwaitingConfirmation, -60)]
   [InlineData(BuildHostProtocol.RollingBack, 60)]
   [InlineData(BuildHostProtocol.Starting, 60)]
@@ -245,6 +270,7 @@ public sealed class BuildRoutesTests {
     internal BuildHostStateStore Store { get; }
     internal string DatabasePath => System.IO.Path.Combine(root, "urd.sqlite");
     internal string CookiePath => System.IO.Path.Combine(root, BuildHostRestore.CookieFileName);
+    private const string AttemptId = "0123456789abcdef0123456789abcdef";
 
     internal void AddBuild(string id) {
       string app = System.IO.Path.Combine(BuildDirectory(id), "app");
@@ -259,14 +285,15 @@ public sealed class BuildRoutesTests {
     internal Fixture() {
       Directory.CreateDirectory(root);
       Store = new BuildHostStateStore(System.IO.Path.Combine(root, "state.json"));
+      Directory.CreateDirectory(System.IO.Path.Combine(root, "host-backups"));
     }
 
-    internal BuildTrialState Trial(DateTimeOffset deadline) => new("attempt", "new", "old", DateTimeOffset.UtcNow,
+    internal BuildTrialState Trial(DateTimeOffset deadline) => new(AttemptId, "new", "old", DateTimeOffset.UtcNow,
         DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, deadline, BuildHostProtocol.AwaitingConfirmation,
-        System.IO.Path.Combine(root, "backup.sqlite"));
+        BuildHostRestore.DatabaseBackupPath(root, AttemptId));
 
     internal BuildManagement Management(string? dataRoot = null) => new(dataRoot ?? root, () => Task.FromResult(0), () => ShutdownRequested = true,
-        System.IO.Path.Combine(root, "state.json"), root, null, "new", "attempt", "host");
+        System.IO.Path.Combine(root, "state.json"), root, null, "new", AttemptId, "host");
 
     public void Dispose() => Directory.Delete(root, recursive: true);
   }

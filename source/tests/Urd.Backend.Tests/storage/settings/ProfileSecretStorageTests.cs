@@ -190,7 +190,7 @@ public sealed class ProfileSecretStorageTests {
       Assert.False(status.RequiresSignIn);
       Assert.False((await manager.GetCredentialStatusAsync(anonymous.Id)).CredentialsUnavailable);
       Assert.Single((await manager.GetModelCatalogAsync(authenticated.Id)).Models);
-      Assert.Equal("Renamed", (await manager.RenameAsync(authenticated.Id, "Renamed")).Name);
+      Assert.Equal("Renamed", (await manager.RenameAsync(authenticated.Id, "Renamed", authenticated.Name)).Name);
       var rejected = await Assert.ThrowsAsync<ProviderOperationException>(() => manager.SetApiKeyAsync(authenticated, "replacement"));
       Assert.Equal(ProviderFailure.CredentialsUnavailable, rejected.Failure);
       Assert.Empty(handler.Requests);

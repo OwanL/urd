@@ -48,6 +48,27 @@
   box-sizing: border-box;
 }
 
+.activity-dot {
+  display: block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--accent);
+}
+
+:where(:root:not([data-reduced-motion])) .activity-dot {
+  animation: activity-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes activity-pulse {
+  50% {
+    opacity: 0.55;
+    transform: scale(0.78);
+  }
+}
+
 html,
 body,
 #app {

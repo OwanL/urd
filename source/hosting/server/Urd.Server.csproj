@@ -10,6 +10,7 @@
     <Compile Include="../launcher/LauncherPipeName.cs" Link="build-management/LauncherPipeName.cs" />
     <PackageReference Include="H.NotifyIcon" Version="2.4.1" />
     <PackageReference Include="Latchkey" Version="0.1.0" />
+    <PackageReference Include="System.CommandLine" Version="3.0.1" />
     <InternalsVisibleTo Include="Urd.Backend.Tests" />
     <EmbeddedResource Include="urd.ico" LogicalName="Urd.Server.urd.ico" />
     <EmbeddedResource Include="security/SystemdProfileSetup.sh" LogicalName="Urd.Server.SystemdProfileSetup.sh" />

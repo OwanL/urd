@@ -21,8 +21,9 @@ export function useMaxSubagentDepth(state: PreferencesState) {
   return useSliderPreference(
     state,
     "maxSubagentDepth",
-    state.preferences?.maxSubagentDepth ?? null,
+    state.preferences?.maxSubagentDepth,
     state.saveMaxSubagentDepth,
+    (depth) => depth,
   );
 }
 

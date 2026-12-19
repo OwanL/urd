@@ -89,8 +89,8 @@ internal static class Program {
             UseShellExecute = false, WorkingDirectory = root, CreateNoWindow = true,
             RedirectStandardError = true, RedirectStandardOutput = true, RedirectStandardInput = true
           };
-          bool restart = start.Environment.Remove("URD_PORTABLE_START", out var intent) && intent == "restart";
-          if (!options.Staged && (options.DefaultProfile || restart && !options.IsolatedProfile) &&
+          start.Environment.Remove("URD_PORTABLE_START");
+          if (!options.Staged && options.DefaultProfile &&
               Environment.GetEnvironmentVariable("URD_SKIP_CLI_SETUP") != "1" && !start.Environment.ContainsKey("URD_BUILD_OUTPUT_ROOT") &&
               !start.Environment.Keys.Any(name => name.StartsWith("URD_HOST_", StringComparison.OrdinalIgnoreCase)))
             start.Environment["URD_PORTABLE_START"] = "launcher";

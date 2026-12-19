@@ -25,9 +25,16 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
     secrets = new(dataRoot, credentialProtector, profileSecrets);
   }
 
-  internal object List() => store.McpServers.List().Select(server => new {
-    server.Id, server.Name, server.Url, server.Authentication, server.Tools
-  }).ToArray();
+  internal event Action? Connected;
+
+  internal bool CredentialStorageAvailable => secrets.IsAvailable;
+
+  internal IReadOnlyList<McpConnectionInfo> List() => store.McpServers.List().Select(ToConnectionInfo).ToArray();
+
+  internal McpConnectionInfo? Inspect(Guid id) => store.McpServers.Find(id) is { } server ? ToConnectionInfo(server) : null;
+
+  private static McpConnectionInfo ToConnectionInfo(SavedMcpServer server) =>
+      new(server.Id, server.Name, server.Url, server.Authentication, server.Tools);
 
   internal Guid Start(McpConnectRequest request) {
     if (!RemoteMcpProbe.TryParseEndpoint(request.Url, out Uri? endpoint))
@@ -67,25 +74,32 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
     }
   }
 
-  internal object? Get(Guid id) {
+  internal McpOperationStatus? Get(Guid id) {
     lock (gate) {
       if (!operations.TryGetValue(id, out var op)) return null;
-      return new { op.State, op.AuthorizationUrl, op.Message };
+      return new(op.Id, op.ServerId, op.State, op.AuthorizationUrl, op.Message);
     }
   }
 
   internal bool Cancel(Guid id) {
     lock (gate) {
-      if (!operations.Remove(id, out var op)) return false;
-      if (running.Contains(op)) _ = op.Stop.CancelAsync();
+      if (!operations.TryGetValue(id, out var op) || op.FinishedAt is not null || !running.Contains(op)) return false;
+      op.State = "cancelling";
+      op.AuthorizationUrl = null;
+      op.ExpectedState = null;
+      _ = op.Stop.CancelAsync();
       return true;
     }
   }
 
   internal bool Remove(Guid id) {
     lock (gate) {
-      foreach (var op in running.Where(op => op.ServerId == id))
+      foreach (var op in running.Where(op => op.ServerId == id && op.FinishedAt is null)) {
+        op.State = "cancelling";
+        op.AuthorizationUrl = null;
+        op.ExpectedState = null;
         _ = op.Stop.CancelAsync();
+      }
       return store.McpServers.Remove(id);
     }
   }
@@ -149,10 +163,11 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
             }
             var response = await completion.Task.WaitAsync(ct);
             lock (gate) {
-            op.State = "connecting";
-            op.AuthorizationUrl = null;
-            op.Callback = null;
-          }
+              ct.ThrowIfCancellationRequested();
+              op.State = "connecting";
+              op.AuthorizationUrl = null;
+              op.Callback = null;
+            }
             return response;
           }
       }), deadline.Token);
@@ -167,9 +182,17 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
         if (!store.McpServers.Save(updated, existing)) { Fail(op); return; }
         op.State = "connected"; op.AuthorizationUrl = null; op.FinishedAt = DateTimeOffset.UtcNow;
       }
+      try {
+        Connected?.Invoke();
+      } catch (Exception) {
+        // A profile-change subscriber must not turn a saved connection into a failed attempt.
+      }
     } catch (Exception failure) {
       lock (gate) {
-        Fail(op, failure is McpCredentialsUnavailableException ? McpCredentialsUnavailableException.Description : authorizationFailure);
+        if (op.Stop.IsCancellationRequested)
+          Cancelled(op);
+        else
+          Fail(op, failure is McpCredentialsUnavailableException ? McpCredentialsUnavailableException.Description : authorizationFailure);
       }
     } finally {
       if (entered)
@@ -195,6 +218,11 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
   private static void Fail(Operation op, string? message = null) {
     op.State = "failed"; op.AuthorizationUrl = null; op.ExpectedState = null; op.Callback = null;
     op.Message = message ?? "Unable to connect to the MCP server."; op.FinishedAt = DateTimeOffset.UtcNow;
+  }
+
+  private static void Cancelled(Operation op) {
+    op.State = "cancelled"; op.AuthorizationUrl = null; op.ExpectedState = null; op.Callback = null;
+    op.FinishedAt = DateTimeOffset.UtcNow;
   }
 
   private Uri OAuthRedirect() {
@@ -243,3 +271,6 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
     internal DateTimeOffset? FinishedAt { get; set; }
   }
 }
+
+internal sealed record McpOperationStatus(Guid Id, Guid ServerId, string State, string? AuthorizationUrl, string? Message);
+internal sealed record McpConnectionInfo(Guid Id, string Name, string Url, string Authentication, string[] Tools);

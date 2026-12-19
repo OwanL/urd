@@ -26,9 +26,10 @@ internal sealed class SqlReader(string root) {
       stopping.ThrowIfCancellationRequested();
       using Process reader = Process.Start(start)!;
       Task<byte[]> result = ExchangeAsync(reader, request);
+      Task closed = Task.CompletedTask;
       try {
         // One request per socket. EOF or more input means there is no longer a valid caller.
-        Task closed = client.ReadAsync(new byte[1], budget.Token).AsTask();
+        closed = client.ReadAsync(new byte[1], budget.Token).AsTask();
         if (await Task.WhenAny(result, closed) == result)
           return await result;
         stopping.ThrowIfCancellationRequested();
@@ -41,7 +42,8 @@ internal sealed class SqlReader(string root) {
             reader.Kill();
         } finally {
           await reader.WaitForExitAsync(CancellationToken.None);
-          // Disconnect or timeout can leave a pending pipe read. Observe it before disposing the pipes.
+          // Finish the disconnect monitor before discovery reads from the client again.
+          await closed.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
           await ((Task)result).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
       }

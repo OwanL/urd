@@ -1,12 +1,9 @@
 import type { RefObject } from "preact";
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import { formatLiveDuration } from "../../chat/LiveDuration.ts";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
 import { modelDisplayName, uniqueModelNames } from "../../chat/prepass/PrepassPresentation.ts";
-import {
-  shortSubagentModel,
-  subagentCostLabel,
-  subagentDuration,
-} from "../../chat/subagents/SubagentMetrics.ts";
+import { shortSubagentModel, subagentCostLabel } from "../../chat/subagents/SubagentMetrics.ts";
 import type { ModelOption } from "../../providers/models/ModelOptions.ts";
 import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
 import { Popover } from "../../controls/Popover.tsx";
@@ -185,7 +182,7 @@ function SubagentMenuEntry({
 }) {
   const { bucket, elapsedMilliseconds, durationIncomplete, ownCost } = agent;
   const bucketLabel = `${bucket} bucket`;
-  const elapsed = elapsedMilliseconds === null ? null : subagentDuration(elapsedMilliseconds);
+  const elapsed = elapsedMilliseconds === null ? null : formatLiveDuration(elapsedMilliseconds);
   const timeLabel =
     elapsed === null ? "unavailable" : durationIncomplete ? `at least ${elapsed}` : elapsed;
   const cost = subagentCostLabel(ownCost);

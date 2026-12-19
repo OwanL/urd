@@ -43,20 +43,21 @@ export async function startTranscriptHost(t: { after(cleanup: () => void | Promi
     contextWindow: null,
     reasoningEffort: "high",
   };
-  await preferences.setWorkingDirectory(directory);
+  const saved = await preferences.get();
+  await preferences.setWorkingDirectory(directory, saved.savedWorkingDirectory);
   for (const bucket of ["small", "medium", "large"] as const)
-    await preferences.setBucketModels(bucket, [
+    await preferences.editBucketModels(bucket, saved.modelChoices[bucket], [
       {
         connectionId: connection.id,
         modelId: "fixture-a",
       },
     ]);
   for (const purpose of ["tools", "skills", "instructions", "title"] as const)
-    await preferences.setModelChoice(purpose, {
-      bucket: null,
-      connectionId: auxConnection.id,
-      modelId: "fixture-a",
-    });
+    await preferences.setModelChoice(
+      purpose,
+      { bucket: null, connectionId: auxConnection.id, modelId: "fixture-a" },
+      saved.modelChoices[purpose],
+    );
   const setup = await requestJson<{ required: boolean }>(
     new URL("/api/setup/complete", server.origin),
     "POST",

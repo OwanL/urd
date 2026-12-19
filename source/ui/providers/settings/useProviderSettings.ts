@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ProviderClient } from "../ProviderClient.ts";
 import { ProviderSettingsController } from "./ProviderSettingsController.ts";
 
@@ -11,6 +11,7 @@ export function useProviderSettings(
   onProviderReady: ((connectionId: string) => Promise<boolean>) | undefined,
   refreshPreferences: () => Promise<void>,
   offerProviderBuckets = true,
+  profileConfigurationRevision = 0,
 ) {
   const callbacks = useRef({ onChanged, onProviderReady, refreshPreferences });
   callbacks.current = { onChanged, onProviderReady, refreshPreferences };
@@ -26,9 +27,15 @@ export function useProviderSettings(
     [client, offerProviderBuckets],
   );
   const [, render] = useState(0);
+  const previousConfigurationRevision = useRef(profileConfigurationRevision);
 
   useLayoutEffect(() => controller.subscribe(() => render((version) => version + 1)), [controller]);
   useLayoutEffect(() => () => controller.dispose(), [controller]);
+  useEffect(() => {
+    if (previousConfigurationRevision.current === profileConfigurationRevision) return;
+    previousConfigurationRevision.current = profileConfigurationRevision;
+    if (active) void controller.refresh();
+  }, [active, controller, profileConfigurationRevision]);
   useLayoutEffect(() => {
     const update = () =>
       controller.setActivity(active, document.visibilityState === "visible", providersTab);

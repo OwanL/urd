@@ -22,24 +22,22 @@ internal static class LinuxProfileLease {
       Owned(root, DirectoryMode, out var selected) && Owned(other, DirectoryMode, out var inherited) &&
       selected.DeviceMajor == inherited.DeviceMajor && selected.DeviceMinor == inherited.DeviceMinor && selected.Inode == inherited.Inode;
 
-  internal static bool SameUser(Socket connection) => Peer(connection) > 0;
-
   internal static int Peer(Socket connection) {
     Span<byte> credentials = stackalloc byte[12]; // Linux ucred: pid, uid, gid
     return connection.GetRawSocketOption(SocketLevel, PeerCredentials, credentials) == credentials.Length &&
         BitConverter.ToUInt32(credentials[4..]) == geteuid() ? BitConverter.ToInt32(credentials) : 0;
   }
 
-  internal static bool Verify(Socket connection, string root, int leaseFd, bool hostLease = false) {
+  internal static bool Verify(Socket connection, string root, int leaseFd) {
     try {
-      return VerifyPeer(connection, root, leaseFd, hostLease);
+      return VerifyPeer(connection, root, leaseFd);
     } catch (Exception error) when (error is SocketException or IOException or UnauthorizedAccessException) {
       // Missing SO_PEERPIDFD, inaccessible procfs or a disappearing peer is not proof.
       return false;
     }
   }
 
-  private static bool VerifyPeer(Socket connection, string root, int leaseFd, bool hostLease) {
+  private static bool VerifyPeer(Socket connection, string root, int leaseFd) {
     int pid = Peer(connection);
     if (pid <= 0 || leaseFd < 0)
       return false;
@@ -50,7 +48,7 @@ internal static class LinuxProfileLease {
       return false;
     int fd = BitConverter.ToInt32(bytes);
     using var peer = new SafeFileHandle(fd, ownsHandle: true);
-    string path = Path.Combine(root, hostLease ? "urd-host.lock" : "urd.lock");
+    string path = Path.Combine(root, "urd.lock");
     if (peer.IsInvalid || !Owned(root, DirectoryMode, out _) || !Owned(path, RegularFileMode, out var lease))
       return false;
 
@@ -58,17 +56,6 @@ internal static class LinuxProfileLease {
     return HoldsLock(pid, leaseFd, lease) && Owned(path, RegularFileMode, out var current) &&
         current.DeviceMajor == lease.DeviceMajor && current.DeviceMinor == lease.DeviceMinor &&
         current.Inode == lease.Inode && poll(ref watch, 1, 0) == 0;
-  }
-
-  internal static bool TakeReleasedLease(FileStream file, string path) {
-    const int exclusiveNonBlocking = 2 | 4, emptyPath = 0x1000;
-    if (flock(file.SafeFileHandle, exclusiveNonBlocking) != 0 || !Owned(path, RegularFileMode, out var current))
-      return false;
-#pragma warning disable S3869 // FileStream owns the open handle throughout the verification.
-    int descriptor = (int)file.SafeFileHandle.DangerousGetHandle();
-#pragma warning restore S3869
-    return StatPath(descriptor, "", emptyPath, IdentityFields, out var held) == 0 &&
-        current.DeviceMajor == held.DeviceMajor && current.DeviceMinor == held.DeviceMinor && current.Inode == held.Inode;
   }
 
   [DllImport("libc")]

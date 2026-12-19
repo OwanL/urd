@@ -27,13 +27,14 @@ public sealed class ProfileOperationsTests {
     JsonElement preferences = await GetJsonAsync(server.Client, "/api/preferences");
     Assert.True(preferences.GetProperty("ui").GetProperty("alwaysAnimate").GetBoolean());
     Assert.Equal(options.DataRoot, preferences.GetProperty("workingDirectory").GetString());
-    Assert.Equal(0, await Run("doctor"));
-    Assert.Contains($"\"Protocol\":{ProfileDiscovery.Version}", output.ToString(), StringComparison.Ordinal);
-    Assert.DoesNotContain(options.DataRoot, output.ToString(), StringComparison.Ordinal);
+    Assert.Equal(2, await Run("doctor"));
+    Assert.Equal(0, await Run("status", "--verbose"));
+    Assert.Contains($"\"protocol\":{ProfileDiscovery.Version}", output.ToString(), StringComparison.Ordinal);
+    Assert.Contains(JsonSerializer.Serialize(options.DataRoot), output.ToString(), StringComparison.Ordinal);
     output.GetStringBuilder().Clear();
     Assert.Equal(0, await Run("settings"));
     using var settings = JsonDocument.Parse(output.ToString());
-    Assert.Equal(options.DataRoot, settings.RootElement.GetProperty("WorkingDirectory").GetString());
+    Assert.Equal(options.DataRoot, settings.RootElement.GetProperty("workingDirectory").GetString());
   }
 
   [Fact]

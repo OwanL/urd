@@ -18,6 +18,10 @@ internal sealed class BashTool(IChatProcesses processes, IReadOnlyDictionary<str
       "type": "object",
       "properties": {
         "command": { "type": "string", "description": "Bash command to execute" },
+        "workdir": {
+          "type": "string", "minLength": 1,
+          "description": "Working directory for this call only, absolute or relative to the chat's saved directory."
+        },
         "timeoutSeconds": {
           "type": "number", "description": "Wall-clock limit in seconds, not milliseconds (default {{BashCommand.DefaultTimeoutSeconds}})",
           "exclusiveMinimum": 0, "maximum": {{BashCommand.MaximumTimeoutSeconds}}
@@ -27,7 +31,22 @@ internal sealed class BashTool(IChatProcesses processes, IReadOnlyDictionary<str
     }
     """);
 
-  // Match only the previous model-facing schema, including the shared background option.
+  // Match only known model-facing schemas, including the shared background option.
+  private static readonly JsonElement beforeWorkdirSchema = ToolSchema.Parse("""
+    {
+      "type": "object",
+      "properties": {
+        "command": { "type": "string", "description": "Bash command to execute" },
+        "timeoutSeconds": {
+          "type": "number", "description": "Wall-clock limit in seconds, not milliseconds (default 120)",
+          "exclusiveMinimum": 0, "maximum": 3600
+        },
+        "background": { "type": "boolean", "description": "Run in the background and deliver the result separately; omitted or false waits for the result." }
+      },
+      "required": ["command"]
+    }
+    """);
+
   private static readonly JsonElement legacyTimeoutSchema = ToolSchema.Parse("""
     {
       "type": "object",
@@ -40,7 +59,8 @@ internal sealed class BashTool(IChatProcesses processes, IReadOnlyDictionary<str
     }
     """);
 
-  internal static bool HasLegacyTimeout(JsonElement saved) => JsonElement.DeepEquals(saved, legacyTimeoutSchema);
+  internal static bool HasPreviousSchema(JsonElement saved) =>
+      JsonElement.DeepEquals(saved, beforeWorkdirSchema) || JsonElement.DeepEquals(saved, legacyTimeoutSchema);
 
   private readonly BashCommand command = new(processes, environment);
 

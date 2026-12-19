@@ -61,14 +61,14 @@ public sealed class WindowsProfileLeaseTests {
     string root = Path.GetDirectoryName(database.Path)!;
     string path = Path.Combine(root, "urd.lock");
     using (var shared = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite))
-      Assert.False(WindowsProfileLease.Owns(root, Environment.ProcessId, Descriptor(shared), hostLease: false));
+      Assert.False(WindowsProfileLease.Owns(root, Environment.ProcessId, Descriptor(shared)));
 
     using (var readOnly = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
-      Assert.False(WindowsProfileLease.Owns(root, Environment.ProcessId, Descriptor(readOnly), hostLease: false));
+      Assert.False(WindowsProfileLease.Owns(root, Environment.ProcessId, Descriptor(readOnly)));
   }
 
   [Fact]
-  public void LeaseIdentityCanBeReadWhileExclusiveAndReleaseOnlyAcquiresTheOriginalFile() {
+  public void LeaseIdentityRejectsTheHostLease() {
     if (!OperatingSystem.IsWindows())
       return;
 
@@ -83,26 +83,9 @@ public sealed class WindowsProfileLeaseTests {
 
     int descriptor = Descriptor(lease);
     int hostDescriptor = Descriptor(hostLease);
-    Assert.True(WindowsProfileLease.Owns(root, Environment.ProcessId, descriptor, hostLease: false));
-    Assert.False(WindowsProfileLease.Owns(root, Environment.ProcessId, descriptor, hostLease: true));
-    Assert.True(WindowsProfileLease.Owns(root, Environment.ProcessId, hostDescriptor, hostLease: true));
-    Assert.False(WindowsProfileLease.Owns(root, Environment.ProcessId, hostDescriptor, hostLease: false));
-    Assert.False(WindowsProfileLease.Owns(root, 0, descriptor, hostLease: false));
-    Assert.False(WindowsProfileLease.Released(path, identity, out var blocked));
-    Assert.Null(blocked);
-
-    lease.Dispose();
-    Assert.True(WindowsProfileLease.Released(path, identity, out var acquired));
-    using (acquired!) {
-      Assert.Equal(identity, WindowsProfileLease.FileIdentity(path));
-      Assert.False(WindowsProfileLease.Released(path, identity, out var blockedAgain));
-      Assert.Null(blockedAgain);
-    }
-
-    File.Move(path, path + ".old");
-    using (var replacement = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
-      Assert.False(WindowsProfileLease.Released(path, identity, out _));
-    Assert.False(WindowsProfileLease.Released(path, identity, out _));
+    Assert.True(WindowsProfileLease.Owns(root, Environment.ProcessId, descriptor));
+    Assert.False(WindowsProfileLease.Owns(root, Environment.ProcessId, hostDescriptor));
+    Assert.False(WindowsProfileLease.Owns(root, 0, descriptor));
   }
 
   // The handle is transferred through the same low-32-bit protocol as discovery.

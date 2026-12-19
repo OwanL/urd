@@ -252,11 +252,12 @@ rejected result, replay a recorded result through the pruner or retry an uncerta
 `read`, `write`, `edit`, `bash` are the generic file and shell surfaces. Anthropic uses `Read`
 /`Write`/`Edit`, Google uses `read_file` /`write_file`/`replace`; line ranges are 1-based (Google's
 end is inclusive). Family editors replace one exact unique match; the generic `edit` supports a
-batch of exact edits. Treat CRLF/LF as equivalent for matching, never silently rewrite invalid UTF-8
-or fall back to fuzzy edits. `read` pages or returns images; `write` creates parent directories. A
-manager-wide queue orders the same file's mutations (and later reads behind them) in emitted call
-order, accounting for Windows path aliases. This coordinates Urd file tools, not external editors or
-Bash.
+batch of exact edits. Report failed replacements by their one-based position in the submitted
+batch, including both positions for overlaps, regardless of file order. Treat CRLF/LF as equivalent
+for matching. Never silently rewrite invalid UTF-8 or fall back to fuzzy edits. `read` pages or
+returns images; `write` creates parent directories. A manager-wide queue orders the same file's
+mutations (and later reads behind them) in emitted call order, accounting for Windows path aliases.
+This coordinates Urd file tools, not external editors or Bash.
 
 `FileMutationTool` validates the path argument and the operation’s payload, resolves the path
 and enters the queue before its first await. Each operation still owns the actual change.
@@ -290,10 +291,14 @@ Saves fail when required checks are unavailable rather than copying over the des
 checks can detect some outside changes but cannot serialize external writers. Path resolution is
 not a security boundary against an adversary who controls a directory.
 
+Bash starts in the chat's saved working directory unless a call supplies `workdir`. Resolve a
+relative `workdir` against that directory. An absolute path selects the directory directly.
+Reject invalid directories before launch. This affects only that call, never the chat or other calls.
+
 Bash calls have a 120-second wall-clock timeout by default, including when scheduled as background
 tools. `timeoutSeconds` accepts positive numbers up to 3600, including fractional seconds.
 Reject invalid limits before starting Bash; never guess the units or clamp the value. Reopened
-chats with the previous Bash schema get the current declaration without rewriting history. Older
+chats with a known previous Bash schema get the current declaration without rewriting history. Older
 calls can still use `timeout` in seconds under the same limit, but cannot supply both names.
 On timeout, retain output and report the timeout without retrying or converting the call into
 background work.

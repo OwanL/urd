@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Urd.Server;
 using Xunit;
@@ -7,6 +8,24 @@ using Xunit;
 namespace Urd.Backend.Tests.Hosting;
 
 public sealed class BuildHostTests {
+  [Fact]
+  public void StandaloneHandoffSupportsOlderChildrenWithoutAReplayableCommand() {
+    using var fixture = new HostFixture();
+    var options = fixture.Options with { Standalone = true };
+    string executable = Path.Combine(options.BuildsRoot, "selected", "app", "Urd.Server");
+    var child = BuildHost.StartInfo(options, executable, "selected", null, null, isWindows: false);
+    Assert.True(Guid.TryParseExact(child.Environment["URD_HOST_GENERATION"], "N", out _));
+    using var hint = JsonDocument.Parse(child.Environment["URD_HOST_LAUNCH"]!);
+    Assert.Equal(new[] { "--host", "--data-root", options.DataRoot, "--state-file", options.StatePath },
+        hint.RootElement.GetProperty("Arguments").Deserialize<string[]>());
+    Assert.False(child.Environment.ContainsKey("URD_PORTABLE_START"));
+
+    var managed = BuildHost.StartInfo(fixture.Options, executable, "selected", null, null, isWindows: false);
+    Assert.False(managed.Environment.ContainsKey("URD_HOST_GENERATION"));
+    Assert.False(managed.Environment.ContainsKey("URD_HOST_LAUNCH"));
+    Assert.False(managed.Environment.ContainsKey("URD_PORTABLE_START"));
+  }
+
   [Fact]
   public void WindowsSupervisedChildUsesItsProfilePipeWithoutChangingTheSelectedCopyOrOutput() {
     using var fixture = new HostFixture();
@@ -52,6 +71,7 @@ public sealed class BuildHostTests {
     using var fixture = new HostFixture();
     fixture.Build("old", "exit 0");
     fixture.Build("candidate", "echo candidate-crashed >&2; exit 7");
+    fixture.InitialState();
     fixture.Trial("starting");
     // A fresh host rolls back an interrupted trial before launching the old build.
     await BuildHost.RunAsync(fixture.Options);
@@ -231,6 +251,99 @@ public sealed class BuildHostTests {
   }
 
   [Fact]
+  public async Task InterruptedTrialRejectsDatabaseBackupOutsideHostBackupDirectory() {
+    using var fixture = new HostFixture();
+    string externalBackup = Path.Combine(fixture.Options.DataRoot, "not-a-host-backup.sqlite");
+    await File.WriteAllTextAsync(externalBackup, "must remain untouched");
+    fixture.InitialState();
+    fixture.Trial("starting");
+    BuildTrialState trial = fixture.Store.Read().ActiveTrial!;
+    fixture.Store.Update(state => state with { ActiveTrial = trial with { DbBackupPath = externalBackup } });
+
+    await Assert.ThrowsAsync<InvalidOperationException>(() => BuildHost.RunAsync(fixture.Options));
+    Assert.Equal("must remain untouched", await File.ReadAllTextAsync(externalBackup));
+    Assert.Equal(37, fixture.DatabaseVersion());
+    Assert.NotNull(fixture.Store.Read().ActiveTrial);
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData("not a SQLite database")]
+  public async Task InvalidBackupHeaderLeavesCurrentProfileAndTrialIntact(string contents) {
+    using var fixture = new HostFixture();
+    fixture.InitialState();
+    fixture.Trial("starting");
+    await File.WriteAllTextAsync(fixture.Backup, contents);
+    await Assert.ThrowsAnyAsync<IOException>(() => BuildHost.RunAsync(fixture.Options));
+    Assert.Equal(37, fixture.DatabaseVersion());
+    Assert.NotNull(fixture.Store.Read().ActiveTrial);
+    Assert.True(File.Exists(fixture.Backup));
+  }
+
+  [Fact]
+  public async Task TruncatedBackupWithIntactHeaderLeavesCurrentProfileAndTrialIntact() {
+    using var fixture = new HostFixture();
+    fixture.InitialState();
+    fixture.Trial("starting");
+    using (FileStream backup = File.OpenWrite(fixture.Backup))
+      backup.SetLength(backup.Length / 2); // The fixture has two pages. Lose the table but keep the header page.
+
+    await Assert.ThrowsAnyAsync<IOException>(() => BuildHost.RunAsync(fixture.Options));
+    Assert.Equal(37, fixture.DatabaseVersion());
+    Assert.NotNull(fixture.Store.Read().ActiveTrial);
+    Assert.True(File.Exists(fixture.Backup));
+  }
+
+  [Fact]
+  public async Task InterruptedTrialRejectsDirectoryDatabaseBackup() {
+    using var fixture = new HostFixture();
+    fixture.InitialState();
+    fixture.Trial("starting");
+    File.Delete(fixture.Backup);
+    Directory.CreateDirectory(fixture.Backup);
+
+    // Windows denies opening a directory as a file before we can inspect its attributes.
+    Type rejection = OperatingSystem.IsWindows() ? typeof(UnauthorizedAccessException) : typeof(IOException);
+    await Assert.ThrowsAsync(rejection, () => BuildHost.RunAsync(fixture.Options));
+    Assert.True(Directory.Exists(fixture.Backup));
+    Assert.Equal(37, fixture.DatabaseVersion());
+    Assert.NotNull(fixture.Store.Read().ActiveTrial);
+  }
+
+  [Fact]
+  public async Task InterruptedTrialRejectsDatabaseBackupSymlink() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    string externalFile = Path.Combine(fixture.Options.DataRoot, "must-not-be-read");
+    await File.WriteAllTextAsync(externalFile, "external");
+    fixture.InitialState();
+    fixture.Trial("starting");
+    File.Delete(fixture.Backup);
+    File.CreateSymbolicLink(fixture.Backup, externalFile);
+
+    await Assert.ThrowsAsync<IOException>(() => BuildHost.RunAsync(fixture.Options));
+    Assert.Equal("external", await File.ReadAllTextAsync(externalFile));
+    Assert.Equal(37, fixture.DatabaseVersion());
+    Assert.NotNull(fixture.Store.Read().ActiveTrial);
+  }
+
+  [Fact]
+  public async Task InterruptedTrialRejectsCookieBackupSymlinkBeforeRestoringDatabase() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    string externalFile = Path.Combine(fixture.Options.DataRoot, "must-not-read-cookies");
+    await File.WriteAllTextAsync(externalFile, "external cookies");
+    fixture.InitialState();
+    fixture.Trial("starting", new BuildCookieBackup(true, fixture.CookieBackup));
+    File.CreateSymbolicLink(fixture.CookieBackup, externalFile);
+
+    await Assert.ThrowsAsync<IOException>(() => BuildHost.RunAsync(fixture.Options));
+    Assert.Equal("external cookies", await File.ReadAllTextAsync(externalFile));
+    Assert.Equal(37, fixture.DatabaseVersion());
+    Assert.NotNull(fixture.Store.Read().ActiveTrial);
+  }
+
+  [Fact]
   public async Task InterruptedTrialRestoresCookieSidecarAndDeletesBackup() {
     using var fixture = new HostFixture();
     await File.WriteAllTextAsync(fixture.Cookies, "urd-secret-v1:candidate");
@@ -247,7 +360,8 @@ public sealed class BuildHostTests {
 
   private sealed class HostFixture : IDisposable {
     private readonly string root = Path.Combine(Path.GetTempPath(), "urd-host-test-" + Guid.NewGuid().ToString("N"));
-    internal string Backup => Path.Combine(root, "backup");
+    internal string AttemptId { get; } = Guid.NewGuid().ToString("N");
+    internal string Backup => BuildHostRestore.DatabaseBackupPath(Options.DataRoot, AttemptId);
     internal string CookieBackup => BuildHostRestore.CookieBackupPath(Backup);
     internal string Database => Path.Combine(root, "profile", "urd.sqlite");
     internal string Cookies => Path.Combine(root, "profile", BuildHostRestore.CookieFileName);
@@ -257,10 +371,10 @@ public sealed class BuildHostTests {
 
     internal HostFixture() {
       Directory.CreateDirectory(Options.DataRoot);
+      Directory.CreateDirectory(Path.GetDirectoryName(Backup)!);
       CreateDatabase(Database, 37);
       File.WriteAllText(Database + "-wal", "candidate wal");
       File.WriteAllText(Database + "-shm", "candidate shm");
-      CreateDatabase(Backup, 36);
     }
 
     private static void CreateDatabase(string path, int version) {
@@ -292,8 +406,12 @@ public sealed class BuildHostTests {
     }
 
     internal void InitialState() => Store.Update(_ => new BuildHostState(CurrentBuildId: "old"));
-    internal void Trial(string phase, BuildCookieBackup? cookies = null) => Store.Update(state => state with { ActiveTrial = new("attempt", "candidate", "old",
-        DateTimeOffset.UtcNow, null, null, null, phase, Path.Combine(root, "backup"), cookies) });
+    internal void Trial(string phase, BuildCookieBackup? cookies = null) {
+      if (!File.Exists(Backup))
+        CreateDatabase(Backup, 36);
+      Store.Update(state => state with { ActiveTrial = new(AttemptId, "candidate", "old",
+          DateTimeOffset.UtcNow, null, null, null, phase, Backup, cookies) });
+    }
     internal async Task ReleaseTrialAsync() {
       string switched = Options.StatePath + ".switched";
       for (int i = 0; i < 200 && !File.Exists(switched); i++)

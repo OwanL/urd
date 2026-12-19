@@ -97,6 +97,9 @@ export function noticeText(notice: ProviderSettingsNotice): string | null {
     return `Local credentials ${localCredentialsCleared ? "cleared" : "not confirmed cleared"}. Remote revocation: ${remoteRevocation}.`;
   }
 
+  if (notice.outcome === "conflict")
+    return "This connection changed elsewhere. Review the current settings before saving again.";
+
   if (notice.outcome === "rejected") {
     if (notice.errorCode === "credentialsUnavailable") return credentialsUnavailableMessage;
     if (notice.errorCode === "copilotNotConfigured") return copilotConfigurationMessage;

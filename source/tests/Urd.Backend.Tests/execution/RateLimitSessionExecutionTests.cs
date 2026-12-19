@@ -645,7 +645,7 @@ public sealed class RateLimitSessionExecutionTests {
       return new(database, store, manager, connection, session);
     }
 
-    internal Task<ProviderConnection> ChangeEndpointAsync() => manager.UpdateCustomAsync(connection.Id,
+    internal Task<ProviderConnection> ChangeEndpointAsync() => manager.UpdateCustomAsync(connection,
         new(connection.Name, connection.Api, new Uri("https://replacement.invalid/v1/"), connection.Authentication));
 
     internal async Task<UserMessageReceipt> SubmitAsync(string text) {

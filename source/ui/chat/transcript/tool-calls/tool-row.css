@@ -326,6 +326,11 @@
   color: var(--danger);
 }
 
+.tool-row-trailing .activity-dot {
+  width: 6px;
+  height: 6px;
+}
+
 .tool-row-background {
   display: flex;
   flex: none;

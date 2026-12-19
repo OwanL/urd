@@ -124,11 +124,13 @@ void test(
     const stop = page.getByRole("button", { name: "Stop", exact: true });
     await stop.waitFor();
     assert.equal(await stop.isEnabled(), true);
+    await visibleTranscriptText(page, "Waiting for model");
     heldReply.release();
     await waitForRun(host.client, sessionId, executionId);
     const transcript = page.getByRole("region", { name: "Conversation" });
     await transcript.getByText("Here is the fixture answer.").waitFor();
     await stop.waitFor({ state: "hidden" });
+    assert.equal(await transcript.locator(".run-activity").count(), 0);
 
     await page.reload();
     await transcript.getByText(prompt, { exact: true }).waitFor();
@@ -174,14 +176,17 @@ void test(
     const working = stop.and(page.locator('[data-state="working"]'));
     await beforeWait.requested;
     await working.waitFor();
+    await visibleTranscriptText(page, "Waiting for model");
     beforeWait.release();
     await stop.and(page.locator('[data-state="background"]')).waitFor();
+    await page.locator(".run-activity").waitFor({ state: "detached" });
     assert.ok(await stop.isEnabled());
     const [question] = await host.client.getUserQuestions(id);
     assert.ok(question);
     await host.client.answerUserQuestion(id, question.id, "Green");
     await afterWait.requested;
     await working.waitFor();
+    await visibleTranscriptText(page, "Waiting for model");
     afterWait.release();
     await page.locator('.composer-action[data-state="idle"]').waitFor();
   },

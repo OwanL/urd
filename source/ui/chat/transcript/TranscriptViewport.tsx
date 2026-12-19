@@ -57,7 +57,7 @@ import { visibleTranscriptArea } from "./TranscriptVisibleArea.ts";
 import { anchorPoint, captureReadingPoint } from "./SourceGeometry.ts";
 import { MeasuredTranscript } from "./MeasuredTranscript.ts";
 import { TranscriptRows } from "./TranscriptRows.tsx";
-import { ViewportActivity } from "./ViewportActivity.ts";
+import { LiveExecutionContext, ViewportActivity } from "./ViewportActivity.ts";
 import { TranscriptTail } from "./TranscriptTail.tsx";
 import { samePendingDrafts, tailDrafts } from "./TranscriptTailDrafts.ts";
 import { useLiveTranscriptMotion } from "./useLiveTranscriptMotion.ts";
@@ -74,6 +74,7 @@ export interface TranscriptViewportProps {
   placement?: TranscriptPosition | undefined;
   // A prepared pane must be laid out at its final width even while inactive.
   active: boolean;
+  liveExecutionId?: string | null | undefined;
   seekingLatest?: boolean | undefined;
   loadingAdjacent?: Direction | null;
   historyUnavailable?: boolean;
@@ -1272,20 +1273,22 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             items={content.items}
           >
             <MessageEditingContext.Provider value={rowActive ? editing : pausedEditing}>
-              <TranscriptRows
-                window={content.window}
-                drafts={endsHistory ? surfaceDrafts : undefined}
-                items={content.items}
-                range={range}
-                editTarget={editing?.draft?.target}
-                client={client}
-                sessionId={sessionId}
-                viewport={surface.viewport}
-                onToggleFold={props.onToggleFold && toggleInlineWork}
-                pinnedWork={!pending ? pinnedWork?.row.entry.entry.executionId : undefined}
-                batchContinuesFrom={tail?.continuesFrom}
-                responseStatusContext={props.responseStatusContext}
-              />
+              <LiveExecutionContext.Provider value={props.liveExecutionId ?? null}>
+                <TranscriptRows
+                  window={content.window}
+                  drafts={endsHistory ? surfaceDrafts : undefined}
+                  items={content.items}
+                  range={range}
+                  editTarget={editing?.draft?.target}
+                  client={client}
+                  sessionId={sessionId}
+                  viewport={surface.viewport}
+                  onToggleFold={props.onToggleFold && toggleInlineWork}
+                  pinnedWork={!pending ? pinnedWork?.row.entry.entry.executionId : undefined}
+                  batchContinuesFrom={tail?.continuesFrom}
+                  responseStatusContext={props.responseStatusContext}
+                />
+              </LiveExecutionContext.Provider>
             </MessageEditingContext.Provider>
             {endsHistory && (
               <TranscriptTail

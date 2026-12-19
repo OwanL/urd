@@ -253,6 +253,15 @@ button.subagent-title:hover .subagent-title-text {
   min-width: 0;
 }
 
+.subagent-phase {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: system-ui, sans-serif;
+  color: var(--text-primary);
+}
+
 .subagent-activity-prefix {
   position: absolute;
   width: 1px;

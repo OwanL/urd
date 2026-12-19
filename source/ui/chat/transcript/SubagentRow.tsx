@@ -7,6 +7,7 @@ import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { SubagentCall } from "../../sessions/SubagentCall.ts";
 import type { TranscriptRow } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { toolCallIcons } from "../ToolCallIcons.ts";
+import { backgroundWaitLabel } from "../RunActivity.ts";
 import { contextMeter } from "../TokenCountFormatting.ts";
 import { modelDisplayName } from "../prepass/PrepassPresentation.ts";
 import {
@@ -15,7 +16,7 @@ import {
   subagentElapsed,
 } from "../subagents/SubagentMetrics.ts";
 import { SubagentNavigationContext } from "../subagents/SubagentNavigation.ts";
-import { useViewport, type ViewportActivity } from "./ViewportActivity.ts";
+import { LiveExecutionContext, useViewport, type ViewportActivity } from "./ViewportActivity.ts";
 import { SubagentCostControl } from "./tool-calls/SubagentCostControl.tsx";
 import type { SubagentRowPresentation } from "./tool-calls/SubagentPresentation.ts";
 import { SubagentReport } from "./tool-calls/SubagentReport.tsx";
@@ -88,6 +89,7 @@ export function SubagentRow({
   const [visible, setVisible] = useState(false);
   const [now, setNow] = useState(Date.now);
   const root = useViewport(viewport);
+  const live = useContext(LiveExecutionContext) === row.entry.entry.executionId;
   const polledDetails = useSubagentCall(client, sessionId, row, visible);
   const boardTitle = child?.title?.trim() ?? "";
   const boardCostUsd = child?.costUsd ?? null;
@@ -152,7 +154,10 @@ export function SubagentRow({
     ((currentDetails?.titlePending && !boardTitle) || (!knownTitle && outcome === "running")),
   );
   const waiting =
-    !settled && currentDetails?.live === true && currentDetails.waitingForBackgroundTools === true;
+    live &&
+    !settled &&
+    currentDetails?.live === true &&
+    currentDetails.waitingForBackgroundTools === true;
   const state = naming ? "naming" : waiting ? "waiting" : outcome;
   const title = naming
     ? "Starting subagent…"
@@ -325,9 +330,9 @@ export function SubagentRow({
         ) : (
           <div class="subagent-preview">
             {waiting ? (
-              backgroundWaitText(currentDetails?.backgroundTools)
+              backgroundWaitLabel(currentDetails?.backgroundTools)
             ) : !settled && (outcome === "running" || naming) ? (
-              <SubagentActivity activity={currentDetails?.activity} />
+              <SubagentActivity details={live ? currentDetails : null} />
             ) : (
               statusText[outcome]
             )}
@@ -338,24 +343,32 @@ export function SubagentRow({
   );
 }
 
-function backgroundWaitText(tools: SubagentCall["backgroundTools"]) {
-  return tools?.names.length
-    ? `Waiting on ${tools.names.join(", ")}${tools.additionalCount ? "…" : ""}`
-    : "Waiting on background tools";
-}
-
-function SubagentActivity({ activity }: { activity: SubagentCall["activity"] }) {
-  if (!activity) return null;
+function SubagentActivity({ details }: { details: SubagentCall | null }) {
+  const activity = details?.activity;
+  const phase = details?.live ? details.phaseLabel : null;
+  const prefix = phase && (
+    <span class="subagent-phase">
+      {phase}
+      {activity && " · "}
+    </span>
+  );
+  if (!activity) return prefix;
   if (activity.kind !== "runningTool" && activity.kind !== "lastTool")
-    return activity.markdown ? (
-      <InlineMarkdownPreview markdown={activity.markdown} limit={240} />
-    ) : (
-      activity.text.replace(/\s+/gu, " ").trim()
+    return (
+      <>
+        {prefix}
+        {activity.markdown ? (
+          <InlineMarkdownPreview markdown={activity.markdown} limit={240} />
+        ) : (
+          activity.text.replace(/\s+/gu, " ").trim()
+        )}
+      </>
     );
 
   const display = toolCallDisplay(activity.toolName ?? activity.text, activity.toolLabel ?? null);
   return (
     <span class={`subagent-activity-tool${display.mono ? " tool-row-mono" : ""}`}>
+      {prefix}
       <span class="subagent-activity-prefix">
         {activity.kind === "runningTool" ? "Running tool: " : "Last tool: "}
       </span>

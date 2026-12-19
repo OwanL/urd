@@ -2,11 +2,13 @@ import { useEffect, useState } from "preact/hooks";
 import { rateLimitLabel } from "./ChatStatus.ts";
 import type { ChatExecutionStatus, ChatStatus } from "./ChatStatus.ts";
 import type { SessionPause } from "../sessions/SessionSnapshot.ts";
+import type { ActivityPhase } from "../sessions/SessionActivity.ts";
+import { RunActivityLine } from "./RunActivityLine.tsx";
 import { pauseLabel, type providerWaitRows } from "./ProviderWaitPresentation.ts";
 import { WarningRow } from "../controls/WarningRow.tsx";
 
 const executionLabels: Record<
-  Exclude<ChatExecutionStatus, "paused" | "accepted" | null>,
+  Exclude<ChatExecutionStatus, "paused" | "accepted" | "running" | null>,
   string
 > = {
   "recovery-required":
@@ -16,7 +18,6 @@ const executionLabels: Record<
   "blocked-run": "The last run hasn’t finished. New messages are blocked.",
   blocked: "This chat can’t accept new messages right now.",
   stopping: "Stopping…",
-  running: "Running…",
   compacting: "Compacting…",
   failed: "Run failed.",
   cancelled: "Cancelled.",
@@ -53,6 +54,7 @@ interface ChatStatusDisplayProps {
     | "pausedModelMessage"
     | "textError"
   >;
+  activity: ActivityPhase | null;
   settlementError: string | null | undefined;
   rateLimitRetryTime: number | null;
   providerWait: ReturnType<typeof providerWaitRows>;
@@ -86,6 +88,7 @@ export function ChatStatusDisplay({
   onRefresh,
   provisioning,
   state,
+  activity,
   settlementError,
   rateLimitRetryTime,
   providerWait,
@@ -110,11 +113,9 @@ export function ChatStatusDisplay({
   const status = state.executionStatus;
   const canCheckStatus = status === "blocked" || status === "blocked-run";
   const statusClass =
-    status === "running"
-      ? "chat-running-announcement"
-      : status === "recovery-required" || status === "recovery-can-close" || status === "failed"
-        ? "inline-error"
-        : undefined;
+    status === "recovery-required" || status === "recovery-can-close" || status === "failed"
+      ? "inline-error"
+      : undefined;
   return (
     <div class="chat-status" aria-live="polite">
       {error && <span class="inline-error">{error} </span>}
@@ -155,8 +156,11 @@ export function ChatStatusDisplay({
         providerWait.length === 0 &&
         (rateLimitRetryTime !== null ? (
           <RateLimitStatus key={rateLimitRetryTime} retryAt={rateLimitRetryTime} />
+        ) : activity ? (
+          <RunActivityLine phase={activity} />
         ) : (
           status &&
+          status !== "running" &&
           status !== "paused" &&
           status !== "accepted" && (
             <span class={statusClass}>

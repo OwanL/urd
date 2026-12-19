@@ -30,6 +30,7 @@ export function useSessionEvents(
   tabs?: Pick<WorkspaceTabSync, "refresh" | "returnTab">,
   membership?: { refresh(): void; pause(): void },
   metricsCandidates: readonly string[] = noMetricsCandidates,
+  profileConfigurationChanged?: () => void,
 ) {
   const [metricsStore] = useState(() => new WorkingSessionMetricsStore());
   const [browserRefresh, setBrowserRefresh] = useState<Record<string, number>>({});
@@ -68,6 +69,7 @@ export function useSessionEvents(
       setStreamId(connectedStream);
       setConnectionState("connected");
       setHasConnected(true);
+      profileConfigurationChanged?.();
       refreshSnoozed();
       tabs?.refresh();
       setError(null);
@@ -135,6 +137,9 @@ export function useSessionEvents(
       },
       providerHealthAttention() {
         if (visible) setHealthRevision((revision) => (revision ?? 0) + 1);
+      },
+      profileConfigurationChanged() {
+        if (visible) profileConfigurationChanged?.();
       },
       snoozeChanged() {
         if (visible) refreshSnoozed();
@@ -240,6 +245,7 @@ export function useSessionEvents(
     refreshSnoozed,
     metricsStore,
     playAttention,
+    profileConfigurationChanged,
     tabs,
     transcript,
   ]);

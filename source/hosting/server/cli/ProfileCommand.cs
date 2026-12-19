@@ -1,43 +1,72 @@
+using System.CommandLine;
+using System.CommandLine.Help;
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
 
 namespace Urd.Server;
 
 internal static class ProfileCommand {
-  internal static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, Action<Uri>? open = null) {
-    bool sql = args is ["sql", ..];
-    string? caller = Environment.GetEnvironmentVariable("URD_SQL_ROOT");
-    string? root = (sql ? caller : null) ??
+  internal const string RootVariable = "URD_PROFILE_ROOT";
+
+  internal static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, Action<Uri>? open = null,
+      TextReader? input = null) {
+    string? root = Environment.GetEnvironmentVariable(RootVariable) ??
         DefaultRoot(Environment.GetEnvironmentVariable("HOME"), Environment.GetEnvironmentVariable("XDG_DATA_HOME"));
-    if (args is [.. var command, "--data-root", var path]) {
-      args = command;
-      root = path;
+    // Never let a misplaced selector become a positional value on the default profile.
+    int selector = Array.FindIndex(args, arg => arg == "--data-root" ||
+        arg.StartsWith("--data-root=", StringComparison.Ordinal) || arg.StartsWith("--data-root:", StringComparison.Ordinal));
+    if (selector >= 0) {
+      if (args[selector] != "--data-root" || selector != args.Length - 2 || args.Contains("--")) {
+        await error.WriteLineAsync("Append --data-root <absolute directory> once, at the end.");
+        return 2;
+      }
+      root = args[^1];
+      args = args[..selector];
     }
-    if (sql)
-      return await SqlCommand.RunAsync(args[1..], root, output, error, Console.IsInputRedirected ? Console.In : null);
-    bool write = args is ["settings", "set", _, _];
-    bool lifecycle = args is ["start" or "keep" or "rollback"] || HostRoute.Valid(args);
-    if ((!write && !lifecycle && args is not ["open" or "status" or "builds" or "logs" or "doctor" or "settings"]) ||
-        root is null || !Path.IsPathFullyQualified(root)) {
-      await error.WriteLineAsync(CommandLine.Usage);
+    if (args is ["sql", ..])
+      return await SqlCommand.RunAsync(args[1..], root, output, error, input);
+    if (args is ["open", "--help" or "-h"]) {
+      await output.WriteLineAsync("Usage: urd open [--data-root <absolute directory>]\nOpen the verified URL in a browser.");
+      return 0;
+    }
+
+    string? stdin = null;
+    if (args is not ["open" or "status"]) {
+      try {
+        var parsed = ProfileOperations.Commands.Parse(args);
+        if (parsed.Action is HelpAction)
+          return await parsed.InvokeAsync(new InvocationConfiguration { Output = output, Error = error });
+        var handler = ProfileOperations.Commands.Resolve(parsed);
+        if (handler.InputType is not null)
+          stdin = await ReadInputAsync(input, handler.InputType == typeof(SecretInput));
+      } catch (CliException failure) {
+        await error.WriteLineAsync(failure.Message);
+        return 2;
+      }
+    }
+    if (root is null || !Path.IsPathFullyQualified(root)) {
+      await error.WriteLineAsync("Specify an absolute profile directory with --data-root.");
       return 2;
     }
     if (!ProfileDiscovery.Supported) {
       await error.WriteLineAsync("Profile commands are unavailable on this platform.");
       return 1;
     }
-    if (lifecycle)
-      return await ProfileLifecycle.RunAsync(root, args, output, error, caller);
-    if (await ProfileDiscovery.QueryAsync(root, args) is not { } response) {
-      await error.WriteLineAsync(write ? "Could not confirm the update. Read settings before retrying."
-          : "Could not verify a response from the running profile.");
+    if (await ProfileDiscovery.QueryAsync(root, args, input: stdin) is not { } response) {
+      await error.WriteLineAsync("Could not verify a reply. Check the running profile and use its bundled CLI. Check changes before retrying.");
       return 1;
     }
-    if (write && response.Result != "{\"Saved\":true}") {
-      await error.WriteLineAsync("Invalid setting or value. " + CommandLine.Usage);
-      return 2;
+    if (response.Result is not null) {
+      using var reply = JsonDocument.Parse(response.Result);
+      if (reply.RootElement.TryGetProperty("error", out var message)) {
+        await error.WriteLineAsync(message.GetString());
+        return reply.RootElement.GetProperty("exit").GetInt32();
+      }
+      await output.WriteLineAsync(reply.RootElement.GetProperty("result").GetRawText());
+      return 0;
     }
-    if (args[0] == "open") {
+    if (args is ["open"]) {
       try {
         (open ?? OpenBrowser)(response.Origin);
       } catch (Exception failure) when (failure is InvalidOperationException or System.ComponentModel.Win32Exception
@@ -46,15 +75,24 @@ internal static class ProfileCommand {
         return 1;
       }
     }
-    string origin = response.Origin.GetLeftPart(UriPartial.Authority);
-    if (args[0] == "doctor")
-      await output.WriteLineAsync(origin);
-    await output.WriteLineAsync(response.Result ?? origin);
+    await output.WriteLineAsync(response.Origin.GetLeftPart(UriPartial.Authority));
     return 0;
   }
 
+  private static async Task<string> ReadInputAsync(TextReader? input, bool secret) {
+    if (input is null)
+      throw new CliException(secret ? "Supply the credential via protected stdin, not an argument." : "Supply JSON via stdin.");
+    char[] buffer = new char[ProfileDiscovery.MaximumRequest + 1];
+    int length = await input.ReadBlockAsync(buffer.AsMemory());
+    if (Encoding.UTF8.GetByteCount(buffer, 0, length) > ProfileDiscovery.MaximumRequest)
+      throw new CliException("Input exceeds 16 KiB.");
+    if (length == 0)
+      throw new CliException("Expected input on stdin.");
+    return new string(buffer, 0, length);
+  }
+
   private static void OpenBrowser(Uri origin) =>
-      Process.Start(new ProcessStartInfo(origin.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+      Process.Start(new ProcessStartInfo(origin.AbsoluteUri) { UseShellExecute = true });
 
   internal static string? DefaultRoot(string? home, string? dataHome) {
     if (OperatingSystem.IsWindows()) {
@@ -67,17 +105,4 @@ internal static class ProfileCommand {
       return null;
     return Path.Combine(home, OperatingSystem.IsMacOS() ? "Library/Application Support/Urd/profile" : ".local/share/urd/profile");
   }
-
-  // BuildJob and LastOutcome include raw logs. Send only actionable build identities and compatibility.
-  internal static byte[] BuildSummary(BuildsStatus status) => JsonSerializer.SerializeToUtf8Bytes(new {
-    status.Supervised,
-    status.CurrentBuildId,
-    status.CurrentSchemaVersion,
-    Trial = status.Trial?.CandidateBuildId,
-    AttemptId = status.Trial?.AttemptId,
-    Builds = status.Builds.Take(100).Select(entry => new {
-      entry.BuildId, entry.IsCurrent, entry.IsPrevious, entry.SchemaCompatible
-    }),
-    Omitted = Math.Max(0, status.Builds.Count - 100)
-  });
 }

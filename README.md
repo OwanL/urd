@@ -26,10 +26,11 @@ See the [UI guide](docs/development/ui.md) for workspace behavior and
 
 Run `urd --help` in a fresh terminal, or use `./app/Urd.Server --cli --help` from a
 portable copy (`.\app\Urd.Server.exe --cli --help` on Windows). `urd --version` reports the
-CLI executable's version offline. A normal first launch registers `urd` on PATH when needed;
-after that launch, `urd start` resumes the last confirmed build. `urd build` creates a
-runnable build without activating it; `urd package` creates archives from a clean Git commit.
-See the [local CLI guide](docs/development/server.md#local-cli).
+CLI executable's version offline. A normal first launch registers `urd` on PATH when needed.
+Start the selected copy with `Start.sh` or `Start.exe`. Check `urd status --verbose`, then
+use `urd providers`, `urd settings`, `urd mcp` and `urd onboarding` with `--help` to
+[configure the running profile](docs/development/server.md#configure-a-profile) without a browser.
+`urd build` stages a build without activating it; `urd package` archives a clean Git commit.
 
 ## Start here
 

@@ -212,16 +212,6 @@
   cursor: default;
 }
 
-.tab-activity-dot {
-  display: block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: var(--accent);
-  animation: tab-activity-pulse 1.6s ease-in-out infinite;
-}
-
 .chat-tab.has-unread .tab-completion-marker {
   opacity: 1;
   transition: opacity 100ms ease-out;
@@ -279,13 +269,6 @@
   white-space: nowrap;
 }
 
-@keyframes tab-activity-pulse {
-  50% {
-    opacity: 0.55;
-    transform: scale(0.78);
-  }
-}
-
 @media (pointer: coarse) {
   .chat-tab [role="tab"] {
     min-height: 36px;
@@ -310,7 +293,6 @@
   }
 
   .chat-tabs.is-reordering .chat-tab:not(.is-dragging),
-  .tab-activity-dot,
   .chat-tab.has-unread .tab-completion-marker,
   .chat-tab.has-unread .close-tab {
     animation: none;
@@ -440,7 +422,7 @@
   margin: 0;
 }
 
-.chat-tab.is-pinned .tab-activity-dot {
+.chat-tab.is-pinned .activity-dot {
   width: 6px;
   height: 6px;
   box-shadow: 0 0 0 2px #151515;

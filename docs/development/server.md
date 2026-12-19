@@ -52,12 +52,13 @@ retain Settings for later provider, bucket or default-directory changes. Existin
 preference is unset keep the legacy fallback: new sessions use the process working drive's root
 (for example `C:\`), not the launch folder or data root. Set the default in Settings → General, or
 with `POST /api/preferences/working-directory` using
-`{ "workingDirectory": "C:\\dev\\repos\\your-project" }`; `GET /api/preferences` reads the
-effective path, including the root fallback. Posting `null` resets the default to that root.
+`{ "workingDirectory": "C:\\dev\\repos\\your-project", "expected": null }`. Copy `expected`
+from `GET /api/preferences` → `savedWorkingDirectory` (null if unset). `workingDirectory` is the
+effective path, including the root fallback. Posting a null `workingDirectory` resets the default.
 The path must be an existing absolute directory. Working-directory preference changes apply only to new sessions.
 
 `GET /api/preferences` also includes nullable `compactionTriggerTokenCount`.
-`POST /api/preferences/compaction-trigger` accepts `{ "compactionTriggerTokenCount": 40000 }`
+`POST /api/preferences/compaction-trigger` accepts `{ "compactionTriggerTokenCount": 40000, "expected": null }`
 or an explicit null for Automatic, and returns the full preferences snapshot. Missing values,
 non-integers and counts outside 1–2,147,483,647 return 400 without saving. This preference applies
 at the next compaction check in existing sessions. Automatic defaults to 150,000 tokens, including
@@ -66,7 +67,9 @@ history is capped at half the effective count and 20,000 tokens, excluding the s
 See [history compaction](../architecture/context.md#history-compaction).
 
 `GET /api/preferences` includes `maxSubagentDepth`, a nonnegative integer defaulting to 4.
-A depth of 0 disables delegation.
+A depth of 0 disables delegation. `POST /api/preferences/subagent-depth` takes
+`{ "maxSubagentDepth": 2, "expected": 4 }`. Both sliders require the prior saved value as
+`expected` and return 409 if it changed.
 
 `GET /api/preferences` includes `ui: { alwaysAnimate, attentionSounds }`. A null field means no
 explicit choice; the effective defaults are false for Always animate and true for sounds.
@@ -84,7 +87,8 @@ the subagent and compaction provider defaults for **new** chats. The browser edi
 `POST /api/preferences/model-bucket/edit` using `{ "bucket": "small", "expected": [], "models": [{ "connectionId": "…", "modelId": "…" }] }`.
 Under the preference write lock, the server compares `expected` with the saved list, including
 order and reasoning effort. On 409 the browser reloads preferences without replaying the edit.
-`POST /api/preferences/model-bucket` still replaces a tier unconditionally without `expected`.
+`POST /api/preferences/model-choice` takes `{purpose, expected, choice}`. Use the previous choice
+for that purpose as `expected`. Stale directory, choice, bucket and source-rule edits return 409.
 `POST /api/preferences/subagent-providers` replaces the default provider selection. The composer’s
 Subagents control changes only its own chat using `GET` and `POST /api/sessions/{sessionId}/subagent-providers`.
 The two write routes for provider selection accept `{ "connectionIds": null }` for all saved
@@ -206,7 +210,7 @@ HTTP or a second server.
   folder but does not activate it. `package` requires a clean local commit; see
   [targets and versions](../releases/guide.md#build-a-maintainer-release-set).
 - Append `--data-root <absolute directory>` to select a profile. Without it the command uses the
-  OS user's profile, except that `sql` in Urd Bash uses the invoking profile. The working
+  invoking profile in Urd Bash and the OS user's profile in other shells. The working
   directory never selects a profile.
 
 Profile commands use local IPC and verify OS peer identity against the selected profile's
@@ -214,26 +218,93 @@ exclusive lock; a PID, HTTP response or matching port alone is not sufficient. L
 runtime test coverage. Windows uses a same-user named pipe; macOS uses a local channel and
 requires a confined open-file-description (OFD) lock. If the macOS filesystem cannot establish
 that lock, the profile service may still start but profile CLI commands fail closed as
-unverifiable. Native Windows and macOS behavior still needs qualification; cross-publishing or
-portable fixtures do not prove native support. Missing proof means **unknown**, not stopped.
+unverifiable. Missing proof means **unknown**, not stopped.
 SQL and other profile reads require a live host; there is no offline fallback.
 
 | Command | Result |
 | --- | --- |
 | `status` / `open` | Print the verified loopback origin. `open` also requests the default browser. |
-| `start` | If already running, print its verified origin. Otherwise resume the last eligible successful launch using its saved options and confirmed build. It never chooses a newer staged build. With no recorded launch, it fails with guidance to start the chosen launcher once. Recover an interrupted trial through its Host first. |
-| `stop` / `restart` | Stop a supported portable or standalone-host launch after cleanup; restart returns to the confirmed build. An unconfirmed trial rolls back first. Raw servers and managed services are not controlled. Both commands are refused from the Urd agent shell when it is invoking this same profile; use an external terminal. |
-| `builds` | Supervision, current build, schema, trial build, `AttemptId` and at most 100 catalogue entries. No raw build output. |
-| `logs` | Up to 50 timestamped event names from the final 64 KiB of each structured log rotation. `Omitted` covers truncation, partial lines and unsupported events. No details or `server.log`. |
-| `doctor` | Origin, protocol, supervision, structured log availability and omissions. |
-| `switch <build-id>` | Start a supervised trial. Requires a standalone host and returns an attempt ID. |
-| `keep [<attempt-id>]` / `rollback [<attempt-id>]` | Confirm or roll back the current eligible trial. Requires a standalone host. |
-| `sql --help` | Read-only SQLite examples for the running profile and its two optional caches. Help works offline. |
-| `settings` | Read the supported settings through the running profile's preference manager. |
-| `settings set <name> <value>` | Set `alwaysAnimate` or `attentionSounds` to a boolean, `compactionTriggerTokenCount` to a positive integer, or `workingDirectory` to an existing absolute directory. Use `default` to reset the latter two. |
+| `status --verbose` | Target, server version, setup checks, credential storage, supervision and log availability. |
+| `builds` | Current build, schema, trial and at most 100 catalogue entries. No raw build output. |
+| `logs` | Up to 50 timestamped event names from the final 64 KiB of each structured log rotation. No details or `server.log`. |
+| `sql --help` | Read-only SQLite examples for the running profile and its two optional caches. |
+| `settings` / `settings --help` | Read preferences or discover edits to scalar settings, model choices and instruction sources. |
+| `providers --help` | Manage provider connections, credentials, sign-in and model catalogs. |
+| `mcp --help` | Connect, inspect and remove remote MCP servers. |
+| `onboarding status` / `onboarding complete` | Inspect or complete the same setup checks as the UI. |
 
-A lost reply to a write does not imply failure to save. Read back the setting before retrying.
-Log limits bound bytes and rows, not the time a stalled filesystem can take to read a regular file.
+Help works offline, including `urd providers add --help`. Profile configuration commands print JSON.
+Failures go to stderr with exit 1 (failed or unverified) or 2 (usage). A lost reply does not imply
+failure to save. Inspect the profile before retrying. If the CLI and running server disagree on
+the protocol, use the CLI bundled with that server. There is no HTTP fallback.
+
+### Configure a profile
+
+Start a [verified portable release](../releases/guide.md) with `./Start.sh --no-open` (leave
+the terminal open) or `Start.exe --no-open`. If PATH has not updated, substitute the matching
+`./app/Urd.Server --cli` or `.\app\Urd.Server.exe --cli` for `urd`. For an existing profile,
+verify it with `urd status --verbose` first. Do not start another copy just because verification failed.
+
+Example for an existing local Ollama installation with a tool-capable model:
+
+```sh
+urd status --verbose
+urd settings set workingDirectory /absolute/project
+urd providers list
+urd providers add ollama                       # only if needed; copy the returned id
+urd providers refresh <id>                     # starts or joins a fetch; copy operationId
+urd providers refresh-status <operationId>     # wait for completed; stop on failure
+urd providers models <id>                      # read cached models without fetching
+urd providers suggestions <id>                 # inspect before accepting
+urd settings sources                           # review instructions and skills
+```
+
+Pass the **reviewed** suggestions JSON unchanged to `urd providers confirm <id>` on stdin.
+Alternatively, explicitly fill each of `small`, `medium` and `large` with an ordered list of
+selectable provider/model pairs. One model can serve all three. For example, in Bash, replacing
+the placeholders with the actual connection ID and model ID:
+
+```sh
+printf '%s' '{"expected":[],"models":[{"connectionId":"<id>","modelId":"<model>"}]}' | urd settings bucket small
+```
+
+This example requires an empty bucket. For a replacement, copy the exact ordered list from
+`urd settings buckets` into `expected`. For `settings model-choice`, use `{expected, choice}`
+with the previous value from `urd settings` → `modelChoices`. For `settings sources ignore`,
+use `rules` from `urd settings sources` as `expected`; only the edited category is compared.
+
+For `settings set`, pass the saved scalar with `--expected <value>`. Omitting it expects an
+unset preference or the default depth (4), **not** an unconditional write. Use `savedWorkingDirectory`,
+not the effective fallback. For example, `urd settings set workingDirectory default --expected /old/path`
+clears that directory only if it is still saved. `default` also resets `compactionTriggerTokenCount`.
+After a conflict read the current value and review the change; don't retry automatically.
+
+Check `urd onboarding status` and run `urd onboarding complete`,
+then `urd open`. Completion records setup, not successful inference. `urd providers test <id> <model>`
+is an explicit live request that may incur charges.
+
+For OAuth, `urd providers sign-in <id>` returns the private user handoff; use
+`urd providers sign-in-status <attempt-id>` to check it. Refresh the catalog separately when
+needed. `providers refresh` returns `{operationId, connectionId}` without waiting for discovery.
+`providers refresh-status` reports `running`, `completed` or `failed` with a reason on failure.
+It never starts work. Results expire after ten minutes, after 64 newer results, or on server
+restart. An unknown ID is not proof of success; check `providers models` before requesting another refresh.
+
+To edit a custom provider, send `{expected, settings}` to `providers configure <id>` on stdin:
+`expected` is the full `connection` from `providers inspect`, and `settings` has the same fields
+as `providers add-custom`. For a name-only change use `providers rename <id> <name> <expectedName>`.
+For an API key, check `urd providers inspect <id>` and have the user supply the key
+through a protected pipe from a trusted secret source to `urd providers set-key <id> <endpoint> <api>`.
+Never put credentials in arguments, URLs, chat, ordinary JSON or shell history. Credential storage
+must be available. `disconnect` clears local credentials and reports revocation separately;
+`remove` deletes the local connection, not the remote grant. Binding changes can cancel active
+requests and clear saved credentials and models.
+
+`urd mcp connect <url>` starts a remote connection. Check `urd mcp status <attempt-id>`;
+use `urd mcp handoff <attempt-id>` only when the user needs the authorization URL.
+`urd mcp connect-secret --help` describes protected input for static credentials.
+`urd mcp reconnect <server-id>` reuses the saved binding. Cached tools aren't necessarily
+available to an active run. LAN hosting pauses MCP agent access.
 
 ### Read-only SQL
 
@@ -299,11 +370,6 @@ on Windows the running `urd.exe` cannot be deleted, so removal leaves the owned 
 its SHA-256 ownership hash in place but deletes its target pointer. The dispatcher is inert until
 a later explicit setup restores a target. Resolve user edits before retrying setup or removal.
 
-On Unix, `./builds/<id>/app/Urd.Server --cli setup --master <repo-root>` checks that the running
-build belongs to that repository's `builds/` directory. `--master` validates the repository; it
-does not select a build or retarget a valid installed command. Ordinary supported launch
-readiness retargets the stable command automatically.
-
 ### Host control
 
 In host state, `currentBuildId` selects the build even before startup. `currentBuildReadyAtUtc`
@@ -312,8 +378,8 @@ launch. A trial uses its own readiness time until Keep promotes it. Missing or n
 no evidence of readiness. A timestamp does **not** verify the files on disk, another launch
 outside the host, or who controls a stopped profile.
 
-The same lifecycle commands target portable `Start.exe` / `Start.sh` launches and a source
-host started with `Host.sh --standalone` or `Host.ps1 --standalone`. From the source/master root,
+Use `Start.exe` / `Start.sh` for a portable launch or `Host.sh --standalone` /
+`Host.ps1 --standalone` for an interactive supervisor. From the source root,
 run `urd build` once first. `Host.sh` is for Linux and macOS; `Host.ps1` is for Windows. Both
 select the same `builds/<id>` layout and default to port `8765` and the per-user profile. Both
 accept `--data-root`, `--port`, `--builds-root`, `--source-root`, `--state-file`, `--no-tray`,
@@ -321,30 +387,11 @@ accept `--data-root`, `--port`, `--builds-root`, `--source-root`, `--state-file`
 default) and `--git-bash`; paths must be absolute. See the
 [release guide](../releases/guide.md#build-management-and-hot-swap) for the complete flow.
 
-`start`, `stop` and `restart` require a supported portable or standalone-host launch. Raw server
-launches and managed services are not controlled; active service markers and systemd credential
-binding prevent lifecycle enrollment. `stop` and `restart` from the Urd agent shell are refused
-when it invokes this same profile, so use an external terminal. Recover an interrupted trial with
-its original Host before direct start.
-`switch`, `keep` and `rollback` require the standalone host. Windows and macOS runtime behavior
-still needs native qualification.
-
-- `switch <build-id>` starts an eligible trial through the standalone host. Use the returned
-  `AttemptId` with `keep [<attempt-id>]` or `rollback [<attempt-id>]`. An expired or superseded
-  attempt cannot be confirmed. A lost reply is not a reason to switch again.
-- `start` resumes the last eligible successful launch using the stored options and confirmed
-  build; it never selects the newest staged output. With no recorded launch it fails with
-  guidance to start the chosen launcher once. If the profile is already running, it prints the
-  verified origin. Stop and restart drain session work; an unconfirmed trial rolls back first.
-  The active build owns the installed CLI after readiness, and rollback restores the confirmed
-  build as its target. Restoration includes the database and browser-cookie snapshot, **not
-  deleted chat images**. Check release of the original leases, not just loss of discovery.
-
-A timeout, disconnect or error can mean the result is unknown. Check `status` and `builds`
-before taking another action. An accepted shutdown can outlive the shell that requested it.
-An unsuccessful drain or restore may require recovery with the original host and state file.
-Do not substitute a newer build or bypass the service manager. The CLI does not control managed
-services.
+The CLI neither manages processes nor decides build trials. Use **Settings → Builds** under
+a supervisor to try, keep or roll back a build. An unconfirmed trial rolls back; restoration
+covers the database and browser-cookie snapshot, **not deleted chat images**. Recover an
+interrupted trial with the original host and state file before starting directly. Don't
+substitute a newer build or bypass a service manager. See `urd builds` for the current trial.
 
 ## HTTP and local access
 
@@ -547,7 +594,9 @@ Calls that cannot safely be cancelled individually are read-only (`canCancel: fa
 
 While an owned execution is parked waiting for background tools, its snapshot can include
 `backgroundTools`: up to 16 active call names (one per call) and `additionalCount` for those omitted.
-It does not include arguments, output, or calls inside delegated sessions.
+It does not include arguments, output, or calls inside delegated sessions. A title-only wait is
+reported separately as `auxiliaryWait` (phase label and start time) without counting it as working time.
+Live subagent call lookups include `phaseLabel` when the owned child reports a phase.
 
 Only primary sessions can call `ask_user`. Pass `question`, optional `context`, and `choices`
 (up to six suggestions; an empty array allows a custom answer only). The tool returns exactly the submitted answer.

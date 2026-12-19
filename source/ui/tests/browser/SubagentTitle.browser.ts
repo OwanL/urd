@@ -37,10 +37,17 @@ void describe("subagent title", { concurrency: 2 }, () => {
     let title = "Subagent",
       pending = true,
       live = true,
+      unavailable = false,
       reads = 0;
     await page.route(callUrl, (route) => {
       reads++;
-      return route.fulfill({ json: subagentCall(title, live, pending) });
+      if (unavailable) return route.fulfill({ status: 503 });
+      return route.fulfill({
+        json: {
+          ...subagentCall(title, live, pending),
+          phaseLabel: live ? "Waiting for model" : null,
+        },
+      });
     });
     await page.goto(url);
     const surface = page.locator(".subagent-surface");
@@ -59,10 +66,16 @@ void describe("subagent title", { concurrency: 2 }, () => {
     await renamed.waitFor();
     assert.equal(await renamed.evaluate((button) => document.activeElement === button), true);
     assert.equal(await surface.getAttribute("data-subagent-state"), "running");
-    assert.equal(await page.locator(".subagent-running").count(), 0);
+    const phase = surface.getByText("Waiting for model", { exact: true });
+    await phase.waitFor();
+    unavailable = true;
+    await poll(3_000);
+    await phase.waitFor({ state: "detached" });
+    unavailable = false;
     live = false;
     await poll(3_000);
     await page.locator(".subagent-elapsed").getByText("12s", { exact: true }).waitFor();
+    assert.equal(await phase.count(), 0);
     const settledReads = reads;
     await page.clock.runFor(5_000);
     assert.equal(reads, settledReads, "polling stops after the call is no longer live");

@@ -46,13 +46,14 @@ void test(
     t.after(() => prepass.close());
     const auxiliary = await request(prepass.install(server.origin));
     const preferences = new PreferencesClient(server.origin);
+    const { modelChoices } = await request(preferences.get());
     for (const purpose of ["tools", "skills", "instructions", "title"] as const) {
       await request(
-        preferences.setModelChoice(purpose, {
-          bucket: null,
-          connectionId: auxiliary.id,
-          modelId: "fixture-a",
-        }),
+        preferences.setModelChoice(
+          purpose,
+          { bucket: null, connectionId: auxiliary.id, modelId: "fixture-a" },
+          modelChoices[purpose],
+        ),
       );
     }
 

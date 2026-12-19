@@ -139,7 +139,7 @@ run setup
 mkdir -p "$master/builds/child"
 mv "$master/app" "$master/builds/child/app"
 # A moved target can be repaired, while a valid target is preserved by explicit setup.
-master="$master/builds/child" run setup --master "$master"
+master="$master/builds/child" run setup
 [[ -x $bin/urd && $(cat "$bin/.urd-target") == "$master/builds/child/app/Urd.Server" ]]
 cp -r "$master/builds/child/app" "$master/app"
 run setup
@@ -170,3 +170,7 @@ launch setup
 skip=1 launch ''
 launch '' --isolated-profile
 launch '' --data-root "$home/.local/share/urd/profile"
+: >intent
+env -i HOME="$home" TMPDIR="$work" PATH=/usr/bin:/bin URD_HOST_MANAGED=1 \
+  bash ./Start.sh --no-open | cat >output
+[[ ! -s intent && $(cat output) == http://127.0.0.1:45678 ]]

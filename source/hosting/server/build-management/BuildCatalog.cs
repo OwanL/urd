@@ -8,10 +8,13 @@ namespace Urd.Server;
 internal static partial class BuildCatalog {
   private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+  internal static bool ValidId(string? buildId) =>
+      !string.IsNullOrWhiteSpace(buildId) && !buildId.StartsWith('.') && !buildId.EndsWith('.') && buildId == buildId.Trim() &&
+      !buildId.Contains("..", StringComparison.Ordinal) && buildId.IndexOfAny(['/', '\\', ':']) == -1 &&
+      buildId.IndexOfAny(Path.GetInvalidFileNameChars()) == -1 && !buildId.Any(char.IsControl);
+
   internal static string? ResolveBuildDirectory(string buildsRoot, string buildId) {
-    if (string.IsNullOrWhiteSpace(buildId) || buildId.StartsWith('.') || buildId.EndsWith('.') || buildId != buildId.Trim()
-        || buildId.Contains("..", StringComparison.Ordinal) || buildId.IndexOfAny(['/', '\\', ':']) != -1
-        || buildId.IndexOfAny(Path.GetInvalidFileNameChars()) != -1 || buildId.Any(char.IsControl))
+    if (!ValidId(buildId))
       return null;
     string root = Path.GetFullPath(buildsRoot);
     string directory = Path.GetFullPath(Path.Combine(root, buildId));

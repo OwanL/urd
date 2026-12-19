@@ -30,8 +30,12 @@ internal static class OpenedFilePath {
       return new FileInfo(descriptor).LinkTarget;
     }
     if (OperatingSystem.IsMacOS()) {
+      const int getPath = 50; // F_GETPATH
       var buffer = new byte[1024];
-      if (fcntl(handle, 50, buffer) == -1)
+      int result = RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+          ? GetPathArm64(handle, getPath, 0, 0, 0, 0, 0, 0, buffer)
+          : GetPath(handle, getPath, buffer);
+      if (result == -1)
         return null;
       int length = Array.IndexOf(buffer, (byte)0);
       return length < 0 ? null : Encoding.UTF8.GetString(buffer, 0, length);
@@ -42,6 +46,11 @@ internal static class OpenedFilePath {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, [Out] char[] path, uint length, uint flags);
 
-  [DllImport("libc", SetLastError = true)]
-  private static extern int fcntl(SafeFileHandle handle, int command, byte[] path);
+  [DllImport("libc", EntryPoint = "fcntl")]
+  private static extern int GetPath(SafeFileHandle handle, int command, [Out] byte[] path);
+
+  // Darwin arm64 passes variadic arguments on the stack. Fill x2–x7 before the output pointer.
+  [DllImport("libc", EntryPoint = "fcntl")]
+  private static extern int GetPathArm64(SafeFileHandle handle, int command,
+      nint x2, nint x3, nint x4, nint x5, nint x6, nint x7, [Out] byte[] path);
 }

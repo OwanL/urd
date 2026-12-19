@@ -69,6 +69,34 @@ public sealed class SessionEventHubTests {
   }
 
   [Fact]
+  public async Task ProfileConfigurationInvalidationBroadcastsWithoutReplay() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    await using var sessions = new SessionManager(store, _ => new FakeChatClient());
+    using var hub = new SessionEventHub(sessions);
+    Assert.True(hub.TryCreate(out SessionEventPage first));
+    using var firstPage = first;
+    Assert.True(hub.TryCreate(out SessionEventPage second));
+    using var secondPage = second;
+
+    hub.ProfileConfigurationChanged();
+
+    foreach (SessionEventPage page in new[] { firstPage, secondPage }) {
+      SessionSseEvent invalidation = Assert.IsType<SessionSseEvent>(
+          (await page.ReadNextAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10))).Event);
+      Assert.Equal("profile-configuration-changed", invalidation.Name);
+      Assert.Null(invalidation.Session);
+      Assert.Equal("{}", JsonSerializer.Serialize(invalidation.Data));
+    }
+
+    Assert.True(hub.TryCreate(out SessionEventPage reconnected));
+    using (reconnected) {
+      using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reconnected.ReadNextAsync(timeout.Token));
+    }
+  }
+
+  [Fact]
   public async Task AttentionIsLiveOnlyAndCoalescesPerKind() {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);

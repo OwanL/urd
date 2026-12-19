@@ -9,6 +9,7 @@ export type RunProviderCommand = <T>(
   apply: (value: T) => ProviderDisconnectResult | void,
   options?: {
     modelConnectionId?: string;
+    connectionId?: string;
     afterSuccess?: (value: T) => boolean;
   },
 ) => Promise<void>;
@@ -16,10 +17,18 @@ export type RunProviderCommand = <T>(
 export function commandFailureNotice(
   operation: ProviderSettingsOperation,
   error: unknown,
+  connectionId?: string,
 ): Exclude<ProviderSettingsNotice, { outcome: "succeeded" }> {
   const httpStatus = error instanceof RequestError ? error.status : undefined;
   const body = error instanceof RequestError ? error.responseBody : undefined;
   const code = body && typeof body === "object" && "error" in body ? body.error : undefined;
+  if (
+    httpStatus === 409 &&
+    code === "connectionChanged" &&
+    connectionId &&
+    (operation === "save" || operation === "changeBinding")
+  )
+    return { operation, outcome: "conflict", connectionId };
   if (httpStatus === 503 && code === "credentialsUnavailable")
     return { operation, outcome: "rejected", httpStatus, errorCode: code };
   if (httpStatus !== undefined && [400, 404, 409, 415, 422].includes(httpStatus)) {

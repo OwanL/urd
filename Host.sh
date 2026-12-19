@@ -76,7 +76,7 @@ if [[ -z $node ]]; then
   echo 'No bundled or system Node runtime found to select a host build.' >&2
   exit 1
 fi
-boot_build=$("$node" "$root/scripts/host-bootstrap.cjs" "$builds_root" "$state_file")
+boot_build=$("$node" "$root/scripts/host-bootstrap.cjs" "$builds_root" "$state_file" "$data_root" "$HOME")
 args+=(--data-root "$data_root" --port "$port" --builds-root "$builds_root" --source-root "$source_root" --state-file "$state_file")
 unset URD_PORTABLE_START
 if [[ $seen == *' --standalone '* && $seen != *' --data-root '* && ${URD_SKIP_CLI_SETUP:-} != 1 &&

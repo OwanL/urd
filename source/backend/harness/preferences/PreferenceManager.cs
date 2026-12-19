@@ -15,21 +15,23 @@ public sealed class PreferenceManager {
   public UserPreferences Read(string? fallbackWorkingDirectory = null) =>
       WithWorkingDirectoryFallback(store.Preferences.Read(), fallbackWorkingDirectory);
 
-  private static UserPreferences WithWorkingDirectoryFallback(UserPreferences persisted, string? fallbackWorkingDirectory = null) {
-    string? workingDirectory = persisted.WorkingDirectory
-        ?? fallbackWorkingDirectory ?? Path.GetPathRoot(Environment.CurrentDirectory);
-    return persisted.WorkingDirectory is not null ? persisted : persisted with { WorkingDirectory = workingDirectory };
-  }
+  private static UserPreferences WithWorkingDirectoryFallback(UserPreferences persisted, string? fallbackWorkingDirectory = null) =>
+      persisted.SavedWorkingDirectory is not null ? persisted : persisted with {
+        FallbackWorkingDirectory = fallbackWorkingDirectory ?? Path.GetPathRoot(Environment.CurrentDirectory)
+      };
 
   public void SetLanHostingEnabled(bool enabled) =>
       store.Preferences.Update(preferences => preferences with { LanHostingEnabled = enabled });
 
-  public UserPreferences SetUi(bool? alwaysAnimate, bool? attentionSounds) {
+  public UserPreferences SetUi(bool? alwaysAnimate, bool? attentionSounds, UiPreferences? expected = null) {
     if (alwaysAnimate is null && attentionSounds is null)
       throw new ArgumentException("At least one UI preference must be supplied.");
 
     return store.Preferences.Update(preferences => {
       UiPreferences current = preferences.Ui;
+      if (expected is not null && ((alwaysAnimate.HasValue && current.AlwaysAnimate != expected.AlwaysAnimate)
+          || (attentionSounds.HasValue && current.AttentionSounds != expected.AttentionSounds)))
+        throw new PreferenceChangedException();
       UiPreferences updated = current with {
         AlwaysAnimate = alwaysAnimate ?? current.AlwaysAnimate,
         AttentionSounds = attentionSounds ?? current.AttentionSounds
@@ -38,39 +40,41 @@ public sealed class PreferenceManager {
     });
   }
 
-  public void SetWorkingDirectory(string? path) {
+  public void SetWorkingDirectory(string? path, ExpectedPreference<string?>? expected = null) {
     string? normalized = path is null ? null : NormalizeWorkingDirectory(path);
-    store.Preferences.Update(preferences => preferences with { WorkingDirectory = normalized });
+    store.Preferences.Update(preferences => {
+      expected?.Check(preferences.SavedWorkingDirectory);
+      return preferences with { SavedWorkingDirectory = normalized };
+    });
+    if (normalized is not null)
+      store.WarmInstructionResources();
   }
 
-  public void SetCompactionTriggerTokenCount(int? compactionTriggerTokenCount) {
+  public void SetCompactionTriggerTokenCount(int? compactionTriggerTokenCount, ExpectedPreference<int?>? expected = null) {
     if (compactionTriggerTokenCount is <= 0)
       throw new ArgumentOutOfRangeException(nameof(compactionTriggerTokenCount),
           "Compaction trigger token count must be a positive integer or null.");
 
-    store.Preferences.Update(preferences =>
-        preferences with { CompactionTriggerTokenCount = compactionTriggerTokenCount });
+    store.Preferences.Update(preferences => {
+      expected?.Check(preferences.CompactionTriggerTokenCount);
+      return preferences with { CompactionTriggerTokenCount = compactionTriggerTokenCount };
+    });
   }
 
-  public void SetModelChoice(AuxiliaryModelPurpose purpose, ModelChoice choice) {
+  public void SetModelChoice(AuxiliaryModelPurpose purpose, ModelChoice choice, ModelChoice? expected = null) {
     ArgumentNullException.ThrowIfNull(choice);
     if (!Enum.IsDefined(purpose))
       throw new ArgumentOutOfRangeException(nameof(purpose));
     choice.Validate();
-    store.Preferences.Update(preferences => preferences with {
-      ModelChoices = preferences.ModelChoices.WithChoice(purpose, choice)
+    store.Preferences.Update(preferences => {
+      if (expected is not null && preferences.ModelChoices.ChoiceFor(purpose) != expected)
+        throw new PreferenceChangedException();
+      return preferences with { ModelChoices = preferences.ModelChoices.WithChoice(purpose, choice) };
     });
   }
 
-  public void SetBucketModels(ModelBucket bucket, IReadOnlyList<ConfiguredModel> models) =>
-      UpdateBucket(bucket, models, expected: null);
-
-  internal bool TryEditBucket(ModelBucket bucket, IReadOnlyList<ConfiguredModel> expected, IReadOnlyList<ConfiguredModel> models) {
-    ArgumentNullException.ThrowIfNull(expected);
-    return UpdateBucket(bucket, models, expected);
-  }
-
-  private bool UpdateBucket(ModelBucket bucket, IReadOnlyList<ConfiguredModel> models, IReadOnlyList<ConfiguredModel>? expected) {
+  public void SetBucketModels(ModelBucket bucket, IReadOnlyList<ConfiguredModel> models,
+      IReadOnlyList<ConfiguredModel>? expected = null) {
     ArgumentNullException.ThrowIfNull(models);
     if (!Enum.IsDefined(bucket))
       throw new ArgumentOutOfRangeException(nameof(bucket));
@@ -84,15 +88,12 @@ public sealed class PreferenceManager {
         throw new ArgumentException("Bucket provider/model pairs must be unique.", nameof(models));
     }
 
-    bool applied = false;
     store.Preferences.Update(preferences => {
       AuxiliaryModelPreferences choices = preferences.ModelChoices;
       if (expected is not null && !choices.ModelsFor(bucket).SequenceEqual(expected))
-        return preferences;
-      applied = true;
+        throw new PreferenceChangedException();
       return preferences with { ModelChoices = choices.WithBucketModels(bucket, savedModels) };
     });
-    return applied;
   }
 
   public void SetModelFavorites(IReadOnlyList<ModelFavorite> favorites) {
@@ -152,9 +153,13 @@ public sealed class PreferenceManager {
           .Where(item => item.Model is not null)
           .Select(item => new BucketAssignment(item.Bucket, item.Model!.Id)).ToArray();
 
-  public void SetMaxSubagentDepth(int maxSubagentDepth) {
+  public void SetMaxSubagentDepth(int maxSubagentDepth, int? expected = null) {
     ArgumentOutOfRangeException.ThrowIfNegative(maxSubagentDepth);
-    store.Preferences.Update(preferences => preferences with { MaxSubagentDepth = maxSubagentDepth });
+    store.Preferences.Update(preferences => {
+      if (expected is not null && preferences.MaxSubagentDepth != expected)
+        throw new PreferenceChangedException();
+      return preferences with { MaxSubagentDepth = maxSubagentDepth };
+    });
   }
 
   public void SetSubagentProviders(IReadOnlyList<Guid>? connectionIds) {
@@ -183,7 +188,8 @@ public sealed class PreferenceManager {
     store.Preferences.Update(preferences => preferences with { SourceIgnores = normalized });
   }
 
-  public void SetSourceIgnores(string category, string[] paths, string[] filenames, string[]? includes = null) {
+  public void SetSourceIgnores(string category, string[] paths, string[] filenames, string[]? includes, SourceIgnoreRules expected) {
+    ArgumentNullException.ThrowIfNull(expected);
     ArgumentNullException.ThrowIfNull(paths);
     ArgumentNullException.ThrowIfNull(filenames);
     if (category is not ("instructions" or "skills"))
@@ -196,11 +202,17 @@ public sealed class PreferenceManager {
       SkillIncludes = category == "skills" ? includes ?? [] : [],
       Filenames = filenames
     }.Normalize();
-    store.Preferences.Update(preferences => preferences with {
-      SourceIgnores = category == "instructions"
-          ? preferences.SourceIgnores with { Instructions = normalized.Instructions,
-              InstructionIncludes = normalized.InstructionIncludes, Filenames = normalized.Filenames }
-          : preferences.SourceIgnores with { Skills = normalized.Skills, SkillIncludes = normalized.SkillIncludes }
+    UpdateSourceIgnores(current => {
+      if (category == "skills") {
+        if (!current.Skills.SequenceEqual(expected.Skills) || !current.SkillIncludes.SequenceEqual(expected.SkillIncludes))
+          throw new PreferenceChangedException();
+        return current with { Skills = normalized.Skills, SkillIncludes = normalized.SkillIncludes };
+      }
+      if (!current.Instructions.SequenceEqual(expected.Instructions) || !current.InstructionIncludes.SequenceEqual(expected.InstructionIncludes)
+          || !current.Filenames.SequenceEqual(expected.Filenames))
+        throw new PreferenceChangedException();
+      return current with { Instructions = normalized.Instructions, InstructionIncludes = normalized.InstructionIncludes,
+          Filenames = normalized.Filenames };
     });
   }
 

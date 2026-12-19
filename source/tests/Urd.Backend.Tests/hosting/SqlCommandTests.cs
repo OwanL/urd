@@ -139,9 +139,10 @@ public sealed class SqlCommandTests {
     var (bothExit, _, bothError) = await Run(["SELECT 1"], options.DataRoot, new StringReader("SELECT 2"));
     Assert.Equal(2, bothExit);
     Assert.Contains("argument or on stdin", bothError, StringComparison.Ordinal);
-    var (badExit, _, badError) = await Run(["SELEC 1"], options.DataRoot);
+    var (badExit, _, badError) = await Run([], options.DataRoot, new StringReader("sensitive_token 1"));
     Assert.Equal(1, badExit);
     Assert.Contains("syntax error", badError, StringComparison.Ordinal);
+    Assert.DoesNotContain("sensitive_token", badError, StringComparison.Ordinal);
     var (largeExit, _, largeError) = await Run([], options.DataRoot, new StringReader("SELECT '" + new string('☃', 3000) + "'"));
     Assert.Equal(1, largeExit);
     Assert.Contains("16 KiB", largeError, StringComparison.Ordinal);

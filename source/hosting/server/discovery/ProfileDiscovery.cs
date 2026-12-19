@@ -1,20 +1,24 @@
 using System.Buffers.Binary;
 using System.Net.Sockets;
-using System.Text.Json;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 
 namespace Urd.Server;
 
 // Discovery is optional. The socket name locates a candidate; only the OS can establish ownership.
 internal sealed class ProfileDiscovery : IAsyncDisposable {
-  internal const byte Version = 2;
+  internal const byte Version = 4;
+  // Leave space for stdin and JSON escaping. SQL retains its smaller isolated reader limit.
+  private const int MaximumFrame = 128 * 1024;
+  private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(125);
   internal const int MaximumRequest = 16 * 1024;
   internal const int MaximumResponse = 64 * 1024;
   private const int ReplyBytes = 7; // version, loopback port, file descriptor hint
   private readonly CancellationTokenSource stop;
   private readonly Task serving;
 
-  private ProfileDiscovery(ProfileChannel listener, FileStream lease, int port, ProfileOperations? operations, CancellationToken stopping) {
+  private ProfileDiscovery(ProfileChannel listener, FileStream lease, int port, ProfileOperations operations, CancellationToken stopping) {
     byte[] reply = new byte[ReplyBytes];
     reply[0] = Version;
     BinaryPrimitives.WriteUInt16LittleEndian(reply.AsSpan(1), checked((ushort)port));
@@ -30,12 +34,12 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
       : (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) && RuntimeInformation.ProcessArchitecture == Architecture.X64;
 
   internal static ProfileDiscovery? Listen(string root, FileStream lease, int port,
-      CancellationToken stopping, ProfileOperations? operations = null) {
+      ProfileOperations operations, CancellationToken stopping) {
     if (!Supported || stopping.IsCancellationRequested)
       return null;
     ProfileChannel? listener = null;
     try {
-      if (OperatingSystem.IsMacOS() && !DarwinProfileLease.Owns(root, Environment.ProcessId, hostLease: false))
+      if (OperatingSystem.IsMacOS() && !DarwinProfileLease.Owns(root, Environment.ProcessId))
         return null;
       listener = new ProfileChannel(root);
       return new ProfileDiscovery(listener, lease, port, operations, stopping);
@@ -45,9 +49,10 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
     }
   }
 
-  private static async Task ServeAsync(ProfileChannel listener, byte[] reply, ProfileOperations? operations, CancellationToken stopping) {
+  private static async Task ServeAsync(ProfileChannel listener, byte[] reply, ProfileOperations operations, CancellationToken stopping) {
+    // Leave capacity for status/open and the isolated SQL reader during long provider requests.
+    using var slots = new SemaphoreSlim(2);
     using (listener) {
-      // Bound idle clients without letting a single slow request block status or open.
       await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => RespondAsync()));
     }
 
@@ -60,27 +65,35 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
             if (ProfileChannel.Peer(stream) <= 0)
               continue;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-            deadline.CancelAfter(TimeSpan.FromMilliseconds(300));
+            // Allow the client its full one-second verification budget before reading the request.
+            deadline.CancelAfter(TimeSpan.FromSeconds(2));
             await stream.WriteAsync(reply, deadline.Token);
-            if (operations is null)
-              continue;
-            byte[] request = await ReadAsync(stream, MaximumRequest, deadline.Token);
-            if (JsonSerializer.Deserialize<string[]>(request) is not { } args)
+            byte[] frame = await ReadAsync(stream, MaximumFrame, deadline.Token);
+            if (JsonSerializer.Deserialize<ProfileRequest>(frame) is not { Arguments.Length: > 0 } request ||
+                request.Arguments.Contains(null) || request.Input is not null && Encoding.UTF8.GetByteCount(request.Input) > MaximumRequest)
               continue;
             deadline.Token.ThrowIfCancellationRequested();
             deadline.CancelAfter(TimeSpan.FromSeconds(2));
-            if (args is ["host", ..] or ["portable-stop"]) {
-              // An accepted action may withdraw discovery before its admission reply.
-              using var admission = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-              byte[] decision = args is ["portable-stop"] ? await operations.RunAsync(args) : await operations.HostAsync(stream, args);
-              await WriteAsync(stream, decision, admission.Token);
-              continue;
+            byte[] result;
+            if (request.Arguments is ["sql", ..]) {
+              byte[] query = JsonSerializer.SerializeToUtf8Bytes(request.Arguments);
+              if (request.Input is not null || query.Length > MaximumRequest)
+                continue;
+              result = await operations.Sql.QueryAsync(stream, BinaryPrimitives.ReadInt32LittleEndian(reply.AsSpan(3)), query, stopping);
+            } else if (await slots.WaitAsync(0, stopping)) {
+              try {
+                deadline.CancelAfter(OperationTimeout);
+                result = await operations.RunAsync(request, deadline.Token);
+              } finally {
+                slots.Release();
+              }
+            } else {
+              result = ProfileOperations.Failure("Profile commands are busy. Try again later.");
             }
-            byte[] result = args is ["sql", ..]
-                ? await operations.Sql.QueryAsync(stream, BinaryPrimitives.ReadInt32LittleEndian(reply.AsSpan(3)), request, stopping)
-                : await operations.RunAsync(args);
-            if (result.Length <= MaximumResponse)
+            if (result.Length <= MaximumResponse) {
               await WriteAsync(stream, result, deadline.Token);
+              await WaitForClientAsync(stream, deadline);
+            }
           } catch (Exception error) when (error is SocketException or IOException or OperationCanceledException
               or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException
               or Microsoft.Data.Sqlite.SqliteException) {
@@ -95,46 +108,45 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
     }
   }
 
-  internal static async Task<Uri?> FindAsync(string root, CancellationToken cancellation = default) =>
-      (await QueryAsync(root, [], cancellation))?.Origin;
+  // Darwin loses LOCAL_PEERPID on disconnect. Keep the pipe live until the client
+  // has verified the final reply and closed its end. Never accept a second request.
+  private static async Task WaitForClientAsync(Stream stream, CancellationTokenSource deadline) {
+    deadline.CancelAfter(TimeSpan.FromSeconds(2));
+    if (await stream.ReadAsync(new byte[1], deadline.Token) != 0)
+      throw new IOException("Unexpected data after the profile reply.");
+  }
 
-  internal static async Task<(Uri Origin, string? Result)?> QueryAsync(string root, string[] args,
-      CancellationToken cancellation = default) => await QueryAsync(root, args, null, cancellation);
-
-  internal static async Task<(Uri Origin, string? Result)?> QueryAsync(string root, string[] args,
-      int? expectedChild, CancellationToken cancellation, Action? sent = null) {
+  internal static async Task<(Uri Origin, string? Result)?> QueryAsync(string root, string[] args, string? input = null) {
     if (!Supported)
       return null;
-    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-    deadline.CancelAfter(TimeSpan.FromSeconds(1));
+    // Keep the socket handshake short even on a cold start. Nothing is sent before verification.
+    byte[]? request = args is ["status" or "open"] ? null : JsonSerializer.SerializeToUtf8Bytes(new ProfileRequest(args, input));
+    if (request?.Length > MaximumFrame)
+      return null;
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
     try {
-      using var stream = await ProfileChannel.ConnectAsync(root, null, deadline.Token);
+      using var stream = await ProfileChannel.ConnectAsync(root, deadline.Token);
       byte[] reply = new byte[ReplyBytes];
       await stream.ReadExactlyAsync(reply, deadline.Token);
       int port = BinaryPrimitives.ReadUInt16LittleEndian(reply.AsSpan(1));
       int fd = BinaryPrimitives.ReadInt32LittleEndian(reply.AsSpan(3));
-      if (expectedChild is not null && ProfileChannel.Peer(stream) != expectedChild)
-        return null;
       if (reply[0] != Version || port == 0 || fd < 0 || !ProfileChannel.Verify(stream, root, fd) || deadline.IsCancellationRequested)
         return null;
       var origin = new Uri($"http://127.0.0.1:{port}");
-      if (args is [] or ["status" or "open"])
+      if (request is null)
         return (origin, null);
 
       deadline.CancelAfter(TimeSpan.FromSeconds(2));
-      byte[] request = JsonSerializer.SerializeToUtf8Bytes(args);
-      if (request.Length > MaximumRequest)
-        return null;
       await WriteAsync(stream, request, deadline.Token);
-      sent?.Invoke();
+      if (args is not ["sql", ..])
+        deadline.CancelAfter(OperationTimeout);
       byte[] result = await ReadAsync(stream, MaximumResponse, deadline.Token);
       using var document = JsonDocument.Parse(result);
-      if ((args is not (["host", ..] or ["portable-stop"]) && !ProfileChannel.Verify(stream, root, fd)) || deadline.IsCancellationRequested)
+      if (!ProfileChannel.Verify(stream, root, fd) || deadline.IsCancellationRequested)
         return null;
-      return (origin, JsonSerializer.Serialize(document.RootElement));
-    } catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) {
-      return null;
-    } catch (Exception error) when (error is SocketException or NotSupportedException or EntryPointNotFoundException or IOException or UnauthorizedAccessException or JsonException) {
+      return (origin, document.RootElement.GetRawText());
+    } catch (Exception error) when (error is SocketException or NotSupportedException or EntryPointNotFoundException
+        or IOException or UnauthorizedAccessException or JsonException or OperationCanceledException) {
       return null;
     }
   }

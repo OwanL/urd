@@ -65,6 +65,11 @@ export function ToolInspectionArtifacts({
     <div class="tool-inspection-artifact">
       {p.kind === "command" && (
         <>
+          {p.workdir && (
+            <div class="tool-artifact-label">
+              <span class="tool-artifact-command">workdir: {p.workdir}</span>
+            </div>
+          )}
           <div class="tool-artifact-label">
             <span class="tool-artifact-command">$ {p.command}</span>
             <span>

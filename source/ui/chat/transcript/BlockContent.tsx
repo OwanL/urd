@@ -1,4 +1,5 @@
 import { memo } from "preact/compat";
+import { useContext } from "preact/hooks";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import type {
@@ -26,7 +27,7 @@ import { TranscriptImage } from "./TranscriptImage.tsx";
 import { TranscriptUserImages } from "./TranscriptUserImages.tsx";
 import { MarkdownContent } from "./TranscriptMarkdown.tsx";
 import { SubagentRow } from "./SubagentRow.tsx";
-import { useViewport, type ViewportActivity } from "./ViewportActivity.ts";
+import { LiveExecutionContext, useViewport, type ViewportActivity } from "./ViewportActivity.ts";
 import "./content.css";
 
 export const BlockContent = memo(function BlockContent({
@@ -242,9 +243,10 @@ function TranscriptToolRow({
   const { entry: descriptor, toolLabel } = row;
   const { tool, entry } = descriptor;
   const completion = entry.kind === "toolCompletion";
+  const live = useContext(LiveExecutionContext) === entry.executionId;
   const root = useViewport(
     viewport,
-    Boolean(tool && toolRowStatus(tool, completion) === "running"),
+    Boolean(live && tool && toolRowStatus(tool, completion) === "running"),
   );
   if (!tool) return null;
   return toolLabel && isAgentExchange(descriptor, toolLabel) ? (

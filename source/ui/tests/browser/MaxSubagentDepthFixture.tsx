@@ -10,20 +10,20 @@ function Fixture() {
   const [commits, setCommits] = useState<number[]>([]);
   const [fail, setFail] = useState(false);
   const save = useCallback(
-    async (value: number) => {
+    async (value: number, expected: number) => {
       setCommits((current) => [...current, value]);
       setPending(true);
       await new Promise((resolve) => setTimeout(resolve, 10));
       setPending(false);
-      if (fail) {
-        setError("Save failed.");
+      if (fail || expected !== saved) {
+        setError(fail ? "Save failed." : "Stale selection.");
         return false;
       }
       setError(null);
       setSaved(value);
       return true;
     },
-    [fail],
+    [fail, saved],
   );
   const state = useMemo(
     () =>
@@ -43,6 +43,7 @@ function Fixture() {
     <>
       <MaxSubagentDepth {...slider} />
       <button onClick={() => setFail((current) => !current)}>Toggle failure</button>
+      <button onClick={() => setSaved(3)}>Peer edit</button>
       <output aria-label="Saved value">{saved}</output>
       <output aria-label="Committed values">{commits.join(",")}</output>
     </>

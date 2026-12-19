@@ -12,7 +12,9 @@ import { FolderPicker } from "../folder-browser/FolderPicker.tsx";
 import { requestJson } from "../http/Requests.ts";
 import { areModelBucketsConfigured } from "../preferences/ModelBucketSelection.ts";
 import { PreferencesClient } from "../preferences/PreferencesClient.ts";
+import { WorkingDirectoryConflict } from "../preferences/WorkingDirectoryConflict.tsx";
 import { PreferencesContext, usePreferences } from "../preferences/usePreferences.ts";
+import { useWorkingDirectoryDraft } from "../preferences/useWorkingDirectoryDraft.ts";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
 import { useModelOptions } from "../providers/models/useModelOptions.ts";
 import {
@@ -57,36 +59,48 @@ export function SetupDialog({
   providerClient,
   state,
   onStateChange,
+  profileConfigurationRevision = 0,
 }: {
   providerClient: ProviderClient;
   state: SetupState;
   onStateChange(state: SetupState): void;
+  profileConfigurationRevision?: number;
 }) {
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const readSequence = useRef(0);
+  const previousConfigurationRevision = useRef(profileConfigurationRevision);
   const read = useCallback(async () => {
+    const sequence = ++readSequence.current;
     setLoading(true);
     setError(null);
     try {
       const current = await requestJson<SetupStatus>(endpoint, "GET");
+      if (sequence !== readSequence.current) return;
       setStatus(current);
       onStateChange(current.required ? "required" : "complete");
     } catch {
-      setError("Setup status could not be loaded.");
+      if (sequence === readSequence.current) setError("Setup status could not be loaded.");
     } finally {
-      setLoading(false);
+      if (sequence === readSequence.current) setLoading(false);
     }
   }, [onStateChange]);
   useEffect(() => {
     void read();
   }, [read]);
+  useEffect(() => {
+    if (previousConfigurationRevision.current === profileConfigurationRevision) return;
+    previousConfigurationRevision.current = profileConfigurationRevision;
+    if (state !== "complete") void read();
+  }, [profileConfigurationRevision, read, state]);
   if (state === "complete") return null;
   if (status)
     return (
       <Setup
         providerClient={providerClient}
         status={status}
+        profileConfigurationRevision={profileConfigurationRevision}
         onComplete={() => onStateChange("complete")}
       />
     );
@@ -182,10 +196,12 @@ function SetupProgress({ current, total }: { current: number; total: number }) {
 function Setup({
   providerClient,
   status,
+  profileConfigurationRevision,
   onComplete,
 }: {
   providerClient: ProviderClient;
   status: SetupStatus;
+  profileConfigurationRevision: number;
   onComplete(): void;
 }) {
   const [step, setStep] = useState<SetupStep>(() => missingSetupStep(status) ?? "sources");
@@ -197,18 +213,34 @@ function Setup({
   const [suggestionsBusy, setSuggestionsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const savedFolderAwaitingCheck = useRef<string | null>(null);
+  const expectedWorkingDirectoryLoaded = useRef(false);
+  const directoryDraft = useWorkingDirectoryDraft();
   const preferenceClient = useMemo(() => new PreferencesClient(new URL(window.location.href)), []);
   const preferences = usePreferences(preferenceClient);
+  const refreshPreferences = preferences.refresh;
   const models = useModelOptions(providerClient);
+  const refreshProviderOptions = models.providersChanged;
+  const previousConfigurationRevision = useRef(profileConfigurationRevision);
+  if (preferences.loaded && !expectedWorkingDirectoryLoaded.current) {
+    directoryDraft.setExpected(preferences.preferences?.savedWorkingDirectory ?? null);
+    expectedWorkingDirectoryLoaded.current = true;
+  }
   const providers = useProviderSettings(
     providerClient,
     true,
-    models.providersChanged,
+    refreshProviderOptions,
     step === "provider",
     models.providerReady,
-    preferences.refresh,
+    refreshPreferences,
     false, // The model step owns the offer during onboarding.
+    profileConfigurationRevision,
   );
+  useEffect(() => {
+    if (previousConfigurationRevision.current === profileConfigurationRevision) return;
+    previousConfigurationRevision.current = profileConfigurationRevision;
+    void refreshPreferences();
+    refreshProviderOptions();
+  }, [profileConfigurationRevision, refreshPreferences, refreshProviderOptions]);
   const readyProvider = providers.connections.some((connection) => {
     const signIn = providers.signIns[connection.id];
     if (signIn && signInPending(signIn)) return false;
@@ -284,16 +316,33 @@ function Setup({
               ? (preferences.preferences?.workingDirectory ?? null)
               : null
           }
-          busy={busy || preferences.pending}
-          feedback={directoryError && <p role="alert">{directoryError}</p>}
+          busy={busy || preferences.pending || preferences.loading || !preferences.loaded}
+          feedback={
+            directoryError && (
+              <>
+                <p role="alert">{directoryError}</p>
+                <WorkingDirectoryConflict
+                  state={preferences}
+                  onReview={() => {
+                    directoryDraft.setExpected(
+                      preferences.preferences?.savedWorkingDirectory ?? null,
+                    );
+                    preferences.clearError();
+                  }}
+                />
+              </>
+            )
+          }
           onDraftChange={() => {
             setError(null);
-            preferences.clearError();
+            if (!preferences.conflictFor("workingDirectory")) preferences.clearError();
           }}
           onChoose={async (path) => {
             if (savedFolderAwaitingCheck.current !== path) {
               savedFolderAwaitingCheck.current = null;
-              if (!(await preferences.saveWorkingDirectory(path))) return false;
+              if (!(await preferences.saveWorkingDirectory(path, directoryDraft.expected())))
+                return false;
+              directoryDraft.setExpected(path);
               savedFolderAwaitingCheck.current = path;
             }
             await next();
@@ -349,7 +398,12 @@ function Setup({
             />
           </PreferencesContext.Provider>
         )}
-        {step === "sources" && <SourceIgnorePicker onBusyChange={setPickerBusy} />}
+        {step === "sources" && (
+          <SourceIgnorePicker
+            onBusyChange={setPickerBusy}
+            profileConfigurationRevision={profileConfigurationRevision}
+          />
+        )}
       </div>
       {error && (
         <p class="setup-error" role="alert">

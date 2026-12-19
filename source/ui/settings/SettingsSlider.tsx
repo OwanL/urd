@@ -31,11 +31,14 @@ export function SettingsSlider({
   const id = useId();
   const slider = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<number | null>(null);
+  // Keep the value reviewed at the start of a drag, even if another client saves mid-drag.
+  const dragCommit = useRef<typeof commit | null>(null);
   useLayoutEffect(() => {
     const input = slider.current;
     if (!input) return;
     const finish = () => {
-      commit(input.valueAsNumber);
+      (dragCommit.current ?? commit)(input.valueAsNumber);
+      dragCommit.current = null;
       setPreview(null);
     };
     // Preact compatibility maps JSX onChange to input; use the native commit event.
@@ -59,8 +62,14 @@ export function SettingsSlider({
         aria-valuetext={shown}
         aria-describedby={error ? `${id}-error` : undefined}
         disabled={disabled}
-        onInput={(event) => setPreview(event.currentTarget.valueAsNumber)}
-        onBlur={() => setPreview(null)}
+        onInput={(event) => {
+          dragCommit.current ??= commit;
+          setPreview(event.currentTarget.valueAsNumber);
+        }}
+        onBlur={() => {
+          dragCommit.current = null;
+          setPreview(null);
+        }}
       />
       <span class="settings-slider-value" aria-hidden="true">
         {shown}

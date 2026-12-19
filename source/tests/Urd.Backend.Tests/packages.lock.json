@@ -355,6 +355,11 @@
           "System.Memory.Data": "10.0.9"
         }
       },
+      "System.CommandLine": {
+        "type": "Transitive",
+        "resolved": "3.0.1",
+        "contentHash": "lkqtQZGPFAeKvizrKh+j8VXebU3eKAPLx/Va1mgWuljZ5960DzoaqSoX6rSLxANFAboA0J2Le0Y0We1gXh1Lyw=="
+      },
       "System.ComponentModel.Annotations": {
         "type": "Transitive",
         "resolved": "5.0.0",
@@ -442,6 +447,7 @@
         "dependencies": {
           "H.NotifyIcon": "[2.4.1, )",
           "Latchkey": "[0.1.0, )",
+          "System.CommandLine": "[3.0.1, )",
           "Urd.Core": "[1.0.0, )"
         }
       }

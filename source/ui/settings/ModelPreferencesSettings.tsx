@@ -166,7 +166,7 @@ export function ModelPreferencesSettings({
       },
     ];
   };
-  const busy = !state.loaded || state.pending;
+  const busy = !state.loaded || state.loading || state.pending;
 
   return (
     <section
@@ -290,10 +290,17 @@ function AuxiliaryModelChoice({
   const saved = state.preferences?.modelChoices[purpose] ?? null;
   // Only keep an unsaved selection. An empty specific choice opens the picker.
   const [draft, setDraft] = useState<ModelChoice | null>(null);
+  const expectedChoice = useRef<ModelChoice | null>(null);
   const choice = draft ?? saved;
   const specific = choice?.bucket === null;
   const preferenceKey = `modelChoice:${purpose}` as const;
-  useEffect(() => setDraft(null), [saved?.bucket, saved?.connectionId, saved?.modelId]);
+  const conflict = state.conflictFor(preferenceKey);
+
+  useEffect(() => {
+    if (!conflict) return;
+    expectedChoice.current = null;
+    setDraft(null);
+  }, [conflict]);
 
   const draftModel =
     specific && choice.connectionId && choice.modelId
@@ -304,14 +311,20 @@ function AuxiliaryModelChoice({
   const bucketModels = selectedBucket ? state.preferences?.modelChoices[selectedBucket] : undefined;
 
   const save = async (next: ModelChoice) => {
-    const previous = draft;
+    const expected = expectedChoice.current ?? saved;
+    if (!expected) return;
+    expectedChoice.current = expected;
     setDraft(next);
-    const saved = await state.saveModelChoice(purpose, next);
-    setDraft(saved ? null : previous);
+    const savedChoice = await state.saveModelChoice(purpose, next, expected);
+    if (savedChoice) {
+      expectedChoice.current = null;
+      setDraft(null);
+    }
   };
 
   const chooseBucket = (value: string) => {
     if (value === "specific") {
+      expectedChoice.current ??= saved;
       state.clearError();
       setDraft({ bucket: null, connectionId: null, modelId: null });
     } else if (modelBuckets.includes(value as ModelBucket)) {

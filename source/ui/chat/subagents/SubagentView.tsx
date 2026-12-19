@@ -8,6 +8,8 @@ import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { SubagentViewSnapshot } from "../../sessions/SessionSnapshot.ts";
 import { MessageEditingContext } from "../message-editing/EditableMessage.tsx";
 import { SubagentComposer } from "./SubagentComposer.tsx";
+import { runActivity } from "../RunActivity.ts";
+import { RunActivityLine } from "../RunActivityLine.tsx";
 import { SubagentNavigationContext, type SubagentLink } from "./SubagentNavigation.ts";
 import "./subagent-view.css";
 
@@ -94,6 +96,10 @@ export function SubagentView({
   }, [client, id, child?.parentId, connected, visible]);
 
   const current = view?.id === id ? view : null;
+  const activity =
+    active && connected && transcript.current && transcript.sessionFacts === "confirmed"
+      ? runActivity(transcript.ready)
+      : null;
   return (
     <section
       id={active ? "chat-view" : undefined}
@@ -148,6 +154,7 @@ export function SubagentView({
                 target={incoming?.target ?? null}
                 position={transcript.position}
                 active={active}
+                liveExecutionId={activity ? transcript.ready?.snapshot?.unsettledExecutionId : null}
                 seekingLatest={transcript.seekingLatest}
                 drafts={transcript.ready?.drafts}
                 stagedDrafts={incoming?.drafts}
@@ -162,7 +169,13 @@ export function SubagentView({
                     }
                   />
                 }
-              />
+              >
+                {activity && (
+                  <div role="status">
+                    <RunActivityLine phase={activity} />
+                  </div>
+                )}
+              </TranscriptViewport>
             )}
           </MessageEditingContext.Provider>
         </SubagentNavigationContext.Provider>

@@ -3,7 +3,6 @@ namespace Urd.Launcher;
 // Normal builds share one per-user profile; an isolated launch gets a fresh temporary profile.
 internal sealed record LauncherOptions {
   public string DataRoot { get; private init; } = "";
-  public bool IsolatedProfile { get; private init; }
   public bool NoOpen { get; private init; }
   public bool NoTray { get; private init; }
   public bool DefaultProfile { get; private init; }
@@ -61,8 +60,8 @@ internal sealed record LauncherOptions {
     if (string.IsNullOrWhiteSpace(dataRoot) || !Path.IsPathFullyQualified(dataRoot))
       throw new ArgumentException("Data root must be a nonempty, fully qualified path.", nameof(args));
     return new LauncherOptions {
-      DataRoot = Path.GetFullPath(dataRoot), IsolatedProfile = isolatedProfile,
-      NoOpen = noOpen, NoTray = noTray, Staged = staged, DefaultProfile = defaultProfile
+      DataRoot = Path.GetFullPath(dataRoot), DefaultProfile = defaultProfile,
+      NoOpen = noOpen, NoTray = noTray, Staged = staged
     };
   }
 

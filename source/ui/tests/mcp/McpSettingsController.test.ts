@@ -160,6 +160,54 @@ void test("connect validates the form before any request and reports the failing
   }
 });
 
+void test("profile refresh updates the server list without replacing the connection draft", async () => {
+  let servers = [savedServer];
+  const { state } = setup({ list: async () => servers });
+  state.setActivity(true);
+  await flush();
+  state.show("add");
+  state.editForm({ url: "https://draft.example/mcp", credential: "draft-secret" });
+
+  servers = [{ ...savedServer, name: "Changed by CLI" }];
+  state.refresh();
+  await flush();
+
+  assert.equal(state.snapshot.servers?.[0]?.name, "Changed by CLI");
+  assert.equal(state.snapshot.screen, "add");
+  assert.equal(state.snapshot.form.url, "https://draft.example/mcp");
+  assert.equal(state.snapshot.form.credential, "draft-secret");
+  state.dispose();
+});
+
+void test("profile refresh waits for an MCP write before loading", async () => {
+  const removal = deferred<void>();
+  let servers = [savedServer];
+  let reads = 0;
+  const { state } = setup({
+    list: async () => {
+      reads++;
+      return servers;
+    },
+    remove: () => removal.promise,
+  });
+  state.setActivity(true);
+  await flush();
+  assert.equal(reads, 1);
+
+  const command = state.remove(savedServer.id);
+  servers = [{ ...savedServer, name: "Changed by CLI" }];
+  state.refresh();
+  assert.equal(reads, 1);
+
+  removal.resolve();
+  await command;
+  await flush();
+
+  assert.equal(reads, 2);
+  assert.equal(state.snapshot.servers?.[0]?.name, "Changed by CLI");
+  state.dispose();
+});
+
 void test("starting a connection trims the form on the wire and polls until connected", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const connect = deferred<{ id: string }>();
@@ -389,6 +437,30 @@ void test("cancelling while connecting settles acknowledged and vanished operati
     await flush();
     assert.equal(polls, 1); // tracking ends with the cancel
   }
+});
+
+void test("an external cancellation stops polling and clears only the credential", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let polls = 0;
+  const { state } = setup({
+    connect: async () => ({ id: "op" }),
+    getOperation: async () => ({
+      ...connecting,
+      state: ++polls === 1 ? "cancelling" : "cancelled",
+    }),
+  });
+  state.editForm({ url: savedServer.url, credential: "secret" });
+  state.connect();
+  await flush();
+  assert.equal(state.snapshot.operation?.state, "cancelling");
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.equal(state.snapshot.operationId, null);
+  assert.equal(state.snapshot.form.credential, "");
+  assert.equal(state.snapshot.form.url, savedServer.url);
+  t.mock.timers.tick(3000);
+  await flush();
+  assert.equal(polls, 2);
 });
 
 void test("a reported failure is dismissed without cancelling", async () => {

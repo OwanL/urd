@@ -459,13 +459,14 @@ public sealed class StartingPrepassTests {
       // Steering starts and the main request completes before the title is released.
       mainRelease.TrySetResult();
       await steeringStarted.Task.WaitAsync(TestTimeout);
-      // Request completion has no public metadata notification while the title owns
-      // settlement, so observe the durable boundary rather than a spurious UI notice.
-      using (var wait = new CancellationTokenSource(TestTimeout)) {
-        while (StoredExecutions.ReadRequests(fixture.Database) is not { Count: 2 } requests
-            || requests.Any(request => request.Outcome != ExecutionOutcome.Completed))
-          await Task.Delay(10, wait.Token);
-      }
+      // The title holds settlement after both requests finish, without advancing working time.
+      await WaitUntilAsync(async () => (await fixture.Session.ReadSnapshotAsync()).AuxiliaryWait is not null);
+      SessionSnapshot parked = await fixture.Session.ReadSnapshotAsync();
+      Assert.Equal("Finishing title", parked.AuxiliaryWait?.Label);
+      Assert.Null(parked.WorkingTime?.StartedAt);
+      var requests = StoredExecutions.ReadRequests(fixture.Database);
+      Assert.Equal(2, requests.Count);
+      Assert.All(requests, request => Assert.Equal(ExecutionOutcome.Completed, request.Outcome));
       Assert.Null(fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id).Title);
 
       titleRelease.TrySetResult();

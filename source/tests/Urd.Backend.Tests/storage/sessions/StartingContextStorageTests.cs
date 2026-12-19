@@ -64,20 +64,22 @@ public sealed class StartingContextStorageTests {
     Assert.Null(restored.InstructionPaths);
   }
 
-  [Fact]
-  public async Task ReopeningLegacyBashOffersTheCurrentTimeoutWithoutRewritingHistory() {
+  [Theory]
+  [InlineData("timeout", """{ "type": "number", "description": "Wall-clock timeout in seconds (defaults to 120)", "exclusiveMinimum": 0 }""")]
+  [InlineData("timeoutSeconds", """{ "type": "number", "description": "Wall-clock limit in seconds, not milliseconds (default 120)", "exclusiveMinimum": 0, "maximum": 3600 }""")]
+  public async Task ReopeningLegacyBashOffersWorkdirAndTimeoutWithoutRewritingHistory(string name, string timeout) {
     if (!OperatingSystem.IsLinux())
       return;
     using var database = new TemporaryDatabase();
     Guid session;
     using (UrdStore store = TestStore.Open(database))
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    const string schema = """
+    string schema = $$"""
       {
         "type": "object",
         "properties": {
           "command": { "type": "string", "description": "Bash command to execute" },
-          "timeout": { "type": "number", "description": "Wall-clock timeout in seconds (defaults to 120)", "exclusiveMinimum": 0 },
+          "{{name}}": {{timeout}},
           "background": { "type": "boolean", "description": "Run in the background and deliver the result separately; omitted or false waits for the result." }
         },
         "required": ["command"]
@@ -94,7 +96,9 @@ public sealed class StartingContextStorageTests {
     JsonElement properties = Assert.Single(offered).JsonSchema.GetProperty("properties");
     Assert.False(properties.TryGetProperty("timeout", out _));
     Assert.Equal(3600, properties.GetProperty("timeoutSeconds").GetProperty("maximum").GetInt32());
-    Assert.True(Assert.Single(saved.Tools).JsonSchema.GetProperty("properties").TryGetProperty("timeout", out _));
+    Assert.Equal("string", properties.GetProperty("workdir").GetProperty("type").GetString());
+    Assert.True(properties.TryGetProperty("background", out _));
+    Assert.True(JsonElement.DeepEquals(JsonElement.Parse(schema), Assert.Single(saved.Tools).JsonSchema));
 
     var call = new LlmToolCall("legacy", "bash", JsonElement.Parse("""{"command":":","timeout":120000}"""));
     var result = await ToolInvoker.InvokeAsync(Guid.NewGuid(), call, catalog.Tools, offered,

@@ -24,6 +24,7 @@ export interface SubagentCall extends SubagentLink {
   readonly bucket?: ModelBucket | null;
   readonly contextUsage?: SessionContextUsage | null;
   readonly contextWindow?: number | null;
+  readonly phaseLabel?: string | null;
   readonly waitingForBackgroundTools?: boolean;
   readonly backgroundTools?: BackgroundTools | null;
   readonly activity?: {

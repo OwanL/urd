@@ -82,7 +82,7 @@ void test("generic custom connections default to their hostname and keep explici
       names.push(settings.name);
       return { ...custom, ...settings };
     },
-    updateCustom: async (_id, settings) => {
+    updateCustom: async (_id, _expected, settings) => {
       names.push(settings.name);
       return { ...custom, ...settings };
     },

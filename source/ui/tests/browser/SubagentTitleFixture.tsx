@@ -4,7 +4,7 @@ import { useState } from "preact/hooks";
 import "../../base.css";
 import { SubagentNavigationContext } from "../../chat/subagents/SubagentNavigation.ts";
 import { SubagentRow } from "../../chat/transcript/SubagentRow.tsx";
-import { ViewportActivity } from "../../chat/transcript/ViewportActivity.ts";
+import { LiveExecutionContext, ViewportActivity } from "../../chat/transcript/ViewportActivity.ts";
 import { SessionClient } from "../../sessions/SessionClient.ts";
 import type { TranscriptRow } from "../../sessions/transcript/TranscriptProtocol.ts";
 
@@ -80,14 +80,16 @@ function Fixture() {
         root={root}
       >
         <SubagentNavigationContext.Provider value={(child) => setOpened(child.id)}>
-          <SubagentRow
-            row={{ ...currentRow, child: linkedChild }}
-            client={client}
-            sessionId="parent"
-            viewport={viewport}
-            presentation={{ kind: "call", hasCompletion: settled }}
-            modelNames={new Map([["fixture-model", "Claude Sonnet 4.6"]])}
-          />
+          <LiveExecutionContext.Provider value={settled ? null : "execution"}>
+            <SubagentRow
+              row={{ ...currentRow, child: linkedChild }}
+              client={client}
+              sessionId="parent"
+              viewport={viewport}
+              presentation={{ kind: "call", hasCompletion: settled }}
+              modelNames={new Map([["fixture-model", "Claude Sonnet 4.6"]])}
+            />
+          </LiveExecutionContext.Provider>
         </SubagentNavigationContext.Provider>
       </ToolRowInteractionsProvider>
       {opened && <output>{opened}</output>}

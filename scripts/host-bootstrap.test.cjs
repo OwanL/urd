@@ -9,7 +9,7 @@ const { spawnSync } = require('node:child_process');
 
 const server = process.platform === 'win32' ? 'Urd.Server.exe' : 'Urd.Server';
 const bootstrap = path.join(__dirname, 'host-bootstrap.cjs');
-test('selects the current valid build, otherwise the newest valid build', t => {
+test('selects the newest valid build only on first run', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'urd-bootstrap-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const state = path.join(root, 'state.json');
@@ -25,13 +25,29 @@ test('selects the current valid build, otherwise the newest valid build', t => {
   const recent = add('Urd-linux-x64-20250101-120000-new');
   const manifest = add('Urd-linux-x64-manifest', '2026-01-01T00:00:00Z');
   const custom = add('custom build.1');
-  const run = () => spawnSync(process.execPath, [bootstrap, root, state], { encoding: 'utf8' });
+  const profile = path.join(root, 'profile');
+  const run = () => spawnSync(process.execPath, [bootstrap, root, state, profile, root], { encoding: 'utf8' });
   assert.equal(run().stdout, manifest);
+  // Without the profile and user directories the bootstrap cannot check an earlier binding.
+  for (const partial of [[], [profile], ['relative', root], [profile, 'relative']]) {
+    const rejected = spawnSync(process.execPath, [bootstrap, root, state, ...partial], { encoding: 'utf8' });
+    assert.equal(rejected.status, 1);
+    assert.equal(rejected.stdout, '');
+  }
   fs.writeFileSync(state, JSON.stringify({ currentBuildId: path.basename(old) }));
   assert.equal(run().stdout, old);
   fs.writeFileSync(state, JSON.stringify({ currentBuildId: path.basename(custom) }));
   assert.equal(run().stdout, custom);
   fs.writeFileSync(state, JSON.stringify({ currentBuildId: '../escape' }));
+  assert.notEqual(run().status, 0);
+  fs.writeFileSync(state, '{');
+  assert.notEqual(run().status, 0);
+  fs.writeFileSync(state, JSON.stringify({ currentBuildId: 'gone' }));
+  assert.notEqual(run().status, 0);
+  fs.unlinkSync(state);
+  fs.writeFileSync(state + '.host.lock', '');
+  assert.notEqual(run().status, 0);
+  fs.unlinkSync(state + '.host.lock');
   fs.unlinkSync(path.join(manifest, 'app', server));
   if (process.platform === 'win32') {
     assert.equal(run().stdout, recent);
@@ -43,6 +59,69 @@ test('selects the current valid build, otherwise the newest valid build', t => {
   fs.symlinkSync(`${recent}-original`, recent);
   fs.rmSync(`${recent}-original`, { recursive: true });
   assert.equal(run().stdout, old);
+});
+
+test('a prior custom state binding prevents booting staged builds even after a lost marker', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'urd-custom-host-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const root = path.join(home, 'profile');
+  const app = path.join(home, 'Urd-staged', 'app');
+  fs.mkdirSync(path.join(app, 'wwwroot'), { recursive: true });
+  fs.writeFileSync(path.join(app, 'wwwroot', 'index.html'), '');
+  fs.writeFileSync(path.join(app, server), '', { mode: 0o755 });
+  const state = path.join(home, 'custom.json');
+  const run = file => spawnSync(process.execPath, [bootstrap, home, file, root, home], { encoding: 'utf8' });
+  assert.equal(run(state).status, 0);
+  const windows = process.platform === 'win32';
+  const hash = require('node:crypto').createHash('sha256').update(windows ? root.toUpperCase() : root).digest('hex').toUpperCase();
+  const user = path.join(home, windows ? 'Urd' : '.local/share/urd');
+  for (const [folder, saved] of [
+    ['launches', { Arguments: ['--host', '--data-root', root, '--state-file', state] }],
+    ['hosts', { StatePath: state }]
+  ]) {
+    const binding = path.join(user, folder, hash + '.json');
+    fs.mkdirSync(path.dirname(binding), { recursive: true });
+    fs.writeFileSync(binding, JSON.stringify({ Id: 'a'.repeat(32), ...saved }));
+    assert.notEqual(run(path.join(root, 'host-state.json')).status, 0);
+    assert.notEqual(run(state).status, 0);
+    fs.writeFileSync(state, JSON.stringify({ currentBuildId: 'Urd-staged', activeTrial: { previousBuildId: 'other' } }));
+    assert.notEqual(run(state).status, 0);
+    const attemptId = 'c'.repeat(32);
+    const backups = path.join(root, 'host-backups');
+    fs.mkdirSync(backups, { recursive: true });
+    const database = path.join(backups, `${attemptId}.sqlite`);
+    const trial = { attemptId, previousBuildId: 'Urd-staged', candidateBuildId: 'other', phase: 'starting', dbBackupPath: database };
+    const recover = fields => {
+      fs.writeFileSync(state, JSON.stringify({ currentBuildId: 'Urd-staged', activeTrial: { ...trial, ...fields } }));
+      return run(state).status;
+    };
+    assert.notEqual(recover({ dbBackupPath: binding }), 0);
+    fs.writeFileSync(database, 'backup');
+    assert.notEqual(recover({}), 0);
+    fs.unlinkSync(database);
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(database);
+    db.exec('PRAGMA page_size = 4096; CREATE TABLE example (value INTEGER)');
+    db.close();
+    const snapshot = fs.readFileSync(database);
+    fs.truncateSync(database, 4096);
+    assert.notEqual(recover({}), 0);
+    fs.writeFileSync(database, snapshot);
+    assert.notEqual(recover({ cookieBackup: { existed: true, backupPath: binding } }), 0);
+    assert.equal(recover({}), 0);
+    fs.unlinkSync(database);
+    fs.writeFileSync(state, JSON.stringify({ currentBuildId: 'Urd-staged' }));
+    assert.equal(run(state).status, 0);
+    fs.mkdirSync(root, { recursive: true });
+    const marker = path.join(root, folder === 'hosts' ? '.urd-host-id' : '.urd-launch-id');
+    fs.writeFileSync(marker, 'b'.repeat(32));
+    assert.notEqual(run(state).status, 0);
+    fs.writeFileSync(marker, 'a'.repeat(32));
+    assert.equal(run(state).status, 0);
+    fs.unlinkSync(marker);
+    fs.unlinkSync(state);
+    fs.unlinkSync(binding);
+  }
 });
 
 test('Windows selects an exe from an editable copy and respects a kept build on restart', t => {
@@ -57,10 +136,13 @@ test('Windows selects an exe from an editable copy and respects a kept build on 
     fs.writeFileSync(path.join(app, 'Urd.Server.exe'), '');
   }
   const kept = 'Urd-win-x64-20240101-120000-a';
-  assert.equal(selectBuild(root, state, 'win32'), path.join(root, 'Urd-win-x64-20250101-120000-b'));
+  const profile = path.join(root, 'profile');
+  assert.throws(() => selectBuild(root, state, profile), /absolute/);
+  const select = platform => selectBuild(root, state, profile, root, platform);
+  assert.equal(select('win32'), path.join(root, 'Urd-win-x64-20250101-120000-b'));
   fs.writeFileSync(state, JSON.stringify({ currentBuildId: kept }));
-  assert.equal(selectBuild(root, state, 'win32'), path.join(root, kept));
-  assert.equal(selectBuild(root, state, 'darwin'), undefined);
+  assert.equal(select('win32'), path.join(root, kept));
+  assert.equal(select('darwin'), undefined);
 });
 
 for (const script of ['Start.sh', 'Host.sh']) {

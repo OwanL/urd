@@ -176,6 +176,7 @@ void test("rapid interrupt and Resume can be interrupted before Continue acknowl
   await stop.click();
   await resumeInterrupted.promise;
   await resume.waitFor();
+  assert.equal(await page.locator(".run-activity").count(), 0);
   assert.equal(
     await resume.isEnabled(),
     true,

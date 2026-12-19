@@ -34,6 +34,9 @@ internal sealed partial class SessionExecution {
   internal bool IsWaitingForBackgroundTools { get; private set; }
   // Caller holds the session lock. The published waiting state can outlast the parked wait.
   internal bool IsParkedOnBackgroundTools => executionWake is not null && IsWaitingForBackgroundTools && HasPendingTools;
+  // Title-only work keeps the run open but deliberately does not advance working time.
+  internal ActivityPhase? AuxiliaryWait => executionWake is not null && !HasPendingTools && HasPendingAuxiliary
+      ? Activity.Read() : null;
   internal DateTimeOffset? RateLimitRetryAt { get; set; }
   internal Task<SessionExecutionResult> Settlement => settlement.Task;
   internal bool CanCloseAfterFailure { get; private set; }

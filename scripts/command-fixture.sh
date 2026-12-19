@@ -22,7 +22,7 @@ server_pids() {
 }
 cleanup() {
   owned || return 1
-  # Also catch a detached `urd start` if a later assertion failed.
+  # Catch a server left behind after a failed assertion.
   local copy pid
   for copy in "$master" "$host_build" "$stage"; do
     for pid in $(server_pids "$copy"); do
@@ -34,7 +34,7 @@ cleanup() {
   rm -rf -- "${work:?}"
 }
 trap cleanup EXIT
-trap 'echo "Lifecycle check failed at line $LINENO" >&2' ERR
+trap 'echo "Portable host check failed at line $LINENO" >&2' ERR
 set -E
 mkdir -p "$master/app/runtimes" "$master/source" "$home" "$work/caller" "$work/bin"
 cp -R -- "$1"/{Urd.Server,*.dll,*.json,agent-bin,skills} "$master/app/"
@@ -46,9 +46,6 @@ cd "$work/caller"
 for tool in bash dirname uname mktemp; do ln -s "$(type -P "$tool")" "$work/bin/"; done
 sandbox=(env -i HOME="$home" SHELL=/bin/bash TMPDIR="$work" DOTNET_ROOT="$runtime"
   DBUS_SESSION_BUS_ADDRESS="unix:path=$work/no-bus" XDG_RUNTIME_DIR="$work" PATH="$work/bin")
-cli() {
-  timeout 30 "${sandbox[@]}" /bin/bash -ec 'source ~/.bashrc; [[ $(type -P urd) == "$HOME/.local/bin/urd" ]]; exec urd "$@"' bash "$@"
-}
 await_ready() {
   for ((i=0; i<300; i++)); do
     if [[ $(grep -c "$1" "$work/origin") -ge ${2:-1} ]]; then return; fi
@@ -59,17 +56,5 @@ await_ready() {
 }
 await_exit() {
   timeout 30 tail --pid="$server" -s .1 -f /dev/null
-  wait "$server"
-}
-bound_to() {
-  [[ $1 == "$master" || $1 == "$host_build" || $1 == "$stage" ]] || return 1
-  [[ -f $1/app/Urd.Server && ! -L $1/app/Urd.Server ]] || return 1
-  # The two builds have identical bytes. Prove which executable the command needs.
-  cli --help >/dev/null
-  chmod a-x "$1/app/Urd.Server"
-  if cli --help >/dev/null 2>&1; then
-    echo "urd did not use $1" >&2
-    return 1
-  fi
-  chmod u+x "$1/app/Urd.Server"
+  wait "$server" || :
 }

@@ -4,35 +4,28 @@ internal static class CommandLine {
   internal const string Usage = """
       Usage: urd <command>  (or Urd.Server --cli <command>)
 
+      Running profile (append --data-root <absolute directory> to select one):
+        status [--verbose]        Verified URL or profile, setup, build and log status
+        open                      Open the verified URL in a browser
+        builds | logs             Inspect builds or recent server events
+        settings                  Read or change preferences, models and instruction sources
+        providers                 Manage connections, credentials, sign-in and models
+        mcp                       Manage remote MCP servers
+        onboarding                Check or complete initial setup
+        sql                       Query profile databases (read-only, potentially sensitive)
+
       Checkout (nearest Urd source tree, or add --source <root>):
         build                     Stage local edits without activating them
         test                      Run the full suite with installed dependencies (Linux x64)
-        package [--target <rid>]  Archive a clean Git commit, without publishing
-                                  All targets by default: linux-x64, win-x64, osx-arm64
+        package [--target <rid>]  Archive a clean Git commit (linux-x64, win-x64, osx-arm64)
 
-      Profile (append --data-root <absolute directory> to select one):
-        status | open | builds | logs | doctor | settings
-        sql --help                Inspect profile databases with read-only SQL
-        settings set alwaysAnimate|attentionSounds true|false
-        settings set compactionTriggerTokenCount <positive integer>|default
-        settings set workingDirectory <absolute directory>|default
+      Local:
+        setup | remove            Register or remove the owned urd command and PATH entry
+        --version                 Show this CLI's build
 
-        Use status for the verified URL, open to launch a browser, builds for trial details.
-        Use doctor for connectivity and log availability, logs for event names and times.
-
-      Portable launch or standalone host (same profile selection):
-        start                     Show the running URL or resume the last launch
-        stop | restart
-
-      Standalone host only:
-        switch <build-id> | keep [attempt-id] | rollback [attempt-id]
-
-      Command registration:
-        setup [--master <absolute repo root>]   Register urd (--master is Unix only)
-        remove                                  Remove the unchanged command and PATH entry
-
-      Exit: 0 success, 1 failed or unverified, 2 invalid arguments or missing checkout.
-      Checkout scripts return their own exit codes. Check settings or builds before retrying a change.
+      Use urd <command> --help, e.g. urd providers --help or urd providers add --help.
+      Urd Bash targets its own profile. Other shells default to the OS user's profile.
+      Exit: 0 success, 1 failed or unverified, 2 invalid usage. Checkout scripts return their own exit codes.
       """;
 
   internal static Task<int> RunAsync(string[] args) => RunAsync(args, Console.Out);
@@ -42,14 +35,26 @@ internal static class CommandLine {
       await output.WriteLineAsync($"urd {CliVersion.Value}");
       return 0;
     }
-    if (args is ["--help"]) {
+    if (args is ["--help" or "-h"]) {
       await output.WriteLineAsync(Usage);
+      return 0;
+    }
+    if (args is ["setup" or "remove" or "test" or "build" or "package", "--help" or "-h"]) {
+      string help = args[0] switch {
+        "setup" => "\nRegister or repair this copy's urd command on the user's PATH.",
+        "remove" => "\nRemove the owned urd command and PATH entry, not the profile or application.",
+        "test" => " [--source <directory>]\nRun the checkout's local tests (Linux x64, installed dependencies).",
+        "build" => " [--source <directory>]\nStage a build from local edits without activating it.",
+        _ => " [--source <directory>] [--target <rid>]\nArchive a clean Git commit for linux-x64, win-x64 or osx-arm64."
+      };
+      await output.WriteLineAsync($"Usage: urd {args[0]}{help}");
       return 0;
     }
     if (args is ["setup" or "remove", ..])
       return CommandSetup.Run(args);
     if (args is ["test" or "build" or "package", ..])
       return await CheckoutCommand.RunAsync(args);
-    return await ProfileCommand.RunAsync(args, Console.Out, Console.Error);
+    return await ProfileCommand.RunAsync(args, output, Console.Error,
+        input: Console.IsInputRedirected ? Console.In : null);
   }
 }

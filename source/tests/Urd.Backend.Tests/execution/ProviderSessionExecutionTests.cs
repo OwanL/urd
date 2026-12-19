@@ -368,22 +368,27 @@ public sealed class ProviderSessionExecutionTests {
       UserMessageReceipt receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
       Guid execution = Assert.IsType<Guid>(receipt.ExecutionId);
       await waiting.Task.WaitAsync(TestTimeout);
+      Assert.Equal(TimeSpan.FromMinutes(2), await clock.NextDelayAsync());
       Assert.Equal(TimeSpan.FromMinutes(10), await clock.NextDelayAsync());
-      clock.Advance(TimeSpan.FromMinutes(3));
+      clock.Advance(TimeSpan.FromMinutes(2));
       Assert.False(slow.Disposed);
+      var warning = Assert.Single(diagnostics);
+      Assert.Equal("stream-slow", warning.Stage);
+      Assert.Equal("websocket", warning.Transport);
+      Assert.Equal(120_000, warning.StreamActivity?.ModelIdleMs);
+      Assert.Single(manager.ReadHealth(connection.Id).SlowStreams);
       if (stall) {
         var paused = Signal();
         using var subscription = await session.SubscribeAsync(change => {
           if (change.Status == "paused")
             paused.TrySetResult();
         }, watched: true);
-        clock.Advance(TimeSpan.FromMinutes(7));
+        clock.Advance(TimeSpan.FromMinutes(8));
         await paused.Task.WaitAsync(TestTimeout);
         Assert.Equal(new SessionPause(PauseReason.Outage, connection.Id, connection.Name, 1, StreamTimeout.Model),
             Assert.Single((await session.ReadSnapshotAsync()).Pauses!));
         Assert.Equal(1, handshakes);
         Assert.True(slow.Disposed);
-        Assert.Equal("stream-idle-timeout", Assert.Single(diagnostics).Stage);
         Assert.Equal(ProviderHealthState.Healthy, manager.ReadHealth(connection.Id).State);
         var resume = new ContinuationSubmission(Guid.NewGuid(), 0, execution, selection, ResumePaused: true);
         Assert.NotNull(await session.ContinueAsync(resume));
@@ -392,6 +397,9 @@ public sealed class ProviderSessionExecutionTests {
       }
       await AssertExecutionOutcomeAsync(session, execution, ExecutionOutcome.Completed);
       Assert.Equal(stall ? 2 : 1, handshakes);
+      Assert.Empty(manager.ReadHealth(connection.Id).SlowStreams);
+      Assert.Equal(stall ? "stream-idle-timeout" : "stream-progress-resumed", diagnostics[^1].Stage);
+      Assert.Equal(0, clock.PendingTimers);
       Assert.Empty(transport.Requests);
     } finally {
       release.TrySetResult();
@@ -508,21 +516,132 @@ public sealed class ProviderSessionExecutionTests {
     }
   }
 
-  public enum ChatGptSocketScenario { Healthy, PartialStream, Recovered, HttpsFailed, HttpsCancelled }
+  private const string SocketLimitRejection = """
+      data: {"type":"error","status":400,"error":{"type":"invalid_request_error","code":"websocket_connection_limit_reached"}}
+      """;
 
-  [Theory]
-  [InlineData(ChatGptSocketScenario.Healthy)]
-  [InlineData(ChatGptSocketScenario.PartialStream)]
-  [InlineData(ChatGptSocketScenario.Recovered)]
-  [InlineData(ChatGptSocketScenario.HttpsFailed)]
-  [InlineData(ChatGptSocketScenario.HttpsCancelled)]
-  public async Task ChatGptNamespacedToolLoopUsesSocketContinuation(ChatGptSocketScenario scenario) {
-    bool partialStream = scenario == ChatGptSocketScenario.PartialStream;
-    bool lostReusedSocket = scenario is not (ChatGptSocketScenario.Healthy or ChatGptSocketScenario.PartialStream);
-    bool httpsCancelled = scenario == ChatGptSocketScenario.HttpsCancelled;
+  [Fact]
+  public async Task SocketRecoveryCannotSwitchCredentialsBetweenAttempts() {
     using var database = new TemporaryDatabase();
     using var identity = new FakeOpenAIIdentity();
-    string call = ProviderModelStreams.Call.Replace("\"name\":\"lookup\"", "\"namespace\":\"urd\",\"name\":\"lookup\"");
+    using var store = TestProfileSecrets.Open(database.Path);
+    using var https = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    using var transport = new ChatGptLoopTransport(identity, https);
+    using var first = new LoopSocket([SocketLimitRejection]);
+    using var second = new LoopSocket([ProviderModelStreams.Responses()]);
+    Guid connectionId = Guid.Empty;
+    int handshakes = 0;
+    Task<WebSocket> Connect(string token, Guid? session, CancellationToken cancellation) {
+      if (++handshakes > 1) return Task.FromResult<WebSocket>(second);
+      // Simulate another request finishing a token refresh while this socket is in flight.
+      ProviderState state = store.Providers.Get(connectionId);
+      Assert.True(store.Providers.SaveRefresh(connectionId, state.Generation, state.CredentialVersion,
+          state.Credentials! with { AccessToken = "synthetic-renewed" }));
+      return Task.FromResult<WebSocket>(first);
+    }
+    using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
+        connectSocket: Connect);
+    try {
+      ProviderConnection connection = await SignInChatGptAsync(manager, identity);
+      connectionId = connection.Id;
+      using var client = manager.CreateChatClient(connection);
+      using var run = new ChatGptSocketRun();
+      var options = new ChatOptions { ModelId = "fixture-model", AdditionalProperties = new() {
+        [ModelConversation.SessionIdProperty] = Guid.NewGuid(), [ChatGptSocketRun.PropertyName] = run
+      } };
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(() =>
+          client.GetResponseAsync([new(ChatRole.User, "go")], options).WaitAsync(TestTimeout));
+      Assert.Equal(ProviderFailure.ConnectionChanged, failure.Failure);
+      Assert.Single(first.Requests);
+      Assert.Equal(1, handshakes);
+      Assert.Empty(transport.Requests);
+    } finally {
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
+  [Theory]
+  [InlineData("server-error")]
+  [InlineData("lost-reply")]
+  [InlineData("silent-stream")]
+  [InlineData("rate-limit")]
+  public async Task HttpsFallbackPausesOnAmbiguousDeliveryButRetriesExplicitRateLimits(string failure) {
+    using var database = new TemporaryDatabase();
+    using var identity = new FakeOpenAIIdentity();
+    using var store = TestProfileSecrets.Open(database.Path);
+    using var socket = new LoopSocket([SocketLimitRejection]);
+    var clock = new ManualProviderClock();
+    using var fallback = failure switch {
+      "rate-limit" => new ScriptedOpenAIHandler("{}", "application/json", System.Net.HttpStatusCode.TooManyRequests),
+      "server-error" => new ScriptedOpenAIHandler("{}", "application/json", System.Net.HttpStatusCode.BadGateway),
+      "lost-reply" => new ScriptedOpenAIHandler("") { FailAtEnd = true },
+      _ => new ScriptedOpenAIHandler(ProviderModelStreams.Responses(terminal: null, text: "discard", itemDone: false)) {
+        HoldAtEnd = true
+      }
+    };
+    using var done = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    using var transport = new ChatGptLoopTransport(identity, fallback, done);
+    using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
+        connectSocket: (_, _, _) => Task.FromResult<WebSocket>(socket), readClock: clock, retryClock: new ImmediateRetryClock());
+    ProviderConnection connection = await SignInChatGptAsync(manager, identity);
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
+        store, manager.GetModel, new ToolCatalog([]));
+    try {
+      var paused = Signal();
+      using var subscription = await session.SubscribeAsync(change => {
+        if (change.Status == "paused") paused.TrySetResult();
+      }, watched: true);
+      var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
+      var receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
+      Guid execution = Assert.IsType<Guid>(receipt.ExecutionId);
+      var run = session.WaitForExecutionFinishAsync(execution);
+      if (failure == "silent-stream") {
+        await fallback.ReachedEnd.Task.WaitAsync(TestTimeout);
+        clock.Advance(TimeSpan.FromSeconds(45));
+      }
+      await Task.WhenAny(paused.Task, run).WaitAsync(TestTimeout);
+      if (failure == "rate-limit") {
+        Assert.False(paused.Task.IsCompleted);
+      } else {
+        Assert.Single(transport.Requests);
+        Assert.True(paused.Task.IsCompleted);
+        Assert.False(run.IsCompleted);
+        Assert.Empty(StoredLlmResponses.Read(database));
+        Assert.Equal(2, store.Usage.Read(session.Id, null, null).Recent.Count);
+        Assert.Equal(ProviderHealthState.Healthy, manager.ReadHealth(connection.Id).State);
+        Assert.NotNull(await session.ContinueAsync(new(Guid.NewGuid(), 0, execution, selection, ResumePaused: true)));
+      }
+      Assert.Equal(ExecutionOutcome.Completed, (await run.WaitAsync(TestTimeout)).Outcome);
+      Assert.Single(socket.Requests);
+      Assert.Equal(Assert.Single(fallback.Requests).Body, Assert.Single(done.Requests).Body);
+      await AssertPublicTextAsync(session, "hello");
+    } finally {
+      await session.StopAcceptingUserMessagesAsync();
+      await session.StopExecutionAsync().WaitAsync(TestTimeout);
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
+  public enum SocketScenario { Healthy, ApiKey, PartialStream, NoReply, FailedSend, Recovered, HttpsFailed, HttpsCancelled }
+
+  [Theory]
+  [InlineData(SocketScenario.Healthy)]
+  [InlineData(SocketScenario.ApiKey)]
+  [InlineData(SocketScenario.PartialStream)]
+  [InlineData(SocketScenario.NoReply)]
+  [InlineData(SocketScenario.FailedSend)]
+  [InlineData(SocketScenario.Recovered)]
+  [InlineData(SocketScenario.HttpsFailed)]
+  [InlineData(SocketScenario.HttpsCancelled)]
+  public async Task ResponsesToolLoopUsesSocketContinuation(SocketScenario scenario) {
+    bool apiKey = scenario == SocketScenario.ApiKey;
+    bool partialStream = scenario == SocketScenario.PartialStream;
+    bool uncertain = partialStream || scenario is SocketScenario.NoReply or SocketScenario.FailedSend;
+    bool rejectedContinuation = scenario is SocketScenario.Recovered or SocketScenario.HttpsFailed or SocketScenario.HttpsCancelled;
+    bool httpsCancelled = scenario == SocketScenario.HttpsCancelled;
+    using var database = new TemporaryDatabase();
+    using var identity = new FakeOpenAIIdentity();
+    string call = apiKey ? ProviderModelStreams.Call : ProviderModelStreams.Call.Replace("\"name\":\"lookup\"", "\"namespace\":\"urd\",\"name\":\"lookup\"");
     string reasoning = ProviderModelStreams.Reasoning.Replace("\"summary\":[]", "\"summary\":[{\"type\":\"summary_text\",\"text\":\"thought\"}]");
     string firstStream = ReorderCompletedOutput(ProviderModelStreams.Responses([ProviderModelStreams.Message, reasoning, call],
         terminal: partialStream ? null : "response.completed"));
@@ -531,7 +650,7 @@ public sealed class ProviderSessionExecutionTests {
         .Replace("resp_fixture", "resp_done");
     string followupStream = doneStream.Replace("resp_done", "resp_followup").Replace("msg_done", "msg_followup");
     string httpsStream = httpsCancelled ? "" : doneStream;
-    using var https = scenario == ChatGptSocketScenario.HttpsFailed
+    using var https = scenario == SocketScenario.HttpsFailed
         ? new ScriptedOpenAIHandler("""{"error":{"code":"invalid_request","message":"invalid fixture request"}}""",
             "application/json", System.Net.HttpStatusCode.BadRequest)
         : new ScriptedOpenAIHandler(httpsStream) { HoldAtEnd = httpsCancelled };
@@ -539,14 +658,22 @@ public sealed class ProviderSessionExecutionTests {
     using var store = TestProfileSecrets.Open(database.Path);
     var sockets = new List<LoopSocket>();
     List<ProviderDiagnostic> diagnostics = [];
-    var handshakes = new List<(string Token, Guid Session)>();
-    Task<WebSocket> Connect(string token, Guid sessionId, CancellationToken cancellation) {
+    var handshakes = new List<(string Token, Guid? Session)>();
+    Task<WebSocket> Connect(string token, Guid? sessionId, CancellationToken cancellation) {
       cancellation.ThrowIfCancellationRequested();
       handshakes.Add((token, sessionId));
       string[] streams = [followupStream];
-      if (sockets.Count == 0)
-        streams = partialStream || lostReusedSocket ? [firstStream] : [firstStream, doneStream];
-      var socket = new LoopSocket(streams);
+      if (sockets.Count == 0) {
+        const string rejection = """
+            data: {"type":"error","status":400,"error":{"type":"invalid_request_error","code":"previous_response_not_found","param":"previous_response_id","message":"Expired."}}
+            """;
+        streams = scenario switch {
+          SocketScenario.PartialStream => [firstStream],
+          SocketScenario.NoReply or SocketScenario.FailedSend => [],
+          _ => [firstStream, rejectedContinuation ? rejection : doneStream]
+        };
+      }
+      var socket = new LoopSocket(streams) { FailSend = sockets.Count == 0 && scenario == SocketScenario.FailedSend };
       sockets.Add(socket);
       return Task.FromResult<WebSocket>(socket);
     }
@@ -555,7 +682,8 @@ public sealed class ProviderSessionExecutionTests {
     PrimarySession? session = null;
     LlmSelection selection = null!;
     try {
-      ProviderConnection connection = await SignInChatGptAsync(manager, identity);
+      ProviderConnection connection = apiKey ? await manager.AddOpenAIAsync("Synthetic API") : await SignInChatGptAsync(manager, identity);
+      if (apiKey) await manager.SetApiKeyAsync(connection, "synthetic-key");
       int effects = 0;
       var tools = new ToolCatalog([new TestAgentTool("lookup", (arguments, _, _) => {
         Assert.Equal("abc", arguments.GetProperty("key").GetString());
@@ -565,18 +693,43 @@ public sealed class ProviderSessionExecutionTests {
       SessionRecord record = store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!);
       selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
       session = new(record, store, manager.GetModel, tools);
-      Task<SessionExecutionResult> run = Send(session, "go");
+      var paused = Signal();
+      using var subscription = await session.SubscribeAsync(change => {
+        if (change.Status == "paused") paused.TrySetResult();
+      }, watched: true);
+      UserMessageReceipt first = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
+      Guid executionId = Assert.IsType<Guid>(first.ExecutionId);
+      Task<SessionExecutionResult> run = session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout);
+      if (uncertain) {
+        await paused.Task.WaitAsync(TestTimeout);
+        Assert.False(run.IsCompleted);
+        Assert.Empty(transport.Requests);
+        Assert.Empty(StoredTools.Read(database));
+        Assert.Empty(StoredLlmResponses.Read(database));
+        Assert.Equal(0, effects);
+        Assert.Equal(ProviderHealthState.Healthy, manager.ReadHealth(connection.Id).State);
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal(ProviderRecovery.SkippedAfterSend, diagnostic.Recovery);
+        Assert.False(diagnostic.WebSocketContinuation);
+        Assert.True(diagnostic.WebSocketFrameBytes > 0);
+        var activity = Assert.IsType<ProviderStreamActivity>(diagnostic.StreamActivity);
+        Assert.Equal(partialStream, activity.BodyBytes > 0);
+        Assert.Equal(partialStream, activity.OutputEvents > 0);
+        Assert.Equal(Assert.Single(store.Usage.Read(session.Id, null, null).Recent).Id, activity.UsageId);
+        Assert.NotNull(await session.ContinueAsync(new(Guid.NewGuid(), 0, executionId, selection, ResumePaused: true)));
+      }
       if (httpsCancelled) {
         await https.ReachedEnd.Task.WaitAsync(TestTimeout);
         await session.StopExecutionAsync().WaitAsync(TestTimeout);
       }
       SessionExecutionResult result = await run;
       Assert.Single(sockets);
-      Assert.Equal(("synthetic-access-1", record.Id), Assert.Single(handshakes));
-      if (lostReusedSocket) {
+      (string, Guid?) expectedHandshake = apiKey ? ("synthetic-key", null) : ("synthetic-access-1", record.Id);
+      Assert.Equal(expectedHandshake, Assert.Single(handshakes));
+      if (rejectedContinuation) {
         var (execution, recoveryOutcome) = scenario switch {
-          ChatGptSocketScenario.HttpsFailed => (ExecutionOutcome.Failed, ProviderRecovery.HttpsRetryFailed),
-          ChatGptSocketScenario.HttpsCancelled => (ExecutionOutcome.Cancelled, ProviderRecovery.HttpsRetryCancelled),
+          SocketScenario.HttpsFailed => (ExecutionOutcome.Failed, ProviderRecovery.HttpsRetryFailed),
+          SocketScenario.HttpsCancelled => (ExecutionOutcome.Cancelled, ProviderRecovery.HttpsRetryCancelled),
           _ => (ExecutionOutcome.Completed, ProviderRecovery.HttpsRetrySucceeded)
         };
         Assert.Equal(execution, result.Outcome);
@@ -585,6 +738,9 @@ public sealed class ProviderSessionExecutionTests {
         Assert.NotNull(recovery[0].RecoveryId);
         Assert.Equal(recovery[0].RecoveryId, recovery[1].RecoveryId);
         Assert.True(recovery[0].WebSocketReused);
+        Assert.True(recovery[0].WebSocketContinuation);
+        Assert.Equal(400, recovery[0].WireTerminal?.EventStatusCode);
+        Assert.Equal(3, store.Usage.Read(session.Id, null, null).Recent.Count);
         Assert.Equal(1, effects);
         Assert.Equal(2, sockets[0].Requests.Count);
         Assert.True(sockets[0].Disposed);
@@ -592,6 +748,9 @@ public sealed class ProviderSessionExecutionTests {
         Assert.Equal("https", retry.Uri.Scheme);
         using var body = JsonDocument.Parse(retry.Body);
         Assert.Equal(["go"], UserInputs(body.RootElement));
+        Assert.False(body.RootElement.TryGetProperty("previous_response_id", out _));
+        Assert.True(body.RootElement.GetProperty("stream").GetBoolean());
+        Assert.False(body.RootElement.GetProperty("store").GetBoolean());
         Assert.Contains(body.RootElement.GetProperty("input").EnumerateArray(),
             item => item.TryGetProperty("type", out JsonElement type) && type.GetString() == "function_call_output"
                 && item.GetProperty("call_id").GetString() == "call_fixture");
@@ -600,8 +759,9 @@ public sealed class ProviderSessionExecutionTests {
         Assert.Single(transport.Requests);
         return;
       }
-      if (partialStream) {
+      if (uncertain) {
         Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
+        Assert.Equal(2, store.Usage.Read(session.Id, null, null).Recent.Count);
         Assert.Equal(0, effects);
         Assert.Empty(StoredTools.Read(database));
         LlmProviderResponse accepted = Assert.Single(ReadProviderResponses(database)).Value;
@@ -616,15 +776,11 @@ public sealed class ProviderSessionExecutionTests {
         Assert.Equal(["go"], UserInputs(fallbackBody.RootElement));
         Assert.False(fallbackBody.RootElement.TryGetProperty("previous_response_id", out _));
         Assert.DoesNotContain("function_call_output", fallback.Body, StringComparison.Ordinal);
-        ProviderDiagnostic[] recovery = diagnostics.Where(entry => entry.Recovery is not null).ToArray();
-        Assert.Equal([ProviderRecovery.RetryingOnHttps, ProviderRecovery.HttpsRetrySucceeded],
-            recovery.Select(entry => entry.Recovery));
-        Assert.NotNull(recovery[0].RecoveryId);
-        Assert.Equal(recovery[0].RecoveryId, recovery[1].RecoveryId);
+        Assert.Equal(ProviderRecovery.SkippedAfterSend, Assert.Single(diagnostics).Recovery);
 
         Assert.Equal(ExecutionOutcome.Completed, (await Send(session, "after HTTPS")).Outcome);
         Assert.Equal(2, sockets.Count);
-        Assert.Equal(("synthetic-access-1", record.Id), handshakes[1]);
+        Assert.Equal(expectedHandshake, handshakes[1]);
         JsonObject nextRun = Assert.Single(sockets[1].Requests);
         Assert.Null(nextRun["previous_response_id"]);
         Assert.Equal(["go", "after HTTPS"], UserInputs(JsonSerializer.SerializeToElement(nextRun)));
@@ -638,6 +794,9 @@ public sealed class ProviderSessionExecutionTests {
       JsonObject initial = sockets[0].Requests[0];
       JsonObject next = sockets[0].Requests[1];
       Assert.Equal("response.create", (string?)initial["type"]);
+      Assert.False((bool)initial["store"]!);
+      Assert.False(initial.ContainsKey("stream"));
+      Assert.False(initial.ContainsKey("background"));
       Assert.Equal("response.create", (string?)next["type"]);
       Assert.Null(initial["previous_response_id"]);
       JsonObject initialSettings = (JsonObject)initial.DeepClone();
@@ -659,7 +818,7 @@ public sealed class ProviderSessionExecutionTests {
       session = new(Assert.IsType<SessionRecord>(store.Sessions.Read(record.Id)), store, manager.GetModel, tools);
       Assert.Equal(ExecutionOutcome.Completed, (await Send(session, "followup")).Outcome);
       Assert.Equal(2, sockets.Count);
-      Assert.Equal(("synthetic-access-1", record.Id), handshakes[1]);
+      Assert.Equal(expectedHandshake, handshakes[1]);
       JsonObject reopened = Assert.Single(sockets[1].Requests);
       Assert.Null(reopened["previous_response_id"]);
       Assert.Equal("followup", WireText(JsonSerializer.SerializeToElement(reopened["input"]!.AsArray()[^1]!["content"])));
@@ -778,7 +937,7 @@ public sealed class ProviderSessionExecutionTests {
     using var freshSocket = new LoopSocket([finalStream]);
     int handshakes = 0;
     bool retiredBeforeHandshake = false;
-    Task<WebSocket> Connect(string token, Guid sessionId, CancellationToken cancellation) {
+    Task<WebSocket> Connect(string token, Guid? sessionId, CancellationToken cancellation) {
       cancellation.ThrowIfCancellationRequested();
       if (++handshakes == 1)
         return Task.FromResult<WebSocket>(oldSocket);
@@ -856,7 +1015,7 @@ public sealed class ProviderSessionExecutionTests {
     using var freshSocket = new LoopSocket([finalStream]);
     int handshakes = 0;
     bool retiredBeforeHandshake = false;
-    Task<WebSocket> Connect(string token, Guid sessionId, CancellationToken cancellation) {
+    Task<WebSocket> Connect(string token, Guid? sessionId, CancellationToken cancellation) {
       cancellation.ThrowIfCancellationRequested();
       if (++handshakes == 1)
         return Task.FromResult<WebSocket>(oldSocket);
@@ -1423,6 +1582,7 @@ public sealed class ProviderSessionExecutionTests {
     internal List<JsonObject> Requests { get; } = [];
     internal bool Disposed { get; private set; }
     internal Func<CancellationToken, Task>? AfterCreated { get; init; }
+    internal bool FailSend { get; init; }
     private int reads;
 
     internal LoopSocket(string[] streams, bool closeWhenExhausted = false) {
@@ -1445,7 +1605,7 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Equal(WebSocketMessageType.Text, messageType);
       Assert.True(endOfMessage);
       Requests.Add(JsonNode.Parse(buffer.AsSpan())!.AsObject());
-      return Task.CompletedTask;
+      return FailSend ? Task.FromException(new WebSocketException()) : Task.CompletedTask;
     }
     public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) {
       cancellationToken.ThrowIfCancellationRequested();

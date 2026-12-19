@@ -6,13 +6,17 @@ using System.Text.Json;
 namespace Urd.Core.Providers;
 
 // Adapts one Responses WebSocket turn to the SSE stream consumed by the native SDK.
+// The completion callback borrows the parsed response only for the duration of the call.
 internal sealed class ResponsesSocketStream(WebSocket socket, Action<JsonElement> completed, Func<string, bool>? acceptId = null,
-    Action<ProviderStreamTerminal>? observeTerminal = null) : Stream {
+    Action<ProviderStreamTerminal>? observeTerminal = null, ChatGptStreamActivity? activity = null) : Stream {
   // A completed response can contain the full native output plus response metadata.
   internal const int MaximumMessageBytes = LlmProviderContext.MaximumEnvelopeBytes;
-  private readonly byte[] receiveBuffer = new byte[8192];
-  private byte[] pending = [];
-  private int pendingOffset;
+  // Leave room for the SSE header and delimiter so compact events need no copy or reserialization.
+  private const int HeaderSpace = 256;
+  private const int TrailerSpace = 2;
+  private const int MaximumBufferSize = HeaderSpace + MaximumMessageBytes + TrailerSpace;
+  private byte[] message = new byte[8192];
+  private ReadOnlyMemory<byte> pending;
   private string? responseId;
   private bool terminal;
   private bool failed;
@@ -50,38 +54,46 @@ internal sealed class ResponsesSocketStream(WebSocket socket, Action<JsonElement
       return 0;
     if (failed)
       throw receiveFailure is { } failure ? new ReceiveException(failure) : new IOException("Invalid Responses WebSocket stream.");
-    while (pendingOffset == pending.Length) {
+    while (pending.IsEmpty) {
       if (terminal)
         return 0;
       await ReceiveMessage(cancellationToken).ConfigureAwait(false);
     }
-    int count = Math.Min(buffer.Length, pending.Length - pendingOffset);
-    pending.AsMemory(pendingOffset, count).CopyTo(buffer);
-    pendingOffset += count;
+    int count = Math.Min(buffer.Length, pending.Length);
+    pending[..count].CopyTo(buffer);
+    pending = pending[count..];
     return count;
   }
 
   private async Task ReceiveMessage(CancellationToken cancellationToken) {
     try {
-      using var message = new MemoryStream();
+      int end = HeaderSpace;
       ValueWebSocketReceiveResult result;
       do {
-        result = await ReceiveFrame(cancellationToken).ConfigureAwait(false);
+        // At the exact limit allow an empty final fragment, but reject any additional byte.
+        if (end == message.Length - TrailerSpace && message.Length < MaximumBufferSize)
+          Array.Resize(ref message, Math.Min(message.Length * 2, MaximumBufferSize));
+        int available = Math.Max(1, message.Length - TrailerSpace - end);
+        result = await ReceiveFrame(message.AsMemory(end, available), cancellationToken).ConfigureAwait(false);
         if (result.MessageType == WebSocketMessageType.Close)
           throw new ReceiveException(ReceiveFailure.PeerClosed,
               webSocketCloseStatus: socket.CloseStatus is { } closeStatus ? (int)closeStatus : null);
-        if (result.MessageType != WebSocketMessageType.Text || message.Length + result.Count > MaximumMessageBytes)
+        if (result.Count > 0) activity?.RecordSocketBytes(result.Count);
+        end += result.Count;
+        if (result.MessageType != WebSocketMessageType.Text || end > HeaderSpace + MaximumMessageBytes)
           throw new IOException();
-        await message.WriteAsync(receiveBuffer.AsMemory(0, result.Count), cancellationToken).ConfigureAwait(false);
       } while (!result.EndOfMessage);
 
-      using JsonDocument document = JsonDocument.Parse(message.GetBuffer().AsMemory(0, (int)message.Length));
+      var json = message.AsMemory(HeaderSpace, end - HeaderSpace);
+      using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
       JsonElement root = document.RootElement;
-      if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out JsonElement typeValue) ||
-          typeValue.ValueKind != JsonValueKind.String)
+      // We send only on the implicit default stream. Even an error on a named stream isn't ours.
+      if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("stream_id", out _) ||
+          !root.TryGetProperty("type", out JsonElement typeValue) || typeValue.ValueKind != JsonValueKind.String)
         throw new IOException();
       string? type = typeValue.GetString();
-      if (string.IsNullOrEmpty(type) || type.Any(character => char.IsControl(character) || char.IsWhiteSpace(character)))
+      if (string.IsNullOrEmpty(type) || Encoding.UTF8.GetByteCount(type) > HeaderSpace - "event: \ndata: "u8.Length ||
+          type.Any(character => char.IsControl(character) || char.IsWhiteSpace(character)))
         throw new IOException();
       if (observeTerminal is not null) {
         try {
@@ -93,13 +105,15 @@ internal sealed class ResponsesSocketStream(WebSocket socket, Action<JsonElement
         }
       }
       bool hasResponse = root.TryGetProperty("response", out JsonElement response);
-      if (hasResponse && response.ValueKind != JsonValueKind.Object)
+      if (hasResponse && (response.ValueKind != JsonValueKind.Object || type == "error"))
         throw new IOException();
       string? eventId = ReadId(root, "response_id");
       string? objectId = hasResponse ? ReadId(response, "id") : null;
       // The plan endpoint can announce socket metadata before assigning a response ID.
-      if (responseId is null && type == "codex.response.metadata" && !hasResponse && eventId is null)
+      if (responseId is null && type == "codex.response.metadata" && !hasResponse && eventId is null) {
+        activity?.RecordSocketEvent(type);
         return;
+      }
       if (responseId is null) {
         if (type != "error") {
           if (type != "response.created" || objectId is null || (acceptId is not null && !acceptId(objectId)))
@@ -115,18 +129,22 @@ internal sealed class ResponsesSocketStream(WebSocket socket, Action<JsonElement
         if (responseId is null || objectId != responseId)
           throw new IOException();
         if (type == "response.completed")
-          completed(response.Clone());
+          completed(response);
       }
       terminal = type is "response.completed" or "response.incomplete" or "response.failed" or "error";
-      // Reserializing eliminates literal newlines in the data field and produces valid SSE.
-      byte[] json = JsonSerializer.SerializeToUtf8Bytes(root);
-      byte[] prefix = Encoding.UTF8.GetBytes($"event: {type}\ndata: ");
-      pending = new byte[prefix.Length + json.Length + 2];
-      prefix.CopyTo(pending, 0);
-      json.CopyTo(pending, prefix.Length);
-      pending[^2] = (byte)'\n';
-      pending[^1] = (byte)'\n';
-      pendingOffset = 0;
+      activity?.RecordSocketEvent(type);
+      // Literal CR/LF bytes in valid JSON are whitespace, never string content. Keep a
+      // pretty-printed event on a single data line without changing escaped newlines.
+      if (json.Span.ContainsAny((byte)'\r', (byte)'\n')) {
+        json.Span.Replace((byte)'\r', (byte)' ');
+        json.Span.Replace((byte)'\n', (byte)' ');
+      }
+      int start = HeaderSpace - "event: \ndata: "u8.Length - Encoding.UTF8.GetByteCount(type);
+      "event: "u8.CopyTo(message.AsSpan(start));
+      Encoding.UTF8.GetBytes(type, message.AsSpan(start + "event: "u8.Length));
+      "\ndata: "u8.CopyTo(message.AsSpan(HeaderSpace - "\ndata: "u8.Length));
+      "\n\n"u8.CopyTo(message.AsSpan(end));
+      pending = message.AsMemory(start, end + TrailerSpace - start);
     } catch (OperationCanceledException) {
       failed = true;
       throw;
@@ -142,9 +160,9 @@ internal sealed class ResponsesSocketStream(WebSocket socket, Action<JsonElement
     }
   }
 
-  private async ValueTask<ValueWebSocketReceiveResult> ReceiveFrame(CancellationToken cancellationToken) {
+  private async ValueTask<ValueWebSocketReceiveResult> ReceiveFrame(Memory<byte> buffer, CancellationToken cancellationToken) {
     try {
-      return await socket.ReceiveAsync(receiveBuffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+      return await socket.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
     } catch (Exception error) when (error is WebSocketException or SocketException or IOException or InvalidOperationException or ArgumentException) {
       throw new ReceiveException(ReceiveFailure.TransportRead, ProviderDiagnostic.Describe(error, null));
     }

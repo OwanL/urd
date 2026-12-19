@@ -13,8 +13,10 @@ public sealed class ChatGptContinuationTests {
   public void AppendsOnlyNewInputAfterNativeOutput() {
     var continuation = new ChatGptContinuation();
     Frame(continuation, Request(User));
+    Assert.False(continuation.UsedContinuation);
     continuation.Complete(Response(Output));
     JsonElement frame = Frame(continuation, Request($"{User},{Output},{Next}"));
+    Assert.True(continuation.UsedContinuation);
     Assert.Equal("response.create", frame.GetProperty("type").GetString());
     Assert.Equal("resp_1", frame.GetProperty("previous_response_id").GetString());
     Assert.Equal(Next, frame.GetProperty("input")[0].GetRawText());
@@ -34,11 +36,27 @@ public sealed class ChatGptContinuationTests {
 
   [Fact]
   public void ReorderedAndDifferentlyEscapedOutputMatches() {
-    var continuation = Ready();
-    string replay = "{\"content\":[{\"text\":\"h\\u0069\",\"type\":\"output_text\"}],\"role\":\"assistant\",\"type\":\"message\",\"id\":\"msg_1\"}";
+    string native = """{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"hi 😀 \"quoted\""}]}""";
+    string replay = """{"content":[{"text":"h\u0069 \uD83D\uDE00 \u0022quoted\u0022","type":"output_text"}],"role":"assistant","type":"message","id":"msg_1"}""";
+    var continuation = new ChatGptContinuation();
+    Frame(continuation, Request(User));
+    continuation.Complete(Response(native));
     JsonElement frame = Frame(continuation, Request($"{User},{replay},{Next}"));
+    Assert.True(continuation.UsedContinuation);
     Assert.Equal("resp_1", frame.GetProperty("previous_response_id").GetString());
     Assert.Equal(1, frame.GetProperty("input").GetArrayLength());
+  }
+
+  [Fact]
+  public void StreamAndBackgroundAreOmittedAndDoNotInvalidateContinuation() {
+    var continuation = Ready();
+    JsonElement frame = Frame(continuation,
+        $"{{\"model\":\"model\",\"stream\":true,\"background\":true,\"input\":[{User},{Output},{Next}]}}");
+    Assert.True(continuation.UsedContinuation);
+    Assert.False(frame.TryGetProperty("stream", out _));
+    Assert.False(frame.TryGetProperty("background", out _));
+    Assert.Equal("resp_1", frame.GetProperty("previous_response_id").GetString());
+    Assert.Equal(Next, frame.GetProperty("input")[0].GetRawText());
   }
 
   [Fact]
@@ -55,10 +73,12 @@ public sealed class ChatGptContinuationTests {
 
   [Theory]
   [InlineData("type", "\"response.create\"")]
+  [InlineData("stream_id", "\"other\"")]
   [InlineData("previous_response_id", "\"resp_other\"")]
   public void RejectsReservedRequestProperties(string name, string value) {
     var continuation = Ready();
     Assert.Throws<ArgumentException>(() => Frame(continuation, $"{{\"{name}\":{value},\"input\":[{User}]}}"));
+    Assert.False(continuation.UsedContinuation);
     AssertFull(Frame(continuation, Request($"{User},{Output},{Next}")), 3);
   }
 
@@ -83,9 +103,35 @@ public sealed class ChatGptContinuationTests {
 
   [Fact]
   public void SameInputAndResetFallBack() {
-    AssertFull(Frame(Ready(), Request($"{User},{Output}")), 2);
     var continuation = Ready();
+    AssertFull(Frame(continuation, Request($"{User},{Output}")), 2);
+    Assert.False(continuation.UsedContinuation);
+    continuation = Ready();
     continuation.Reset();
+    Assert.False(continuation.UsedContinuation);
+    AssertFull(Frame(continuation, Request($"{User},{Output},{Next}")), 3);
+  }
+
+  [Fact]
+  public void LargeFieldsRemainIntactAcrossIncrementalHashing() {
+    string largeValue = new('x', 70_000);
+    string request = $"{{\"model\":\"model\",\"metadata\":\"{largeValue}\",\"input\":[{{\"role\":\"user\",\"content\":\"{largeValue}\"}}]}}";
+    var continuation = new ChatGptContinuation();
+    Frame(continuation, request);
+    continuation.Complete(Response(Output));
+    JsonElement frame = Frame(continuation,
+        $"{{\"model\":\"model\",\"metadata\":\"{largeValue}\",\"input\":[{{\"role\":\"user\",\"content\":\"{largeValue}\"}},{Output},{Next}]}}");
+    Assert.True(continuation.UsedContinuation);
+    Assert.Equal(largeValue, frame.GetProperty("metadata").GetString());
+    Assert.Equal(Next, frame.GetProperty("input")[0].GetRawText());
+  }
+
+  [Fact]
+  public void OversizedResponseIdDoesNotLeaveCheckpoint() {
+    var continuation = new ChatGptContinuation();
+    Frame(continuation, Request(User));
+    string id = new('x', 4097);
+    continuation.Complete(Parse($"{{\"id\":\"{id}\",\"status\":\"completed\",\"output\":[{Output}]}}"));
     AssertFull(Frame(continuation, Request($"{User},{Output},{Next}")), 3);
   }
 
@@ -120,7 +166,7 @@ public sealed class ChatGptContinuationTests {
   private static JsonElement Response(string output) => Parse($"{{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[{output}]}}");
   private static JsonElement Frame(ChatGptContinuation continuation, string request) => Parse(continuation.CreateFrame(Parse(request)));
   private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement.Clone();
-  private static JsonElement Parse(byte[] json) => JsonDocument.Parse(json).RootElement.Clone();
+  private static JsonElement Parse(ReadOnlyMemory<byte> json) => JsonDocument.Parse(json).RootElement.Clone();
   private static void AssertFull(JsonElement frame, int count) {
     Assert.False(frame.TryGetProperty("previous_response_id", out _));
     Assert.Equal(count, frame.GetProperty("input").GetArrayLength());

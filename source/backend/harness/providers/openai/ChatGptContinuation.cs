@@ -1,139 +1,126 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 
 namespace Urd.Core.Providers;
 
+// Match the SDK's stable request bytes, but compare the most recent provider output
+// structurally: the SDK can reorder properties and use different JSON escapes on replay.
 internal sealed class ChatGptContinuation {
-  private byte[]? digest;
-  private int count;
-  private string? responseId;
-  private IncrementalHash? pending;
-  private int pendingCount;
+  private sealed record Prefix(int Count, byte[] Digest);
+  private sealed record Checkpoint(Prefix Input, Prefix Output, string ResponseId);
 
-  internal byte[] CreateFrame(JsonElement request) {
-    try {
-      if (pending is not null)
-        Reset();
-      if (request.ValueKind != JsonValueKind.Object)
-        throw new ArgumentException("Request must be an object.", nameof(request));
+  private Checkpoint? checkpoint;
+  private Prefix? pending;
+  internal bool UsedContinuation { get; private set; }
 
-      JsonElement input = default;
-      int inputs = 0;
-      using IncrementalHash prefix = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-      pending = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-      foreach (JsonProperty property in request.EnumerateObject()) {
-        if (property.NameEquals("input")) {
-          input = property.Value;
-          inputs++;
-          continue;
-        }
-        if (property.NameEquals("type") || property.NameEquals("previous_response_id"))
-          throw new ArgumentException("Request contains a reserved property.", nameof(request));
-        Add(pending, prefix, 1, Encoding.UTF8.GetBytes(property.Name));
-        Add(pending, prefix, 2, Encoding.UTF8.GetBytes(property.Value.GetRawText()));
+  internal ReadOnlyMemory<byte> CreateFrame(JsonElement request) {
+    var previous = checkpoint;
+    Reset(); // A prefix can survive only a completed exchange.
+    if (request.ValueKind != JsonValueKind.Object)
+      throw new ArgumentException("Request must be an object.", nameof(request));
+
+    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+    JsonElement input = default;
+    foreach (var property in request.EnumerateObject()) {
+      if (property.NameEquals("input") && input.ValueKind == JsonValueKind.Undefined) {
+        input = property.Value;
+        continue;
       }
-      if (inputs != 1 || input.ValueKind != JsonValueKind.Array)
-        throw new ArgumentException("Request must contain one input array.", nameof(request));
-
-      int length = input.GetArrayLength();
-      int index = 0;
-      var canonical = new ArrayBufferWriter<byte>();
-      using var canonicalWriter = new Utf8JsonWriter(canonical);
-      foreach (JsonElement item in input.EnumerateArray())
-        AddCanonical(pending, index++ < count ? prefix : null, item, canonical, canonicalWriter);
-      bool append = digest is not null && responseId is not null && length > count &&
-          CryptographicOperations.FixedTimeEquals(digest, prefix.GetHashAndReset());
-      string? previousId = append ? responseId : null;
-      int previousCount = count;
-      // A checkpoint cannot survive an exchange that does not complete.
-      digest = null;
-      responseId = null;
-      count = 0;
-      pendingCount = length;
-
-      using var stream = new MemoryStream();
-      using (var writer = new Utf8JsonWriter(stream)) {
-        writer.WriteStartObject();
-        writer.WriteString("type", "response.create");
-        foreach (JsonProperty property in request.EnumerateObject()) {
-          if (!property.NameEquals("input") || !append) {
-            property.WriteTo(writer);
-            continue;
-          }
-          writer.WritePropertyName("input");
-          writer.WriteStartArray();
-          index = 0;
-          foreach (JsonElement item in input.EnumerateArray()) {
-            if (index++ >= previousCount)
-              item.WriteTo(writer);
-          }
-          writer.WriteEndArray();
-        }
-        if (append)
-          writer.WriteString("previous_response_id", previousId);
-        writer.WriteEndObject();
-      }
-      return stream.ToArray();
-    } catch {
-      Reset();
-      throw;
+      if (property.NameEquals("input") || property.NameEquals("type") || property.NameEquals("stream_id") ||
+          property.NameEquals("previous_response_id"))
+        throw new ArgumentException("Duplicate input or reserved request property.", nameof(request));
+      if (HttpOnly(property)) continue;
+      Add(hash, 1, JsonMarshal.GetRawUtf8PropertyName(property));
+      Add(hash, 2, JsonMarshal.GetRawUtf8Value(property.Value));
     }
+    if (input.ValueKind != JsonValueKind.Array)
+      throw new ArgumentException("Request must contain one input array.", nameof(request));
+
+    int length = input.GetArrayLength();
+    int skip = 0;
+    int index = 0;
+    foreach (var item in input.EnumerateArray()) {
+      if (previous is not null && index == previous.Input.Count && length > index + previous.Output.Count &&
+          CryptographicOperations.FixedTimeEquals(previous.Input.Digest, hash.GetCurrentHash()) &&
+          CryptographicOperations.FixedTimeEquals(previous.Output.Digest, OutputDigest(input, index, previous.Output.Count)))
+        skip = index + previous.Output.Count;
+      Add(hash, 3, JsonMarshal.GetRawUtf8Value(item));
+      index++;
+    }
+
+    var buffer = new ArrayBufferWriter<byte>();
+    using var writer = new Utf8JsonWriter(buffer);
+    writer.WriteStartObject();
+    writer.WriteString("type", "response.create");
+    foreach (var property in request.EnumerateObject()) {
+      if (HttpOnly(property)) continue;
+      writer.WritePropertyName(property.Name);
+      if (skip == 0 || !property.NameEquals("input")) {
+        writer.WriteRawValue(JsonMarshal.GetRawUtf8Value(property.Value), skipInputValidation: true);
+        continue;
+      }
+      writer.WriteStartArray();
+      index = 0;
+      foreach (var item in input.EnumerateArray()) {
+        if (index++ >= skip)
+          writer.WriteRawValue(JsonMarshal.GetRawUtf8Value(item), skipInputValidation: true);
+      }
+      writer.WriteEndArray();
+    }
+    if (skip > 0) writer.WriteString("previous_response_id", previous!.ResponseId);
+    writer.WriteEndObject();
+    writer.Flush();
+    pending = new(length, hash.GetHashAndReset());
+    UsedContinuation = skip > 0;
+    return buffer.WrittenMemory;
   }
 
   internal void Complete(JsonElement response) {
-    try {
-      if (pending is null || response.ValueKind != JsonValueKind.Object ||
-          !response.TryGetProperty("id", out JsonElement id) || id.ValueKind != JsonValueKind.String ||
-          string.IsNullOrEmpty(id.GetString()) ||
-          !response.TryGetProperty("status", out JsonElement status) ||
-          status.ValueKind != JsonValueKind.String || status.GetString() != "completed" ||
-          !response.TryGetProperty("output", out JsonElement output) || output.ValueKind != JsonValueKind.Array ||
-          output.GetArrayLength() == 0) {
-        Reset();
-        return;
-      }
-      var canonical = new ArrayBufferWriter<byte>();
-      using var canonicalWriter = new Utf8JsonWriter(canonical);
-      foreach (JsonElement item in output.EnumerateArray())
-        AddCanonical(pending, null, item, canonical, canonicalWriter);
-      digest = pending.GetHashAndReset();
-      count = checked(pendingCount + output.GetArrayLength());
-      responseId = id.GetString();
-      pending.Dispose();
-      pending = null;
-      pendingCount = 0;
-    } catch {
-      Reset();
-      throw;
-    }
+    var input = pending;
+    Reset();
+    if (input is null || response.ValueKind != JsonValueKind.Object ||
+        !response.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String ||
+        id.GetString() is not { Length: > 0 and <= 1024 } responseId ||
+        !response.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String || !status.ValueEquals("completed") ||
+        !response.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Array || output.GetArrayLength() == 0)
+      return;
+    int count = output.GetArrayLength();
+    checkpoint = new(input, new(count, OutputDigest(output, 0, count)), responseId);
   }
 
   internal void Reset() {
-    pending?.Dispose();
     pending = null;
-    pendingCount = 0;
-    digest = null;
-    count = 0;
-    responseId = null;
+    checkpoint = null;
+    UsedContinuation = false;
   }
 
-  private static void AddCanonical(IncrementalHash hash, IncrementalHash? other, JsonElement item,
-      ArrayBufferWriter<byte> buffer, Utf8JsonWriter writer) {
-    buffer.ResetWrittenCount();
-    writer.Reset(buffer);
-    WriteCanonical(writer, item);
-    writer.Flush();
-    Add(hash, other, 3, buffer.WrittenSpan);
+  private static bool HttpOnly(JsonProperty property) => property.NameEquals("stream") || property.NameEquals("background");
+
+  private static byte[] OutputDigest(JsonElement items, int start, int count) {
+    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+    var buffer = new ArrayBufferWriter<byte>();
+    using var writer = new Utf8JsonWriter(buffer);
+    int index = 0;
+    foreach (var item in items.EnumerateArray()) {
+      if (index++ < start) continue;
+      buffer.ResetWrittenCount();
+      writer.Reset(buffer);
+      WriteCanonical(writer, item);
+      writer.Flush();
+      Add(hash, 4, buffer.WrittenSpan);
+      if (--count == 0) break;
+    }
+    return hash.GetHashAndReset();
   }
 
   private static void WriteCanonical(Utf8JsonWriter writer, JsonElement value) {
     switch (value.ValueKind) {
       case JsonValueKind.Object:
         writer.WriteStartObject();
-        foreach (JsonProperty property in value.EnumerateObject().OrderBy(property => property.Name, StringComparer.Ordinal)) {
+        foreach (var property in value.EnumerateObject().OrderBy(property => property.Name, StringComparer.Ordinal)) {
           writer.WritePropertyName(property.Name);
           WriteCanonical(writer, property.Value);
         }
@@ -141,12 +128,9 @@ internal sealed class ChatGptContinuation {
         break;
       case JsonValueKind.Array:
         writer.WriteStartArray();
-        foreach (JsonElement item in value.EnumerateArray())
+        foreach (var item in value.EnumerateArray())
           WriteCanonical(writer, item);
         writer.WriteEndArray();
-        break;
-      case JsonValueKind.String:
-        writer.WriteStringValue(value.GetString());
         break;
       default:
         value.WriteTo(writer);
@@ -154,13 +138,11 @@ internal sealed class ChatGptContinuation {
     }
   }
 
-  private static void Add(IncrementalHash hash, IncrementalHash? other, byte tag, ReadOnlySpan<byte> bytes) {
+  private static void Add(IncrementalHash hash, byte tag, ReadOnlySpan<byte> bytes) {
     Span<byte> header = stackalloc byte[1 + sizeof(int)];
     header[0] = tag;
     BinaryPrimitives.WriteInt32BigEndian(header[1..], bytes.Length);
     hash.AppendData(header);
     hash.AppendData(bytes);
-    other?.AppendData(header);
-    other?.AppendData(bytes);
   }
 }

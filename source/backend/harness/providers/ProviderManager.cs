@@ -11,7 +11,6 @@ namespace Urd.Core.Providers;
 
 // Owns saved-provider operations and joins its network work before borrowed storage can be disposed.
 public sealed class ProviderManager : IDisposable {
-  private static readonly Uri OpenAIEndpoint = new("https://api.openai.com/v1/");
   private static readonly TimeSpan CatalogRefreshStatusLifetime = TimeSpan.FromMinutes(10);
   private const int MaximumRetainedCatalogRefreshes = 64;
   private readonly ProviderStorage storage;
@@ -19,6 +18,7 @@ public sealed class ProviderManager : IDisposable {
   private readonly ModelSettingsStorage modelSettings;
   private readonly AsyncLock gate = new();
   private readonly HttpMessageHandler handler;
+  private readonly ResponsesSocketConnector? sockets;
   private readonly HttpClient client;
   private readonly ChatGptAuthentication authentication;
   private readonly GitHubCopilotAuthentication copilot;
@@ -36,17 +36,18 @@ public sealed class ProviderManager : IDisposable {
   private Task? shutdown;
   private bool stopping, disposed;
 
-  // Production ChatGPT inference uses HTTPS; socket transport remains injectable for tests.
+  // Only production installs a network connector. Injected transports never default to real network access.
   public ProviderManager(UrdStore store, Func<Uri> callbackUri, ModelPriceCatalog? prices = null,
       Action<ProviderDiagnostic>? diagnose = null, string? copilotClientId = null)
       : this(store, callbackUri, new SocketsHttpHandler { AllowAutoRedirect = false }, prices: prices,
-          diagnose: diagnose, copilotClientId: ResolveCopilotClientId(copilotClientId)) { }
+          diagnose: diagnose, copilotClientId: ResolveCopilotClientId(copilotClientId), sockets: new()) { }
 
   // The manager owns this handler; test transports cannot fall back to real network access.
   internal ProviderManager(UrdStore store, Func<Uri> callbackUri, HttpMessageHandler handler, Uri? issuer = null,
-      ModelPriceCatalog? prices = null, Func<string, Guid, CancellationToken, Task<WebSocket>>? connectSocket = null,
+      ModelPriceCatalog? prices = null, Func<string, Guid?, CancellationToken, Task<WebSocket>>? connectSocket = null,
       Action<ProviderDiagnostic>? diagnose = null, TimeProvider? retryClock = null,
-      string? copilotClientId = null, TimeProvider? copilotClock = null, TimeProvider? readClock = null) {
+      string? copilotClientId = null, TimeProvider? copilotClock = null, TimeProvider? readClock = null,
+      ResponsesSocketConnector? sockets = null) {
     ArgumentNullException.ThrowIfNull(store);
     ArgumentNullException.ThrowIfNull(callbackUri);
     ArgumentNullException.ThrowIfNull(handler);
@@ -54,6 +55,8 @@ public sealed class ProviderManager : IDisposable {
     this.prices = prices;
     modelSettings = store.ModelSettings;
     this.handler = handler;
+    this.sockets = sockets;
+    if (sockets is not null) connectSocket = sockets.ConnectAsync;
     client = new(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
     authentication = new(handler, issuer);
     this.copilotClientId = string.IsNullOrWhiteSpace(copilotClientId)
@@ -118,10 +121,10 @@ public sealed class ProviderManager : IDisposable {
   }
 
   public Task<ProviderConnection> AddOpenAIAsync(string name) => AddAsync(new(Guid.NewGuid(), ValidateName(name),
-      ProviderRoute.OpenAI, LlmApi.OpenAIResponses, OpenAIEndpoint, AuthenticationMethod.ApiKey));
+      ProviderRoute.OpenAI, LlmApi.OpenAIResponses, ProviderConnection.OpenAIEndpoint, AuthenticationMethod.ApiKey));
 
   public Task<ProviderConnection> AddChatGptAsync(string name) => AddAsync(new(Guid.NewGuid(), ValidateName(name),
-      ProviderRoute.ChatGpt, LlmApi.OpenAIResponses, OpenAIEndpoint, AuthenticationMethod.OAuth));
+      ProviderRoute.ChatGpt, LlmApi.OpenAIResponses, ProviderConnection.OpenAIEndpoint, AuthenticationMethod.OAuth));
 
   public Task<ProviderConnection> AddGitHubCopilotAsync(string name) => AddAsync(new(Guid.NewGuid(), ValidateName(name),
       ProviderRoute.GitHubCopilot, LlmApi.OpenAIResponses, GitHubCopilotAuthentication.DefaultEndpoint, AuthenticationMethod.OAuth));
@@ -512,6 +515,7 @@ public sealed class ProviderManager : IDisposable {
       throw new InvalidOperationException("Provider operations must finish shutdown before disposal.");
     client.Dispose();
     handler.Dispose();
+    sockets?.Dispose();
     disposed = true;
   }
 

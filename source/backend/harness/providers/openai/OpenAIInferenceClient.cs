@@ -18,10 +18,9 @@ namespace Urd.Core.Providers;
 
 // One streaming exchange. The manager owns credentials, cancellation and the borrowed transport.
 internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? readTimeout = null,
-    Func<string, Guid, CancellationToken, Task<WebSocket>>? connectSocket = null,
+    Func<string, Guid?, CancellationToken, Task<WebSocket>>? connectSocket = null,
     Action<ProviderDiagnostic>? diagnose = null, TimeProvider? readClock = null) {
   private static readonly TimeSpan defaultReadTimeout = TimeSpan.FromMinutes(2);
-  private static readonly Uri openAIEndpoint = new("https://api.openai.com/v1/");
 
   internal async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(ProviderState state,
       IEnumerable<ChatMessage> messages, ChatOptions options,
@@ -41,7 +40,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
     ChatGptSocketRun? socketRun = TakeProperty(options, ChatGptSocketRun.PropertyName) as ChatGptSocketRun;
     var progress = new InferenceStreamProgress(readStop, readTimeout ?? defaultReadTimeout, chatGpt ? sessionId : null,
         transportStop, readClock) { Transport = state.Connection.Endpoint.Scheme };
-    if (transportStop is not null && (diagnose is not null || onSlowStream is not null))
+    if ((transportStop is not null || socketRun is not null && connectSocket is not null) && (diagnose is not null || onSlowStream is not null))
       progress.Activity = new(readClock ?? TimeProvider.System, usageId, onSlowStream, diagnose is null ? null : ReportActivity);
     await using var stream = ReadExchangeAsync(state, messages, options, readStop, progress, sessionId, socketRun,
         promptCache, clock, cancellationToken).GetAsyncEnumerator(cancellationToken);
@@ -65,33 +64,45 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         }
         if (diagnostic is not null && failure.FailureKind is ProviderFailureKind.Stalled or ProviderFailureKind.TransportStalled)
           diagnostic = diagnostic with { HttpStatus = progress.HttpStatus, StreamActivity = progress.ReadActivity() };
-        if (failure.IsSocketConnectionLost && socketRun is not null && reportSocketLoss is not null)
-          reportSocketLoss(new(state, socketRun, progress.StreamStarted, diagnostic));
-        else if (diagnostic is not null) {
-          try {
-            diagnose?.Invoke(diagnostic);
-          } catch (Exception) {
-            // Diagnostics must not replace a classified provider failure.
+        if (progress.Socket is { } socket) {
+          // An empty stream, failed send or timeout doesn't prove the request wasn't processed.
+          // Only a validated rejection or loss before SendAsync permits automatic fallback.
+          if (socket.SendStarted && (failure.FailureKind == ProviderFailureKind.Transient || failure.IsInvalidSocketEvent)) {
+            socket.ScheduleHttpFallback(state);
+            if (diagnostic is not null) Report(diagnostic with { Recovery = ProviderRecovery.SkippedAfterSend });
+            throw failure.UncertainOutcome();
+          }
+          if (reportSocketLoss is not null && (failure.FailureKind == ProviderFailureKind.SocketRejected ||
+              failure.IsSocketConnectionLost && !socket.SendStarted)) {
+            reportSocketLoss(new(socket, diagnostic));
+            throw;
           }
         }
+        if (diagnostic is not null) Report(diagnostic);
+        // A safe switch to HTTPS doesn't make the POST safe to replay. A pre-stream
+        // 429 rejects the request; a gateway error or a lost reply proves no such thing.
+        if (progress.IsHttpsFallback && !failure.IsRetryableRateLimit &&
+            failure.FailureKind is ProviderFailureKind.Transient or ProviderFailureKind.TransportStalled)
+          throw failure.UncertainOutcome();
         throw;
       }
       yield return stream.Current;
     }
 
-    void ReportActivity(string stage, ProviderStreamActivity activity) {
-      try {
-        diagnose?.Invoke(CreateDiagnostic(state.Connection, sessionId, progress.Transport, stage, null, null, progress)
+    void ReportActivity(string stage, ProviderStreamActivity activity) =>
+        Report(CreateDiagnostic(state.Connection, sessionId, progress.Transport, stage, null, null, progress)
             with { HttpStatus = progress.HttpStatus, StreamActivity = activity });
-      } catch (Exception) {
-        // A diagnostic sink must not interrupt a live SDK read.
-      }
+  }
+
+  private void Report(ProviderDiagnostic diagnostic) {
+    try {
+      diagnose?.Invoke(diagnostic);
+    } catch (Exception) {
+      // Diagnostics must not replace a classified provider failure.
     }
   }
 
-  // Native stream progress is separate from projected output; even an invisible wire terminal counts.
-  internal readonly record struct SocketLoss(ProviderState State, ChatGptSocketRun Run, bool StreamStarted,
-      ProviderDiagnostic? Diagnostic);
+  internal readonly record struct SocketLoss(ChatGptSocketRun Run, ProviderDiagnostic? Diagnostic);
 
   private static ProviderDiagnostic CreateDiagnostic(ProviderConnection connection, Guid? sessionId, string transport,
       string stage, ProviderFailure? failure, ProviderDiagnostic.Cause? cause, InferenceStreamProgress? progress = null) =>
@@ -101,9 +112,11 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         WireTerminal = progress?.WireTerminal,
         SdkTerminal = progress?.SdkTerminal,
         StreamFailure = progress?.StreamFailure,
-        StreamActivity = progress?.StreamFailure is null ? null : progress.ReadActivity(),
+        StreamActivity = progress?.StreamFailure is null && progress?.Socket is null ? null : progress?.ReadActivity(),
         WebSocketCloseStatus = cause?.WebSocketCloseStatus,
-        WebSocketReused = progress?.WebSocketReused
+        WebSocketReused = progress?.Socket?.ReusedConnection,
+        WebSocketContinuation = progress?.Socket is { SendStarted: true } socket ? socket.UsedContinuation : null,
+        WebSocketFrameBytes = progress?.Socket is { SendStarted: true } sent ? sent.RequestBytes : null
       };
 
   private async IAsyncEnumerable<ChatResponseUpdate> ReadExchangeAsync(ProviderState state,
@@ -133,16 +146,16 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         // ChatGPT's Responses endpoint rejects system messages, including saved starting context.
         if (state.Connection.Route == ProviderRoute.ChatGpt)
           history = history.Select(ForChatGpt).ToArray();
-        if (connectSocket is not null && socketRun is not null && sessionId is Guid id && state.Connection.Route == ProviderRoute.ChatGpt
-            && state.Connection.Api == LlmApi.OpenAIResponses && state.Connection.Authentication == AuthenticationMethod.OAuth
-            && state.Connection.Endpoint == openAIEndpoint) {
+        if (connectSocket is not null && socketRun is not null && sessionId is Guid id && state.Connection.SupportsResponsesSocket) {
           turnClient = await socketRun.OpenTurnAsync(state, id, connectSocket, cancellationToken,
-              diagnose is null ? null : error => diagnose(CreateDiagnostic(state.Connection, sessionId, "websocket",
+              diagnose is null ? null : error => Report(CreateDiagnostic(state.Connection, sessionId, "websocket",
                   "handshake-fallback", ProviderFailure.ProviderUnavailable, ProviderDiagnostic.Describe(error, null))),
-              terminal => progress.WireTerminal = terminal).ConfigureAwait(false);
-          if (turnClient is not null) {
+              terminal => progress.WireTerminal = terminal, progress.Activity).ConfigureAwait(false);
+          if (turnClient is null) {
+            progress.IsHttpsFallback = true;
+          } else {
             progress.Transport = "websocket";
-            progress.WebSocketReused = socketRun.ReusedConnection;
+            progress.Socket = socketRun;
           }
         }
         GitHubCopilotRequest? copilotRequest = state.Connection.Route == ProviderRoute.GitHubCopilot
@@ -236,6 +249,9 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
           }
         }
         cancellationToken.ThrowIfCancellationRequested();
+        if (progress.Socket is { ResponseStarted: false } socket &&
+            guard.ResponseFailure?.RejectsSocketRequest(socket.UsedContinuation) == true)
+          throw ProviderOperationException.SocketRejected();
         ChatResponseUpdate final;
         try {
           final = guard.Complete();

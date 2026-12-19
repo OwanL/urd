@@ -6,6 +6,11 @@ namespace Urd.Core.Providers;
 public sealed record ProviderConnection(
     Guid Id, string Name, ProviderRoute Route, LlmApi Api, Uri Endpoint,
     AuthenticationMethod Authentication) {
+  internal static readonly Uri OpenAIEndpoint = new("https://api.openai.com/v1/");
+
+  // Compatible URLs alone are not authorization to open a socket or send a plan credential.
+  internal bool SupportsResponsesSocket => Api == LlmApi.OpenAIResponses && Endpoint.AbsoluteUri == OpenAIEndpoint.AbsoluteUri &&
+      (Route, Authentication) is (ProviderRoute.ChatGpt, AuthenticationMethod.OAuth) or (ProviderRoute.OpenAI, AuthenticationMethod.ApiKey);
   internal bool IsOpenRouter => Route == ProviderRoute.Custom && Api == LlmApi.OpenAIChatCompletions &&
       Authentication == AuthenticationMethod.ApiKey && Endpoint.AbsoluteUri == "https://openrouter.ai/api/v1/";
   internal bool IsGemini => Route == ProviderRoute.Custom && Api == LlmApi.OpenAIChatCompletions &&

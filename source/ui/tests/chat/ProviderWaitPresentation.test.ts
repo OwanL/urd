@@ -41,7 +41,10 @@ void test("paused execution labels distinguish provider causes and preserve agen
       ...overrides,
     });
 
-  assert.equal(pause("outage"), "Paused: Local model made no progress. 1 agent paused.");
+  assert.equal(
+    pause("outage"),
+    "1 agent paused: no complete reply from Local model. Retrying may incur another charge.",
+  );
   assert.equal(
     pause("quota", { agentCount: 3 }),
     "Paused: Local model quota or billing limit reached. 3 agents paused.",
@@ -52,7 +55,7 @@ void test("paused execution labels distinguish provider causes and preserve agen
   );
   assert.equal(
     pause("outage", { providerName: "", agentCount: 2 }),
-    "Paused: Provider made no progress. 2 agents paused.",
+    "2 agents paused: no complete reply from Provider. Retrying may incur another charge.",
   );
   assert.equal(
     pause("outage", { streamTimeout: "model", agentCount: 2 }),
@@ -169,7 +172,7 @@ void test("paused causes and provider waits stay independent across affected ses
     },
   ];
   assert.deepEqual(pauses.map(pauseLabel), [
-    "Paused: Local model made no progress. 2 agents paused.",
+    "2 agents paused: no complete reply from Local model. Retrying may incur another charge.",
     "Paused: Hosted model quota or billing limit reached. 1 agent paused.",
   ]);
 

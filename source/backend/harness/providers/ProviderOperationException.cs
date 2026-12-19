@@ -57,6 +57,7 @@ public sealed class ProviderOperationException : Exception {
   internal bool IsPreStreamServiceUnavailable { get; private init; }
   internal bool ModelUnavailableBeforeOutput { get; private init; }
   internal bool IsSocketConnectionLost { get; private init; }
+  internal bool IsInvalidSocketEvent { get; private init; }
   internal ProviderDiagnostic.Cause? DiagnosticCause { get; private init; }
 
   internal static ProviderOperationException FromProviderError(Exception error,
@@ -82,16 +83,17 @@ public sealed class ProviderOperationException : Exception {
     var cause = ProviderDiagnostic.Describe(error, status);
     if (cause.WebSocketReceiveFailure == "InvalidEvent")
       return new(ProviderFailure.ProviderUnavailable, "Invalid or unexpected Responses WebSocket stream event.") {
-        DiagnosticCause = cause
+        DiagnosticCause = cause,
+        IsInvalidSocketEvent = true
       };
     if (socketTransport && cause.HttpStatus is null &&
         (cause.HttpRequestError == nameof(HttpRequestError.ConnectionError) || cause.SocketError is not null || cause.WebSocketError is not null ||
          cause.WebSocketReceiveFailure is "PeerClosed" or "TransportRead")) {
       string detail = cause.WebSocketReceiveFailure switch {
         "PeerClosed" when cause.WebSocketCloseStatus is { } code =>
-            string.Create(CultureInfo.InvariantCulture, $"ChatGPT closed the WebSocket (code {code})."),
-        "PeerClosed" => "ChatGPT closed the WebSocket.",
-        _ => "The ChatGPT connection was lost."
+            string.Create(CultureInfo.InvariantCulture, $"The provider closed the WebSocket (code {code})."),
+        "PeerClosed" => "The provider closed the WebSocket.",
+        _ => "The Responses connection was lost."
       };
       return new(ProviderFailure.ProviderUnavailable, $"{detail} The request may have been processed.") {
         DiagnosticCause = cause,
@@ -180,6 +182,19 @@ public sealed class ProviderOperationException : Exception {
       }
     };
   }
+
+  internal ProviderOperationException UncertainOutcome() => new(Failure,
+      IsSocketConnectionLost ? Message : $"{Message} The request may have been processed.", Reason) {
+    DiagnosticCause = DiagnosticCause,
+    IsSocketConnectionLost = IsSocketConnectionLost,
+    IsInvalidSocketEvent = IsInvalidSocketEvent,
+    FailureKind = ProviderFailureKind.Uncertain
+  };
+
+  internal static ProviderOperationException SocketRejected() =>
+      new(ProviderFailure.ProviderUnavailable, "The provider rejected WebSocket continuation.") {
+        FailureKind = ProviderFailureKind.SocketRejected
+      };
 
   internal static ProviderOperationException StreamInterrupted(string reason = "The provider stream ended before completion.") =>
       new(ProviderFailure.IncompleteResponse, reason) { FailureKind = ProviderFailureKind.Transient };
@@ -336,4 +351,4 @@ public enum ProviderFailure {
   CredentialsUnavailable
 }
 
-internal enum ProviderFailureKind { Permanent, Transient, Quota, Stalled, TransportStalled }
+internal enum ProviderFailureKind { Permanent, Transient, Quota, Stalled, TransportStalled, Uncertain, SocketRejected }

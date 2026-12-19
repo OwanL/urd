@@ -101,9 +101,10 @@ internal sealed class ProviderRequests(
       bool canRetract = prepared.AdditionalProperties?.Remove(RetractPartialResponseProperty, out object? retract) == true
           && retract is true;
       ProviderOperationException? previousFailure = null;
+      long? fallbackCredentialVersion = null;
       bool immediateFallback = false;
       bool retriedSilentTransport = false;
-      Action<OpenAIInferenceClient.SocketLoss>? reportSocketLoss = expectedBinding.Route == ProviderRoute.ChatGpt
+      Action<OpenAIInferenceClient.SocketLoss>? reportSocketLoss = expectedBinding.SupportsResponsesSocket
           ? PlanSocketFallback : null;
       int attemptNumber = 0;
       while (completedState is null) {
@@ -127,6 +128,10 @@ internal sealed class ProviderRequests(
             modelApi, imageModel, token);
         if (!await IsCurrentHealthAsync(expectedBinding.Id, health, token))
           continue;
+        // Token-only refresh preserves the generation, but resets the run's HTTPS latch.
+        // Don't silently open another socket under a new token during recovery.
+        if (fallbackCredentialVersion is { } version && state.CredentialVersion != version)
+          throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
         ProviderOperationException? rejected;
         bool observed = false;
         bool hasNativeProgress = transport.Connection.Api == LlmApi.AnthropicMessages;
@@ -175,6 +180,10 @@ internal sealed class ProviderRequests(
           retriedSilentTransport = true;
           continue;
         }
+        if (immediateFallback) {
+          fallbackCredentialVersion = state.CredentialVersion;
+          continue;
+        }
         if (rejected.FailureKind != ProviderFailureKind.Transient) {
           using var held = await gate.AcquireAsync(token);
           token.ThrowIfCancellationRequested();
@@ -185,21 +194,20 @@ internal sealed class ProviderRequests(
             ProviderFailureKind.TransportStalled => StreamTimeout.Transport,
             _ => null
           };
-          throw new ProviderPauseException(CreatePause(reason, state.Connection, health, timeout), rejected);
+          // A grant change can retire the health tracker between request cleanup and pause
+          // registration. It cannot establish that replaying a sent request is safe.
+          PauseCause pause = rejected.FailureKind is ProviderFailureKind.Uncertain or ProviderFailureKind.Stalled
+              ? new(reason, state.Connection.Id, state.Connection.Name, static () => true, timeout)
+              : CreatePause(reason, state.Connection, health, timeout);
+          throw new ProviderPauseException(pause, rejected);
         }
       }
 
       void PlanSocketFallback(OpenAIInferenceClient.SocketLoss loss) {
-        if (loss.StreamStarted && !canRetract) {
-          loss.Run.ScheduleHttpFallback(loss.State);
-          if (loss.Diagnostic is { } skipped)
-            diagnose?.Invoke(skipped with { Recovery = ProviderRecovery.SkippedAfterStreamStarted });
-          return;
-        }
         loss.Run.UseHttps();
         if (loss.Diagnostic is { } diagnostic) {
           var retrying = diagnostic with { Recovery = ProviderRecovery.RetryingOnHttps, RecoveryId = Guid.NewGuid() };
-          diagnose?.Invoke(retrying);
+          ReportRecovery(retrying);
           socketRecovery = retrying;
         }
         immediateFallback = true;
@@ -244,7 +252,15 @@ internal sealed class ProviderRequests(
     } finally {
       if (outcome == ProviderRecovery.HttpsRetryFailed && (cancelled || cancellationToken.IsCancellationRequested))
         outcome = ProviderRecovery.HttpsRetryCancelled;
-      diagnose?.Invoke(socketRecovery with { Recovery = outcome });
+      ReportRecovery(socketRecovery with { Recovery = outcome });
+    }
+  }
+
+  private void ReportRecovery(ProviderDiagnostic diagnostic) {
+    try {
+      diagnose?.Invoke(diagnostic);
+    } catch (Exception) {
+      // Recovery and acceptance must not depend on a diagnostic sink.
     }
   }
 
@@ -300,7 +316,8 @@ internal sealed class ProviderRequests(
     try {
       return (await stream.MoveNextAsync(), null);
     } catch (ProviderOperationException failure) when (failure.FailureKind is
-        ProviderFailureKind.Transient or ProviderFailureKind.Quota or ProviderFailureKind.Stalled or ProviderFailureKind.TransportStalled) {
+        ProviderFailureKind.Transient or ProviderFailureKind.Quota or ProviderFailureKind.Stalled or
+        ProviderFailureKind.TransportStalled or ProviderFailureKind.Uncertain or ProviderFailureKind.SocketRejected) {
       return (false, failure);
     } catch (ProviderOperationException failure) when (imageModel is not null && failure.Failure == ProviderFailure.ImageInputUnsupported) {
       using var held = await gate.AcquireAsync(cancellationToken);

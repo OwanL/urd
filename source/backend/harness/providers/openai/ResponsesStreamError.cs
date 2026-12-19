@@ -17,6 +17,14 @@ internal sealed class ResponsesStreamError(string? code, string? message, string
       ProviderOperationException.FromProviderStreamError(code, message, param, credentials);
   internal ProviderStreamTerminalErrorCode DiagnosticCode => ResponsesTerminalObservation.ClassifyCode(Code);
 
+  // Only documented request rejections, never provider message text or a generic 400.
+  private bool BadRequest { get; init; }
+  internal bool RejectsSocketRequest(bool usedContinuation) => BadRequest && Code switch {
+    "previous_response_not_found" => usedContinuation && Param is null or "previous_response_id",
+    "websocket_connection_limit_reached" => Param is null,
+    _ => false
+  };
+
   internal bool MatchesResponse(string? id) => id is null || ResponseId is null || ResponseId == id;
 
   // An error event and its failed envelope may use different wording. Compare the actual
@@ -39,7 +47,11 @@ internal sealed class ResponsesStreamError(string? code, string? message, string
       using var json = JsonDocument.Parse(nested);
       var details = json.RootElement;
       return new(ReadString(details, "code"), ReadString(details, "message"),
-          ReadString(details, "param"), responseId, credentials);
+          ReadString(details, "param"), responseId, credentials) {
+        BadRequest = error.Patch.TryGetValue("$.status"u8, out int status) && status == 400 &&
+            ReadString(details, "type") == "invalid_request_error" &&
+            (!details.TryGetProperty("param", out var param) || param.ValueKind is JsonValueKind.Null or JsonValueKind.String)
+      };
     }
     return new(error.Code, error.Message, error.Param, responseId, credentials);
   }

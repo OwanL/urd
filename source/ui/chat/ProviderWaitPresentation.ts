@@ -17,8 +17,9 @@ export function pauseLabel(notice: SessionPause): string {
         : `no data from ${provider} for 45 seconds after one automatic retry`;
     return `${paused}: ${cause}.`;
   }
+  if (notice.reason === "outage")
+    return `${paused}: no complete reply from ${provider}. Retrying may incur another charge.`;
   const cause = {
-    outage: `${provider} made no progress`,
     quota: `${provider} quota or billing limit reached`,
     interrupted: "Run interrupted",
   }[notice.reason];

@@ -47,8 +47,9 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     const string terminal = """{"type":"error","sequence_number":1,"status":429,"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"fixture-rate-limit fixture-token","param":"model"}}""";
     var (error, diagnostic) = socket ? await ReadSocketError() : await HttpFailure(terminal);
 
-    Assert.Equal("RateLimited: fixture-rate-limit [redacted]; code=rate_limit_exceeded; param=model", error.Message);
-    Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
+    const string detail = "RateLimited: fixture-rate-limit [redacted]; code=rate_limit_exceeded; param=model";
+    Assert.Equal(socket ? $"{detail} The request may have been processed." : detail, error.Message);
+    Assert.Equal(socket ? ProviderFailureKind.Uncertain : ProviderFailureKind.Transient, error.FailureKind);
     Assert.False(error.IsRetryableRateLimit);
     Assert.Null(error.RetryAfter);
     Assert.Equal(ProviderStreamTerminalKind.StandaloneError, diagnostic.SdkTerminal);
@@ -76,13 +77,16 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     var (error, diagnostic, socket) = await SocketFailure(responseStarted ? [Created] : []);
 
     Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
-    Assert.Equal("ProviderUnavailable: ChatGPT closed the WebSocket (code 1001). The request may have been processed.", error.Message);
+    Assert.Equal("ProviderUnavailable: The provider closed the WebSocket (code 1001). The request may have been processed.", error.Message);
     Assert.Null(diagnostic.WireTerminal);
     Assert.Null(diagnostic.SdkTerminal);
     Assert.Equal("PeerClosed", diagnostic.WebSocketReceiveFailure);
     Assert.True(error.IsSocketConnectionLost);
     Assert.Equal((int)WebSocketCloseStatus.EndpointUnavailable, diagnostic.WebSocketCloseStatus);
     Assert.False(diagnostic.WebSocketReused);
+    Assert.Equal(ProviderFailureKind.Uncertain, error.FailureKind);
+    Assert.Equal(ProviderRecovery.SkippedAfterSend, diagnostic.Recovery);
+    Assert.Null(diagnostic.HttpStatus);
     Assert.DoesNotContain("fixture close reason", JsonSerializer.Serialize(diagnostic), StringComparison.Ordinal);
     Assert.DoesNotContain("fixture close reason", error.Message, StringComparison.Ordinal);
     if (!responseStarted)
@@ -149,14 +153,48 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
     Assert.Contains("The request may have been processed", error.Message, StringComparison.Ordinal);
     Assert.True(error.IsSocketConnectionLost);
-    Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
+    Assert.Equal(ProviderFailureKind.Uncertain, error.FailureKind);
     Assert.Null(error.InnerException);
     var diagnostic = Assert.Single(diagnostics);
-    Assert.Null(diagnostic.Recovery);
+    Assert.Equal(ProviderRecovery.SkippedAfterSend, diagnostic.Recovery);
     if (ioFailure) Assert.Equal("ConnectionError", diagnostic.HttpRequestError);
     else Assert.Equal("ConnectionAborted", diagnostic.SocketError);
     Assert.Single(socket.Frames);
     Assert.Empty(handler.Requests);
+  }
+
+  [Theory]
+  [InlineData("previous_response_not_found", false, false)]
+  [InlineData("websocket_connection_limit_reached", false, true)]
+  [InlineData("websocket_connection_limit_reached", true, false)]
+  [InlineData("invalid_request_error", false, false)]
+  public async Task OnlyExplicitSocketRejectionsBeforeCreationAllowFullReplay(string code, bool started, bool fallback) {
+    string rejection = $$$"""{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"{{{code}}}","message":"Rejected."}}""";
+    var (error, _, _) = await SocketFailure(started ? [Created, rejection] : [rejection]);
+    Assert.Equal(fallback ? ProviderFailureKind.SocketRejected : ProviderFailureKind.Permanent, error.FailureKind);
+  }
+
+  [Theory]
+  [InlineData("server_error", false)]
+  [InlineData("server_error", true)]
+  [InlineData("overloaded_error", true)]
+  public async Task TransientSocketErrorsAreNotAuthorizationToRepeatASend(string code, bool created) {
+    string terminal = $$$"""{"type":"error","code":"{{{code}}}","message":"Failed."}""";
+    var (error, diagnostic, _) = await SocketFailure(created ? [Created, terminal] : [terminal]);
+    Assert.Equal(ProviderFailureKind.Uncertain, error.FailureKind);
+    Assert.Equal(ProviderRecovery.SkippedAfterSend, diagnostic.Recovery);
+  }
+
+  [Fact]
+  public async Task RejectionOnAnotherStreamCannotAuthorizeReplay() {
+    const string rejection = """
+        {"type":"error","stream_id":"other","status":400,"error":{"type":"invalid_request_error","code":"websocket_connection_limit_reached"}}
+        """;
+    var (error, diagnostic, _) = await SocketFailure([rejection]);
+    Assert.Equal(ProviderFailureKind.Uncertain, error.FailureKind);
+    Assert.Equal("InvalidEvent", diagnostic.WebSocketReceiveFailure);
+    Assert.Equal(ProviderRecovery.SkippedAfterSend, diagnostic.Recovery);
+    Assert.Null(diagnostic.SdkTerminal);
   }
 
   [Fact]
@@ -169,6 +207,8 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     Assert.Equal(ProviderStreamTerminalCorrelation.Mismatch, diagnostic.WireTerminal?.Correlation);
     Assert.Null(diagnostic.SdkTerminal);
     Assert.Equal("InvalidEvent", diagnostic.WebSocketReceiveFailure);
+    Assert.Equal(ProviderFailureKind.Uncertain, error.FailureKind);
+    Assert.Equal(ProviderRecovery.SkippedAfterSend, diagnostic.Recovery);
     Assert.DoesNotContain("other-id", JsonSerializer.Serialize(diagnostic), StringComparison.Ordinal);
   }
 

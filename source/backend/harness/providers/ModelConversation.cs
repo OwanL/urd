@@ -7,6 +7,6 @@ internal sealed class ModelConversation {
   private ChatGptSocketFallback? fallback;
 
   internal ChatGptSocketRun? OpenTransport(LlmSelection selection) =>
-      selection.Connection.Route == ProviderRoute.ChatGpt
+      selection.Connection.SupportsResponsesSocket
           ? new ChatGptSocketRun(fallback: fallback ??= new()) : null;
 }

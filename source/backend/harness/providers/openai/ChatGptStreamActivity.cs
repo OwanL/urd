@@ -1,6 +1,8 @@
+using System.Text;
+
 namespace Urd.Core.Providers;
 
-// One exchange. Observe the HTTP body and the SDK iterator independently: SSE comments
+// One exchange. Observe provider bytes and the SDK iterator independently: SSE comments
 // never reach the iterator, while status events can reach it without advancing the model.
 internal sealed class ChatGptStreamActivity(TimeProvider clock, Guid? usageId, Action<DateTimeOffset?>? onSlowStream,
     Action<string, ProviderStreamActivity>? report) {
@@ -14,6 +16,10 @@ internal sealed class ChatGptStreamActivity(TimeProvider clock, Guid? usageId, A
   private byte[]? splitEvent;
   private int splitLength;
   private DateTimeOffset? projectedPause;
+  private readonly Lock socketWait = new();
+  private ITimer? warning;
+  private long? readingSince;
+  private TimeSpan modelWait;
 
   internal void RecordHeaders() => headers = clock.GetTimestamp();
 
@@ -48,6 +54,66 @@ internal sealed class ChatGptStreamActivity(TimeProvider clock, Guid? usageId, A
     if (!line.StartsWith("event:"u8)) return;
     var name = line[6..];
     if (name.StartsWith(" "u8)) name = name[1..];
+    CountEvent(name);
+  }
+
+  // WebSocket pongs are handled by the transport and don't wake an SDK read. A single
+  // reusable timer keeps the slow-stream warning independent of provider updates.
+  internal void BeginSocketRead(TimeSpan remaining) {
+    lock (socketWait) {
+      readingSince = clock.GetTimestamp();
+      modelWait = remaining;
+      TimeSpan delay = warningAfter - (ProviderHealth.OutageWindow - remaining);
+      if (delay <= TimeSpan.Zero) {
+        CheckWait(remaining);
+        return;
+      }
+      warning ??= clock.CreateTimer(_ => CheckSocketWait(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+      warning.Change(delay, Timeout.InfiniteTimeSpan);
+    }
+  }
+
+  private void CheckSocketWait() {
+    lock (socketWait) {
+      if (readingSince is not { } start) return;
+      TimeSpan remaining = modelWait - clock.GetElapsedTime(start);
+      // Timers can fire early, or be queued from an earlier read. Recheck the current read.
+      TimeSpan delay = warningAfter - (ProviderHealth.OutageWindow - remaining);
+      if (delay > TimeSpan.Zero) {
+        warning?.Change(TimeSpan.FromMilliseconds(Math.Ceiling(delay.TotalMilliseconds)), Timeout.InfiniteTimeSpan);
+        return;
+      }
+      CheckWait(remaining);
+    }
+  }
+
+  internal void EndSocketRead() {
+    lock (socketWait) {
+      readingSince = null;
+      warning?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+    }
+  }
+
+  internal ValueTask DrainSocketAsync() => warning?.DisposeAsync() ?? ValueTask.CompletedTask;
+
+  internal void RecordSocketBytes(int count) {
+    lock (socketWait) {
+      lastByte = clock.GetTimestamp();
+      bodyReads++;
+      bodyBytes += count;
+    }
+  }
+
+  internal void RecordSocketEvent(string name) {
+    Span<byte> bytes = stackalloc byte[64];
+    lock (socketWait) {
+      if (name.Length <= bytes.Length && Encoding.UTF8.TryGetBytes(name, bytes, out int written))
+        CountEvent(bytes[..written]);
+      else otherEvents++;
+    }
+  }
+
+  private void CountEvent(ReadOnlySpan<byte> name) {
     if (name.SequenceEqual("response.created"u8) || name.SequenceEqual("response.in_progress"u8) ||
         name.SequenceEqual("response.queued"u8)) statusEvents++;
     else if (name.SequenceEqual("response.completed"u8) || name.SequenceEqual("response.failed"u8) ||
@@ -68,12 +134,11 @@ internal sealed class ChatGptStreamActivity(TimeProvider clock, Guid? usageId, A
     lastModelUpdate = type;
     if (projectedPause is null) return;
     projectedPause = null;
-    onSlowStream?.Invoke(null);
+    ReportSlowStream(null);
     report?.Invoke("stream-progress-resumed", Snapshot(remaining));
   }
 
-  // Check when the SDK asks for more data. A pending read already has a shorter 45s
-  // deadline, so an active stream needs no extra timer or concurrent callbacks.
+  // HTTPS checks on body reads, already bounded by the shorter transport timeout.
   internal void CheckWait(TimeSpan remaining) {
     if (remaining <= TimeSpan.Zero || ProviderHealth.OutageWindow - remaining < warningAfter) return;
     DateTimeOffset pauseAt = clock.GetUtcNow() + remaining;
@@ -81,8 +146,16 @@ internal sealed class ChatGptStreamActivity(TimeProvider clock, Guid? usageId, A
     if (projectedPause is { } previous && (pauseAt - previous).Duration() < TimeSpan.FromSeconds(1)) return;
     bool firstWarning = projectedPause is null;
     projectedPause = pauseAt;
-    onSlowStream?.Invoke(pauseAt);
+    ReportSlowStream(pauseAt);
     if (firstWarning) report?.Invoke("stream-slow", Snapshot(remaining));
+  }
+
+  private void ReportSlowStream(DateTimeOffset? pauseAt) {
+    try {
+      onSlowStream?.Invoke(pauseAt);
+    } catch (Exception) {
+      // A failing UI observer must not escape a timer callback or interrupt a read.
+    }
   }
 
   internal ProviderStreamActivity Snapshot(TimeSpan remaining) {

@@ -18,14 +18,14 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   internal CancellationToken Token => stop.Token;
   internal int? PreStreamHttpStatus => !receivedUpdate && Transport is "http" or "https" ? httpStatus : null;
   internal string Transport { get; set; } = "https";
-  internal bool? WebSocketReused { get; set; }
+  internal ChatGptSocketRun? Socket { get; set; }
+  internal bool IsHttpsFallback { get; set; }
   internal ProviderStreamTerminal? WireTerminal { get; set; }
   internal ProviderStreamTerminalKind? SdkTerminal { get; set; }
   internal ProviderStreamFailure? StreamFailure { get; set; }
-  internal bool StreamStarted => receivedUpdate || WireTerminal is not null;
   internal bool ObserveBodyReads => transportStop is not null && Transport == "https";
   internal bool BodyCleanupFailed { get; set; }
-  internal string Stage => (httpStatus is not null, receivedUpdate) switch {
+  internal string Stage => (httpStatus is not null || Socket?.SendStarted == true, receivedUpdate) switch {
     (_, true) => "stream",
     (true, false) => "first-stream-event",
     _ => "response-headers"
@@ -44,13 +44,17 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   internal void EndBodyRead() => transportStop?.SetDeadline(Timeout.InfiniteTimeSpan);
 
   internal void BeginRead() {
-    if (WaitingForBufferedOutput) readStarted = clock.GetTimestamp();
+    if (WaitingForBufferedOutput) {
+      readStarted = clock.GetTimestamp();
+      if (Socket is not null) Activity?.BeginSocketRead(remaining);
+    }
     stop.SetDeadline(WaitingForBufferedOutput ? remaining : timeout);
   }
 
   internal void EndRead() {
     stop.SetDeadline(Timeout.InfiniteTimeSpan);
     if (!WaitingForBufferedOutput) return;
+    if (Socket is not null) Activity?.EndSocketRead();
     // Charge only time inside the SDK read, never time spent saving the last update.
     remaining -= clock.GetElapsedTime(readStarted);
     if (remaining <= TimeSpan.Zero) {
@@ -66,6 +70,8 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   }
 
   internal async Task DrainAsync() {
+    if (Socket is not null && Activity is not null)
+      await Activity.DrainSocketAsync().ConfigureAwait(false);
     if (transportStop?.IsCancellationRequested == true)
       await transportStop.CancelAsync().ConfigureAwait(false);
     await stop.CancelAsync().ConfigureAwait(false);
@@ -75,7 +81,7 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
     // A lost heartbeat at the model deadline must not buy a second inference window.
     if (!cleanupFailed && remaining > TimeSpan.Zero && transportStop?.IsCancellationRequested == true)
       return ProviderOperationException.TransportStalled();
-    string stage = (httpStatus is not null, receivedUpdate) switch {
+    string stage = (httpStatus is not null || Socket?.SendStarted == true, receivedUpdate) switch {
       (_, true) when WaitingForBufferedOutput => "model output",
       (_, true) => "the next provider stream event",
       (true, false) => "the first provider stream event",
@@ -107,7 +113,8 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   }
 
   private void RecordHeaders(PipelineResponse? response) {
-    httpStatus = response?.Status;
+    // The socket bridge's synthetic HTTP 200 is not a status returned by the provider.
+    httpStatus = Socket is null ? response?.Status : null;
     Activity?.RecordHeaders();
     if (Transport is "http" or "https" && response is { Status: >= 200 and < 300, ContentStream: { } body })
       response.ContentStream = new OpenAIResponseStream(body, this);

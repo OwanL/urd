@@ -20,6 +20,10 @@ public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, 
   internal ProviderStreamFailure? StreamFailure { get; init; }
   public int? WebSocketCloseStatus { get; init; }
   public bool? WebSocketReused { get; init; }
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public bool? WebSocketContinuation { get; init; }
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public int? WebSocketFrameBytes { get; init; }
   public CompletedOutputLimit? CompletedOutputLimit { get; init; }
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
   public int? OpaqueReasoningItems { get; init; }
@@ -80,7 +84,7 @@ public sealed record ProviderStreamActivity(Guid? UsageId, long ElapsedMs, long?
 
 public enum ProviderRecovery {
   RetryingOnHttps,
-  SkippedAfterStreamStarted,
+  SkippedAfterSend,
   HttpsRetrySucceeded,
   HttpsRetryFailed,
   HttpsRetryCancelled

@@ -250,7 +250,8 @@ sent. Reopening a conversation rebuilds context from durable history. Any reuse
 then depends on the rebuilt request matching what the provider recognizes.
 
 HTTP full-history replay and same-connection continuation are different transport
-representations of conversation state. Continuation can send only appended input
+representations of conversation state. The built-in ChatGPT and OpenAI API-key routes
+prefer a per-run WebSocket for main agent requests. Continuation sends only appended input
 when Urd confirms that the prior request configuration, input and completed
 output match the rebuilt prefix. Otherwise it sends full input without a previous
 response ID. This transport optimization is not itself a prompt-cache hit and is
@@ -259,11 +260,12 @@ not required for replay correctness.
 ### Identity and scope
 
 On the built-in ChatGPT route, ordinary conversations send the durable session GUID
-as a `session-id`; child sessions use their own GUID. It is stable across reopen
-for that conversation. Auxiliary calls, probes, API-key routes and custom routes
-do not inherit this behavior. The identifier is a provider-facing correlation or
-affinity hint, not authentication, a cache guarantee, a cross-route key or a
-billing entitlement. Do not reuse it across account or project boundaries.
+as a `session-id` on the WebSocket upgrade or HTTP request; child sessions use their
+own GUID. It is stable across reopen for that conversation. Auxiliary calls, probes,
+API-key routes and custom routes do not inherit this behavior. The identifier is a
+provider-facing correlation or affinity hint, not authentication, a cache guarantee,
+a cross-route key or a billing entitlement. Do not reuse it across account or project
+boundaries.
 
 On Copilot’s Anthropic Messages route, conversation requests mark the last tool
 and system blocks and the last eligible block (text, image or tool result) in each
@@ -301,7 +303,7 @@ provider or context boundary change, a cold gap, or missing or uncertain data.
 The comparison state lives only in the open session and does not retain the
 prompt text. It starts cold again after reopening.
 
-Only full-history HTTP requests are compared. WebSocket continuation and routes
+Only full-history HTTP requests are compared. All WebSocket requests and routes
 with unqualified cache reporting do not trigger this warning. A custom Responses
 adapter can report a zero even when it has no native cache count. Custom Chat
 Completions and Copilot’s OpenAI-compatible routes need a positive reported cache

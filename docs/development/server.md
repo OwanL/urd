@@ -139,8 +139,9 @@ once streaming had started. Urd may retry that request once. `stream-idle-timeou
 no model progress for ten minutes of provider reads, even if heartbeats arrived. Urd pauses
 that request without an automatic retry.
 
-On the first HTTPS body read after two minutes without model progress, `provider-warning`
-(`stream-slow`) marks a slow attempt, not a failed provider. The next model update emits
+After two minutes without ChatGPT model progress, a timer on a pending WebSocket read or
+the next HTTPS body read emits `provider-warning` (`stream-slow`). This marks a slow attempt,
+not a failed provider. The next model update emits
 `provider-recovery` (`stream-progress-resumed`); this is not proof of completion. These
 records and both stream timeouts carry `streamActivity`. Match `usageId` to `usage_requests.id`
 for one attempt, not a whole execution. Timings are monotonic milliseconds: `headersMs` and
@@ -148,7 +149,15 @@ for one attempt, not a whole execution. Timings are monotonic milliseconds: `hea
 for model progress, measured just before a recovery update resets the clock. Compare body
 reads, bytes, SSE comment lines and `lastByteAgoMs` with SDK and model update counts and
 last SDK type names. Bytes alone do not establish model progress. Check `sdkTerminal` for a
-terminal update before a stalled drain. No SSE payloads or provider-supplied event names are logged.
+terminal update before a stalled drain. No stream payloads or provider-supplied event names are logged.
+
+On Responses WebSockets, `webSocketReused` refers to the connection, not the request prefix.
+`webSocketContinuation` indicates an attempted `previous_response_id` and `webSocketFrameBytes`
+counts outgoing JSON bytes, not confirmed delivery. `bodyBytes` counts received message data,
+not the SDK bridge's SSE framing or ping/pong traffic. `headersMs` marks the local bridge
+returning its stream, not an HTTP response or provider acknowledgement. `skippedAfterSend`
+means automatic recovery was withheld because the outcome was uncertain. For a safe HTTPS
+retry, match `retryingOnHttps` to the outcome by `recoveryId`.
 
 For oversized Responses output, `completedOutputLimit` describes the item that crossed
 16 MiB. These are bytes of re-encoded output items, not network traffic. Only main

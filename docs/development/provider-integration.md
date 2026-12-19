@@ -13,7 +13,8 @@ scripted usage trailer matching OpenRouter's documented format. Both cases now h
    output limit followed by a tool finish become a successful tool response.
 2. Make connect → discover → select one server-owned flow. A provider preset should be
    sufficient for a known protocol and login. A new wire format needs a tested adapter.
-3. Measure draft visibility separately from request bytes. Keep HTTPS as the default.
+3. Measure draft visibility separately from request bytes. Prefer [incremental WebSockets](#when-a-websocket-actually-saves-work)
+   for main tool loops on the two built-in OpenAI Responses routes, not compatible endpoints in general.
 
 The original [offline experiments](#what-the-experiments-show) used Urd at `94f329e7` and
 isolated .NET 10 package projects with scripted transports and dummy credentials. Catalog
@@ -423,15 +424,18 @@ complete call before clean terminal validation, cleanup and Urd authorization.
 
 ## When a WebSocket actually saves work
 
-**At `94f329e7` the default ChatGPT path uses HTTPS and full history.** The [server][server] uses the
-public [ProviderManager constructor][manager], which leaves the internal `connectSocket`
-delegate null. [Inference][inference] checks it before opening a socket. [Socket run][socket]
-and [continuation][continuation] are injectable test paths. The pinned [.NET Responses client][oa-stream]
-reads server-sent events (SSE); Urd's [socket bridge][bridge] presents frames as SSE to it.
-A prior [two-turn adapter check][qualification] and the fresh probes above do not establish
-a production connection or safe disconnect recovery.
+At `94f329e7` the ChatGPT path used HTTPS and full history. The [server][server] now uses the
+public [ProviderManager constructor][manager] with a [fixed-origin connector][connector].
+[Inference][inference] opens a [socket run][socket] with [continuation][continuation] for
+main agent requests on the built-in ChatGPT and OpenAI API-key routes. The pinned
+[.NET Responses client][oa-stream] consumes server-sent events (SSE); Urd's [socket bridge][bridge]
+presents frames as SSE **in process**, not via a second network request. Test transports
+must explicitly supply a connector. [Recovery rules](../features/providers.md) distinguish
+failed upgrades, explicit rejections and uncertain sends. This is a request-volume decision,
+not a live latency result. A prior [two-turn adapter check][qualification] and the fresh probes
+above do not qualify the new production path or explain historical stalls.
 
-| Route | Continuation to evaluate |
+| Route | Continuation rules |
 | --- | --- |
 | Public ChatGPT OAuth | [Plan rules][plan-rules]: omit `previous_response_id` on HTTP. On a WebSocket reference only a response on that same authenticated connection. Never assume durable server history. |
 | OpenAI API key | [Responses WebSocket mode][ws] supports incremental input and connection-local state with `store:false`. Keep this distinct from stored HTTP chains and from Realtime audio. Don't enable retention for speed. |
@@ -445,11 +449,12 @@ an ID is not computing a safe input delta. Check the outgoing frames, not just t
 A persistent connection can still send the entire transcript. For a **completed** turn on
 an unchanged connection, compare non-input settings and the exact prior input plus returned
 items against the new prefix. Only on a match send the prior response ID plus the suffix
-(e.g. tool results). Urd's test path still serializes and hashes the full input locally.
+(e.g. tool results). Urd still serializes and hashes the full input locally.
 Smaller frames don't prove less CPU, fewer billed tokens, prompt-cache hits or earlier output.
 
-**Offline byte counts.** Twelve scripted tool exchanges, 64 KiB initial user message, 12 KiB
-function description, one reasoning item and one tool call per reply, `store:false`. Count
+**Original offline byte counts** (before removing HTTP-only socket fields). Twelve scripted
+tool exchanges, 64 KiB initial user message, 12 KiB function description, one reasoning
+item and one tool call per reply, `store:false`. Count
 UTF-8 request bodies or outgoing JSON frames, excluding headers and network framing. Nine
 measured loops per cell yielded identical counts:
 
@@ -465,6 +470,25 @@ closing the socket **before** turn 7 sent full input on 7 and resumed reuse on 8
 network, handshake or in-flight loss was simulated. The saving came from sending only the new input,
 not from keeping the socket open.
 
+**TLS loopback check, 19 December 2026.** The SDK sent synthetic ChatGPT requests to a local
+fixture over pooled HTTPS/SSE or a single WebSocket through the fixed-origin connector.
+Each timed loop opened its own connection and returned one function call per response.
+With 1 KiB synthetic tool results, five runs per transport and length gave these medians:
+
+| Turns | HTTPS request JSON | WebSocket request JSON | Elapsed HTTPS / WSS | WSS client allocations vs HTTPS |
+| ---: | ---: | ---: | ---: | ---: |
+| 3 | 5,529 B | 3,558 B | 5.76 / 9.58 ms | +29% |
+| 64 | 2,741,440 B | 96,576 B | 156.61 / 150.06 ms | +39% |
+
+The fixture checked the previous ID and tool-result suffix. Closing before a reply or
+mid-response, resetting the connection, returning a stale completion or rejecting a different
+stream on turn two produced no second-turn tool and no automatic HTTP retry. This checks the
+adapter, not live authentication, model timing, billing or end-to-end session latency.
+In separate scripted session tests a 502, lost reply or silent partial stream on the HTTPS
+fallback caused a pause after one POST. A pre-stream 429 still allowed a rate-limit retry.
+
+Use the [implicit default stream][ws] only. The request omits `stream_id`, so neither a
+completion nor a rejection tagged with a named stream belongs to this exchange.
 Invalidate on credential or binding change, socket loss, mismatched tools/instructions,
 compaction, branch change, incomplete turn or restart. Keep local history authoritative.
 Use full history when reuse is unavailable **before send**. After an uncertain send, don't
@@ -493,8 +517,8 @@ Preserve separate transport-silence and model-progress checks; heartbeats aren't
    harmless tool round trip, restart, Stop and usage separately. Compare matched long tool
    loops over pooled HTTPS, fresh socket, warm full-input socket and warm suffix reuse. Count
    request bytes, prefix hits, first useful output, first draft, completion, cleanup, memory,
-   retries and disconnects. Record durations and counts, not payloads. Keep HTTPS unless warm
-   reuse materially improves repeated turns without worse tail waits, privacy or recovery.
+   retries and disconnects. Record durations and counts, not payloads. Don't generalize
+   smaller frames into a speed claim; compare tail waits, privacy and recovery independently.
 
 **Adoption rule:** if the roadmap is compatible servers, prefer reviewed presets
 and small protocol differences. If it includes multiple native protocols, measure the cost of
@@ -538,6 +562,7 @@ test this.
 [preview]: ../../source/ui/chat/transcript/TranscriptTail.tsx
 [server]: ../../source/hosting/server/Program.cs
 [socket]: ../../source/backend/harness/providers/openai/ChatGptSocketRun.cs
+[connector]: ../../source/backend/harness/providers/openai/ResponsesSocketConnector.cs
 [bridge]: ../../source/backend/harness/providers/openai/ResponsesSocketStream.cs
 [continuation]: ../../source/backend/harness/providers/openai/ChatGptContinuation.cs
 [qualification]: ../features/providers.md#qualification-and-open-gates

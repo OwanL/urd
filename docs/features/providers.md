@@ -56,9 +56,9 @@ frozen selections and transcript/request facts share that schema; there is no se
 or lease. Schema 36 is the durable-data baseline; the server upgrades supported schemas on startup
 before loading provider data. Failed upgrades must leave the prior data recoverable; never
 reset or attempt to downgrade a newer database.
-`ProviderManager` borrows the store, owns its HTTP transport, and drains requests,
-sign-ins and refresh/revocation work before disposal. The host joins this drain with
-its existing HTTP/session shutdown barrier.
+`ProviderManager` borrows the store and owns the HTTP transport and WebSocket connector.
+It drains requests, sign-ins and refresh/revocation work before disposal. The host joins
+this drain with its existing HTTP/session shutdown barrier.
 
 Provider credentials are encrypted in SQLite using the profile key held in the OS vault;
 see [profile secret protection](profile-secrets.md) for migration, availability and recovery limits.
@@ -238,18 +238,43 @@ Both Responses and compatible Chat Completions stream through the official SDK/M
 adapter. Ordinary inference has no total wall-clock cutoff. Urd allows two minutes for
 headers and the first decoded update. Subsequent reads have the same limit except on ChatGPT.
 
-ChatGPT uses HTTPS because the service can buffer an entire answer while sending heartbeat
-comments. After the first update, Urd watches two independent signals:
+Main agent runs on the built-in ChatGPT OAuth and OpenAI API-key connections prefer
+`wss://api.openai.com/v1/responses`. Each run owns its authenticated connection and uses
+only the default stream. Events marked with a `stream_id` cannot authorize tools or retries.
+Only ChatGPT sends `session-id`. There is no switch of account, model or billing route. Copilot,
+custom endpoints, auxiliary requests and model probes keep their existing HTTP transports.
 
-- **Transport:** 45 seconds without bytes while reading triggers at most one retry, after
-  cleanup and retraction of provisional output. A second silence pauses the affected request.
+The first `response.create` sends full input with `store:false`. Later turns send only
+appended input plus `previous_response_id` when the settings and full prefix (prior input
+plus accepted output) match on that same live connection. A mismatch sends full input.
+Compaction, a new execution, reconnect or credential change starts cold. Urd retires
+connections before reuse after 55 seconds idle, 55 minutes total or 1,024 response IDs.
+The SDK still reads a local stream of events; that does not mean an HTTP POST was sent.
+
+A failed upgrade (ten-second limit) or socket loss before sending uses HTTPS. Urd can also
+recover over HTTPS from a documented 400 rejection of the previous response ID or socket
+lifetime limit **before** response creation. Automatic recovery stops if credentials change
+between attempts. HTTPS uses full context without a previous ID for the rest of that run
+on the same credentials. If a send may have reached the provider and the outcome is unknown,
+Urd retracts provisional output and pauses the request. Silence, a malformed frame,
+a mismatched response ID or a generic transient error cannot authorize a resend. This also
+applies to fallback HTTPS: a gateway error, timeout or lost reply cannot trigger another POST.
+An explicit HTTP 429 before streaming still follows the rate-limit or quota policy.
+**Continue** can repeat billed inference; it does not repeat tools whose results were saved.
+
+ChatGPT can buffer an entire answer. After the first update, Urd watches two independent signals:
+
+- **Transport:** WebSockets use ping/pong (25-second interval, 20-second timeout). Over
+  HTTPS, 45 seconds without bytes while reading pauses a fallback request immediately.
+  Other ChatGPT HTTPS requests get one retry after cleanup and retraction of provisional
+  output. A second silence pauses the affected request.
 - **Model:** ten minutes without output pauses the affected request without replay. Heartbeats
   and repeated status events do not reset this deadline. Time spent saving updates is excluded.
 
-After two minutes without model progress, the next HTTPS body read triggers a warning in
-that chat, including when the request will pause if the wait continues. The warning clears
-when model progress resumes or the attempt ends. A paused chat distinguishes a model wait
-from a repeated transport timeout. **Continue** retries the saved request.
+After two minutes without model progress, a pending socket read or the next HTTPS body read
+triggers a warning in that chat. It shows when the request will pause and clears when model
+progress resumes or the attempt ends. A paused chat distinguishes a model wait from a
+repeated transport timeout. **Continue** retries the saved request.
 
 Neither timeout penalizes shared connection health. A timeout cancels and drains the read,
 then reports the phase that stalled. It does not prove the provider never received the request.
@@ -258,11 +283,12 @@ Diagnostics retain their separate two-minute total limit. `GetResponseAsync` con
 guarded streaming path, not a second unvalidated implementation.
 
 Conversations, prepasses and compaction retry transient inference failures on the same model:
-HTTP 5xx (including 529 overload), ordinary 429 rate limits, other timeouts, connection resets and
-streams cut short before positive completion. Known quota and billing failures pause without
-retry. Authentication, invalid requests and content-policy rejections fail without retry. Context-length errors retain
-the existing compaction path. Unrecognized provider errors are not assumed transient, and an
-attempt whose stream cannot be cleaned up is not retried.
+HTTP 5xx (including 529 overload), ordinary 429 rate limits, other HTTP timeouts, connection
+resets and HTTP streams cut short before positive completion. The uncertain send rule for
+WebSockets and fallback HTTPS above takes precedence. Known quota and billing failures pause
+without retry. Authentication, invalid requests and content-policy rejections fail without
+retry. Context-length errors retain the existing compaction path. Unrecognized provider errors
+are not assumed transient, and an attempt whose stream cannot be cleaned up is not retried.
 
 Retries use a shared per-connection cooldown for classified transient failures, even before the
 provider is marked down; this cooldown delays retries, not new calls. Healthy cooldown jitter is
@@ -293,7 +319,7 @@ Each retry reuses the logical request and exact input, including saved tool resu
 provisional text, reasoning previews and tool drafts from the failed attempt before sending again.
 The attempt contributes no tool effects or model history, but retries can duplicate billed work;
 usage accounting tracks provider exchanges separately. Compaction uses only the completed attempt's
-summary. ChatGPT sends full input without `previous_response_id`.
+summary. Each retry rebuilds the input from local history.
 
 Model-test diagnostics keep their separate two-minute deadline and existing one short retry for
 an explicit HTTP 503 before stream output where supported. Catalog reads and credential lifecycle
@@ -321,10 +347,11 @@ output or authorize calls on its own.
 
 The local `provider-failure` diagnostic records the first `sdkTerminal`, a bounded error code
 category and classification (`streamFailure`), and the next SDK update type if observed.
-For ChatGPT, `streamActivity.usageId` links it to the individual attempt. Separate counts of
-SSE `event:` lines (status, output, terminal and other) help distinguish bytes received from
-updates surfaced by the SDK. These are wire observations, not validated progress; data-only
-frames have no event name to count. Diagnostics contain no request content or raw event names.
+For ChatGPT and Responses sockets, `streamActivity.usageId` links it to the individual attempt.
+Socket diagnostics report connection reuse, continuation and attempted frame bytes separately.
+Counts of SSE `event:` lines or socket events (status, output, terminal and other) distinguish
+bytes received from updates surfaced by the SDK. These are wire observations, not validated
+progress; data-only SSE frames have no event name to count. Diagnostics contain no request content or raw event names.
 
 A WebSocket peer close exposes its numeric close code when known, not the peer's free-form
 close description. Known connection credentials are redacted before normalization and
@@ -342,7 +369,7 @@ a stale client to a new endpoint; a rename is harmless. Already accepted complet
 not become invalid merely because the caller later replaces credentials.
 
 Supported requests are text/function/reasoning exchanges, with `store:false` and full
-history. Responses requests include encrypted reasoning for stateless continuation.
+local history. Responses requests include encrypted reasoning for stateless continuation.
 ChatGPT function declarations use the permitted `urd` namespace; this is offline wire
 qualification, not live tool/discovery qualification. Unsupported content/options are
 rejected rather than silently omitted, including named speakers, hosted tools, raw option
@@ -492,9 +519,10 @@ approval; a diagnostic prompt has no guaranteed spending cap.
 A bounded ChatGPT `gpt-6-luna` check covered sign-in, catalog, text, a harmless tool
 round trip, SQLite continuation, Stop and revocation. A local Ollama `qwen3.5:9b`
 check covered text, tools, reasoning-bearing continuation and Stop. Neither qualifies
-other models, forced refresh, billing, UI or all failure modes. ChatGPT WebSocket
-continuation has a separate successful two-turn adapter check, not a live disconnect
-qualification. Separate one-prompt checks observed completed `max` requests for ChatGPT
+other models, forced refresh, billing, UI or all failure modes. A separate two-turn ChatGPT
+WebSocket adapter check predates production integration. Loopback upgrades and synthetic
+recovery tests do not qualify the production connector, disconnect recovery or latency
+against either live service. Separate one-prompt checks observed completed `max` requests for ChatGPT
 `gpt-6-astra` and Copilot `claude-opus-5.5`, the latter with adaptive thinking. These checks
 covered account discovery and native request serialization over HTTPS, not tools, UI or
 continuation. See [usage](usage.md) for cache measurement and its limits.

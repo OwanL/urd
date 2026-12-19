@@ -5,7 +5,12 @@ namespace Urd.Core.Providers;
 // A secret-free view of one saved provider connection.
 public sealed record ProviderConnection(
     Guid Id, string Name, ProviderRoute Route, LlmApi Api, Uri Endpoint,
-    AuthenticationMethod Authentication);
+    AuthenticationMethod Authentication) {
+  internal bool IsOpenRouter => Route == ProviderRoute.Custom && Api == LlmApi.OpenAIChatCompletions &&
+      Authentication == AuthenticationMethod.ApiKey && Endpoint.AbsoluteUri == "https://openrouter.ai/api/v1/";
+  internal bool IsGemini => Route == ProviderRoute.Custom && Api == LlmApi.OpenAIChatCompletions &&
+      Authentication == AuthenticationMethod.ApiKey && Endpoint.AbsoluteUri == "https://generativelanguage.googleapis.com/v1beta/openai/";
+}
 
 public enum ProviderRoute { OpenAI, ChatGpt, Custom, GitHubCopilot }
 public enum LlmApi { OpenAIResponses, OpenAIChatCompletions, AnthropicMessages }

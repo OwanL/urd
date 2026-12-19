@@ -313,7 +313,11 @@ internal sealed class ProviderRequests(
   }
 
   private void RequireImagesAllowed(ProviderState state, string? imageModel) {
-    if (imageModel is not null && modelSettings.ImagesDisabled(state.Connection.Id, imageModel))
+    if (imageModel is null) return;
+    if (state.Catalog?.Models.Any(model => model.Id == imageModel && model.SupportsImages == false) == true)
+      throw new ProviderOperationException(ProviderFailure.ImageInputUnsupported,
+          "The provider lists this model as text-only. Select a model that accepts images.");
+    if (modelSettings.ImagesDisabled(state.Connection.Id, imageModel))
       throw new ProviderOperationException(ProviderFailure.ImageInputUnsupported,
           "Image input is disabled for this model. Reload Urd and reselect the model to update this chat, or enable Images in model settings.");
   }

@@ -110,7 +110,8 @@ internal sealed class ProviderCommands(ProviderManager providers, PreferenceMana
     return new {
       catalog.ConnectionId, catalog.RefreshedAt, offset, total = catalog.Models.Count,
       models = catalog.Models.Skip(offset).Take(limit).Select(model => new {
-        model.Id, model.Name, model.ContextWindow, model.ReasoningEfforts, selectable = model.CanSelect(connection)
+        model.Id, model.Name, model.ContextWindow, model.MaxOutputTokens, model.ReasoningEfforts,
+        model.SupportsImages, model.ImagesProhibited, selectable = model.CanSelect(connection)
       })
     };
   }

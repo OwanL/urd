@@ -12,6 +12,10 @@ public sealed record ProviderModel(string Id, string Name, int? ContextWindow = 
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CanonicalModelId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SupportsImages = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SupportsAdaptiveThinking = null) {
+  // Only the account listing can prohibit images. Reference hints are user-overridable.
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+  public bool ImagesProhibited { get; init; }
+
   internal bool CanSelect(ProviderConnection connection) =>
       connection.Route != ProviderRoute.GitHubCopilot || Api is { } api && Enum.IsDefined(api);
 }

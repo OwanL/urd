@@ -12,6 +12,164 @@ using static Urd.Backend.Tests.Support.TestAsync;
 namespace Urd.Backend.Tests.Providers;
 
 public sealed class ProviderManagerTests {
+  [Fact]
+  public async Task LlamaCppUsesInputModalitiesAndRuntimeContextNotTrainingLength() {
+    // llama-server /v1/models: meta may be null during load; newer servers advertise architecture.
+    using var handler = new ScriptedOpenAIHandler("""
+        {"object":"list","data":[
+          {"id":"../models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf","object":"model","owned_by":"llamacpp",
+           "architecture":{"input_modalities":["text"],"output_modalities":["text"]},"meta":{"n_ctx_train":131072}},
+          {"id":"loaded","owned_by":"llamacpp","meta":{"n_ctx":65536,"n_ctx_train":128000},
+           "architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}},
+          {"id":"loading","owned_by":"llamacpp","meta":null},
+          {"id":"tts","owned_by":"llamacpp","architecture":{"output_modalities":["audio"]}}
+        ]}
+        """, "application/json");
+    using var http = new HttpClient(handler);
+    var connection = new ProviderConnection(Guid.NewGuid(), "Fixture", ProviderRoute.Custom,
+        LlmApi.OpenAIChatCompletions, new("http://localhost:8080/v1/"), AuthenticationMethod.None);
+    var models = await new OpenAIModelProbe(http).GetModelsAsync(connection, null, default);
+    Assert.Collection(models, model => {
+      Assert.False(model.SupportsImages);
+      Assert.Null(model.ContextWindow);
+    }, model => {
+      Assert.True(model.SupportsImages);
+      Assert.Equal(65_536, model.ContextWindow);
+    }, model => {
+      Assert.Null(model.SupportsImages);
+      Assert.Null(model.ContextWindow);
+    });
+    Assert.Equal("/v1/models", Assert.Single(handler.Requests).Uri.AbsolutePath);
+  }
+
+  [Fact]
+  public async Task OpenRouterUsesKeyScopedListingAndKeepsInputRestrictionsThroughSelection() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
+    using var handler = new ScriptedOpenAIHandler("""
+        {"data":[
+          {"id":"scaledown/toolcall-fast:free","name":"ScaleDown: Toolcall Fast (free)","context_length":100000,
+           "architecture":{"input_modalities":["text"],"output_modalities":["text"]},
+           "top_provider":{"context_length":100000,"max_completion_tokens":90000}},
+          {"id":"~google/gemini-helium-latest","name":"Google: Gemini Helium Latest","context_length":1048576,
+           "architecture":{"input_modalities":["audio","file","image","text","video"],"output_modalities":["text"]},
+           "endpoints":["/api/v1/chat/completions","/api/v1/completions","/api/v1/messages","/api/v1/responses"],
+           "top_provider":{"context_length":1048576,"max_completion_tokens":65536}},
+          {"id":"google/gemini-helium:batch","endpoints":["/api/v1/batches"]},
+          {"id":"embedding-only","architecture":{"input_modalities":["text"],"output_modalities":["embeddings"]}}
+        ]}
+        """, "application/json");
+    var manager = Manager(store, handler);
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(new("Router", LlmApi.OpenAIChatCompletions,
+          new("https://openrouter.ai/api/v1"), AuthenticationMethod.ApiKey));
+      await manager.SetApiKeyAsync(connection, "synthetic-managed-key");
+      ProviderModelCatalog catalog = await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      ScriptedOpenAIRequest request = Assert.Single(handler.Requests);
+      Assert.Equal(new Uri("https://openrouter.ai/api/v1/models/user"), request.Uri);
+      Assert.Equal("Bearer synthetic-managed-key", request.Authorization);
+      Assert.Collection(catalog.Models, model => {
+        Assert.Equal("ScaleDown: Toolcall Fast (free)", model.Name);
+        Assert.Equal(100_000, model.ContextWindow);
+        Assert.Equal(90_000, model.MaxOutputTokens);
+        Assert.False(model.SupportsImages);
+        Assert.Null(model.ReasoningEfforts);
+        Assert.Null(model.Price);
+      }, model => Assert.True(model.SupportsImages));
+      const string id = "scaledown/toolcall-fast:free";
+      async Task<LlmSelection> SelectAsync() => Assert.Single(await manager.ListAssignedSelectionsAsync(
+          [new(connection.Id, id)], null, CancellationToken.None));
+      Assert.False((await SelectAsync()).SupportsImages);
+      await manager.SaveModelSettingsAsync(new(connection.Id, id, ModelFamily.Other, SupportsImages: true));
+      Assert.False((await SelectAsync()).SupportsImages);
+    } finally {
+      await CloseAsync(manager);
+    }
+  }
+
+  [Theory]
+  [InlineData("https://openrouter.ai/api/v1/", AuthenticationMethod.None)]
+  [InlineData("https://openrouter.ai/prefix/v1/", AuthenticationMethod.ApiKey)]
+  [InlineData("https://openrouter.ai.invalid/api/v1/", AuthenticationMethod.ApiKey)]
+  public async Task OtherCatalogRequestsKeepTheirConfiguredModelsPath(string url, AuthenticationMethod authentication) {
+    using var handler = new ScriptedOpenAIHandler("""
+        {"data":[{"id":"fixture","context_length":100000,"architecture":{"input_modalities":["text","image"]}}]}
+        """, "application/json");
+    using var http = new HttpClient(handler);
+    var connection = new ProviderConnection(Guid.NewGuid(), "Fixture", ProviderRoute.Custom,
+        LlmApi.OpenAIChatCompletions, new(url), authentication);
+    var model = Assert.Single(await new OpenAIModelProbe(http).GetModelsAsync(connection,
+        new("synthetic-managed-key", null, null, null, null, []), default));
+    var request = Assert.Single(handler.Requests);
+    Assert.Equal(new Uri(url + "models"), request.Uri);
+    Assert.Equal(authentication == AuthenticationMethod.None ? null : "Bearer synthetic-managed-key", request.Authorization);
+    Assert.Null(model.ContextWindow);
+    Assert.Null(model.SupportsImages);
+  }
+
+  [Theory]
+  [InlineData(HttpStatusCode.Unauthorized, ProviderFailure.AuthenticationRequired)]
+  [InlineData(HttpStatusCode.Forbidden, ProviderFailure.PlanAccessDenied)]
+  [InlineData(HttpStatusCode.NotFound, ProviderFailure.DiscoveryUnsupported)]
+  public async Task OpenRouterNeverRetriesAgainstPublicCatalog(HttpStatusCode status, ProviderFailure expected) {
+    using var handler = new ScriptedOpenAIHandler("{}", "application/json", status);
+    using var http = new HttpClient(handler);
+    var connection = new ProviderConnection(Guid.NewGuid(), "Fixture", ProviderRoute.Custom,
+        LlmApi.OpenAIChatCompletions, new("https://openrouter.ai/api/v1/"), AuthenticationMethod.ApiKey);
+    var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => new OpenAIModelProbe(http)
+        .GetModelsAsync(connection, new("synthetic-managed-key", null, null, null, null, []), default));
+    Assert.Equal(expected, failure.Failure);
+    Assert.Equal("/api/v1/models/user", Assert.Single(handler.Requests).Uri.AbsolutePath);
+  }
+
+  [Theory]
+  [InlineData("""{"data":[{"id":"duplicate"},{"id":"duplicate"}]}""")]
+  [InlineData("""{"data":[{"id":"conflict","architecture":{"input_modalities":["text"],"input_modalities":["text","image"]}}]}""")]
+  [InlineData("""{"data":[{"id":"bad\nid"}]}""")]
+  [InlineData("""{"data":[{"id":"partial"}],"links":{"next":"https://other.invalid/models"}}""")]
+  public async Task InvalidCatalogKeepsLastGoodSnapshot(string invalidCatalog) {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
+    using var handler = new ScriptedOpenAIHandler(invalidCatalog, "application/json");
+    var manager = Manager(store, handler);
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(new("Router", LlmApi.OpenAIChatCompletions,
+          new("https://openrouter.ai/api/v1"), AuthenticationMethod.ApiKey));
+      await manager.SetApiKeyAsync(connection, "synthetic-managed-key");
+      var state = store.Providers.Get(connection.Id);
+      Assert.True(store.Providers.SaveCatalog(connection.Id, state.Generation, new(connection.Id, DateTimeOffset.UtcNow,
+          [new("previous", "Previous")])));
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(
+          () => manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout));
+      Assert.Equal(ProviderFailure.InvalidProviderResponse, failure.Failure);
+      Assert.Single(handler.Requests);
+      Assert.Equal("previous", Assert.Single((await manager.GetModelCatalogAsync(connection.Id)).Models).Id);
+    } finally {
+      await CloseAsync(manager);
+    }
+  }
+
+  [Theory]
+  [InlineData(0)]
+  [InlineData(1)]
+  public async Task CatalogByteLimitIsInclusive(int extraBytes) {
+    using var handler = new ScriptedOpenAIHandler(CatalogBody().PadRight(8 * 1024 * 1024 + extraBytes), "application/json") {
+      FailAtEnd = extraBytes > 0
+    };
+    using var http = new HttpClient(handler);
+    var connection = new ProviderConnection(Guid.NewGuid(), "Fixture", ProviderRoute.Custom,
+        LlmApi.OpenAIChatCompletions, new("https://fixture.invalid/v1/"), AuthenticationMethod.None);
+    var probe = new OpenAIModelProbe(http);
+    if (extraBytes == 0) {
+      Assert.Single(await probe.GetModelsAsync(connection, null, default));
+    } else {
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => probe.GetModelsAsync(connection, null, default));
+      Assert.Equal(ProviderFailure.InvalidProviderResponse, failure.Failure);
+      Assert.False(handler.ReachedEnd.Task.IsCompleted);
+    }
+    Assert.Equal(1, handler.StreamDisposals);
+  }
+
   [Theory]
   [InlineData(AuthenticationMethod.None)]
   [InlineData(AuthenticationMethod.ApiKey)]
@@ -73,6 +231,12 @@ public sealed class ProviderManagerTests {
         Assert.Null(model.Price);
         Assert.Null(model.Family);
       });
+
+      var state = store.Providers.Get(connection.Id);
+      var supplied = new ProviderModelPrice(1m, 2m, "fixture", DateTimeOffset.UtcNow);
+      Assert.True(store.Providers.SaveCatalog(connection.Id, state.Generation, new(connection.Id, DateTimeOffset.UtcNow,
+          [new("gpt-5.4", "GPT-5.4", Price: supplied)])));
+      Assert.Equal(supplied, Assert.Single((await manager.GetModelCatalogAsync(connection.Id)).Models).Price);
     } finally {
       await CloseAsync(manager);
     }

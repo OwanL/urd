@@ -127,7 +127,10 @@ function mapModels(
         ? advertisedReasoningEfforts(model.reasoningEfforts)
         : undefined;
     const modelSettings = settingsByModel.get(model.id);
-    const supportsImages = modelSettings?.supportsImages ?? model.supportsImages ?? null;
+    const supportsImages =
+      model.imagesProhibited === true
+        ? false
+        : (modelSettings?.supportsImages ?? model.supportsImages ?? null);
     options.push({
       key: `${connection.id}/${model.id}`,
       connectionId: connection.id,

@@ -46,12 +46,14 @@ export function ProviderModelCatalog({
               {catalog.models.map((model) => {
                 const saved = savedByModel.get(model.id);
                 const draft = draftsByModel.get(model.id);
+                const imagesProhibited = model.imagesProhibited === true;
                 const settings: ModelSettings = draft ??
                   saved ?? {
                     connectionId: connection.id,
                     modelId: model.id,
                     family: model.family ?? "other",
-                    supportsImages: model.supportsImages ?? true,
+                    // Saving another setting must not turn a provider restriction into a user opt-out.
+                    supportsImages: imagesProhibited || model.supportsImages !== false,
                     contextWindow: null,
                     familyExplicit: false,
                   };
@@ -89,16 +91,20 @@ export function ProviderModelCatalog({
                       <label>
                         <input
                           type="checkbox"
-                          aria-label={`${model.name} images`}
-                          checked={settings.supportsImages}
-                          disabled={unavailable}
+                          aria-label={
+                            imagesProhibited
+                              ? `${model.name} images unavailable: provider does not allow image input`
+                              : `${model.name} images`
+                          }
+                          checked={!imagesProhibited && settings.supportsImages}
+                          disabled={unavailable || imagesProhibited}
                           onChange={(event) =>
                             state.actions.editModel(settings, {
                               supportsImages: event.currentTarget.checked,
                             })
                           }
                         />
-                        Images
+                        {imagesProhibited ? "Images unavailable" : "Images"}
                       </label>
                       <label>
                         Context window

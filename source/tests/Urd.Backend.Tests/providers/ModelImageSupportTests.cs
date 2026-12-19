@@ -11,6 +11,40 @@ namespace Urd.Backend.Tests.Providers;
 
 public sealed class ModelImageSupportTests {
   [Fact]
+  public async Task CatalogRestrictionsTakePriorityOverReferenceHintsAndSettings() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
+    using var handler = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    var manager = new ProviderManager(store, () => new Uri("http://localhost:54321/"), handler, prices: prices);
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(new("Fixture", LlmApi.OpenAIResponses,
+          new("https://api.openai.com/v1"), AuthenticationMethod.None));
+      const string id = "gpt-6.2-sol";
+      var state = store.Providers.Get(connection.Id);
+      Assert.True(store.Providers.SaveCatalog(connection.Id, state.Generation, new(connection.Id, DateTimeOffset.UtcNow,
+          [new(id, "GPT-6.2 Sol", SupportsImages: false)])));
+      var entry = Assert.Single((await manager.GetModelCatalogAsync(connection.Id)).Models);
+      Assert.False(entry.SupportsImages);
+      Assert.True(entry.ImagesProhibited);
+      Assert.Equal("gpt-sol", entry.ModelSeries);
+      await manager.SaveModelSettingsAsync(new(connection.Id, id, ModelFamily.OpenAI, SupportsImages: true));
+      var selection = Assert.Single(await manager.ListAssignedSelectionsAsync([new(connection.Id, id)], null, default));
+      Assert.False(selection.SupportsImages);
+
+      using IChatClient client = manager.CreateChatClient(connection);
+      var input = new ChatMessage(ChatRole.User, [new DataContent(new byte[] { 1, 2, 3 }, "image/png")]);
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(() =>
+          client.GetResponseAsync([input], new() { ModelId = id }).WaitAsync(TestTimeout));
+      Assert.Equal(ProviderFailure.ImageInputUnsupported, failure.Failure);
+      Assert.Empty(handler.Requests);
+    } finally {
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+      manager.Dispose();
+    }
+  }
+
+  [Fact]
   public async Task LearnedToolImageRejectionOverridesProviderMetadataForOnlyThatConnection() {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);

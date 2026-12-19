@@ -308,6 +308,65 @@ void test("catalog identity defaults and explicit settings are matched without m
   assert.equal(updated.options?.[0]?.selection.contextWindow, 32_768);
 });
 
+void test("authoritative image prohibitions override saved preferences without changing them", async () => {
+  const settings: readonly ModelSettings[] = [
+    {
+      connectionId: firstConnection.id,
+      modelId: "prohibited",
+      family: "other",
+      supportsImages: true,
+      contextWindow: null,
+    },
+    {
+      connectionId: firstConnection.id,
+      modelId: "advisory",
+      family: "other",
+      supportsImages: true,
+      contextWindow: null,
+    },
+    {
+      connectionId: firstConnection.id,
+      modelId: "user-disabled",
+      family: "other",
+      supportsImages: false,
+      contextWindow: null,
+    },
+  ];
+  const models = new ModelOptions({
+    listAvailable: async () => [firstConnection],
+    getModels: async (connectionId) => ({
+      connectionId,
+      refreshedAt: null,
+      models: [
+        {
+          id: "prohibited",
+          name: "Prohibited",
+          supportsImages: true,
+          imagesProhibited: true,
+        },
+        { id: "advisory", name: "Advisory", supportsImages: false },
+        { id: "user-disabled", name: "User disabled" },
+        { id: "default", name: "Default" },
+      ],
+    }),
+    getModelSettings: async () => settings,
+  });
+
+  const options = (await models.readCached(new AbortController().signal)).options!;
+  assert.deepEqual(
+    options.map(({ supportsImages, selection }) => [supportsImages, selection.supportsImages]),
+    [
+      [false, false],
+      [true, true],
+      [false, false],
+      [null, true],
+    ],
+  );
+  assert.equal(settings[0]?.supportsImages, true);
+  assert.equal(settings[1]?.supportsImages, true);
+  assert.equal(settings[2]?.supportsImages, false);
+});
+
 void test("catalog reasoning capabilities distinguish missing, empty and provider-specific efforts", async () => {
   const chatGpt = { ...firstConnection, route: "chatGpt" } as const;
   const copilot = { ...secondConnection, route: "gitHubCopilot" } as const;

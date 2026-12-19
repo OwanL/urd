@@ -15,6 +15,7 @@ export interface ProviderModel {
   readonly modelSeries?: string | null;
   readonly canonicalModelId?: string | null;
   readonly supportsImages?: boolean | null;
+  readonly imagesProhibited?: boolean;
 }
 
 // Reference API rates, not Copilot subscription billing.

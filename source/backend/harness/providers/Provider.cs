@@ -29,12 +29,14 @@ internal readonly struct Provider(ProviderConnection connection, ProviderRequest
         UsageRates? rates = prices?.FindRates(routeConnection, model.Id, remoteModel: model.OllamaRemoteModel);
         ModelCatalogMetadata? metadata = prices?.FindMetadata(routeConnection, model.Id, model.OllamaRemoteModel);
         return model with {
-          Price = rates is null ? null : new(rates.Input, rates.Output, rates.Source, rates.CapturedAt, rates.CachedInput),
+          Price = model.Price ?? (rates is null ? null :
+              new ProviderModelPrice(rates.Input, rates.Output, rates.Source, rates.CapturedAt, rates.CachedInput)),
           Family = ModelIdentity.Resolve(routeConnection, model),
-          ReleaseDate = metadata?.ReleaseDate,
-          ModelSeries = metadata?.ModelSeries,
-          CanonicalModelId = metadata?.CanonicalModelId,
-          SupportsImages = metadata?.SupportsImages
+          ReleaseDate = model.ReleaseDate ?? metadata?.ReleaseDate,
+          ModelSeries = model.ModelSeries ?? metadata?.ModelSeries,
+          CanonicalModelId = model.CanonicalModelId ?? metadata?.CanonicalModelId,
+          ImagesProhibited = model.SupportsImages == false,
+          SupportsImages = model.SupportsImages ?? metadata?.SupportsImages
         };
       }).ToArray()
     };
@@ -54,8 +56,9 @@ internal readonly struct Provider(ProviderConnection connection, ProviderRequest
         ? overrides.Family : ModelIdentity.Resolve(Connection, model);
     string effort = reasoningEffort ?? ModelReasoning.Default;
     effort = ModelReasoning.Resolve(Connection, model, effort) ?? effort;
-    bool supportsImages = overrides?.SupportsImages
-        ?? prices?.FindMetadata(Connection, model.Id, model.OllamaRemoteModel)?.SupportsImages ?? true;
+    // User settings can override reference hints, not a route's explicit rejection.
+    bool supportsImages = model.SupportsImages != false && (overrides?.SupportsImages ?? model.SupportsImages
+        ?? prices?.FindMetadata(Connection, model.Id, model.OllamaRemoteModel)?.SupportsImages ?? true);
     return new(Connection, model.Id, effort, family, supportsImages, overrides?.ContextWindow ?? model.ContextWindow,
         IsCopilot ? model.Api : null);
   }

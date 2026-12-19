@@ -116,3 +116,50 @@ void test("provider settings and picker share automatic catalog discovery and al
   assert.deepEqual(posts.toSorted(), ["one", "one", "two"]);
   assert.equal(observations, 1);
 });
+
+void test("saving a context window does not turn a provider image ban into a user preference", async (t) => {
+  const page = await fixture.newPage(t);
+  const connection: ProviderConnection = {
+    id: "local",
+    name: "Local",
+    route: "custom",
+    endpoint: "https://local.invalid/v1/",
+    api: "openAIChatCompletions",
+    authentication: "none",
+  };
+  const catalog: ProviderModelCatalog = {
+    connectionId: connection.id,
+    refreshedAt: "2026-11-30T00:00:00Z",
+    models: [{ id: "small", name: "Small", supportsImages: false, imagesProhibited: true }],
+  };
+  await page.route("**/api/providers**", (route) => {
+    const request = route.request();
+    const [id, operation] = new URL(request.url()).pathname.split("/").slice(3);
+    if (!id || id === "available") return route.fulfill({ json: [connection] });
+    if (operation === "credentials") return route.fulfill({ json: { connectionId: id } });
+    if (operation === "models") return route.fulfill({ json: catalog });
+    if (operation === "model-settings")
+      return route.fulfill({ json: request.method() === "POST" ? request.postDataJSON() : [] });
+    return route.fulfill({ status: 404, json: { error: "notFound" } });
+  });
+  await page.goto(await fixture.url());
+  await page.getByRole("button", { name: "Local", exact: true }).click();
+  await page.getByText("Advanced", { exact: true }).click();
+  await page.getByText("1 saved model").click();
+  const images = page.getByRole("checkbox", { name: /Small images unavailable/ });
+  assert.equal(await images.isDisabled(), true);
+  assert.equal(await images.isChecked(), false);
+  const context = page.getByLabel(/Small context window/);
+  await context.fill("4096");
+  await context.press("Tab");
+  const saved = page.waitForRequest(
+    (request) => request.method() === "POST" && request.url().endsWith("/model-settings"),
+  );
+  await page.getByRole("button", { name: "Save Small settings" }).click();
+  const settings = (await saved).postDataJSON() as {
+    contextWindow: number;
+    supportsImages: boolean;
+  };
+  assert.equal(settings.contextWindow, 4096);
+  assert.equal(settings.supportsImages, true);
+});

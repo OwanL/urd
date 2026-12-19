@@ -1,4 +1,5 @@
 import { render } from "preact";
+import { useState } from "preact/hooks";
 import { startMotionPreference, useMotionPreference } from "../../preferences/MotionPreference.ts";
 import { PreferencesClient } from "../../preferences/PreferencesClient.ts";
 import { usePreferences } from "../../preferences/usePreferences.ts";
@@ -54,13 +55,28 @@ function Fixture() {
   const state = usePreferences(preferences);
   useMotionPreference(state.ui.alwaysAnimate);
   const playSound = useAttentionSounds(state.ui.attentionSounds);
-  const events = useSessionEvents(noop, noop, isClosed, true, open, tab, noop, playSound);
+  const [tabs, setTabs] = useState(open);
+  const events = useSessionEvents(
+    noop,
+    noop,
+    isClosed,
+    true,
+    tabs,
+    tabs[0] ?? null,
+    noop,
+    playSound,
+  );
   return (
     <>
       <button type="button">Use Urd</button>
       <UiPreferenceCheckbox state={state} preference="attentionSounds" label="Sounds" />
       <UiPreferenceCheckbox state={state} preference="alwaysAnimate" label="Always animate" />
-      <output>{events.provisioning}</output>
+      <button type="button" onClick={() => setTabs([])}>
+        Close chat
+      </button>
+      <output data-refresh={Object.keys(events.browserRefresh).join(",")}>
+        {events.provisioning}
+      </output>
     </>
   );
 }

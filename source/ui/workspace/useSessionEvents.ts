@@ -126,7 +126,7 @@ export function useSessionEvents(
         if (visible) membership?.refresh();
       },
       browser(session) {
-        if (!visible || isClosed(session)) return;
+        if (!visible || !desired.current.open.includes(session) || isClosed(session)) return;
         setBrowserRefresh((previous) => ({
           ...previous,
           [session]: (previous[session] ?? 0) + 1,
@@ -250,12 +250,18 @@ export function useSessionEvents(
     transcript,
   ]);
 
+  const observedSessions = useMemo(() => new Set(observed), [observed]);
+  useEffect(() => {
+    // Each new registration replays a browser hint, even for chats without pages.
+    setBrowserRefresh((previous) =>
+      Object.fromEntries(Object.entries(previous).filter(([id]) => observedSessions.has(id))),
+    );
+  }, [observedSessions]);
   useEffect(() => {
     setActivity((previous) => retainOpenSessionActivity(previous, open, observed, active));
     refreshRegistration.current();
   }, [observed, active, open, metricsCandidates]);
   const connected = connectionState === "connected";
-  const observedSessions = new Set(observed);
   return {
     metricsStore,
     connected,

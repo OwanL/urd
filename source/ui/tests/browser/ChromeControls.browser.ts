@@ -84,6 +84,28 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     assert.equal(await sounds.isChecked(), false);
   });
 
+  void test("closing a chat discards browser refresh hints, including late arrivals", async (t) => {
+    const context = await attention.newContext(t);
+    await mockPreferences(context);
+    const page = await context.newPage();
+    await page.goto(await attention.url());
+    await page.waitForFunction(() => window.attentionFixture?.registrations.length === 1);
+    await page.evaluate(() => window.attentionFixture.send("browser", { session: "chat" }));
+    await page.locator('output[data-refresh="chat"]').waitFor({ state: "attached" });
+    await page.getByRole("button", { name: "Close chat" }).click();
+    await page.waitForFunction(() => window.attentionFixture.registrations.length === 2);
+    await page.locator('output[data-refresh=""]').waitFor({ state: "attached" });
+    await page.evaluate(() => {
+      window.attentionFixture.send("browser", { session: "chat" });
+      window.attentionFixture.send("browser-provisioning", {
+        state: "downloading",
+        detail: "Done",
+      });
+    });
+    await page.getByText("Done", { exact: true }).waitFor();
+    assert.equal(await page.locator("output").getAttribute("data-refresh"), "");
+  });
+
   void test("motion rolls back a failed save and syncs successful saves across tabs", async (t) => {
     const context = await attention.newContext(t, { reducedMotion: "reduce" });
     const mock = await mockPreferences(context);

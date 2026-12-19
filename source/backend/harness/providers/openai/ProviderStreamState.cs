@@ -8,24 +8,26 @@ using Urd.Core.Execution;
 using ChatFinishReason = Microsoft.Extensions.AI.ChatFinishReason;
 using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
 
-#pragma warning disable OPENAI001, MEAI001, SCME0001 // Read compatible reasoning fields through the pinned SDK patch API.
+#pragma warning disable OPENAI001, MEAI001 // Native streaming updates from the pinned SDK.
 
 namespace Urd.Core.Providers;
 
 // Bounded completed state, never a transcript of streaming updates. Native terminals authorize completion.
-internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AITool>? tools, ProviderRoute route,
+internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AITool>? tools, ProviderConnection connection,
     ProviderCredentials? credentials, ToolDraftBuffer? drafts = null, Task? backgroundResult = null) {
   private const int BackgroundReasoningThreshold = 128;
   private const int MaximumOutputBytes = LlmProviderContext.MaximumOutputBytes;
   private readonly HashSet<string> allowedFunctions = tools?.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal) ?? [];
-  private readonly SortedDictionary<int, string> completedItems = [];
+  private readonly Dictionary<int, BinaryData> completedItems = [];
   private readonly HashSet<int> chatCallIndexes = [];
   private readonly List<FunctionCallContent> chatCalls = [];
   private readonly ProviderToolDraftCapture? draftCapture = drafts is null ? null : new(drafts);
   private readonly ProviderResponseWarningDetector warnings = new(scope.Api);
   private readonly StringBuilder text = new();
   private readonly StringBuilder reasoning = new();
+  private ChatReplayCapture? chatReplay;
   private ResponseItem[]? output;
+  private BinaryData[]? encodedOutput;
   private ResponsesAnnotationObservations? annotations;
   private ChatResponseUpdate? terminal;
   private string? responseId;
@@ -39,13 +41,12 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   private int argumentBytes;
 
   internal bool InvalidArgumentsJson { get; private set; }
-  internal bool ChatHitOutputLimit { get; private set; }
   internal ResponsesStreamError? ResponseFailure { get; private set; }
 
-  internal ChatResponseUpdate? Accept(ChatResponseUpdate update) {
+  internal ChatResponseUpdate? Accept(ChatResponseUpdate update, JsonElement chatDelta) {
     if (scope.Api == LlmApi.OpenAIResponses) AcceptResponses(update);
-    else AcceptChat(update);
-    if (ChatHitOutputLimit || ResponseFailure is not null) return null;
+    else AcceptChat(update, chatDelta);
+    if (ResponseFailure is not null) return null;
     foreach (var content in update.Contents) {
       switch (content) {
         case TextContent value:
@@ -78,8 +79,17 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
     return update.Contents.Count == 0 ? null : update;
   }
 
-  private void AcceptResponses(ChatResponseUpdate update) {
+  // Usage on incomplete responses is valuable, but it must belong to this exchange.
+  internal void ValidateResponseEnvelope(object? native) {
     if (terminal is not null || ResponseFailure is not null) throw Invalid("response update after terminal");
+    if (responseId is null) return;
+    if (native is StreamingResponseCreatedUpdate ||
+        native is StreamingResponseCompletedUpdate completed && completed.Response?.Id != responseId ||
+        native is StreamingResponseIncompleteUpdate incomplete && incomplete.Response?.Id != responseId)
+      throw Invalid("response ID mismatch");
+  }
+
+  private void AcceptResponses(ChatResponseUpdate update) {
     if (update.RawRepresentation is StreamingResponseOutputTextDeltaUpdate or StreamingResponseFunctionCallArgumentsDeltaUpdate
         or StreamingResponseReasoningTextDeltaUpdate or StreamingResponseReasoningSummaryTextDeltaUpdate)
       consecutiveOpaqueItems = 0;
@@ -92,14 +102,17 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
         if (completed.Response.Error is not null) throw Invalid("completed response includes provider error");
         if (completed.Response.IncompleteStatusDetails is not null) throw Invalid("completed response includes incomplete details");
         output = completed.Response.OutputItems.ToArray();
+        // Keep the exact bytes we validated for storage, without a UTF-16 copy or a third SDK serialization.
+        encodedOutput = new BinaryData[output.Length];
         int bytes = 0;
         for (int index = 0; index < output.Length; index++) {
-          string json = Encode(output[index]);
+          BinaryData json = ModelReaderWriter.Write(output[index]);
           bytes = ValidateItem(json, index, bytes, "response-completed", out _);
-          if (completedItems.TryGetValue(index, out string? previous) && previous != json)
+          if (completedItems.Remove(index, out var previous) && !previous.ToMemory().Span.SequenceEqual(json.ToMemory().Span))
             throw Invalid("completed output item differs from streamed item");
+          encodedOutput[index] = json;
         }
-        if (completedItems.Keys.Any(index => index >= output.Length)) throw Invalid("output item index outside completed output");
+        if (completedItems.Count != 0) throw Invalid("output item index outside completed output");
         terminal = update;
         break;
       case StreamingResponseIncompleteUpdate:
@@ -125,13 +138,13 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
         break;
       case StreamingResponseOutputItemDoneUpdate done:
         if (done.OutputIndex < 0) throw Invalid("negative output item index");
-        string encoded = Encode(done.Item);
+        BinaryData encoded = ModelReaderWriter.Write(done.Item);
         if (!completedItems.TryAdd(done.OutputIndex, encoded)) throw Invalid("duplicate output item index");
         completedBytes = ValidateItem(encoded, done.OutputIndex, completedBytes, "output-item-done", out bool opaque);
         // Count distinct streamed items, never deltas or the terminal replay. Long reasoning
         // alone isn't a reason to abandon an attempt: a saved result must change its input.
         consecutiveOpaqueItems = opaque ? consecutiveOpaqueItems + 1 : 0;
-        if (route == ProviderRoute.ChatGpt && consecutiveOpaqueItems >= BackgroundReasoningThreshold
+        if (connection.Route == ProviderRoute.ChatGpt && consecutiveOpaqueItems >= BackgroundReasoningThreshold
             && backgroundResult?.IsCompletedSuccessfully == true)
           throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse,
               "Repeated opaque reasoning while a background result was ready.") { OpaqueReasoningItems = consecutiveOpaqueItems };
@@ -161,7 +174,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
     allowFailureTrailer = false;
   }
 
-  private void AcceptChat(ChatResponseUpdate update) {
+  private void AcceptChat(ChatResponseUpdate update, JsonElement delta) {
     if (update.RawRepresentation is not StreamingChatCompletionUpdate native) {
       // The official adapter assembles function arguments after the native enumerator has closed.
       if (update.RawRepresentation is not null) throw Invalid("unexpected non-native chat update");
@@ -169,12 +182,14 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
         throw Invalid("unexpected content in adapted chat update");
       return;
     }
-    AcceptChatReasoning(native, update);
-    string? opaque = route == ProviderRoute.GitHubCopilot ? ReadReasoning(native, "$.choices[0].delta.reasoning_opaque"u8) : null;
+    AcceptChatReasoning(delta, update);
+    string? opaque = connection.Route == ProviderRoute.GitHubCopilot ? ReadReasoning(delta, "reasoning_opaque") : null;
     bool hasContent = !string.IsNullOrEmpty(opaque) || native.ContentUpdate.Count != 0 || native.ToolCallUpdates.Count != 0 ||
         native.RefusalUpdate is not null || native.OutputAudioUpdate is not null ||
         update.Contents.Any(content => content is TextContent or TextReasoningContent);
-    if (terminal is not null && hasContent) throw Invalid("chat content after finish");
+    if (terminal is not null && (hasContent || delta.ValueKind == JsonValueKind.Object &&
+        delta.TryGetProperty("reasoning_details", out var details) && details.ValueKind != JsonValueKind.Null))
+      throw Invalid("chat content after finish");
     if (terminal is not null && native.FinishReason is not null) throw Invalid("duplicate chat finish");
     if (!string.IsNullOrEmpty(opaque)) {
       // Copilot sends a whole signature, not a text fragment. Keep it out of streamed content.
@@ -193,12 +208,10 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
           "tool call size limit exceeded");
       draftCapture?.ChatDelta(call.Index, call.ToolCallId, call.FunctionName, call.FunctionArgumentsUpdate?.ToMemory() ?? default);
     }
-    ChatResponseWarnings.Inspect(native, route, warnings);
+    if (chatReplay is null && (connection.IsOpenRouter || connection.IsGemini))
+      chatReplay = new(connection, warnings);
+    ChatResponseWarnings.Inspect(delta, connection.Route, warnings, chatReplay);
     if (native.FinishReason is not { } finish) return;
-    if (finish == OpenAI.Chat.ChatFinishReason.Length) {
-      ChatHitOutputLimit = true;
-      return;
-    }
     if (finish != OpenAI.Chat.ChatFinishReason.Stop && finish != OpenAI.Chat.ChatFinishReason.ToolCalls)
       throw new ProviderOperationException(ProviderFailure.IncompleteResponse);
     draftCapture?.ChatFinish();
@@ -206,10 +219,10 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
     terminal = update;
   }
 
-  private void AcceptChatReasoning(StreamingChatCompletionUpdate native, ChatResponseUpdate update) {
-    string? alternate = ReadReasoning(native, "$.choices[0].delta.reasoning"u8);
-    string? standard = ReadReasoning(native, "$.choices[0].delta.reasoning_content"u8);
-    string? copilot = route == ProviderRoute.GitHubCopilot ? ReadReasoning(native, "$.choices[0].delta.reasoning_text"u8) : null;
+  private void AcceptChatReasoning(JsonElement delta, ChatResponseUpdate update) {
+    string? alternate = ReadReasoning(delta, "reasoning");
+    string? standard = ReadReasoning(delta, "reasoning_content");
+    string? copilot = connection.Route == ProviderRoute.GitHubCopilot ? ReadReasoning(delta, "reasoning_text") : null;
     bool hasAlternate = !string.IsNullOrEmpty(alternate);
     bool hasStandard = !string.IsNullOrEmpty(standard);
     bool hasCopilot = !string.IsNullOrEmpty(copilot);
@@ -227,12 +240,11 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
     }
   }
 
-  private static string? ReadReasoning(StreamingChatCompletionUpdate native, ReadOnlySpan<byte> path) =>
-      native.Patch.TryGetJson(path, out ReadOnlyMemory<byte> json) ? JsonSerializer.Deserialize<string>(json.Span) : null;
+  private static string? ReadReasoning(JsonElement delta, string field) =>
+      delta.ValueKind == JsonValueKind.Object && delta.TryGetProperty(field, out var value) ? value.GetString() : null;
 
   internal ChatResponseUpdate Complete() {
     if (ResponseFailure is not null) throw ResponseFailure.Exception;
-    if (ChatHitOutputLimit) throw new ProviderOperationException(ProviderFailure.IncompleteResponse);
     if (terminal is null) throw ProviderOperationException.StreamInterrupted();
     var calls = scope.Api == LlmApi.OpenAIResponses ? ResponseCalls() : chatCalls;
     if (scope.Api == LlmApi.OpenAIChatCompletions && chatCallIndexes.Count != calls.Count)
@@ -247,15 +259,15 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       // A completed envelope must agree with what was already shown to the caller.
       string finalText = string.Concat(output!.OfType<MessageResponseItem>()
           .SelectMany(item => item.Content).Select(part => part.Text));
-      if (finalText != text.ToString()) throw Invalid("final text differs from streamed text");
-      response = LlmProviderContext.CaptureResponses(scope, output!);
+      if (!text.Equals(finalText.AsSpan())) throw Invalid("final text differs from streamed text");
+      response = LlmProviderContext.CaptureResponses(scope, encodedOutput!);
       if (annotations?.HasMissingAnnotation(output!) == true)
         warnings.Flag(ProviderResponseWarningLocation.ResponsesOutputTextAnnotation);
     } else {
       var message = new ChatMessage(ChatRole.Assistant, text.ToString());
       if (reasoning.Length > 0) message.Contents.Add(new TextReasoningContent(reasoning.ToString()));
       foreach (var call in calls) message.Contents.Add(call);
-      response = LlmProviderContext.CaptureChat(scope, message, reasoningField ?? "reasoning_content", reasoningOpaque);
+      response = LlmProviderContext.CaptureChat(scope, message, reasoningField ?? "reasoning_content", reasoningOpaque, chatReplay);
     }
     var final = new ChatResponseUpdate(ChatRole.Assistant, calls.Cast<AIContent>().ToList()) {
       ResponseId = terminal.ResponseId,
@@ -279,7 +291,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
           ArgumentRejection = ProviderArgumentRejection.ArgumentsNotObject
         };
       }
-      var values = JsonSerializer.Deserialize<Dictionary<string, object?>>(item.FunctionArguments.ToString())!;
+      var values = JsonSerializer.Deserialize<Dictionary<string, object?>>(item.FunctionArguments.ToMemory().Span)!;
       calls.Add(new FunctionCallContent(item.CallId, item.FunctionName, values));
     }
     return calls;
@@ -309,8 +321,8 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
     if (call.InformationalOnly) throw Invalid("informational function call");
   }
 
-  private int ValidateItem(string json, int index, int previousBytes, string stage, out bool opaque) {
-    using var document = JsonDocument.Parse(json);
+  private int ValidateItem(BinaryData json, int index, int previousBytes, string stage, out bool opaque) {
+    using var document = JsonDocument.Parse(json.ToMemory());
     var root = document.RootElement;
     string? type = root.GetProperty("type").GetString();
     if (type is "message") {
@@ -321,7 +333,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       if (root.TryGetProperty("status", out var status) && status.GetString() != "completed")
         throw Invalid("function call is not completed");
       string? functionNamespace = root.TryGetProperty("namespace", out var ns) ? ns.GetString() : null;
-      if (route == ProviderRoute.ChatGpt ? functionNamespace != "urd" : functionNamespace is not null)
+      if (connection.Route == ProviderRoute.ChatGpt ? functionNamespace != "urd" : functionNamespace is not null)
         throw Invalid("function call namespace mismatch");
     } else if (type != "reasoning") {
       throw Invalid("unexpected output item type", type);
@@ -330,7 +342,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
     opaque = backgroundResult is not null && type == "reasoning" && root.TryGetProperty("encrypted_content", out var encrypted)
         && encrypted.ValueKind == JsonValueKind.String && !encrypted.ValueEquals("")
         && EmptyParts(root, "summary") && EmptyParts(root, "content");
-    int bytes = Encoding.UTF8.GetByteCount(json);
+    int bytes = json.ToMemory().Length;
     long total = (long)previousBytes + bytes;
     if (total > MaximumOutputBytes) {
       throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse,
@@ -348,7 +360,6 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       "streamed content size limit exceeded");
   private static int Add(int total, int count, string reason) =>
       count <= MaximumOutputBytes - total ? total + count : throw Invalid(reason);
-  private static string Encode(ResponseItem item) => ModelReaderWriter.Write(item).ToString();
   private static ProviderOperationException Invalid(string reason, string? identifier = null) {
     if (IsSafeIdentifier(identifier)) reason += $" '{identifier}'";
     return new(ProviderFailure.InvalidProviderResponse, reason);
@@ -361,4 +372,4 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   }
 }
 
-#pragma warning restore OPENAI001, MEAI001, SCME0001
+#pragma warning restore OPENAI001, MEAI001

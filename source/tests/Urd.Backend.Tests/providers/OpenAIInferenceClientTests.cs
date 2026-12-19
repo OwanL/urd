@@ -6,6 +6,7 @@ using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
 using Urd.Core.Tools;
+using Urd.Core.Usage;
 using Xunit;
 using static Urd.Backend.Tests.Support.OpenAIStreams;
 using static Urd.Backend.Tests.Support.ProviderModelStreams;
@@ -238,11 +239,20 @@ public sealed class OpenAIInferenceClientTests {
   [Theory]
   [InlineData("error")]
   [InlineData("response.failed")]
+  [InlineData("response.completed")]
+  [InlineData("response.incomplete")]
   [InlineData("duplicate")]
-  public async Task UnrelatedOrRepeatedFailedEnvelopeCannotSupplyUsageOrAuthorizeRetry(string scenario) {
+  public async Task UnrelatedOrRepeatedEnvelopeCannotSupplyUsageOrAuthorizeRetry(string scenario) {
     string wire = ResponseStream(terminal: null) + (scenario switch {
       "error" => Event("error", new { type = "error", sequence_number = 2, response_id = "resp_other", code = "server_error" }),
       "response.failed" => FailedResponse(2, "resp_other", 99),
+      "response.completed" or "response.incomplete" => Event(scenario, new {
+        type = scenario, sequence_number = 2, response = new {
+          id = "resp_other", @object = "response", created_at = 1700000000, model = "fixture-model",
+          status = scenario.Split('.')[1], output = new[] { JsonSerializer.Deserialize<JsonElement>(Message) },
+          usage = new { input_tokens = 97, output_tokens = 2, total_tokens = 99 }
+        }
+      }),
       _ => FailedResponse(2) + FailedResponse(3, totalTokens: 99)
     });
     using var handler = new ScriptedOpenAIHandler(wire);
@@ -372,6 +382,8 @@ public sealed class OpenAIInferenceClientTests {
     Assert.Equal(120_000, warning.ModelIdleMs);
     Assert.Equal(0, warning.ModelUpdates);
     Assert.Equal(status ? 0 : 24, warning.CommentLines);
+    Assert.Equal(status ? 25 : 1, warning.StatusEvents);
+    Assert.Equal(0, warning.OutputEvents);
     Assert.Equal(status, warning.SdkUpdates > 1);
     Assert.InRange(warning.BodyBytes, split + 23 * beat.Length + 1, split + 24 * beat.Length);
     var last = Assert.IsType<ProviderStreamActivity>(diagnostics[1].StreamActivity);
@@ -386,6 +398,23 @@ public sealed class OpenAIInferenceClientTests {
           onSlowStream: attempt.SetSlowStream))
         if (update.Text.Length > 0) output.Add(update.Text);
     }
+  }
+
+  [Fact]
+  public void SplitEventFieldsDistinguishWireOutputFromSdkProgressWithoutRecordingContent() {
+    var activity = new ChatGptStreamActivity(TimeProvider.System, null, null, null);
+    byte[] bytes = System.Text.Encoding.UTF8.GetBytes(
+        ": ping\r\nevent: response.in_progress\r\ndata: private\n\nevent:response.function_call_arguments.delta\n" +
+        $"event: private.{new string('x', 100)}\nevent: response.completed\r");
+    for (int offset = 0; offset < bytes.Length; offset++) activity.RecordBytes(bytes.AsSpan(offset, 1));
+    var snapshot = activity.Snapshot(ProviderHealth.OutageWindow);
+    Assert.Equal(1, snapshot.CommentLines);
+    Assert.Equal(1, snapshot.StatusEvents);
+    Assert.Equal(1, snapshot.OutputEvents);
+    Assert.Equal(1, snapshot.OtherEvents);
+    Assert.Equal(1, snapshot.TerminalEvents);
+    Assert.Equal(0, snapshot.ModelUpdates);
+    Assert.DoesNotContain("private", JsonSerializer.Serialize(snapshot));
   }
 
   [Fact]
@@ -477,10 +506,13 @@ public sealed class OpenAIInferenceClientTests {
   [InlineData(LlmApi.OpenAIChatCompletions, true)]
   [InlineData(LlmApi.OpenAIResponses, false)]
   [InlineData(LlmApi.OpenAIResponses, true)]
-  public async Task NegativeTerminalBoundsTrailerReadAndWithholdsCalls(LlmApi api, bool cancel) {
+  [InlineData(LlmApi.OpenAIChatCompletions, false, true)]
+  [InlineData(LlmApi.OpenAIChatCompletions, true, true)]
+  public async Task NegativeTerminalBoundsTrailerReadAndWithholdsCalls(LlmApi api, bool cancel, bool embeddedError = false) {
     string wire = api == LlmApi.OpenAIResponses
         ? Responses([Message, Call], terminal: null) + Event("error", new { type = "error", sequence_number = 4, code = "server_error" })
         : ChatCalls(finish: "length").Replace("data: [DONE]\n\n", "", StringComparison.Ordinal);
+    if (embeddedError) wire = ChatCalls().Replace("data: [DONE]", "data: {" + ChatError + "}");
     using var handler = new ScriptedOpenAIHandler(wire) { HoldAtEnd = true };
     using var http = new HttpClient(handler);
     using var stop = new CancellationTokenSource(TestTimeout);
@@ -495,8 +527,8 @@ public sealed class OpenAIInferenceClientTests {
     } else {
       clock.Advance(trailerDeadline);
       var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => request);
-      Assert.Equal(api == LlmApi.OpenAIResponses ? ProviderFailure.ProviderUnavailable : ProviderFailure.IncompleteResponse,
-          failure.Failure);
+      var expected = api == LlmApi.OpenAIResponses ? ProviderFailure.ProviderUnavailable : ProviderFailure.IncompleteResponse;
+      Assert.Equal(embeddedError ? ProviderFailure.InvalidProviderResponse : expected, failure.Failure);
     }
     Assert.Equal(TimeSpan.FromSeconds(1), trailerDeadline);
     Assert.Equal(1, handler.StreamDisposals);
@@ -628,6 +660,163 @@ public sealed class OpenAIInferenceClientTests {
   public async Task ChatCompletionsRejectsStreamedTextOverSixteenMiB() =>
       await Rejected(ChatText(new string('x', 16 * 1024 * 1024 + 1)), ProviderFailure.InvalidProviderResponse,
           State(LlmApi.OpenAIChatCompletions), reason: "streamed content size limit exceeded");
+
+  private const string ChatUsage = "data: {\"id\":\"chatcmpl_fixture\",\"model\":\"fixture-model\",\"choices\":[],\"usage\":{\"total_tokens\":11}}\n\n";
+  private const string ChatError = "\"error\":{\"message\":\"synthetic-private\",\"code\":\"server_error\"}";
+
+  [Fact]
+  public async Task ChatRejectsOversizedChoiceEvenWhenVisibleOutputIsSmall() {
+    var wire = ChatChunk(new { content = "hi", padding = new string('x', LlmProviderContext.MaximumEnvelopeBytes) }, "stop");
+    await Rejected(wire, ProviderFailure.InvalidProviderResponse, State(LlmApi.OpenAIChatCompletions),
+        reason: "chat choice size limit exceeded");
+  }
+
+  [Theory]
+  [InlineData("first", false)]
+  [InlineData("after-text", false)]
+  [InlineData("then-stop", true)]
+  [InlineData("foreign", null)]
+  [InlineData("anonymous", null)]
+  public async Task ChatErrorRetainsOnlyMatchingUsageAndRequiresFinishForFinalCounts(string scenario, bool? final) {
+    string error = ChatChunk(new { }).Replace("\"choices\"", ChatError + ",\"choices\"");
+    string wire = scenario switch {
+      "first" => error + ChatUsage,
+      "after-text" => ChatChunk(new { content = "partial" }) + error + ChatUsage,
+      "then-stop" => error + ChatChunk(new { }, "stop") + ChatUsage,
+      "foreign" => error + ChatUsage.Replace("chatcmpl_fixture", "other"),
+      "anonymous" => "data: {" + ChatError + "}\n\ndata: {\"choices\":[],\"usage\":{\"total_tokens\":11}}\n\n",
+      _ => throw new ArgumentOutOfRangeException(nameof(scenario))
+    };
+    using var handler = new ScriptedOpenAIHandler(wire);
+    using var http = new HttpClient(handler);
+    List<ChatResponseUpdate> updates = [];
+    var failure = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
+      await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+          State(LlmApi.OpenAIChatCompletions), History(), Options(), default)) updates.Add(update);
+    });
+    Assert.Equal(ProviderFailure.InvalidProviderResponse, failure.Failure);
+    var reports = updates.Select(UsageReport.Read).OfType<UsageReport>();
+    if (final is null) Assert.Empty(reports);
+    else Assert.Equal(new UsageReport(true, final.Value), Assert.Single(reports));
+  }
+
+  [Theory]
+  [InlineData("before", 11)]
+  [InlineData("before-combined", 11)]
+  [InlineData("after", 11)]
+  [InlineData("event", 11)]
+  [InlineData("empty", 11)]
+  [InlineData("finish", 11)]
+  [InlineData("usage", null)]
+  [InlineData("null-choices", null)]
+  [InlineData("object-choices", null)]
+  [InlineData("null-choice", null)]
+  [InlineData("late", 11)]
+  [InlineData("id", null)]
+  [InlineData("model", null)]
+  [InlineData("duplicate", 11)]
+  [InlineData("conflict", 11)]
+  [InlineData("length-foreign", null)]
+  [InlineData("length-provisional", 11)]
+  [InlineData("length-replaced", 50)]
+  [InlineData("native-error", 11)]
+  [InlineData("choice-error", 11)]
+  [InlineData("delta-error", 11)]
+  [InlineData("after-foreign", null)]
+  [InlineData("error-finish", null)] // The pinned SDK rejects the unknown enum before yielding that frame.
+  [InlineData("filtered", 11)]
+  [InlineData("choice-index", null)]
+  public async Task RejectedChatNeverReleasesCallsOrForeignUsage(string scenario, int? total) {
+    string error = "data: {" + ChatError + "}\n\n";
+    string finish = ChatChunk(new { }, "tool_calls");
+    string foreign = ChatUsage.Replace("chatcmpl_fixture", "other");
+    string limited = ChatChunk(new { }, "length").Replace("\"choices\"", "\"usage\":{\"total_tokens\":11},\"choices\"");
+    string tail = scenario switch {
+      "before" => error + finish + ChatUsage,
+      "before-combined" => error + finish.Replace("\"choices\"", "\"usage\":{\"total_tokens\":11},\"choices\""),
+      "after" => finish + error + ChatUsage,
+      "event" => finish + "event: error\n" + error + ChatUsage,
+      "empty" => finish + error.Replace("{\"error\"", "{\"choices\":[],\"error\"") + ChatUsage,
+      "finish" => finish.Replace("\"choices\"", ChatError + ",\"choices\"") + ChatUsage,
+      "usage" => finish + ChatUsage.Replace("\"choices\"", ChatError + ",\"choices\""),
+      "null-choices" => finish + ChatUsage.Replace("\"choices\":[]", "\"choices\":null"),
+      "object-choices" => finish + ChatUsage.Replace("\"choices\":[]", "\"choices\":{}"),
+      "null-choice" => finish + ChatUsage.Replace("\"choices\":[]", "\"choices\":[null]"),
+      "late" => finish + ChatUsage + error,
+      "choice-error" => finish.Replace("\"index\"", ChatError + ",\"index\"") + ChatUsage,
+      "delta-error" => finish.Replace("{}", "{" + ChatError + "}") + ChatUsage,
+      "after-foreign" => finish + error + foreign,
+      "error-finish" => ChatChunk(new { }, "error") + ChatUsage,
+      "filtered" => ChatChunk(new { }, "content_filter") + ChatUsage,
+      "choice-index" => finish.Replace("\"index\":0", "\"index\":1") + ChatUsage,
+      "id" => finish + foreign,
+      "model" => finish + ChatUsage.Replace("fixture-model", "other"),
+      "duplicate" => finish + ChatUsage + ChatUsage,
+      "conflict" => finish + ChatUsage + ChatUsage.Replace("11", "50"),
+      "length-foreign" => ChatChunk(new { }, "length") + foreign,
+      "length-provisional" => limited + foreign.Replace("11", "50"),
+      "length-replaced" => limited + ChatUsage.Replace("11", "50"),
+      _ => finish.Replace("\"index\"", "\"native_finish_reason\":\"error\",\"index\"") + ChatUsage
+    };
+    using var handler = new ScriptedOpenAIHandler(ChatCalls().Replace(finish, tail));
+    using var http = new HttpClient(handler);
+    List<ChatResponseUpdate> updates = [];
+    var failure = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
+      await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+          State(LlmApi.OpenAIChatCompletions), History(), Options(tools: true), default)) updates.Add(update);
+    });
+    Assert.DoesNotContain("synthetic-private", failure.ToString());
+    Assert.All(updates, update => Assert.Null(update.FinishReason));
+    var contents = updates.SelectMany(update => update.Contents);
+    Assert.Empty(contents.OfType<FunctionCallContent>());
+    Assert.Equal(total is null ? [] : new long?[] { total }, contents.OfType<UsageContent>().Select(item => item.Details.TotalTokenCount));
+  }
+
+  private static ProviderState OpenRouterState(bool keyed = true) {
+    var state = State(LlmApi.OpenAIChatCompletions);
+    return state with {
+      Connection = state.Connection with {
+        Endpoint = new Uri("https://openrouter.ai/api/v1/"),
+        Authentication = keyed ? AuthenticationMethod.ApiKey : AuthenticationMethod.None
+      },
+      Credentials = keyed ? new("synthetic-key", null, null, null, null, []) : null
+    };
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task OpenRouterMayRepeatTheFinishWithEmptyAccountingDelta(bool tools) {
+    string reason = tools ? "tool_calls" : "stop";
+    string finish = ChatChunk(new { }, reason).Replace("\"index\"", "\"native_finish_reason\":\"end_turn\",\"index\"");
+    string trailer = finish.Replace("\"choices\"", "\"usage\":{\"total_tokens\":11},\"choices\"")
+        .Replace("\"delta\":{}", "\"delta\":{\"role\":\"assistant\",\"content\":\"\"}");
+    string wire = (tools ? ChatCalls() : ChatChunk(new { content = "hi" }) + ChatChunk(new { }, reason))
+        .Replace(ChatChunk(new { }, reason), finish + trailer);
+    await Rejected(wire, ProviderFailure.InvalidProviderResponse, State(LlmApi.OpenAIChatCompletions), Options(tools));
+    await Rejected(wire, ProviderFailure.InvalidProviderResponse, OpenRouterState(keyed: false), Options(tools));
+    var state = OpenRouterState();
+    using var handler = new ScriptedOpenAIHandler(wire);
+    using var http = new HttpClient(handler);
+    var updates = await new OpenAIInferenceClient(http).GetStreamingResponseAsync(state, History(), Options(tools), default).ToListAsync();
+    Assert.Equal(tools ? ChatFinishReason.ToolCalls : ChatFinishReason.Stop, updates[^1].FinishReason);
+    Assert.Equal(11, Assert.Single(updates.SelectMany(update => update.Contents).OfType<UsageContent>()).Details.TotalTokenCount);
+  }
+
+  [Theory]
+  [InlineData("end_turn", "unrelated")]
+  [InlineData("tool_calls", "stop")]
+  [InlineData("chatcmpl_fixture", "wrong")]
+  [InlineData("fixture-model", "other")]
+  [InlineData("\"content\":\"\"", "\"content\":\"late\"")]
+  [InlineData("\"content\":\"\"", "\"reasoning\":\"late\"")]
+  public async Task OpenRouterRejectsConflictingAccountingTrailers(string original, string replacement) {
+    string finish = ChatChunk(new { content = "" }, "tool_calls")
+        .Replace("\"index\"", "\"native_finish_reason\":\"end_turn\",\"index\"");
+    string trailer = finish.Replace("\"choices\"", "\"usage\":{\"total_tokens\":11},\"choices\"");
+    string wire = ChatCalls().Replace(ChatChunk(new { }, "tool_calls"), finish + trailer.Replace(original, replacement));
+    await Rejected(wire, ProviderFailure.InvalidProviderResponse, OpenRouterState(), Options(tools: true));
+  }
 
   [Fact]
   public async Task BenignChatMetadataAndAbsentOptionalContentDoNotWarn() {

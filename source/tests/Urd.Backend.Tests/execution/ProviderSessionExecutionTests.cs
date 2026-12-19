@@ -16,6 +16,7 @@ using Urd.Core.Providers;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.Tools;
+using Urd.Core.Usage;
 using Xunit;
 using static Urd.Backend.Tests.Support.TestAsync;
 
@@ -1024,6 +1025,27 @@ public sealed class ProviderSessionExecutionTests {
   }
 
   [Fact]
+  public async Task EmbeddedErrorAfterToolFinishCannotAuthorizeAStoredCall() {
+    using var database = new TemporaryDatabase();
+    int effects = 0;
+    AIFunction lookup = AIFunctionFactory.Create((string key) => Interlocked.Increment(ref effects), name: "lookup");
+    string wire = ProviderModelStreams.ChatCalls().Replace("data: [DONE]",
+        "data: {\"error\":{\"message\":\"failed\"}}\n\n" +
+        "data: {\"id\":\"chatcmpl_fixture\",\"model\":\"fixture-model\",\"choices\":[],\"usage\":{\"total_tokens\":11}}\n\ndata: [DONE]");
+    using var handler = new ScriptedOpenAIHandler(wire);
+    await using var fixture = new ManagedSession(database, handler);
+    await fixture.OpenAsync(LlmApi.OpenAIChatCompletions, [lookup]);
+    await fixture.SendAsync("go", ExecutionOutcome.Failed);
+
+    Assert.Single(handler.Requests);
+    Assert.Equal(1, handler.StreamDisposals);
+    Assert.Equal(11, Assert.Single(fixture.ReadUsage()).Tokens?.TotalTokens);
+    Assert.Equal(0, effects);
+    Assert.Empty(StoredTools.Read(database));
+    Assert.Empty(ReadProviderResponses(database));
+  }
+
+  [Fact]
   public async Task ProviderRejectionRemainsInspectableAfterSettlement() {
     using var database = new TemporaryDatabase();
     var handler = new ScriptedOpenAIHandler("""{"detail":"System messages are not allowed"}""",
@@ -1511,6 +1533,8 @@ public sealed class ProviderSessionExecutionTests {
           : store.Sessions.CreatePrimary(Guid.NewGuid(), workingDirectory);
       session = new(record, store, manager.GetModel, tools);
     }
+
+    internal IReadOnlyList<UsageRequest> ReadUsage() => store.Usage.Read(Session.Id, null, null).Recent;
 
     internal ToolOutput? ReadOutput(Guid requestId, string callId) =>
         store.Tools.ReadOutput(Session.Id, requestId, callId);

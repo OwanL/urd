@@ -148,7 +148,71 @@ public sealed class LlmProviderContextTests {
     Assert.Equal("call-image", Assert.Single(textModel[0].Contents.OfType<FunctionCallContent>()).CallId);
   }
 
-  private static ResponseItem Item(string json) => ModelReaderWriter.Read<ResponseItem>(BinaryData.FromString(json))!;
+  [Theory]
+  [InlineData("signature", true)]
+  [InlineData("details", true)]
+  [InlineData("conflict", false)]
+  [InlineData("oversize", false)]
+  [InlineData("fragment", false)]
+  [InlineData("unknown", false)]
+  [InlineData("unkeyed", false)]
+  [InlineData("other-host", false)]
+  public async Task CompatibleChatExtensionsStayWithTheirCallAndGrant(string scenario, bool retained) {
+    bool router = scenario is "details" or "fragment" or "unknown";
+    string endpoint = router ? "https://openrouter.ai/api/v1/" : "https://generativelanguage.googleapis.com/v1beta/openai/";
+    if (scenario == "other-host") endpoint = "https://fixture.invalid/v1/";
+    bool keyed = scenario != "unkeyed";
+    var state = new ProviderState(new(Chat.ConnectionId, "Fixture", ProviderRoute.Custom, Chat.Api,
+        new Uri(endpoint), keyed ? AuthenticationMethod.ApiKey : AuthenticationMethod.None), Chat.Generation, 2,
+        null, keyed ? new("synthetic-key", null, null, null, null, []) : null, false, null);
+    static string Chunk(object call) => ProviderModelStreams.ChatChunk(new { tool_calls = new[] { call } });
+    var function = new { name = "lookup", arguments = "{}" };
+    string wire = Chunk(new { index = 1, id = "second", type = "function", function }) +
+        Chunk(new { index = 0, id = "first", type = "function", function });
+    if (router) {
+      string Detail(int index, string data) => ProviderModelStreams.ChatChunk(new {
+        reasoning_details = new[] { new { index, type = "reasoning.encrypted", format = "unknown", data } }
+      });
+      wire += Detail(0, "private-marker");
+      if (scenario == "fragment") wire += Detail(0, "fragment");
+      if (scenario == "unknown") wire += Detail(1, "ignored").Replace("\"data\"", "\"other\"");
+    } else {
+      string Signature(string value) => Chunk(new { index = 0, extra_content = new { google = new { thought_signature = value } } });
+      wire += Signature(scenario == "oversize" ? "private-marker" + new string('x', 65_536) : "private-marker");
+      if (scenario == "conflict") wire += Signature("another");
+    }
+    wire += ProviderModelStreams.ChatChunk(new { }, "tool_calls") + "data: [DONE]\n\n";
+    using var handler = new ScriptedOpenAIHandler(wire);
+    using var http = new HttpClient(handler);
+    var options = new ChatOptions { ModelId = Chat.ModelId, Tools = [AIFunctionFactory.Create(() => "ok", name: "lookup")] };
+    ChatResponseUpdate? final = null;
+    await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(state,
+        [new ChatMessage(ChatRole.User, "go")], options, default)) final = update;
+    Assert.NotNull(final);
+    Assert.Equal(retained, ProviderResponseWarning.GetWarning(final) is null);
+    var captured = Assert.IsType<LlmProviderResponse>(LlmProviderContext.GetResponse(final));
+    var restored = LlmProviderContext.Restore(Reload(captured));
+    var history = new List<ChatMessage> { restored };
+    foreach (var call in restored.Contents.OfType<FunctionCallContent>())
+      history.Add(new(ChatRole.Tool, [new FunctionResultContent(call.CallId, "result_" + call.CallId)]));
+    using var followUp = new ScriptedOpenAIHandler(ChatStream());
+    using var next = new HttpClient(followUp);
+    foreach (var target in new[] { state, state with { Generation = state.Generation + 1 } }) {
+      await new OpenAIInferenceClient(next).GetStreamingResponseAsync(target, history, options, default).LastAsync();
+      string body = followUp.Requests[^1].Body;
+      Assert.Contains("result_first", body);
+      Assert.Contains("result_second", body);
+      Assert.Equal(retained && target == state, body.Contains("private-marker", StringComparison.Ordinal));
+    }
+    using var request = JsonDocument.Parse(followUp.Requests[0].Body);
+    var message = request.RootElement.GetProperty("messages")[0];
+    var calls = message.GetProperty("tool_calls").EnumerateArray().ToDictionary(call => call.GetProperty("id").GetString()!);
+    Assert.False(calls["second"].TryGetProperty("extra_content", out _));
+    Assert.Equal(retained && !router, calls["first"].TryGetProperty("extra_content", out _));
+    Assert.Equal(retained && router, message.TryGetProperty("reasoning_details", out _));
+  }
+
+  private static BinaryData Item(string json) => ModelReaderWriter.Write(ModelReaderWriter.Read<ResponseItem>(BinaryData.FromString(json))!);
 
   private static LlmProviderResponse Reload(LlmProviderResponse response) =>
       JsonSerializer.Deserialize<LlmProviderResponse>(JsonSerializer.Serialize(response))!;

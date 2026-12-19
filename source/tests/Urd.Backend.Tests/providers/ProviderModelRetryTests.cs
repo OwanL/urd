@@ -17,7 +17,10 @@ public sealed class ProviderModelRetryTests {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);
     int calls = 0;
-    string stream = api == LlmApi.OpenAIResponses ? ProviderModelStreams.Responses() : ChatStream();
+    string stream = api == LlmApi.OpenAIResponses
+        ? ProviderModelStreams.Responses(usage: new { input_tokens = 7, output_tokens = 4, total_tokens = 11 })
+        : ChatStream(initialUsage: new { prompt_tokens = 7, completion_tokens = 1, total_tokens = 8 },
+            usage: new { prompt_tokens = 7, completion_tokens = 4, total_tokens = 11 });
     var handler = new ControlledProviderHandler((request, _) => {
       int call = Interlocked.Increment(ref calls);
       var response = call == 1
@@ -37,6 +40,7 @@ public sealed class ProviderModelRetryTests {
           new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));
       ProviderModelTestResult result = await manager.TestModelAsync(connection.Id, "fixture-model").WaitAsync(TestTimeout);
       Assert.Equal("hello", result.Text);
+      Assert.Equal(11, result.Usage?.TotalTokens);
       Assert.Equal(2, calls);
       Assert.Single(clock.Delays);
       var attempts = store.ReadUsage(null, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(1)).Recent;

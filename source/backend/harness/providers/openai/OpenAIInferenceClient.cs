@@ -156,7 +156,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       }
 
       using (client) {
-        var guard = new ProviderStreamState(scope, options.Tools, state.Connection.Route, state.Credentials, drafts, backgroundResult);
+        var guard = new ProviderStreamState(scope, options.Tools, state.Connection, state.Credentials, drafts, backgroundResult);
         IAsyncEnumerator<ChatResponseUpdate> stream;
         try {
           stream = client.GetStreamingResponseAsync(history, wireOptions, progress.Token).GetAsyncEnumerator(progress.Token);
@@ -165,7 +165,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
           throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: state.Credentials,
               socketTransport: progress.Transport == "websocket", preStreamHttpStatus: progress.PreStreamHttpStatus, clock: clock);
         }
-        bool chatFinished = false;
+        var chat = new ChatStreamValidation(state.Connection.IsOpenRouter);
         try {
           while (await MoveNextAsync(stream, progress, state.Credentials, clock, cancellationToken).ConfigureAwait(false)) {
             ChatResponseUpdate nativeUpdate = stream.Current;
@@ -180,19 +180,35 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
             }
             if (nativeUpdate.RawRepresentation is not null)
               progress.RecordUpdate(IsModelProgress(nativeUpdate.RawRepresentation), nativeUpdate.RawRepresentation.GetType());
-            chatFinished |= nativeUpdate.RawRepresentation is StreamingChatCompletionUpdate { FinishReason: not null };
+            if (scope.Api == LlmApi.OpenAIResponses)
+              guard.ValidateResponseEnvelope(nativeUpdate.RawRepresentation);
+            JsonElement chatDelta = default;
+            bool accountingOnly = false;
+            if (nativeUpdate.RawRepresentation is StreamingChatCompletionUpdate chunk) {
+              accountingOnly = chat.Finished && chunk.FinishReason is not null;
+              if (chat.Validate(chunk, out chatDelta) is { } failure) {
+                var trailer = await OpenAIStreamTrailer.ReadChatUsageAsync(
+                    stream, chat, readStop, readTimeout, cancellationToken).ConfigureAwait(false);
+                if (trailer is not null) yield return UsageUpdate(stream.Current, trailer, chat.Finished);
+                else if (failure == ProviderFailure.IncompleteResponse && ProviderTokenUsage.Read(chunk) is { } counts)
+                  yield return UsageUpdate(nativeUpdate, counts, true);
+                cancellationToken.ThrowIfCancellationRequested();
+                throw new ProviderOperationException(failure);
+              }
+            }
             // Charge a failed envelope only after the guard has checked its response ID.
             if (nativeUpdate.RawRepresentation is not StreamingResponseFailedUpdate &&
                 ProviderTokenUsage.Read(nativeUpdate.RawRepresentation) is { } usage) {
               nativeUpdate.Contents = nativeUpdate.Contents.Where(content => content is not UsageContent).ToList();
-              yield return UsageUpdate(nativeUpdate, usage, chatFinished);
+              yield return UsageUpdate(nativeUpdate, usage, chat.Finished);
             }
 
+            if (accountingOnly) continue;
             BinaryData? toolArgumentDelta = estimate is not null && nativeUpdate.RawRepresentation is StreamingResponseFunctionCallArgumentsDeltaUpdate arguments
                 ? arguments.Delta : null;
             ChatResponseUpdate? update;
             try {
-              update = guard.Accept(nativeUpdate);
+              update = guard.Accept(nativeUpdate, chatDelta);
             } catch (Exception error) when (CanClassify(error, cancellationToken)) {
               throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: state.Credentials);
             }
@@ -201,14 +217,8 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
                 progress.StreamFailure = new(rejection.DiagnosticCode, rejection.Exception.FailureKind, null);
               do {
                 if (ProviderTokenUsage.Read(stream.Current.RawRepresentation) is { } counts)
-                  yield return UsageUpdate(stream.Current, counts, chatFinished);
+                  yield return UsageUpdate(stream.Current, counts, chat.Finished);
               } while (await ReadFailureTrailerAsync(stream, readStop, progress, guard, cancellationToken).ConfigureAwait(false));
-              break;
-            }
-            if (guard.ChatHitOutputLimit) {
-              if (await OpenAIStreamTrailer.ReadChatUsageAsync(stream, static update => update.RawRepresentation,
-                  readStop, cancellationToken, readTimeout).ConfigureAwait(false) is { } trailer)
-                yield return UsageUpdate(stream.Current, trailer, chatFinished);
               break;
             }
             if (toolArgumentDelta is not null) {

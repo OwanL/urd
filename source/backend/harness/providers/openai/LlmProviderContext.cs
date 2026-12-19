@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.ClientModel.Primitives;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -29,30 +30,27 @@ internal static class LlmProviderContext {
 
   internal static ChatMessage Replay(LlmProviderResponse response) => Read(response, nativeReplay: true);
 
-  internal static LlmProviderResponse CaptureResponses(LlmProviderScope scope, IReadOnlyList<ResponseItem> items) {
+  internal static LlmProviderResponse CaptureResponses(LlmProviderScope scope, IReadOnlyList<BinaryData> items) {
     ValidateScope(scope);
     Require(scope.Api == LlmApi.OpenAIResponses);
-    using var stream = new MemoryStream();
-    using (var writer = new Utf8JsonWriter(stream)) {
+    long outputBytes = items.Sum(item => (long)item.ToMemory().Length);
+    CheckSize(outputBytes, MaximumOutputBytes);
+    // Leave space for the fixed envelope and one separator per item.
+    var envelope = new ArrayBufferWriter<byte>((int)outputBytes + items.Count + 64);
+    using (var writer = new Utf8JsonWriter(envelope)) {
       writer.WriteStartObject();
       writer.WriteNumber("version", 1);
       writer.WriteStartArray("items");
-      long outputBytes = 0;
-      foreach (ResponseItem item in items) {
-        BinaryData data = ModelReaderWriter.Write(item);
-        outputBytes += data.ToMemory().Length;
-        CheckSize(outputBytes, MaximumOutputBytes);
+      foreach (BinaryData data in items)
         writer.WriteRawValue(data.ToMemory().Span);
-        writer.Flush();
-      }
       writer.WriteEndArray();
       writer.WriteEndObject();
     }
-    return Freeze(scope, stream);
+    return Freeze(scope, envelope);
   }
 
   internal static LlmProviderResponse CaptureChat(LlmProviderScope scope, ChatMessage message,
-      string reasoningField = "reasoning_content", string? reasoningOpaque = null) {
+      string reasoningField = "reasoning_content", string? reasoningOpaque = null, ChatReplayCapture? replay = null) {
     ValidateScope(scope);
     ReadOnlySpan<byte> reasoningPath = reasoningField switch {
       "reasoning_content" => "$.reasoning_content"u8,
@@ -78,11 +76,12 @@ internal static class LlmProviderContext {
         native.Patch.Set(reasoningPath, reasoning);
       if (!string.IsNullOrEmpty(reasoningOpaque))
         native.Patch.Set("$.reasoning_opaque"u8, reasoningOpaque);
+      replay?.Apply(native);
     }
 
     BinaryData data = ModelReaderWriter.Write(native);
     CheckSize(data.ToMemory().Length, MaximumOutputBytes);
-    using var envelope = new MemoryStream();
+    var envelope = new ArrayBufferWriter<byte>(data.ToMemory().Length + 64);
     using (var writer = new Utf8JsonWriter(envelope)) {
       writer.WriteStartObject();
       writer.WriteNumber("version", 1);
@@ -96,8 +95,8 @@ internal static class LlmProviderContext {
   internal static LlmProviderResponse CaptureAnthropic(LlmProviderScope scope, IReadOnlyList<JsonElement> blocks) {
     ValidateScope(scope);
     Require(scope.Api == LlmApi.AnthropicMessages);
-    using var stream = new MemoryStream();
-    using (var writer = new Utf8JsonWriter(stream)) {
+    var envelope = new ArrayBufferWriter<byte>();
+    using (var writer = new Utf8JsonWriter(envelope)) {
       writer.WriteStartObject();
       writer.WriteNumber("version", 1);
       writer.WriteStartArray("blocks");
@@ -106,17 +105,16 @@ internal static class LlmProviderContext {
         outputBytes += JsonMarshal.GetRawUtf8Value(block).Length;
         CheckSize(outputBytes, MaximumOutputBytes);
         block.WriteTo(writer);
-        writer.Flush();
       }
       writer.WriteEndArray();
       writer.WriteEndObject();
     }
-    return Freeze(scope, stream);
+    return Freeze(scope, envelope);
   }
 
-  private static LlmProviderResponse Freeze(LlmProviderScope scope, MemoryStream stream) {
-    CheckSize(stream.Length, MaximumEnvelopeBytes);
-    var response = new LlmProviderResponse(scope, Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length));
+  private static LlmProviderResponse Freeze(LlmProviderScope scope, ArrayBufferWriter<byte> envelope) {
+    CheckSize(envelope.WrittenCount, MaximumEnvelopeBytes);
+    var response = new LlmProviderResponse(scope, Encoding.UTF8.GetString(envelope.WrittenSpan));
     _ = Restore(response);
     return response;
   }
@@ -136,7 +134,7 @@ internal static class LlmProviderContext {
           Require(item.ValueKind == JsonValueKind.Object);
           if (nativeReplay) {
             _ = RequiredString(item, "type");
-            ResponseItem raw = ModelReaderWriter.Read<ResponseItem>(BinaryData.FromString(item.GetRawText()))!;
+            ResponseItem raw = ModelReaderWriter.Read<ResponseItem>(CopyJson(item))!;
             message.Contents.Add(new AIContent { RawRepresentation = raw });
           } else {
             ExtractResponseItem(item, message.Contents);
@@ -152,7 +150,7 @@ internal static class LlmProviderContext {
         JsonElement item = root.GetProperty("message");
         ExtractChat(item, message.Contents);
         if (nativeReplay)
-          message.RawRepresentation = ModelReaderWriter.Read<AssistantChatMessage>(BinaryData.FromString(item.GetRawText()));
+          message.RawRepresentation = ModelReaderWriter.Read<AssistantChatMessage>(CopyJson(item));
       }
       if (!nativeReplay)
         message.RawRepresentation = response;
@@ -163,6 +161,9 @@ internal static class LlmProviderContext {
       throw new InvalidDataException("Invalid provider context.");
     }
   }
+
+  // The SDK may retain these bytes beyond the lifetime of the owning JsonDocument.
+  private static BinaryData CopyJson(JsonElement item) => BinaryData.FromBytes(JsonMarshal.GetRawUtf8Value(item).ToArray());
 
   private static void ExtractResponseItem(JsonElement item, IList<AIContent> contents) {
     switch (RequiredString(item, "type")) {

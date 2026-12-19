@@ -32,11 +32,12 @@ internal static class OpenAIStreams {
     }
   });
 
-  internal static string ChatStream(string? finish = "stop", object? usage = null, bool done = true) {
+  internal static string ChatStream(string? finish = "stop", object? usage = null, bool done = true,
+      object? initialUsage = null) {
     string Chunk(object[] choices, object? tokenUsage = null) => "data: " + JsonSerializer.Serialize(new {
       id = "chatcmpl_fixture", @object = "chat.completion.chunk", created = 1700000000, model = "fixture-model", choices, usage = tokenUsage
     }) + "\n\n";
-    string stream = Chunk([new { index = 0, delta = new { role = "assistant", content = "hello" }, finish_reason = (string?)null }]);
+    string stream = Chunk([new { index = 0, delta = new { role = "assistant", content = "hello" }, finish_reason = (string?)null }], initialUsage);
     if (finish is not null) stream += Chunk([new { index = 0, delta = new { }, finish_reason = finish }]);
     if (usage is not null) stream += Chunk([], usage);
     return done ? stream + "data: [DONE]\n\n" : stream;

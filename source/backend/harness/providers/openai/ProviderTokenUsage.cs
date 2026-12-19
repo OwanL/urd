@@ -22,7 +22,7 @@ internal static class ProviderTokenUsage {
 
   internal static bool IsFinal(object? nativeUpdate, bool afterChatFinish) => nativeUpdate switch {
     StreamingResponseCompletedUpdate or StreamingResponseIncompleteUpdate or StreamingResponseFailedUpdate => true,
-    StreamingChatCompletionUpdate chat => chat.FinishReason is not null || afterChatFinish && OpenAIStreamTrailer.IsUsageOnly(chat),
+    StreamingChatCompletionUpdate => afterChatFinish, // ChatStreamValidation has already checked the trailer.
     _ => false
   };
 

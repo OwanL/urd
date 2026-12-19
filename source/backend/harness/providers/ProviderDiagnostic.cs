@@ -71,7 +71,12 @@ public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, 
 // Counts and monotonic timings only. Update names come from SDK types, never wire strings.
 public sealed record ProviderStreamActivity(Guid? UsageId, long ElapsedMs, long? HeadersMs, long? FirstUpdateMs,
     long BodyReads, long BodyBytes, long CommentLines, long? LastByteAgoMs,
-    long SdkUpdates, string? LastUpdate, long ModelUpdates, string? LastModelUpdate, long ModelIdleMs);
+    long SdkUpdates, string? LastUpdate, long ModelUpdates, string? LastModelUpdate, long ModelIdleMs) {
+  public long StatusEvents { get; init; }
+  public long OutputEvents { get; init; }
+  public long TerminalEvents { get; init; }
+  public long OtherEvents { get; init; }
+}
 
 public enum ProviderRecovery {
   RetryingOnHttps,

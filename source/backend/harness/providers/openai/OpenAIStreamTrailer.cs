@@ -25,29 +25,26 @@ internal static class OpenAIStreamTrailer {
     }
   }
 
-  // The output limit is already terminal. Try just the next chunk, without waiting for DONE.
-  internal static async ValueTask<UsageDetails?> ReadChatUsageAsync<T>(IAsyncEnumerator<T> stream, Func<T, object?> nativeUpdate,
-      ProviderCancellation stop, CancellationToken caller, TimeSpan? readTimeout = null) {
+  // An embedded error may precede the finish. Read at most that finish and one accounting frame.
+  internal static async ValueTask<UsageDetails?> ReadChatUsageAsync(IAsyncEnumerator<ChatResponseUpdate> stream,
+      ChatStreamValidation chat, ProviderCancellation stop, TimeSpan? readTimeout, CancellationToken caller) {
+    if (!chat.HasIdentity || chat.HasFinalUsage) return null;
     try {
-      if (!await MoveNextAsync(stream, stop, readTimeout, caller).ConfigureAwait(false)) return null;
-      object? native = nativeUpdate(stream.Current);
-      return IsUsageOnly(native) ? ProviderTokenUsage.Read(native) : null;
+      for (int i = 0; i < 2; i++) {
+        bool finished = chat.Finished;
+        if (!await MoveNextAsync(stream, stop, readTimeout, caller).ConfigureAwait(false) ||
+            stream.Current.RawRepresentation is not StreamingChatCompletionUpdate chunk ||
+            chat.Validate(chunk, out _) is not null) return null;
+        if (chat.HasFinalUsage || !chunk.Patch.TryGetJson("$.choices[0]"u8, out _)) return ProviderTokenUsage.Read(chunk);
+        if (finished || chunk.FinishReason is null) return null;
+      }
+      return null;
     } catch (Exception error) when (error is ClientResultException or HttpRequestException or IOException or
-        OperationCanceledException or JsonException or FormatException or InvalidOperationException or
+        ProviderOperationException or OperationCanceledException or JsonException or FormatException or InvalidOperationException or
         KeyNotFoundException or ArgumentException or NotSupportedException) {
       caller.ThrowIfCancellationRequested();
       return null;
     }
-  }
-
-  internal static bool IsUsageOnly(object? update) {
-    if (update is not StreamingChatCompletionUpdate chat ||
-        !chat.Patch.TryGetJson("$.choices"u8, out ReadOnlyMemory<byte> choices))
-      return false;
-
-    var reader = new Utf8JsonReader(choices.Span);
-    return reader.Read() && reader.TokenType == JsonTokenType.StartArray &&
-        reader.Read() && reader.TokenType == JsonTokenType.EndArray;
   }
 }
 

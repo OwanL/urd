@@ -60,7 +60,7 @@
 }
 
 :root[data-style="ink"] .ink-field canvas {
-  opacity: 0.58;
+  opacity: 0.43;
 }
 
 /* Dragging through the wash shouldn't select the overview from a distance. */
@@ -73,10 +73,11 @@
 }
 
 :root[data-style="ink"]:has(.transcript-empty) .ink-field canvas {
-  opacity: 0.84;
+  opacity: 0.65;
   mask-image: radial-gradient(ellipse 352px 164px, transparent 45%, #0004 63%, black 90%);
 
   @media (width < 680px), (width < 940px) and (orientation: portrait) {
+    opacity: 0.55;
     mask-image: linear-gradient(
       black calc(50% - 128px),
       transparent calc(50% - 56px) calc(50% + 56px),

@@ -19,9 +19,11 @@ function drawInk(ctx: OffscreenCanvasRenderingContext2D) {
   flow.sweep((i, x, y) => {
     const t = width > height ? x / columns : y / rows;
     const strength = Math.max(0, Math.abs(t - 0.5) * 3 - 0.2);
-    u[i] = (noise(x * 0.045, y * 0.045) * 2 + noise(x * 0.175, y * 0.175) * 0.45) * strength;
+    u[i] =
+      (noise(x * 0.045, y * 0.045) * 1.9 + noise(x * 0.175, y * 0.175) * 0.46 + 0.47) * strength;
     v[i] =
-      (noise(x * 0.045 + 213, y * 0.045) * 2 + noise(x * 0.175 + 36, y * 0.175) * 0.45) * strength;
+      (noise(x * 0.045 + 213, y * 0.045) * 1.24 + noise(x * 0.175 + 36, y * 0.175) * 0.39 - 0.13) *
+      strength;
   });
 
   function stroke(point: Point, start: boolean) {
@@ -33,8 +35,8 @@ function drawInk(ctx: OffscreenCanvasRenderingContext2D) {
     const dx = x - from.x;
     const dy = y - from.y;
     const length = Math.hypot(dx, dy);
-    const radius = 19 + 19 / (1 + length * 0.17);
-    const pull = Math.min(1.1, 7 / (length + 0.01)) * 0.46;
+    const radius = 32 + 19 / (1 + length * 0.125);
+    const pull = Math.min(0.31, 1.82 / (length + 0.01));
     const left = Math.max(0, Math.floor(Math.min(x, from.x) - radius * 2.5));
     const right = Math.min(width, Math.ceil(Math.max(x, from.x) + radius * 2.5));
     const top = Math.max(0, Math.floor(Math.min(y, from.y) - radius * 2.5));
@@ -49,35 +51,33 @@ function drawInk(ctx: OffscreenCanvasRenderingContext2D) {
     for (let py = top; py < bottom; py++) {
       for (let px = left; px < right; px++) {
         const t = along(px, py);
-        const r2 = ((px - from.x - t * dx) ** 2 + (py - from.y - t * dy) ** 2) / (radius * radius);
-        if (r2 > 2) continue;
-        const grain =
-          noise(px * 0.114, py * 0.114) * 0.107 +
-          noise(px * 0.034 + phase * 0.05, py * 0.034) * 0.43;
-        const wet = Math.min(
-          0.9,
-          Math.max(0, 1 - r2 + grain) * (tap ? 0.88 : 0.52 + length * 0.018),
-        );
-        const dye = 0.66 + 0.34 * Math.sin(phase * 0.24 + 15 * r2 + 1.2 * grain) + grain * 1.16;
+        // A slanted nib lays down a torn black core and a diffuse grey wake.
+        const sx = px - from.x - t * dx;
+        const sy = py - from.y - t * dy;
+        const distance = (0.56 * Math.abs(sx) + 1.72 * Math.abs(sy + sx * 0.34)) / radius;
+        if (distance > 1.4) continue;
+        const blot = noise(px * 0.023, py * 0.029 + phase * 0.013);
+        const fibres = noise(px * 0.031, (py + px * 0.34) * 0.22 + phase * 0.009);
+        const grit = blot * 0.71 + fibres * 0.91 + 0.42 * noise(px * 0.096, py * 0.117);
+        const wet = Math.min(0.82, Math.max(0, 1.13 - distance + grit * 0.89) * 1.18);
+        const core = Math.min(1, Math.max(0, (0.49 - distance + 0.62 * grit) * 9));
+        const dye = 0.52 + 0.68 * grit + 0.42 * blot - 1.21 * core;
         const i = py * width + px;
         ink[i] = ink[i]! * (1 - wet) + wet * dye;
       }
     }
 
-    const vx = tap ? 5 * Math.cos(phase * 0.07) : dx * pull;
-    const vy = tap ? 5 * Math.sin(phase * 0.07) : dy * pull;
+    const vx = tap ? 4.8 : dx * pull + 1.13;
+    const vy = tap ? -1.53 : dy * pull - 0.36;
     for (let row = Math.floor(top / cell); row * cell < bottom; row++) {
       for (let col = Math.floor(left / cell); col * cell < right; col++) {
         const t = along(col * cell, row * cell);
         const rx = (col * cell - from.x - dx * t) / radius;
         const ry = (row * cell - from.y - dy * t) / radius;
-        const force = Math.exp(-0.39 * (rx * rx + ry * ry));
-        const spin =
-          (tap ? 6 : 0) + 1.8 * Math.sin(phase * 0.17) + 2.2 * noise(col * 0.17, row * 0.17);
+        const force = Math.exp(-0.88 * (rx * rx + ry * ry));
         const i = (row + 1) * columns + col + 1;
-        u[i] = u[i]! + force * (vx - ry * spin + noise(col * 0.32 + phase * 0.09, row * 0.32) * 5);
-        v[i] =
-          v[i]! + force * (vy + rx * spin + noise(col * 0.32, row * 0.32 + phase * 0.09 + 18) * 5);
+        u[i] = u[i]! + force * (vx + noise(col * 0.15 + phase * 0.045, row * 0.55) * 4.4);
+        v[i] = v[i]! + force * (vy + noise(col * 0.35, row * 0.42 + phase * 0.038 + 18) * 1.73);
       }
     }
   }
@@ -103,8 +103,7 @@ function drawInk(ctx: OffscreenCanvasRenderingContext2D) {
     ctx.putImageData(wash.paint(ink), 0, 0);
     if (!still || !restingInk) return idle < 1550;
 
-    // Dissolve the colours, not the density: reversing through the colour
-    // bands would make highlights flash as the water comes to rest.
+    // Crossfade the print so the grain stays sharp as the stroke fades.
     fade = Math.max(0, (idle - 1250) / 1450, fade - dt / 9);
     if (!fade) return true;
     ctx.globalAlpha = Math.min(1, fade);

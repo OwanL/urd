@@ -10,7 +10,7 @@ Try switching tabs with a draft, opening the model picker and narrowing the wind
 
 These previews use the current workspace without the comparison bar. Move the pointer or tap in empty space. Both backgrounds settle at rest, fade while drafting and disappear as messages fill the chat. Reduced motion and forced colours turn them off.
 
-- [Ink](http://127.0.0.1:5337/tests/mockups/style-lab/?style=ink#new) simulates ink in water. Sweep through a settling curl to pull its strands into the next stroke.
+- [Ink](http://127.0.0.1:5337/tests/mockups/style-lab/?style=ink#new) lays black brushstrokes over a cold grey wash. Sweep across the grain to pull the ink into ragged streaks.
 - [Quiet](http://127.0.0.1:5337/tests/mockups/style-lab/?style=quiet#new) bends a faint field of dots.
 
 ## Conversation layouts

@@ -22,7 +22,6 @@ export function inkFlow(width: number, height: number) {
   const nextU = grid();
   const nextV = grid();
   const divergence = grid();
-  const curl = grid();
   const pressure = grid();
 
   // Leave a still border around the field for neighbour samples.
@@ -41,11 +40,10 @@ export function inkFlow(width: number, height: number) {
     });
 
     // Correct for compression so a stroke pushes the wash aside instead of
-    // swallowing it. Feed some rotation back into small, dissipating eddies.
+    // swallowing it.
     const n = columns;
     sweep((i) => {
       divergence[i] = (nextU[i + 1]! - nextU[i - 1]! + nextV[i + n]! - nextV[i - n]!) / 2;
-      curl[i] = (nextV[i + 1]! - nextV[i - 1]! - nextU[i + n]! + nextU[i - n]!) / 2;
     });
     for (let pass = 0; pass < 8; pass++) {
       sweep((i) => {
@@ -54,13 +52,10 @@ export function inkFlow(width: number, height: number) {
         pressure[i] = (horizontal + vertical - divergence[i]!) / 4;
       });
     }
-    const drag = 0.972 ** dt;
+    const drag = 0.958 ** dt;
     sweep((i) => {
-      const dx = Math.abs(curl[i + 1]!) - Math.abs(curl[i - 1]!);
-      const dy = Math.abs(curl[i + n]!) - Math.abs(curl[i - n]!);
-      const spin = (0.22 * dt * curl[i]!) / (Math.sqrt(dx * dx + dy * dy) + 0.03);
-      u[i] = (nextU[i]! - (pressure[i + 1]! - pressure[i - 1]!) / 2 + spin * dy) * drag;
-      v[i] = (nextV[i]! - (pressure[i + n]! - pressure[i - n]!) / 2 - spin * dx) * drag;
+      u[i] = (nextU[i]! - (pressure[i + 1]! - pressure[i - 1]!) / 2) * drag;
+      v[i] = (nextV[i]! - (pressure[i + n]! - pressure[i - n]!) / 2) * drag;
     });
   }
 

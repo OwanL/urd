@@ -6,6 +6,10 @@ From `source/ui`, run `npm exec -- vite --host 127.0.0.1 --port 5337 --strictPor
 
 Try switching tabs with a draft, opening the model picker and narrowing the window. Open a sample prompt to try the inline editor, then **Cancel**. **Reset** reloads the samples. The preview uses an in-page fixture, not a Urd server. It doesn't send prompts, save edits or settings, or access real chats.
 
+## Background only
+
+[Try the background on New chat](http://127.0.0.1:5337/tests/mockups/style-lab/?style=quiet#new). This preview omits the comparison bar and uses the current workspace. Move the pointer or tap in the empty space. The pattern stays still at rest, fades while drafting, and disappears as messages fill the chat. Reduced motion and forced colours turn it off.
+
 ## Conversation layouts
 
 - **Spine** puts each prompt on a continuous reading line, with the latest turn filled in. The input sits at the same reading edge.

@@ -1,10 +1,10 @@
-#app {
+#app:has(> .lab-bar) {
   --lab-height: 49px;
   display: flex;
   flex-direction: column;
 }
 
-#app > .workspace {
+#app > .lab-bar + .workspace {
   min-height: 0;
   flex: 1;
   /* Leave room for the comparison bar when the onscreen keyboard opens. */
@@ -129,7 +129,7 @@
 
 /* Give the path its own row instead of truncating it beside the label. */
 @media (max-width: 380px) {
-  :root:not([data-style="current"]) .chat-working-directory-value {
+  :root:not([data-style="current"]) .lab-bar + .workspace .chat-working-directory-value {
     grid-column: 1 / -1;
   }
 }

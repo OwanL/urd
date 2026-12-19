@@ -241,7 +241,7 @@ void test("the composer follows the keyboard without losing the draft or transcr
   assert.ok(await input.evaluate((el) => el === document.activeElement));
 });
 
-void test("narrow workspaces can switch directly to a background chat without growing the strip", async (t) => {
+void test("mobile chat titles open one menu instead of a scrolling tab strip", async (t) => {
   const running = chatId(2);
   const other = chatId(3);
   const longTitle = "Review the mobile navigation and simplify the chat header";
@@ -249,25 +249,48 @@ void test("narrow workspaces can switch directly to a background chat without gr
   host.status(running, "running");
   host.retitle(other, longTitle);
   host.status(chatId(4), "waiting", true);
-  const { page, url } = await host.view(other);
+  host.pin(chatId(1));
+  const { page, url } = await host.view(other, { mobile: true });
   await page.setViewportSize({ width: 320, height: 480 });
   await page.goto(url);
-  const picker = page.getByRole("button", { name: "Open chats: 4" });
+  const picker = page.getByRole("button", { name: /Open chats/ });
   const menu = page.getByRole("menu", { name: "Open chats" });
-  await page.getByRole("tab", { name: longTitle, selected: true }).waitFor();
-  await picker.click();
+  await picker.getByText(longTitle).waitFor();
+  assert.equal(await page.getByRole("tablist").count(), 0);
+  assert.equal(await page.getByRole("button", { name: /Working sessions/ }).count(), 0);
+  assert.ok(
+    await page
+      .locator(".top-strip")
+      .evaluate((header) => header.scrollWidth === header.clientWidth && header.clientHeight <= 48),
+  );
+  await picker.getByText(longTitle).tap();
+  await menu.getByRole("menuitem", { name: /Pinned Chat 1/ }).waitFor();
   await menu.getByRole("menuitem", { name: /Chat 4 Answer needed/ }).waitFor();
   assert.equal(await menu.locator('[aria-current="true"]').innerText(), longTitle);
   await menu.getByRole("menuitem", { name: "Chat 2 Running" }).click();
-  await page.getByRole("tab", { name: /Chat 2/, selected: true }).waitFor();
-  assert.ok(await page.locator(".chat-tabs").evaluate((el) => el.clientHeight <= 48));
+  await picker.getByText("Chat 2").waitFor();
   await picker.press("Enter");
   assert.equal(await menu.getByRole("menuitem").count(), 4);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  await page.getByRole("tab", { name: longTitle, selected: true }).waitFor();
-  await page.setViewportSize({ width: 768, height: 480 });
-  assert.equal(await picker.isVisible(), false);
+  await picker.getByText(longTitle).waitFor();
+  await page.getByRole("button", { name: "New chat", exact: true }).tap();
+  await picker.getByText("Open chats").tap();
+  await menu.getByRole("menuitem", { name: /Pinned Chat 1/ }).tap();
+  await picker.getByText("Chat 1").waitFor();
+  await page.getByRole("button", { name: "Actions for Chat 1" }).tap();
+  await page.getByRole("menuitem", { name: "Unpin tab" }).waitFor();
+  await page.keyboard.press("Escape");
+  await picker.press("ArrowDown");
+  await menu.waitFor();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Enter");
+  await menu.waitFor();
+  await page.setViewportSize({ width: 601, height: 480 });
+  await menu.waitFor({ state: "hidden" });
+  assert.equal(await picker.count(), 0);
+  await page.getByRole("tab", { name: longTitle }).waitFor();
+  assert.equal(await page.getByRole("tab").count(), 3);
 });
 
 void test("narrow Settings keeps one scrollable row and reveals the selected category on reopen", async (t) => {

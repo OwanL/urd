@@ -1,7 +1,7 @@
 import { isBusySessionStatus, type PendingQuestionStatus } from "./SessionActivity.ts";
 import { tabGroup, type TabGroup } from "./tabs/TabOrder.ts";
 
-export interface TabActivity {
+interface TabActivity {
   statuses: Readonly<Record<string, string | undefined>>;
   questionStatuses: Readonly<Record<string, PendingQuestionStatus | undefined>>;
 }
@@ -14,6 +14,7 @@ export function projectWorkspaceTabs(
   layoutKnown: boolean,
   { statuses, questionStatuses }: TabActivity,
   exposedTabId: string | null,
+  presentation: "strip" | "menu" = "strip",
 ) {
   if (!layoutKnown) return { visibleTabs: openTabs, workingTabs: [], workingTabId: null };
 
@@ -23,7 +24,7 @@ export function projectWorkspaceTabs(
   for (const id of openTabs) {
     const group = tabGroup(pinnedTabs.has(id), !!questionStatuses[id]);
     const working = id !== exposedTabId && group === "regular" && isBusySessionStatus(statuses[id]);
-    if (working) {
+    if (presentation === "strip" && working) {
       workingTabs.push(id);
       if (id !== activeId) continue;
       workingTabId = id;

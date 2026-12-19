@@ -11,6 +11,7 @@ import { Icon } from "../../controls/Icon.tsx";
 import { IconButton } from "../../controls/IconButton.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { isBusySessionStatus, type PendingQuestionStatus } from "../SessionActivity.ts";
+import { ChatSwitcher } from "./ChatSwitcher.tsx";
 import { PinnedTabAvatar } from "./PinnedTabAvatar.tsx";
 import { SubagentMenu, useSubagentMenu } from "./SubagentMenu.tsx";
 import { TabContextMenu } from "./TabContextMenu.tsx";
@@ -21,7 +22,7 @@ import { useTabMotion } from "./useTabMotion.ts";
 import { WorkingSessionsMenu, type WorkingSessionsMode } from "./WorkingSessionsMenu.tsx";
 import "./chat-tabs.css";
 
-interface ChatTab {
+export interface ChatTab {
   id: string;
   title: string;
   pinned: boolean;
@@ -34,6 +35,7 @@ interface ChatTab {
 }
 
 export interface ChatTabsProps {
+  compact?: boolean;
   tabs: readonly ChatTab[];
   activeId: string | null;
   animateChanges?: boolean;
@@ -86,6 +88,7 @@ const arrangementGroup = (tab: ChatTab) => tabGroup(tab.pinned, !!tab.questionSt
 const tabButtonId = (id: string) => `tab-${id}`;
 
 export function ChatTabs({
+  compact = false,
   tabs,
   activeId,
   animateChanges = true,
@@ -149,7 +152,9 @@ export function ChatTabs({
       lastAttachment.current.exitWidth = departingWidth;
   }, [attachedTab, departingWidth]);
   const stripTabs = attachedTab ? tabs.filter((tab) => tab !== attachedTab) : tabs;
-  const stripIds = stripTabs.map((tab) => tab.id);
+  // The menu keeps keyboard ordering, but has no physical slots to drag or animate.
+  const slots = compact ? [] : stripTabs;
+  const stripIds = slots.map((tab) => tab.id);
   const tabOrder = attachedTab ? [attachedTab, ...stripTabs] : stripTabs;
   const [workingMenu, setWorkingMenu] = useState<WorkingSessionsMode>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -158,7 +163,7 @@ export function ChatTabs({
     anchor: RefObject<HTMLElement | null>;
   } | null>(null);
   const drag = useTabDrag(
-    stripTabs.map((tab) => ({ id: tab.id, group: arrangementGroup(tab) })),
+    slots.map((tab) => ({ id: tab.id, group: arrangementGroup(tab) })),
     (id, drop) => {
       if (!drop) {
         motion.captureReorder(id)?.(stripIds);
@@ -167,7 +172,7 @@ export function ChatTabs({
       reorder(id, drop.beforeId, true);
       focusTab(id);
     },
-    canArrange,
+    canArrange && !compact,
   );
   useLayoutEffect(() => {
     const strip = drag.strip.current;
@@ -190,7 +195,7 @@ export function ChatTabs({
 
   const focused = document.activeElement;
   const focusedTabId =
-    focused?.matches('[role="tab"]') && tabList.current?.contains(focused)
+    focused?.matches('[role="tab"], .chat-switcher') && tabList.current?.contains(focused)
       ? focused.closest<HTMLElement>(".chat-tab")?.dataset.tabId
       : null;
   useLayoutEffect(() => {
@@ -224,7 +229,7 @@ export function ChatTabs({
     launcher: workingToggle,
     ...(closingIds && { closingIds }),
     layout: JSON.stringify(
-      stripTabs.map(({ id, title, pinned, status, questionStatus }) => [
+      slots.map(({ id, title, pinned, status, questionStatus }) => [
         id,
         title,
         pinned,
@@ -237,11 +242,13 @@ export function ChatTabs({
     attached: attachedTab?.id ?? null,
     activeId,
     dragging,
-    enabled: animateChanges,
+    enabled: animateChanges && !compact,
   });
   const menuTab = target && tabs.find((tab) => tab.id === target.rootId);
-  const menuUnavailable = !!target && !isBusySessionStatus(menuTab?.status);
-  const contextTab = context && tabs.find((tab) => tab.id === context.id);
+  const menuUnavailable =
+    !!target && (!isBusySessionStatus(menuTab?.status) || (compact && target.rootId !== activeId));
+  const contextTab =
+    context && (!compact || context.id === activeId) && tabs.find((tab) => tab.id === context.id);
   useLayoutEffect(() => {
     if (dragging || menuUnavailable || workingMenu) closeMenu();
   }, [dragging, menuUnavailable, workingMenu, closeMenu]);
@@ -272,7 +279,9 @@ export function ChatTabs({
   }
 
   function selectedTab() {
-    return tabList.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+    return tabList.current?.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-selected="true"], .chat-switcher',
+    );
   }
 
   function restoreTabFocus() {
@@ -583,7 +592,11 @@ export function ChatTabs({
   }
 
   function navigateTabs(event: TargetedKeyboardEvent<HTMLDivElement>) {
-    if (dragging || !(event.target instanceof HTMLElement) || !event.target.matches('[role="tab"]'))
+    if (
+      dragging ||
+      !(event.target instanceof HTMLElement) ||
+      !event.target.matches('[role="tab"], .chat-switcher')
+    )
       return;
     const focused = event.target.closest<HTMLElement>(".chat-tab")?.dataset.tabId;
     if (event.altKey && event.shiftKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
@@ -625,22 +638,24 @@ export function ChatTabs({
     <div
       class={`chat-tab-bar${launcherVisible ? " has-working-sessions" : ""}${attachedTab ? " has-working-tab" : ""}`}
     >
-      <div class="working-sessions-anchor">
-        <WorkingSessionsMenu
-          anchor={workingToggle}
-          tabs={backgroundWorkingTabs}
-          hasAttachedTab={!!attachedTab}
-          metricsStore={metricsStore}
-          mode={workingMenu}
-          setMode={setWorkingMenu}
-          canHover={!dragging && !context}
-          {...(cycleTarget && { onCycle: () => openWorkingTab(cycleTarget, "launcher") })}
-          onOpen={(id) => openWorkingTab(id, "tab")}
-          focusFallback={restoreTabFocus}
-        />
-      </div>
+      {!compact && (
+        <div class="working-sessions-anchor">
+          <WorkingSessionsMenu
+            anchor={workingToggle}
+            tabs={backgroundWorkingTabs}
+            hasAttachedTab={!!attachedTab}
+            metricsStore={metricsStore}
+            mode={workingMenu}
+            setMode={setWorkingMenu}
+            canHover={!dragging && !context}
+            {...(cycleTarget && { onCycle: () => openWorkingTab(cycleTarget, "launcher") })}
+            onOpen={(id) => openWorkingTab(id, "tab")}
+            focusFallback={restoreTabFocus}
+          />
+        </div>
+      )}
       {/* The visual strip also contains close buttons and menus; the tablist owns only tabs. */}
-      {tabOrder.length > 0 && (
+      {!compact && tabOrder.length > 0 && (
         <div
           class="chat-tab-list-semantics"
           role="tablist"
@@ -655,29 +670,53 @@ export function ChatTabs({
         onClickCapture={drag.suppressClick}
         onKeyDown={navigateTabs}
       >
-        <div class="working-tab-slot" ref={workingSlot}>
-          {attachedTab ? (
-            renderTab(attachedTab, true)
-          ) : lastAttachment.current ? (
-            <div
-              class="working-tab-exit"
-              aria-hidden="true"
-              style={{ inlineSize: departingWidth ?? lastAttachment.current.exitWidth }}
-            >
-              <span class="tab-title">{lastAttachment.current.title}</span>
+        {compact ? (
+          <ChatSwitcher
+            tabs={tabs}
+            activeId={activeId}
+            unread={unread}
+            metricsStore={metricsStore}
+            openingId={opening?.tabId}
+            openingFailed={openingFailed}
+            onOpen={onOpen}
+            actionsOpen={!!contextTab}
+            onActions={(id, button) => {
+              if (contextTab) setContext(null);
+              else openTabMenu(id, button);
+            }}
+            onShow={() => {
+              closeMenu();
+              setContext(null);
+            }}
+            onClose={(id) => void closeTab(id)}
+          />
+        ) : (
+          <>
+            <div class="working-tab-slot" ref={workingSlot}>
+              {attachedTab ? (
+                renderTab(attachedTab, true)
+              ) : lastAttachment.current ? (
+                <div
+                  class="working-tab-exit"
+                  aria-hidden="true"
+                  style={{ inlineSize: departingWidth ?? lastAttachment.current.exitWidth }}
+                >
+                  <span class="tab-title">{lastAttachment.current.title}</span>
+                </div>
+              ) : null}
             </div>
-          ) : null}
-        </div>
-        <div class="chat-tabs-frame">
-          <div
-            class="chat-tabs"
-            ref={drag.strip}
-            onScroll={(event) => updateTabStripEdges(event.currentTarget)}
-            onWheel={dragging ? undefined : scrollTabs}
-          >
-            {stripTabs.map((tab) => renderTab(tab))}
-          </div>
-        </div>
+            <div class="chat-tabs-frame">
+              <div
+                class="chat-tabs"
+                ref={drag.strip}
+                onScroll={(event) => updateTabStripEdges(event.currentTarget)}
+                onWheel={dragging ? undefined : scrollTabs}
+              >
+                {slots.map((tab) => renderTab(tab))}
+              </div>
+            </div>
+          </>
+        )}
         {context && contextTab && !dragging && (
           <TabContextMenu
             key={context.id}

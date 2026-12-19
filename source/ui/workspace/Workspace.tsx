@@ -18,9 +18,9 @@ import { settleComposerHeight } from "../chat/composer/useComposerSizing.ts";
 import { WorkspacePersistence } from "./WorkspacePersistence.ts";
 import { emptyWorkspaceCommandState, WorkspaceCommands } from "./WorkspaceCommands.ts";
 import type { WorkspaceCommandState } from "./WorkspaceCommands.ts";
-import { ChatSwitcher } from "./tabs/ChatSwitcher.tsx";
 import { ChatTabs } from "./tabs/ChatTabs.tsx";
 import { savedTabMoveAnchor } from "./tabs/TabOrder.ts";
+import { useCompactTabs } from "./tabs/useCompactTabs.ts";
 import { WorkspaceChatPane } from "./WorkspaceChatPane.tsx";
 import { useWorkspaceViewport } from "./useWorkspaceViewport.ts";
 import {
@@ -279,6 +279,7 @@ export function Workspace({
   // Keep the exposed tab in the strip during retries, even if its run is busy.
   const shownTabs =
     showingAcceptedDraft && !promotedFailed ? openTabs.filter((id) => id !== promotedId) : openTabs;
+  const tabPresentation = useCompactTabs() ? "menu" : "strip";
   const { visibleTabs, workingTabs, workingTabId } = projectWorkspaceTabs(
     shownTabs,
     shownActiveId,
@@ -286,6 +287,7 @@ export function Workspace({
     layout !== null && !tabView?.readFailed,
     events,
     promotedFailed ? promotedId : null,
+    tabPresentation,
   );
   const { recordVisibleStrip, selectAfterTabDisappears } = navigation;
   useLayoutEffect(() => {
@@ -432,6 +434,8 @@ export function Workspace({
     <main ref={viewport} class="workspace">
       <header class="top-strip">
         <ChatTabs
+          key={tabPresentation}
+          compact={tabPresentation === "menu"}
           tabs={visibleTabs.map((id) => ({
             id,
             title: chats[id]?.title ?? "Chat",
@@ -480,16 +484,6 @@ export function Workspace({
           }
           emptyFocusTarget={newChatButton}
         />
-        {shownTabs.length > 0 && (
-          <ChatSwitcher
-            tabs={shownTabs}
-            activeId={shownActiveId}
-            pinned={pinnedTabs}
-            title={(id) => chats[id]?.title ?? "Chat"}
-            activity={events}
-            onOpen={(id) => inspect(id, [])}
-          />
-        )}
         {providerWarningVisible(providerHealth) && (
           <ProviderHealthWarning health={providerHealth} focusFallback={settingsAnchor} />
         )}

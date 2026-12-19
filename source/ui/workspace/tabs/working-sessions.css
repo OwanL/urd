@@ -209,18 +209,6 @@
   text-underline-offset: 3px;
 }
 
-@media (max-width: 600px) {
-  .chat-tab-bar {
-    /* Leave one pinned tab visible beside the joined chat. */
-    --working-tab-limit: clamp(34px, 100cqi - 86px, 180px);
-  }
-
-  .working-tab-slot [role="tab"] > .tab-end-slot {
-    flex-basis: 16px;
-    margin: 0 4px;
-  }
-}
-
 @media (pointer: coarse) {
   .working-sessions-toggle,
   .working-tab-slot .chat-tab.is-active,

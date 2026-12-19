@@ -31,9 +31,15 @@ bucket and directory recovery.
 
 The workspace has closable, reorderable tabs, transcript, model and reasoning
 selectors, one contextual play/stop control and integrated [provider settings](../features/providers.md).
-Tabs take the header's remaining width beside New chat, Settings and Snoozed chats. Each tab fits within
-its scroll strip; activation, title changes and strip resizing reveal the active tab without fighting
-a drag. Tabs have a preferred width of 180px and truncate long titles.
+At widths up to 600px the current chat title and chevron open a single menu instead of a scrolling
+strip and separate Working sessions control. The menu includes pinned chats, unanswered questions
+and running chats with their available metrics. Tap the title or press Arrow Down to open it;
+Escape returns focus. Tap **…** beside the title or press Shift+F10 for actions such as Pin,
+Snooze and Close. From New chat, **Open chats** appears when there are chats to return to.
+
+On wider screens tabs take the header's remaining width beside New chat, Settings and Snoozed chats.
+Each tab fits within its scroll strip; activation, title changes and strip resizing reveal the active
+tab without fighting a drag.
 Tab arrivals and moves settle with the same short squash and rebound, including selection,
 keyboard reorder, and moves to and from Working sessions. A dragged tab follows its pointer
 directly; crossed neighbors give way and spring back. The held tab compresses against the edge

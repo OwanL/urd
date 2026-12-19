@@ -383,9 +383,9 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     assert.deepEqual(await action.boundingBox(), actionBox);
   });
 
-  void test("touch and wheel scroll tabs without activation; drag cancellation leaves keyboard reorder usable", async (t) => {
+  void test("touch and wheel scroll wide-layout tabs without activation; drag cancellation leaves keyboard reorder usable", async (t) => {
     const page = await tabScroll.newPage(t, {
-      viewport: { width: 500, height: 300 },
+      viewport: { width: 768, height: 300 },
       hasTouch: true,
       isMobile: true,
       reducedMotion: "reduce",

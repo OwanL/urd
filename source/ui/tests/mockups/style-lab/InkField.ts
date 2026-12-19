@@ -1,126 +1,160 @@
-// On phones the path through the painting runs above and below the overview
-// instead of around its left and right edges.
-function paintScene(ctx: CanvasRenderingContext2D, image: HTMLImageElement, scale: number) {
+import { cell, inkFlow } from "./InkFlow.ts";
+import { inkWash, noise } from "./InkWash.ts";
+
+type Point = { x: number; y: number };
+export type InkEvent = OffscreenCanvas | { width: number; height: number } | Point;
+
+function drawInk(ctx: OffscreenCanvasRenderingContext2D) {
   const { width, height } = ctx.canvas;
-  ctx.fillStyle = "#050505";
-  ctx.fillRect(0, 0, width, height);
-  const layout = getComputedStyle(ctx.canvas).getPropertyValue("--ink-layout").trim();
-  const side = Math.min(width / 2, height);
-  const stacked = layout === "stacked";
-  // The lantern sits 38% of a half-panel from the centre. Keep it clear of the text.
-  const gap = layout === "wide" ? Math.max(0, 210 * scale - 0.38 * side) : 0;
-  if (!stacked && !gap) {
-    ctx.drawImage(image, width / 2 - side, height - side, 2 * side, side);
-    return;
-  }
+  const wash = inkWash(width, height);
+  let ink = wash.pigment;
+  let next = new Float32Array(ink.length);
+  const flow = inkFlow(width, height);
+  const { columns, rows, u, v } = flow;
+  let previous: Point | undefined;
+  let phase = Math.random() * 100;
 
-  // Feather the cut edges when we need to separate the two groups to fit.
-  const size = stacked ? Math.min(width, height / 2 - 32 * scale) : side;
-  if (size <= 0) return;
-  const half = image.naturalWidth / 2;
-  for (const right of [false, true]) {
-    const x = stacked ? (right ? width - size : 0) : width / 2 + (right ? gap : -gap - size);
-    const y = stacked && !right ? 0 : height - size;
-    ctx.drawImage(image, right ? half : 0, 0, half, image.naturalHeight, x, y, size, size);
-    const fade = ctx.createLinearGradient(right ? x : x + size, 0, x + size / 2, 0);
-    fade.addColorStop(0, "#050505");
-    fade.addColorStop(0.69, "#05050500");
-    ctx.fillStyle = fade;
-    ctx.fillRect(x - 1, y, size + 2, size);
-  }
-}
+  // Give the outer edges an initial current. This dies away even if the
+  // pointer never enters the chat.
+  flow.sweep((i, x, y) => {
+    const t = width > height ? x / columns : y / rows;
+    const strength = Math.max(0, Math.abs(t - 0.5) * 3 - 0.2);
+    u[i] = (noise(x * 0.045, y * 0.045) * 2 + noise(x * 0.175, y * 0.175) * 0.45) * strength;
+    v[i] =
+      (noise(x * 0.045 + 213, y * 0.045) * 2 + noise(x * 0.175 + 36, y * 0.175) * 0.45) * strength;
+  });
 
-// Tile two scales of noise along the diagonal of the brushwork. Cache the
-// offsets so a frame just slides the texture past the pointer and samples it.
-function windField() {
-  const noise = Float32Array.from({ length: 32 * 32 }, () => Math.random() - 0.5);
-  function sample(x: number, y: number, columns: number, rows: number) {
-    const at = (i: number, j: number) => noise[(j & (rows - 1)) * 32 + (i & (columns - 1))]!;
-    const i = Math.floor(x);
-    const j = Math.floor(y);
-    const u = (x - i) ** 2 * (3 - 2 * (x - i));
-    const v = (y - j) ** 2 * (3 - 2 * (y - j));
-    const a = at(i, j) * (1 - u) + at(i + 1, j) * u;
-    const b = at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u;
-    return a + (b - a) * v;
-  }
-  const slide = new Float32Array(256 * 256);
-  const lift = new Float32Array(slide.length);
-  for (let y = 0; y < 256; y++) {
-    for (let x = 0; x < 256; x++) {
-      const wash = sample(x / 64, y / 32, 4, 8);
-      const grain = sample(x / 16, y / 8 + wash * 2, 16, 32);
-      const stroke = Math.sin((y * Math.PI) / 32 + wash * 6 + grain * 2);
-      const i = y * 256 + x;
-      slide[i] = 0.09 + wash * 0.17 + grain * 0.14 + stroke * 0.127;
-      lift[i] = slide[i]! * 0.29 + wash * 0.16 - grain * 0.06;
-    }
-  }
-  return { slide, lift };
-}
-
-let wind: ReturnType<typeof windField> | undefined;
-
-export function drawInk(ctx: CanvasRenderingContext2D, scale: number, image: HTMLImageElement) {
-  paintScene(ctx, image, scale);
-  const { width, height } = ctx.canvas;
-  const { slide, lift } = (wind ??= windField());
-  const reach = Math.ceil(Math.min(206 * scale, width * 0.4, height * 0.46));
-  const radius = Math.ceil(reach * 0.72);
-  const original = ctx.getImageData(0, 0, width, height);
-  const patch = ctx.createImageData(2 * reach, 2 * radius);
-  const source = original.data;
-  const pixels = patch.data;
-  let left = 0;
-  let top = 0;
-
-  // Sample the untouched painting, not the previous frame. Reuse one small
-  // patch and put the original pixels back exactly when the ink settles.
-  return (x: number, y: number, pressure: number, time: number) => {
-    ctx.putImageData(original, 0, 0, left, top, patch.width, patch.height);
-    if (!pressure) return;
-    left = Math.round(x * scale) - reach;
-    top = Math.round(y * scale) - radius;
-    const drift = time * 0.05;
-    for (let row = 0; row < patch.height; row++) {
-      const py = row + top;
-      if (py < 0 || py >= height) continue;
-      const dy = (row - radius) / radius;
-      for (let col = 0; col < patch.width; col++) {
-        const px = col + left;
-        if (px < 0 || px >= width) continue;
-        const dx = (col - reach) / reach;
-        const weight = Math.max(0, 1 - dx * dx - dy * dy);
-        const pull = pressure * weight * weight * reach;
-        const u = px / scale - drift;
-        const v = (py + px * 0.29) / scale;
-        const band = (Math.floor(v) & 255) * 256;
-        const i = band + (Math.floor(u) & 255);
-        const j = band + ((Math.floor(u) + 1) & 255);
-        const t = u - Math.floor(u);
-        const shift = pull * (slide[i]! + t * (slide[j]! - slide[i]!));
-        const rise = pull * (lift[i]! + t * (lift[j]! - lift[i]!));
-        const sx = Math.max(0, Math.min(width - 1, px - shift));
-        const sy = Math.max(0, Math.min(height - 1, py + rise));
-
-        // Interpolate between pixels so fine strokes don't jump as they settle.
-        const from = (Math.floor(sy) * width + Math.floor(sx)) * 4;
-        const to = (row * patch.width + col) * 4;
-        const light = 1 + Math.abs(shift) / reach;
-        const right = sx < width - 1 ? from + 4 : from;
-        const below = sy < height - 1 ? width * 4 : 0;
-        const fx = sx - Math.floor(sx);
-        const fy = sy - Math.floor(sy);
-        for (let channel = 0; channel < 3; channel++) {
-          const a = from + channel;
-          const b = right + channel;
-          const upper = source[a]! * (1 - fx) + source[b]! * fx;
-          const lower = source[a + below]! * (1 - fx) + source[b + below]! * fx;
-          pixels[to + channel] = (upper + (lower - upper) * fy) * light;
-        }
-        pixels[to + 3] = 255;
+  function stroke(point: Point, start: boolean) {
+    const { x, y } = point;
+    const from =
+      !previous || start || Math.hypot(x - previous.x, y - previous.y) > 150 ? point : previous;
+    const tap = from === point;
+    previous = point;
+    const dx = x - from.x;
+    const dy = y - from.y;
+    const length = Math.hypot(dx, dy);
+    const radius = 19 + 19 / (1 + length * 0.17);
+    const pull = Math.min(1.1, 7 / (length + 0.01)) * 0.46;
+    const left = Math.max(0, Math.floor(Math.min(x, from.x) - radius * 2.5));
+    const right = Math.min(width, Math.ceil(Math.max(x, from.x) + radius * 2.5));
+    const top = Math.max(0, Math.floor(Math.min(y, from.y) - radius * 2.5));
+    const bottom = Math.min(height, Math.ceil(Math.max(y, from.y) + radius * 2.5));
+    // Distance to a segment, not just the latest pointer position: quick
+    // flicks pull a narrow continuous line, slow strokes pool more pigment.
+    const along = (px: number, py: number) =>
+      Math.max(
+        0,
+        Math.min(1, ((px - from.x) * dx + (py - from.y) * dy) / Math.max(0.01, length * length)),
+      );
+    for (let py = top; py < bottom; py++) {
+      for (let px = left; px < right; px++) {
+        const t = along(px, py);
+        const r2 = ((px - from.x - t * dx) ** 2 + (py - from.y - t * dy) ** 2) / (radius * radius);
+        if (r2 > 2) continue;
+        const grain =
+          noise(px * 0.114, py * 0.114) * 0.107 +
+          noise(px * 0.034 + phase * 0.05, py * 0.034) * 0.43;
+        const wet = Math.min(
+          0.9,
+          Math.max(0, 1 - r2 + grain) * (tap ? 0.88 : 0.52 + length * 0.018),
+        );
+        const dye = 0.66 + 0.34 * Math.sin(phase * 0.24 + 15 * r2 + 1.2 * grain) + grain * 1.16;
+        const i = py * width + px;
+        ink[i] = ink[i]! * (1 - wet) + wet * dye;
       }
     }
-    ctx.putImageData(patch, left, top);
+
+    const vx = tap ? 5 * Math.cos(phase * 0.07) : dx * pull;
+    const vy = tap ? 5 * Math.sin(phase * 0.07) : dy * pull;
+    for (let row = Math.floor(top / cell); row * cell < bottom; row++) {
+      for (let col = Math.floor(left / cell); col * cell < right; col++) {
+        const t = along(col * cell, row * cell);
+        const rx = (col * cell - from.x - dx * t) / radius;
+        const ry = (row * cell - from.y - dy * t) / radius;
+        const force = Math.exp(-0.39 * (rx * rx + ry * ry));
+        const spin =
+          (tap ? 6 : 0) + 1.8 * Math.sin(phase * 0.17) + 2.2 * noise(col * 0.17, row * 0.17);
+        const i = (row + 1) * columns + col + 1;
+        u[i] = u[i]! + force * (vx - ry * spin + noise(col * 0.32 + phase * 0.09, row * 0.32) * 5);
+        v[i] =
+          v[i]! + force * (vy + rx * spin + noise(col * 0.32, row * 0.32 + phase * 0.09 + 18) * 5);
+      }
+    }
+  }
+
+  ctx.putImageData(wash.paint(ink), 0, 0);
+  let still: OffscreenCanvas | undefined;
+  let restingInk: Float32Array | undefined;
+  let fade = 0;
+  return (dt: number, idle: number, point?: Point) => {
+    phase += dt;
+    if (point) {
+      if (!still) {
+        restingInk = ink.slice();
+        still = new OffscreenCanvas(width, height);
+        still.getContext("2d")!.drawImage(ctx.canvas, 0, 0);
+      }
+      stroke(point, idle > 90);
+      idle = 0;
+    }
+    flow.advance(dt);
+    flow.carry(ink, next, dt);
+    [ink, next] = [next, ink];
+    ctx.putImageData(wash.paint(ink), 0, 0);
+    if (!still || !restingInk) return idle < 1550;
+
+    // Dissolve the colours, not the density: reversing through the colour
+    // bands would make highlights flash as the water comes to rest.
+    fade = Math.max(0, (idle - 1250) / 1450, fade - dt / 9);
+    if (!fade) return true;
+    ctx.globalAlpha = Math.min(1, fade);
+    ctx.drawImage(still, 0, 0);
+    ctx.globalAlpha = 1;
+    if (fade < 1) return true;
+    fade = 0;
+    ink.set(restingInk);
+    flow.reset();
+    return false;
   };
 }
+
+let surface: OffscreenCanvas;
+let draw: ReturnType<typeof drawInk> | undefined;
+let pointer: Point | undefined;
+let frame = 0;
+let lastPaint = 0;
+let lastMove = 0;
+
+function animate(now: number) {
+  const elapsed = now - lastPaint;
+  if (draw && elapsed >= 14) {
+    const running = draw(Math.min(2, elapsed * 0.06), now - lastMove, pointer);
+    if (pointer) lastMove = now;
+    pointer = undefined;
+    lastPaint = now;
+    if (!running) {
+      frame = 0;
+      return;
+    }
+  }
+  frame = requestAnimationFrame(animate);
+}
+
+onmessage = ({ data }: MessageEvent<InkEvent>) => {
+  if (data instanceof OffscreenCanvas) {
+    surface = data;
+    return;
+  }
+  if ("width" in data) {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    pointer = undefined;
+    draw = undefined;
+    surface.width = data.width;
+    surface.height = data.height;
+    if (!data.width || !data.height) return;
+    draw = drawInk(surface.getContext("2d", { alpha: false })!);
+    lastMove = lastPaint = performance.now();
+  } else pointer = data;
+  if (draw && !frame) frame = requestAnimationFrame(animate);
+};

@@ -6,7 +6,7 @@ import { ProviderClient } from "../../../providers/ProviderClient.ts";
 import { Workspace } from "../../../workspace/Workspace.tsx";
 import { installPreviewServer } from "../session-fold/PreviewServer.ts";
 import { sessions, type Turn } from "../session-fold/Scenario.ts";
-import { QuietBackground } from "./QuietBackground.tsx";
+import { ChatBackground } from "./ChatBackground.tsx";
 import "./fjord.css";
 import "./folio.css";
 import "./relay.css";
@@ -21,7 +21,7 @@ const layouts = ["Spine", "Offset", "Halo", "Dock"];
 const illustrated = ["Fjord", "Folio", "Relay", "Bloom"];
 const query = new URL(location.href).searchParams;
 const requested = query.get("style");
-const quiet = requested === "quiet";
+const background = requested === "quiet" || requested === "ink";
 const designs =
   query.get("set") === "illustrated" || illustrated.some((name) => name.toLowerCase() === requested)
     ? illustrated
@@ -127,13 +127,13 @@ installPreviewServer({
     { ...sessions[1]!, title: "Release review" },
   ],
 });
-document.documentElement.dataset.style = quiet ? "quiet" : initial.toLowerCase();
+document.documentElement.dataset.style = background ? requested : initial.toLowerCase();
 startMotionPreference();
 render(
   <>
-    {!quiet && <StyleBar />}
+    {!background && <StyleBar />}
     <Workspace providerClient={new ProviderClient(new URL(location.href))} />
-    {quiet && <QuietBackground />}
+    {background && <ChatBackground design={requested} />}
   </>,
   document.getElementById("app")!,
 );

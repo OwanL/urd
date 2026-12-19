@@ -1,0 +1,75 @@
+:root:is([data-style="quiet"], [data-style="ink"]) {
+  /* Use only the space left after the last message and before the composer. */
+  .top-strip,
+  .transcript-messages {
+    anchor-name: --field-start;
+  }
+
+  .composer {
+    anchor-name: --field-end;
+  }
+
+  .chat-background {
+    position: absolute;
+    pointer-events: none;
+    z-index: -1;
+    inset: 48px 0 96px;
+    top: anchor(--field-start bottom);
+    bottom: anchor(--field-end top);
+    mask-image: linear-gradient(
+      transparent,
+      black min(80px, 28%),
+      black max(100% - 80px, 72%),
+      transparent
+    );
+    transition:
+      opacity 300ms ease,
+      visibility 300ms;
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  }
+
+  &:has(.transcript-empty) .quiet-field canvas {
+    mask-image: radial-gradient(ellipse 380px 172px, transparent 52%, black);
+  }
+
+  &:has(.composer-input:not(:placeholder-shown), .message-editor, .popover) .chat-background {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  &[data-reduced-motion] .chat-background {
+    display: none;
+  }
+
+  @supports not (top: anchor(--field-start bottom)) {
+    &:not(:has(.transcript-empty)) .chat-background {
+      display: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .chat-background {
+      display: none;
+    }
+  }
+}
+
+:root[data-style="ink"]:has(.transcript-empty) .ink-field canvas {
+  mask-image: radial-gradient(ellipse 284px 156px, transparent 34%, #0004 60%, black 86%);
+
+  --ink-layout: wide;
+
+  @media (width < 680px), (width < 940px) and (orientation: portrait) {
+    --ink-layout: stacked;
+    mask-image: linear-gradient(
+      black calc(50% - 106px),
+      transparent calc(50% - 56px) calc(50% + 56px),
+      black calc(50% + 106px)
+    );
+  }
+}

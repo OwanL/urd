@@ -8,7 +8,10 @@ Try switching tabs with a draft, opening the model picker and narrowing the wind
 
 ## Background only
 
-[Try the background on New chat](http://127.0.0.1:5337/tests/mockups/style-lab/?style=quiet#new). This preview omits the comparison bar and uses the current workspace. Move the pointer or tap in the empty space. The pattern stays still at rest, fades while drafting, and disappears as messages fill the chat. Reduced motion and forced colours turn it off.
+These previews use the current workspace without the comparison bar. Move the pointer or tap in empty space. Both backgrounds settle at rest, fade while drafting and disappear as messages fill the chat. Reduced motion and forced colours turn them off.
+
+- [Ink](http://127.0.0.1:5337/tests/mockups/style-lab/?style=ink#new) pulls the travellers and snow into windblown streaks. Try brushing across the lantern.
+- [Quiet](http://127.0.0.1:5337/tests/mockups/style-lab/?style=quiet#new) bends a faint field of dots.
 
 ## Conversation layouts
 

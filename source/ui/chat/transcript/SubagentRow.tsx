@@ -91,7 +91,7 @@ export function SubagentRow({
   const [now, setNow] = useState(Date.now);
   const root = useViewport(viewport);
   const live = useContext(LiveExecutionContext) === row.entry.entry.executionId;
-  const polledDetails = useSubagentCall(client, sessionId, row, visible);
+  const { details: polledDetails, fresh } = useSubagentCall(client, sessionId, row, visible);
   const boardTitle = child?.title?.trim() ?? "";
   const boardCostUsd = child?.costUsd ?? null;
   const boardCostPartial = child?.costPartial ?? false;
@@ -156,6 +156,7 @@ export function SubagentRow({
   );
   const waiting =
     live &&
+    fresh &&
     !settled &&
     currentDetails?.live === true &&
     currentDetails.waitingForBackgroundTools === true;
@@ -333,7 +334,7 @@ export function SubagentRow({
             {waiting ? (
               <RunActivityIndicator label={backgroundWaitLabel(currentDetails.backgroundTools)} />
             ) : !settled && (outcome === "running" || naming) ? (
-              <SubagentActivity details={live ? currentDetails : null} />
+              <SubagentActivity details={live ? currentDetails : null} fresh={fresh} />
             ) : (
               statusText[outcome]
             )}
@@ -344,18 +345,22 @@ export function SubagentRow({
   );
 }
 
-function SubagentActivity({ details }: { details: SubagentCall | null }) {
+function SubagentActivity({ details, fresh }: { details: SubagentCall | null; fresh: boolean }) {
   const activity = details?.activity;
-  if (!activity)
-    return details?.live && details.phaseLabel ? (
+  if (!activity) {
+    if (!details?.live || !details.phaseLabel) return null;
+    return fresh ? (
       <RunActivityIndicator label={details.phaseLabel} />
-    ) : null;
+    ) : (
+      `Last activity: ${details.phaseLabel}`
+    );
+  }
   if (activity.kind === "runningTool" || activity.kind === "lastTool")
     return (
       <ToolRowPreview
         name={activity.toolName ?? activity.text}
         label={activity.toolLabel ?? null}
-        running={activity.kind === "runningTool"}
+        running={fresh && details.live && activity.kind === "runningTool"}
       />
     );
   return activity.markdown ? (

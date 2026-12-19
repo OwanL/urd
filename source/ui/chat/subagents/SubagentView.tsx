@@ -96,7 +96,7 @@ export function SubagentView({
 
   const current = view?.id === id ? view : null;
   const activity =
-    active && connected && transcript.current && transcript.sessionFacts === "confirmed"
+    active && connected && transcript.sessionFacts === "confirmed"
       ? runActivity(transcript.ready)
       : null;
   return (

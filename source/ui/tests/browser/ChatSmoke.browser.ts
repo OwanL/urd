@@ -231,6 +231,61 @@ void test(
 );
 
 void test(
+  "scrolling away from the tail keeps subagent activity and queued input visible during the seek",
+  { timeout: 20_000 },
+  async (t) => {
+    const host = await getHost();
+    const id = await host.create();
+    const history = Array.from({ length: 100 }, (_, i) => `line-${i}`).join("\n");
+    const child = host.model.enqueueHeld(
+      { text: "Child report" },
+      (request) =>
+        request.tools?.some((tool) => tool.function?.name === "write") === true &&
+        !request.tools.some((tool) => tool.function?.name === "ask_user"),
+    );
+    const seek = deferred<void>();
+    t.after(() => {
+      seek.resolve();
+      child.release();
+    });
+    const run = await host.run(id, "Delegate", {
+      text: `\`\`\`text\n${history}\n\`\`\``,
+      toolCall: {
+        id: "call-child",
+        name: "subagent",
+        arguments: { bucket: "small", includeUserInput: false, task: "Check the history" },
+      },
+    });
+    await child.requested;
+    assert.equal(await host.run(id, "Check the conclusion too"), run);
+    const page = await host.browserPage(await chromium.newContext(t), id);
+    const preview = page.locator(".subagent-preview");
+    await preview.getByText("Waiting for model").waitFor();
+    const remove = page.getByRole("button", {
+      name: "Remove queued input: Check the conclusion too",
+    });
+    await remove.waitFor();
+    const watch = "**/api/events/*/transcript";
+    await page.route(watch, async (route) => {
+      await seek.promise;
+      await route.fallback();
+    });
+    const issued = page.waitForRequest(watch);
+    await page.locator(transcriptPort).hover();
+    await page.mouse.wheel(0, -12);
+    await issued;
+    await afterPaint(page);
+    assert.equal(await preview.innerText(), "Waiting for model");
+    assert.ok(await remove.isVisible());
+    assert.ok(await remove.isDisabled());
+    seek.resolve();
+    child.release();
+    await waitForRun(host.client, id, run);
+    await preview.getByText("Waiting for model").waitFor({ state: "detached" });
+  },
+);
+
+void test(
   "a same-session seek keeps effort edits on the confirmed model without rereading the queue",
   { timeout: 20_000 },
   async (t) => {

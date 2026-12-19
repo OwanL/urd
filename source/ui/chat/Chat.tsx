@@ -370,7 +370,8 @@ export function Chat({
     state.selectedProviderUnavailable && !executionPaused ? null : selection;
   const activeWork =
     watching && (executionStatus === "running" || executionStatus === "compacting");
-  const activity = activeWork ? runActivity(observed) : null;
+  // A new reading anchor changes the watch, not the confirmed execution.
+  const activity = activeWork ? runActivity(confirmed) : null;
   const retryAt = activeWork
     ? rateLimitRetryTime(executionStatus, indicatorSnapshot?.rateLimitRetryAt)
     : null;
@@ -585,11 +586,12 @@ export function Chat({
   }
 
   const renderPrepass: RenderPrepass | undefined =
-    snapshot &&
-    (snapshot.pendingResponse || snapshot.pendingInputs.some((input) => input.isClaimed))
+    indicatorSnapshot &&
+    (indicatorSnapshot.pendingResponse ||
+      indicatorSnapshot.pendingInputs.some((input) => input.isClaimed))
       ? (entries, viewport) => (
           <PendingTranscript
-            snapshot={snapshot}
+            snapshot={indicatorSnapshot}
             entries={entries}
             viewport={viewport}
             context={statusContext}
@@ -619,7 +621,7 @@ export function Chat({
       <PendingInputQueue
         client={client}
         sessionId={sessionId}
-        snapshot={snapshot}
+        snapshot={indicatorSnapshot}
         commands={commands}
         queue={queue}
         ready={Boolean(observed)}
@@ -725,9 +727,11 @@ export function Chat({
             target={incoming?.target ?? { kind: "tail" }}
             position={live.position}
             active={active}
-            liveExecutionId={activity ? observed?.snapshot?.unsettledExecutionId : null}
+            liveExecutionId={activity ? confirmed?.snapshot?.unsettledExecutionId : null}
             activity={
-              providerWait.length || retryAt !== null ? null : quietPhase(activity, snapshot)
+              providerWait.length || retryAt !== null
+                ? null
+                : quietPhase(activity, confirmed?.snapshot)
             }
             seekingLatest={live.seekingLatest}
             drafts={live.ready?.drafts}

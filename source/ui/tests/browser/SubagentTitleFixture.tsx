@@ -97,7 +97,7 @@ function Fixture() {
         <button onClick={() => setLinkedChild(child)}>Create child</button>
       )}
       <button onClick={() => setSettled(true)}>Complete fixture</button>
-      {failed && <div style={{ marginTop: 500 }}>End of transcript</div>}
+      <div style={{ marginTop: 500 }}>End of transcript</div>
     </div>
   );
 }

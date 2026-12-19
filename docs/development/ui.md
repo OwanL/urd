@@ -422,9 +422,15 @@ The card shows a tool-specific preview and a **Raw** disclosure. Only **Show mor
 full transcript; the request is abortable and scoped to the call and its history revision.
 
 Subagent calls show the child title, model, context, elapsed assignment time and cost including
-descendants. Visible rows refresh pending titles and live metrics. The single preview line shows
-the latest tool as a muted, read-only tool row or the latest output. Background waits take priority;
-otherwise the standard activity line shows the current phase only when there is no preview.
+descendants. Visible rows refresh pending titles and live metrics. Scrolling changes the transcript
+watch, not the confirmed execution used by tool rows, activity lines and pending inputs. Input
+placement and queue commands still wait for the current window. Moving a subagent offscreen
+stops its detail reads. A quick return preserves the two-second polling schedule. If the last
+successful read is two intervals old or a refresh fails, the cached phase is labelled **Last
+activity** until another read confirms it.
+The single preview line shows the latest tool as a muted, read-only tool row or the latest output.
+Background waits take priority; otherwise the standard activity line shows the current phase only
+when there is no preview.
 Selecting a resolved child opens its read-only transcript within the primary tab, including after
 the child completes. The icon opens call details. Breadcrumbs
 navigate back to the primary or an ancestor, and nested children open in turn. The tab's agent menu

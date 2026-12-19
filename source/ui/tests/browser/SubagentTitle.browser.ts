@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test, { describe, type TestContext } from "node:test";
 import type { SubagentCall } from "../../sessions/SubagentCall.ts";
+import { deferred } from "../support/Deferred.ts";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+import { afterPaint } from "./TranscriptFrames.ts";
 
 const fixture = viteBrowserFixture("SubagentTitleFixture");
 const callUrl = "**/api/sessions/parent/subagents/by-call/request/call";
@@ -55,6 +57,9 @@ void describe("subagent title", { concurrency: 2 }, () => {
     await starting.waitFor();
     assert.equal(await surface.getAttribute("data-subagent-state"), "naming");
     await starting.focus();
+    // The placeholder appears before the first response schedules its title retry.
+    const phase = surface.getByRole("status");
+    await phase.getByText("Waiting for model", { exact: true }).waitFor();
     const poll = (duration: number) =>
       Promise.all([page.waitForResponse(callUrl), page.clock.runFor(duration)]);
     await poll(1_000);
@@ -66,8 +71,6 @@ void describe("subagent title", { concurrency: 2 }, () => {
     await renamed.waitFor();
     assert.equal(await renamed.evaluate((button) => document.activeElement === button), true);
     assert.equal(await surface.getAttribute("data-subagent-state"), "running");
-    const phase = surface.getByRole("status");
-    await phase.getByText("Waiting for model", { exact: true }).waitFor();
     await phase.locator(".run-activity-sweep").waitFor({ state: "attached" });
     unavailable = true;
     await poll(3_000);
@@ -80,6 +83,57 @@ void describe("subagent title", { concurrency: 2 }, () => {
     const settledReads = reads;
     await page.clock.runFor(5_000);
     assert.equal(reads, settledReads, "polling stops after the call is no longer live");
+  });
+
+  void test("scrolling keeps recent activity and revalidates older phases on return", async (t) => {
+    const { page, url } = await setup(t);
+    page.setDefaultTimeout(3_000);
+    const refresh = deferred<void>();
+    const slowPoll = deferred<void>();
+    t.after(() => {
+      refresh.resolve();
+      slowPoll.resolve();
+    });
+    let reads = 0;
+    await page.route(callUrl, async (route) => {
+      const first = ++reads === 1;
+      if (reads === 2) await refresh.promise;
+      if (reads > 2) await slowPoll.promise;
+      await route.fulfill({
+        json: {
+          ...subagentCall("Child"),
+          startedAt: null,
+          phaseLabel: first ? "Reasoning" : "Writing response",
+        },
+      });
+    });
+    await page.goto(url);
+    const preview = page.locator(".subagent-preview");
+    const end = page.getByText("End of transcript");
+    await preview.getByText("Reasoning").waitFor();
+    await end.scrollIntoViewIfNeeded();
+    await afterPaint(page);
+    await preview.scrollIntoViewIfNeeded();
+    await afterPaint(page);
+    assert.equal(await preview.innerText(), "Reasoning");
+    assert.equal(reads, 1, "a quick return keeps the current poll interval");
+    await end.scrollIntoViewIfNeeded();
+    await afterPaint(page);
+    await page.clock.runFor(5_000);
+    assert.equal(reads, 1, "no extra poll on a quick return or while out of view");
+    const issued = page.waitForRequest(callUrl);
+    await preview.scrollIntoViewIfNeeded();
+    await issued;
+    assert.equal(await preview.innerText(), "Last activity: Reasoning");
+    assert.equal(await preview.getByRole("status").count(), 0);
+    refresh.resolve();
+    await preview.getByText("Writing response").waitFor();
+    const poll = page.waitForRequest(callUrl);
+    await page.clock.runFor(5_000);
+    await poll;
+    assert.equal(await preview.innerText(), "Last activity: Writing response");
+    slowPoll.resolve();
+    await preview.getByRole("status").getByText("Writing response").waitFor();
   });
 
   void test("child context warns at the same levels as the open meter", async (t) => {
@@ -175,18 +229,28 @@ void describe("subagent title", { concurrency: 2 }, () => {
     assert.equal(reads, 1);
   });
 
-  void test("a missing linked child does not trigger timed retries", async (t) => {
+  void test("a missing linked child drops cached activity without timed retries", async (t) => {
     const { page, url } = await setup(t);
     let reads = 0;
     await page.route(callUrl, (route) => {
-      reads++;
-      return route.fulfill({ status: 404 });
+      if (++reads > 1) return route.fulfill({ status: 404 });
+      return route.fulfill({
+        json: { ...subagentCall("Child"), startedAt: null, phaseLabel: "Reasoning" },
+      });
     });
-    const response = page.waitForResponse(callUrl);
     await page.goto(`${url}?projected`);
+    const preview = page.locator(".subagent-preview");
+    await preview.getByText("Reasoning").waitFor();
+    await page.getByText("End of transcript").scrollIntoViewIfNeeded();
+    await afterPaint(page);
+    await page.clock.runFor(3_000);
+    const response = page.waitForResponse(callUrl);
+    await preview.scrollIntoViewIfNeeded();
     await response;
+    await preview.getByText(/Reasoning/).waitFor({ state: "detached" });
+    assert.equal(await preview.innerText(), "");
     await page.clock.runFor(6_000);
-    assert.equal(reads, 1);
+    assert.equal(reads, 2);
   });
 
   void test("failed call shows its report without looking up a child, even after scrolling", async (t) => {

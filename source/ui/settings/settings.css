@@ -26,12 +26,14 @@
 }
 .settings-tabs {
   display: grid;
-  grid-template-columns: repeat(6, minmax(min-content, 1fr));
+  grid-template-columns: repeat(6, minmax(max-content, 1fr));
   flex: 0 0 auto;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
   border-bottom: 1px solid var(--border-subtle);
 }
 .settings-tabs button {
-  min-width: 0;
   min-height: 36px;
   padding: 4px 2px;
   border: 0;
@@ -39,12 +41,11 @@
   background: transparent;
   color: var(--text-secondary);
   font-weight: 500;
-  overflow-wrap: normal;
-  text-wrap: balance;
+  white-space: nowrap;
 }
-@media (max-width: 480px) {
-  .settings-tabs {
-    grid-template-columns: repeat(3, minmax(min-content, 1fr));
+@media (max-width: 600px) {
+  .settings-tabs button {
+    padding-inline: 14px;
   }
 }
 .settings-tabs button:hover,

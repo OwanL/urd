@@ -159,6 +159,62 @@ void test(
   },
 );
 
+void test("narrow workspaces can switch directly to a background chat without growing the strip", async (t) => {
+  const running = chatId(2);
+  const other = chatId(3);
+  const longTitle = "Review the mobile navigation and simplify the chat header";
+  const host = await startMembershipHost(t, [chatId(1), running, other, chatId(4)]);
+  host.status(running, "running");
+  host.retitle(other, longTitle);
+  host.status(chatId(4), "waiting", true);
+  const { page, url } = await host.view(other);
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.goto(url);
+  const picker = page.getByRole("button", { name: "Open chats: 4" });
+  const menu = page.getByRole("menu", { name: "Open chats" });
+  await page.getByRole("tab", { name: longTitle, selected: true }).waitFor();
+  await picker.click();
+  await menu.getByRole("menuitem", { name: /Chat 4 Answer needed/ }).waitFor();
+  assert.equal(await menu.locator('[aria-current="true"]').innerText(), longTitle);
+  await menu.getByRole("menuitem", { name: "Chat 2 Running" }).click();
+  await page.getByRole("tab", { name: /Chat 2/, selected: true }).waitFor();
+  assert.ok(await page.locator(".chat-tabs").evaluate((el) => el.clientHeight <= 48));
+  await picker.press("Enter");
+  assert.equal(await menu.getByRole("menuitem").count(), 4);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.getByRole("tab", { name: longTitle, selected: true }).waitFor();
+  await page.setViewportSize({ width: 768, height: 480 });
+  assert.equal(await picker.isVisible(), false);
+});
+
+void test("narrow Settings keeps one scrollable row and reveals the selected category on reopen", async (t) => {
+  const host = await startMembershipHost(t, []);
+  const { page, url } = await host.view("");
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.goto(url);
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  const row = page.getByRole("tablist", { name: "Settings categories" });
+  await settings.click();
+  assert.ok(
+    await row.evaluate((el) => {
+      const tops = [...el.children].map((tab) => tab.getBoundingClientRect().top);
+      return new Set(tops).size === 1 && el.scrollWidth > el.clientWidth;
+    }),
+  );
+  await row.getByRole("tab", { name: "Providers" }).press("End");
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await settings.click();
+  const builds = row.getByRole("tab", { name: "Builds", selected: true });
+  assert.ok(
+    await builds.evaluate((tab) => {
+      const bounds = tab.getBoundingClientRect();
+      const strip = tab.parentElement!.getBoundingClientRect();
+      return bounds.left >= strip.left - 1 && bounds.right <= strip.right + 1;
+    }),
+  );
+});
+
 void test("reload identifies the damaged draft and keeps the selected chat editable", async (t) => {
   const first = chatId(1);
   const second = chatId(2);

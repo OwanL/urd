@@ -18,6 +18,7 @@ import { settleComposerHeight } from "../chat/composer/useComposerSizing.ts";
 import { WorkspacePersistence } from "./WorkspacePersistence.ts";
 import { emptyWorkspaceCommandState, WorkspaceCommands } from "./WorkspaceCommands.ts";
 import type { WorkspaceCommandState } from "./WorkspaceCommands.ts";
+import { ChatSwitcher } from "./tabs/ChatSwitcher.tsx";
 import { ChatTabs } from "./tabs/ChatTabs.tsx";
 import { savedTabMoveAnchor } from "./tabs/TabOrder.ts";
 import { WorkspaceChatPane } from "./WorkspaceChatPane.tsx";
@@ -275,8 +276,10 @@ export function Workspace({
   }, [promotedFailed, promotedId, showingAcceptedDraft, stagingSession, sync]);
   // A promoted tab appears at reveal, or on failure so the user can retry it.
   // Keep the exposed tab in the strip during retries, even if its run is busy.
+  const shownTabs =
+    showingAcceptedDraft && !promotedFailed ? openTabs.filter((id) => id !== promotedId) : openTabs;
   const { visibleTabs, workingTabs, workingTabId } = projectWorkspaceTabs(
-    showingAcceptedDraft && !promotedFailed ? openTabs.filter((id) => id !== promotedId) : openTabs,
+    shownTabs,
     shownActiveId,
     pinnedTabs,
     layout !== null && !tabView?.readFailed,
@@ -475,6 +478,16 @@ export function Workspace({
           }
           emptyFocusTarget={newChatButton}
         />
+        {shownTabs.length > 0 && (
+          <ChatSwitcher
+            tabs={shownTabs}
+            activeId={shownActiveId}
+            pinned={pinnedTabs}
+            title={(id) => chats[id]?.title ?? "Chat"}
+            activity={events}
+            onOpen={(id) => inspect(id, [])}
+          />
+        )}
         {providerWarningVisible(providerHealth) && (
           <ProviderHealthWarning health={providerHealth} focusFallback={settingsAnchor} />
         )}

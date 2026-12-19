@@ -1,6 +1,6 @@
 import type { TargetedKeyboardEvent } from "preact";
 import type { RefObject } from "preact";
-import { useId, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { BuildsSettings } from "../build-management/BuildsSettings.tsx";
 import type { BuildsState } from "../build-management/useBuilds.ts";
 import { McpSettings } from "../mcp/McpSettings.tsx";
@@ -83,6 +83,9 @@ export function Settings({
   const workingDirectoryButton = useRef<HTMLButtonElement>(null);
   const tabButtons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
   const id = useId();
+  useLayoutEffect(() => {
+    if (open) tabButtons.current[tab]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [open, tab]);
   if (!open) return null;
 
   const close = (returnFocus: boolean) => {

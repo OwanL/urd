@@ -1,7 +1,7 @@
 import { isBusySessionStatus, type PendingQuestionStatus } from "./SessionActivity.ts";
 import { tabGroup, type TabGroup } from "./tabs/TabOrder.ts";
 
-interface TabActivity {
+export interface TabActivity {
   statuses: Readonly<Record<string, string | undefined>>;
   questionStatuses: Readonly<Record<string, PendingQuestionStatus | undefined>>;
 }

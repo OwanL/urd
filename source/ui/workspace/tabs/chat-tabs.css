@@ -317,8 +317,13 @@
   margin-inline-end: 0;
 }
 
+.chat-tab-bar.is-compact .chat-tabs {
+  overflow: clip;
+}
+
 .chat-tab-bar.is-compact .chat-tab:not(.is-pinned) {
   flex: 1;
+  max-width: none;
 }
 
 .chat-tab-bar.is-compact .tab-title {

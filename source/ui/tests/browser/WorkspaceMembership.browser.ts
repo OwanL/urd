@@ -281,39 +281,53 @@ void test("desktop keeps the full tab strip unless the window is narrow and phon
   }
 });
 
+async function holdTabSwitches(
+  t: TestContext,
+  { status = "idle", mobile = false, title = "Chat 2" } = {},
+) {
+  const host = await startMembershipHost(t, [chatId(1), chatId(2), chatId(3)]);
+  host.status(chatId(2), status);
+  host.retitle(chatId(2), title);
+  const { page, url } = await host.view(chatId(2), { mobile });
+  const resize = async (layout: "full" | "compact") => {
+    const compact = layout === "compact";
+    await page.setViewportSize(
+      mobile
+        ? { width: 800, height: compact ? 450 : 451 }
+        : { width: 520, height: compact ? 780 : 779 },
+    );
+    await afterPaint(page);
+  };
+  await resize("full");
+  await page.goto(url);
+  const bar = page.locator(".chat-tab-bar");
+  const active = bar.getByRole("tab", { name: title, selected: true });
+  await active.waitFor();
+  if (status === "running") await active.locator(".activity-dot").waitFor();
+  const finish = () =>
+    bar.evaluate((el) => {
+      for (const animation of el.getAnimations({ subtree: true }))
+        if (animation.effect?.getComputedTiming().iterations !== Infinity) animation.finish();
+    });
+  await finish();
+  // Hold the switch early enough for the selected tab to still overlap its neighbours.
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      const animation = animate.call(this, keyframes, options);
+      if (this.closest(".chat-tab-bar")) {
+        animation.pause();
+        animation.currentTime = Number(animation.effect?.getTiming().duration) / 8;
+      }
+      return animation;
+    };
+  });
+  return { host, page, bar, active, resize, finish };
+}
+
 for (const status of ["idle", "running"]) {
   void test(`the selected ${status} tab moves between layouts unless motion is reduced`, async (t) => {
-    const host = await startMembershipHost(t, [chatId(1), chatId(2)]);
-    host.status(chatId(2), status);
-    const { page, url } = await host.view(chatId(2));
-    const resize = async (height: number) => {
-      await page.setViewportSize({ width: 520, height });
-      await afterPaint(page);
-    };
-    await resize(779);
-    await page.goto(url);
-    const bar = page.locator(".chat-tab-bar");
-    const active = bar.getByRole("tab", { name: /Chat 2/, selected: true });
-    await active.waitFor();
-    if (status === "running") await active.locator(".activity-dot").waitFor();
-    const finish = () =>
-      bar.evaluate((el) => {
-        for (const animation of el.getAnimations({ subtree: true }))
-          if (animation.effect?.getComputedTiming().iterations !== Infinity) animation.finish();
-      });
-    await finish();
-    // Freeze each switch at the same point, independent of the browser's frame rate.
-    await page.evaluate(() => {
-      const animate = Element.prototype.animate;
-      Element.prototype.animate = function (keyframes, options) {
-        const animation = animate.call(this, keyframes, options);
-        if (this.closest(".chat-tab-bar")) {
-          animation.pause();
-          animation.currentTime = Number(animation.effect?.getTiming().duration) / 4;
-        }
-        return animation;
-      };
-    });
+    const { page, bar, active, resize, finish } = await holdTabSwitches(t, { status });
     const position = () =>
       active.evaluate((el) => {
         const tab = el.closest(".chat-tab")!;
@@ -322,12 +336,12 @@ for (const status of ["idle", "running"]) {
         return { left, width: Math.min(edge, right) - left };
       });
     const full = await position();
-    await resize(780);
+    await resize("compact");
     const expanding = await position();
     await finish();
     const compact = await position();
     assert.ok(full.width < expanding.width && expanding.width < compact.width);
-    await resize(779);
+    await resize("full");
     const shrinking = await position();
     assert.ok(full.width < shrinking.width && shrinking.width < compact.width);
     if (status === "idle") {
@@ -336,11 +350,98 @@ for (const status of ["idle", "running"]) {
     }
     await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
     assert.deepEqual(await position(), full, "enabling reduced motion settles the current switch");
-    await resize(780);
+    await resize("compact");
     assert.deepEqual(await position(), compact);
     assert.equal(await bar.evaluate((el) => el.getAnimations({ subtree: true }).length), 0);
   });
 }
+
+void test("compact tabs start at the original edges of wide and partially scrolled titles", async (t) => {
+  const { bar, active, resize, finish } = await holdTabSwitches(t, {
+    title:
+      "Review the mobile navigation and simplify the chat header before deploying to production",
+  });
+  const edges = () =>
+    active.evaluate((el) => {
+      const { left, right } = el.closest(".chat-tab")!.getBoundingClientRect();
+      return { left, right };
+    });
+  const full = await edges();
+  for (const offset of [0, 50, -50]) {
+    await bar.locator(".chat-tabs").evaluate((el, x) => (el.scrollLeft += x), offset);
+    const from = await edges();
+    assert.equal(from.left, full.left - offset);
+    await resize("compact");
+    await bar.evaluate((el) => {
+      for (const animation of el.getAnimations({ subtree: true })) animation.currentTime = 0;
+    });
+    assert.deepEqual(await edges(), from, "the first frame preserves the title and close position");
+    await finish();
+    const compact = await edges();
+    assert.ok(Math.abs(compact.left - full.left) <= 1);
+    assert.ok(compact.right < full.right);
+    await resize("full");
+    await finish();
+  }
+});
+
+void test("a press on a moving close button can complete or be cancelled", async (t) => {
+  const { host, page, bar, resize } = await holdTabSwitches(t);
+  const close = bar.getByRole("button", { name: "Close Chat 2" });
+  const full = await close.boundingBox();
+  await resize("compact");
+  await close.hover();
+  const pressed = await close.boundingBox();
+  // Resume just before the bar handles the press, not while aiming the pointer.
+  await bar.evaluate((el) => {
+    document.addEventListener(
+      "pointerdown",
+      () => {
+        for (const animation of el.getAnimations({ subtree: true })) animation.play();
+      },
+      { capture: true, once: true },
+    );
+  });
+  await page.mouse.down();
+  await afterPaint(page);
+  assert.deepEqual(await close.boundingBox(), pressed, "the button stays under the pointer");
+  await page.mouse.move(260, 100);
+  await page.mouse.up();
+  assert.deepEqual(host.closed, []);
+
+  await resize("full");
+  assert.notDeepEqual(await close.boundingBox(), full, "click before the switch finishes");
+  await close.click();
+  await bar.getByRole("tab", { name: /Chat 2/ }).waitFor({ state: "hidden" });
+  assert.deepEqual(host.closed, [chatId(2)]);
+});
+
+void test("a vertical drag on the shrinking selection does not reorder overlapping tabs", async (t) => {
+  const { page, bar, active, resize, finish } = await holdTabSwitches(t);
+  await resize("compact");
+  await finish();
+  await resize("full");
+  const neighbour = bar.getByRole("tab", { name: "Chat 3" });
+  const left = async () => (await neighbour.boundingBox())!.x;
+  const box = (await active.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  const start = await left();
+  await page.mouse.move(x, y + 8);
+  await bar.locator(".is-dragging").waitFor();
+  assert.equal(await left(), start);
+  await page.mouse.up();
+});
+
+void test("a touch tap reaches the close button during the switch to compact tabs", async (t) => {
+  const { host, bar, resize } = await holdTabSwitches(t, { mobile: true });
+  await resize("compact");
+  await bar.getByRole("button", { name: "Close Chat 2" }).tap();
+  await bar.getByRole("tab", { name: /Chat 2/ }).waitFor({ state: "hidden" });
+  assert.deepEqual(host.closed, [chatId(2)]);
+});
 
 void test("mobile keeps the active tab and working sessions beside the all-chats chevron", async (t) => {
   const running = chatId(2);

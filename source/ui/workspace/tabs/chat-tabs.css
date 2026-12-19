@@ -304,65 +304,57 @@
   width: 174px;
 }
 
-.chat-tab.compact-chat {
-  flex: 1;
-}
-
-.chat-switcher {
+.compact-chat {
+  position: relative;
   display: flex;
-  flex: 1;
   align-items: center;
-  gap: 6px;
+  flex: 1;
   min-width: 0;
-  height: 38px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-6);
-  background: transparent;
-  font-size: 13px;
-  text-align: start;
-  user-select: none;
+  gap: var(--strip-gap);
 }
 
-.chat-switcher:is(:hover, [aria-expanded="true"]) {
-  background: var(--surface-hover);
+.compact-chat .chat-tab,
+.compact-chat .tab-label {
+  flex: 1;
 }
 
-.chat-switcher:focus-visible {
-  outline-offset: -2px;
-}
-
-.compact-chat .icon-button {
-  width: 38px;
-  height: 38px;
-}
-
-.compact-chat .icon-button .icon {
+.compact-chat .chat-tab .icon-button .icon {
   width: 18px;
   height: 18px;
   stroke-width: 3;
 }
 
-/* Background activity belongs to the menu, not the displayed chat. */
-.chat-switcher-chevron {
-  position: relative;
-  flex: none;
+.compact-chat .tab-label {
+  height: 38px;
+  padding-inline: 8px;
+  cursor: pointer;
+  user-select: none;
 }
 
-.chat-switcher-chevron > :nth-child(2) {
+.compact-chat .tab-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Background activity belongs to the menu, not the displayed chat. */
+.chat-switcher-badge {
   position: absolute;
-  top: -5px;
-  right: -4px;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+.chat-switcher-badge .tab-question-marker {
   font-size: 12px;
 }
 
-.chat-switcher-chevron .activity-dot {
-  top: -2px;
-  width: 6px;
-  height: 6px;
-}
-
-.chat-switcher-chevron .icon + .icon {
+.chat-switcher-badge .icon {
   width: 11px;
   height: 11px;
 }
@@ -371,43 +363,6 @@
   .chat-tab-menu {
     --menu-item-height: 44px;
   }
-}
-
-.chat-switcher .tab-title {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.open-chats.popover {
-  --menu-item-height: 44px;
-  width: 28rem;
-  max-height: 70dvh;
-}
-
-.open-chats.popover button[role="menuitem"][aria-current="true"] {
-  background: var(--surface-hover);
-}
-
-.open-chats button .open-chat-title {
-  flex: 1;
-  min-width: 0;
-}
-
-.open-chats small {
-  flex: none;
-  max-width: 45%;
-  color: var(--text-secondary);
-  font-size: 12px;
-  text-align: end;
-}
-
-.open-chats .working-session-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: end;
-  column-gap: 8px;
 }
 
 .chat-tab.is-pinned {

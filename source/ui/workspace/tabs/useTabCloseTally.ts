@@ -33,7 +33,7 @@ export function useTabCloseTally(anchor: RefObject<HTMLButtonElement | null>) {
 
   function captureOrigin(control: Element | null): CloseOrigin | null {
     if (prefersReducedMotion()) return null;
-    const tab = readVisibleTab(control?.closest(".chat-tab"));
+    const tab = readVisibleTab(control?.closest("[data-tab-id]"));
     const button = anchor.current?.getBoundingClientRect();
     if (!tab || !button) return null;
     const { left, right } = tab.clip ?? tab.bounds;

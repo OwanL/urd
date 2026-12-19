@@ -1,10 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import { IconButton } from "../../controls/IconButton.tsx";
-import { Popover } from "../../controls/Popover.tsx";
 import { isBusySessionStatus, sessionStatusLabels } from "../../sessions/SessionStatus.ts";
 import type { ChatTab, ChatTabsProps } from "./ChatTabs.tsx";
-import { WorkingSessionMetrics } from "./WorkingSessionMetrics.tsx";
+import { SessionsMenu } from "./SessionsMenu.tsx";
 
 interface ChatSwitcherProps extends Pick<ChatTabsProps, "tabs" | "activeId" | "unread" | "onOpen"> {
   metricsStore: ChatTabsProps["metricsStore"];
@@ -36,11 +35,13 @@ export function ChatSwitcher({
   onActions,
   onClose,
 }: ChatSwitcherProps) {
-  const anchor = useRef<HTMLButtonElement>(null);
+  const group = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const current = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const [open, setOpen] = useState(false);
   const active = tabs.find((tab) => tab.id === activeId);
+  const triggerId = active ? `tab-${active.id}` : `${menuId}-trigger`;
   const canClose = active?.closeAvailable && !active.questionStatus;
   const backgroundQuestion = tabs.some(
     (tab) => tab.id !== activeId && tab.questionStatus === "pending",
@@ -69,7 +70,7 @@ export function ChatSwitcher({
     // Another client can close the focused chat while the list is open.
     if (open && document.activeElement === document.body) {
       setOpen(false);
-      anchor.current?.focus({ preventScroll: true });
+      trigger.current?.focus({ preventScroll: true });
     }
   }, [open, tabs]);
 
@@ -86,127 +87,119 @@ export function ChatSwitcher({
 
   if (!tabs.length) return null;
   return (
-    <div class="chat-tab is-active compact-chat" data-tab-id={activeId}>
-      <button
-        type="button"
-        id={active ? `tab-${active.id}` : undefined}
-        ref={anchor}
-        class="chat-switcher"
-        aria-label={active ? `${active.title}, Open chats` : "Open chats"}
-        aria-description={description || undefined}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        aria-busy={!!openingId && !openingFailed}
-        onClick={() => (open ? setOpen(false) : show())}
+    <>
+      <div
+        ref={group}
+        class="compact-chat"
+        data-tab-id={activeId}
         onContextMenu={(event) => {
-          if (!active) return;
+          if (!active || !trigger.current) return;
           event.preventDefault();
-          actions(event.currentTarget);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            show();
-          } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-            event.preventDefault();
-            actions(event.currentTarget);
-          } else if (event.key === "Delete" && canClose && !event.repeat) {
-            event.preventDefault();
-            onClose(active.id);
-          }
+          actions(trigger.current);
         }}
       >
-        <span class="chat-switcher-chevron" aria-hidden="true">
-          <Icon name="chevron" />
-          {backgroundQuestion ? (
-            <span class="tab-question-marker">?</span>
-          ) : backgroundWork ? (
-            <span class="activity-dot" />
-          ) : unread.size > 0 ? (
-            <Icon name="check" />
-          ) : null}
-        </span>
-        <span class="tab-title">{active?.title ?? "Open chats"}</span>
-        {active?.pinned && <Icon name="pin" />}
-        {openingFailed || needsAttention ? (
-          <span class={`tab-status status-${status}`}>
-            {status === "paused" ? <Icon name="pause" /> : "!"}
-          </span>
-        ) : active?.questionStatus ? (
-          <span
-            class={`tab-question-marker ${active.questionStatus === "last-known" ? "is-last-known" : ""}`}
-          >
-            ?
-          </span>
-        ) : isBusySessionStatus(status) ? (
-          <span class="activity-dot" />
-        ) : null}
-      </button>
-      {active && (
+        <div class="chat-tab is-active">
+          <label class="tab-label" htmlFor={triggerId}>
+            <span class="tab-title">{active?.title ?? "Open chats"}</span>
+            {active?.pinned && <Icon name="pin" />}
+            {openingFailed || needsAttention ? (
+              <span class={`tab-status status-${status}`}>
+                {status === "paused" ? <Icon name="pause" /> : "!"}
+              </span>
+            ) : active?.questionStatus ? (
+              <span
+                class={`tab-question-marker ${active.questionStatus === "last-known" ? "is-last-known" : ""}`}
+              >
+                ?
+              </span>
+            ) : isBusySessionStatus(status) ? (
+              <span class="activity-dot" />
+            ) : null}
+          </label>
+          {active && (
+            <IconButton
+              icon="more"
+              label={`Actions for ${active.title}`}
+              hint="Chat actions"
+              aria-haspopup="menu"
+              aria-expanded={actionsOpen}
+              placement="below"
+              onClick={(event) => actions(event.currentTarget)}
+            />
+          )}
+        </div>
         <IconButton
-          icon="more"
-          label={`Actions for ${active.title}`}
-          hint="Chat actions"
-          aria-haspopup="menu"
-          aria-expanded={actionsOpen}
+          icon="chevron"
+          class="chat-switcher"
+          id={triggerId}
+          buttonRef={trigger}
+          label={active ? `${active.title}, Open chats` : "Open chats"}
+          hint="Open chats"
           placement="below"
-          onClick={(event) => actions(event.currentTarget)}
+          aria-description={description || undefined}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={open ? menuId : undefined}
+          aria-busy={!!openingId && !openingFailed}
+          onClick={() => (open ? setOpen(false) : show())}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              show();
+            } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+              event.preventDefault();
+              actions(event.currentTarget);
+            } else if (event.key === "Delete" && canClose && !event.repeat) {
+              event.preventDefault();
+              onClose(active.id);
+            }
+          }}
         />
-      )}
+        {backgroundQuestion || backgroundWork || unread.size > 0 ? (
+          <span class="chat-switcher-badge" aria-hidden="true">
+            {backgroundQuestion ? (
+              <span class="tab-question-marker">?</span>
+            ) : backgroundWork ? (
+              <span class="activity-dot" />
+            ) : (
+              <Icon name="check" />
+            )}
+          </span>
+        ) : null}
+      </div>
       {open && (
-        <Popover
-          anchor={anchor}
+        <SessionsMenu
           id={menuId}
-          class="open-chats"
-          role="menu"
+          anchor={group}
+          focusAnchor={trigger}
           label="Open chats"
           initialFocus={current}
-          onClose={() => setOpen(false)}
-        >
-          {tabs.map((tab) => {
-            const selected = tab.id === activeId;
-            const label =
+          activeId={activeId}
+          metricsStore={metricsStore}
+          tabs={tabs.map((tab) => ({
+            id: tab.id,
+            title: tab.title,
+            pinned: tab.pinned,
+            statusLabel:
               tab.id === openingId
                 ? openingFailed
                   ? "Could not open"
                   : "Opening…"
-                : chatStatus(tab, unread);
-            const showMetrics =
-              !selected && !tab.pinned && !tab.questionStatus && isBusySessionStatus(tab.status);
-            return (
-              <button
-                key={tab.id}
-                ref={selected ? current : null}
-                type="button"
-                role="menuitem"
-                aria-current={selected ? "true" : undefined}
-                onClick={() => {
-                  setOpen(false);
-                  anchor.current?.focus({ preventScroll: true });
-                  onOpen(tab.id);
-                }}
-              >
-                {tab.pinned && (
-                  <span role="img" aria-label="Pinned">
-                    <Icon name="pin" />
-                  </span>
-                )}
-                <span class="open-chat-title">{tab.title}</span>
-                {label && (
-                  <small>
-                    {label}
-                    {showMetrics && (
-                      <WorkingSessionMetrics sessionId={tab.id} store={metricsStore} />
-                    )}
-                  </small>
-                )}
-                {selected && <Icon name="check" />}
-              </button>
-            );
-          })}
-        </Popover>
+                : chatStatus(tab, unread),
+            showMetrics:
+              tab.id !== activeId &&
+              !tab.pinned &&
+              !tab.questionStatus &&
+              isBusySessionStatus(tab.status),
+          }))}
+          onClose={() => setOpen(false)}
+          onOpen={(id) => {
+            setOpen(false);
+            trigger.current?.focus({ preventScroll: true });
+            onOpen(id);
+          }}
+        />
       )}
-    </div>
+    </>
   );
 }

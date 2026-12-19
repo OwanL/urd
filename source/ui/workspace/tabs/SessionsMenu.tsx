@@ -1,0 +1,76 @@
+import type { RefObject } from "preact";
+import { Icon } from "../../controls/Icon.tsx";
+import { Popover, type PopoverProps } from "../../controls/Popover.tsx";
+import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.ts";
+import { WorkingSessionMetrics } from "./WorkingSessionMetrics.tsx";
+import "./sessions-menu.css";
+
+interface SessionMenuItem {
+  id: string;
+  title: string;
+  pinned?: boolean;
+  statusLabel?: string | null | undefined;
+  showMetrics: boolean;
+}
+
+interface SessionsMenuProps extends Omit<
+  PopoverProps,
+  "children" | "class" | "role" | "initialFocus"
+> {
+  tabs: readonly SessionMenuItem[];
+  activeId?: string | null;
+  initialFocus: RefObject<HTMLButtonElement | null>;
+  rows?: RefObject<HTMLDivElement | null>;
+  metricsStore?: WorkingSessionMetricsStore | undefined;
+  onOpen(id: string): void;
+}
+
+export function SessionsMenu({
+  tabs,
+  activeId,
+  initialFocus,
+  rows,
+  metricsStore,
+  onOpen,
+  ...popover
+}: SessionsMenuProps) {
+  return (
+    <Popover {...popover} class="sessions-menu" role="menu" initialFocus={initialFocus}>
+      <div ref={rows ?? null} class="sessions-menu-rows">
+        {!tabs.length && (
+          <p class="sessions-menu-empty" role="menuitem" aria-disabled="true">
+            No other working sessions
+          </p>
+        )}
+        {tabs.map(({ id, title, pinned, statusLabel, showMetrics }, index) => {
+          const selected = id === activeId;
+          const focus = activeId ? selected : index === 0;
+          return (
+            <button
+              key={id}
+              ref={focus ? initialFocus : null}
+              type="button"
+              role="menuitem"
+              aria-current={selected ? "true" : undefined}
+              onClick={() => onOpen(id)}
+            >
+              <span class="sessions-menu-label">
+                {pinned && (
+                  <span role="img" aria-label="Pinned">
+                    <Icon name="pin" />
+                  </span>
+                )}
+                <span class="sessions-menu-text">
+                  <span class="sessions-menu-title">{title}</span>
+                  {statusLabel && <span class="sessions-menu-status">{statusLabel}</span>}
+                </span>
+                {selected && <Icon name="check" />}
+              </span>
+              {showMetrics && <WorkingSessionMetrics sessionId={id} store={metricsStore} />}
+            </button>
+          );
+        })}
+      </div>
+    </Popover>
+  );
+}

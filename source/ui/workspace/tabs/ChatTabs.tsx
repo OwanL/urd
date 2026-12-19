@@ -196,7 +196,7 @@ export function ChatTabs({
   const focused = document.activeElement;
   const focusedTabId =
     focused?.matches('[role="tab"], .chat-switcher') && tabList.current?.contains(focused)
-      ? focused.closest<HTMLElement>(".chat-tab")?.dataset.tabId
+      ? focused.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId
       : null;
   useLayoutEffect(() => {
     if (!focusedTabId || document.activeElement !== document.body) return;
@@ -598,7 +598,7 @@ export function ChatTabs({
       !event.target.matches('[role="tab"], .chat-switcher')
     )
       return;
-    const focused = event.target.closest<HTMLElement>(".chat-tab")?.dataset.tabId;
+    const focused = event.target.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId;
     if (event.altKey && event.shiftKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
       event.preventDefault();
       if (!canArrange) return;

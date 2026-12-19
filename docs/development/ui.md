@@ -31,11 +31,12 @@ bucket and directory recovery.
 
 The workspace has closable, reorderable tabs, transcript, model and reasoning
 selectors, one contextual play/stop control and integrated [provider settings](../features/providers.md).
-At widths up to 600px the current chat title and chevron open a single menu instead of a scrolling
-strip and separate Working sessions control. The menu includes pinned chats, unanswered questions
-and running chats with their available metrics. Tap the title or press Arrow Down to open it;
-Escape returns focus. Tap **…** beside the title or press Shift+F10 for actions such as Pin,
-Snooze and Close. From New chat, **Open chats** appears when there are chats to return to.
+At widths up to 600px the chevron beside **+** opens the same dropdown as Working sessions,
+but lists all open chats instead of just running ones. It replaces the scrolling strip and
+separate Working sessions control. Pinned chats, unanswered questions and available work metrics
+appear in the list. Tap the title or chevron, or press Arrow Down to open it; Escape returns focus.
+Tap **…** beside the title or press Shift+F10 for actions such as Pin, Snooze and Close.
+From New chat, **Open chats** appears when there are chats to return to.
 
 On wider screens tabs take the header's remaining width beside New chat, Settings and Snoozed chats.
 Each tab fits within its scroll strip; activation, title changes and strip resizing reveal the active

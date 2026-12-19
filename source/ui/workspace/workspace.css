@@ -7,12 +7,13 @@
 }
 
 .top-strip {
+  --strip-gap: 6px;
   display: flex;
   align-items: center;
   flex: 0 0 48px;
   height: 48px;
   min-height: 48px;
-  gap: 6px;
+  gap: var(--strip-gap);
   padding: 6px 10px;
 }
 
@@ -85,8 +86,8 @@
 
 @media (max-width: 480px) {
   .top-strip {
+    --strip-gap: 3px;
     padding: 6px;
-    gap: 3px;
   }
 
   .workspace-error {

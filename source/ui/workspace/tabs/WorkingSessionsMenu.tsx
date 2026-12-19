@@ -2,9 +2,8 @@ import type { RefObject } from "preact";
 import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.ts";
 import { useId, useLayoutEffect, useRef } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
-import { Popover } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
-import { WorkingSessionMetrics } from "./WorkingSessionMetrics.tsx";
+import { SessionsMenu } from "./SessionsMenu.tsx";
 import { useTabMenuHover } from "./useTabMenuHover.ts";
 import "./working-sessions.css";
 
@@ -109,41 +108,23 @@ export function WorkingSessionsMenu({
         </button>
       </Tooltip>
       {open && (
-        <Popover
+        <SessionsMenu
           id={menuId}
           anchor={anchor}
-          class="working-sessions-menu"
-          role="menu"
+          tabs={tabs.map(({ id, title }) => ({ id, title, showMetrics: true }))}
+          metricsStore={metricsStore}
+          rows={rows}
           label="Working sessions"
           initialFocus={first}
           autoFocus={mode === "explicit"}
           onPointerEnter={cancel}
           onPointerLeave={pointerLeave}
           onClose={close}
-        >
-          <div ref={rows} class="working-sessions-rows">
-            {backgroundCount === 0 && (
-              <p class="working-sessions-empty" role="menuitem" aria-disabled="true">
-                No other working sessions
-              </p>
-            )}
-            {tabs.map(({ id, title }, index) => (
-              <button
-                key={id}
-                ref={index === 0 ? first : null}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  close();
-                  onOpen(id);
-                }}
-              >
-                <span class="working-session-title">{title}</span>
-                <WorkingSessionMetrics sessionId={id} store={metricsStore} />
-              </button>
-            ))}
-          </div>
-        </Popover>
+          onOpen={(id) => {
+            close();
+            onOpen(id);
+          }}
+        />
       )}
     </>
   );

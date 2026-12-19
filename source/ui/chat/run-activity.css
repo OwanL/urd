@@ -1,11 +1,12 @@
 .run-activity {
   --arriving: 0px;
+  --line-height: 30px;
   --inset: 32px;
   --slide: 4px;
   position: relative;
-  height: calc(30px * var(--open));
+  height: calc(var(--line-height) * var(--open));
   /* Incoming rows occupy the same slot as the retracting line. */
-  margin-bottom: max(calc(-30px * var(--open)), calc(-1 * var(--arriving)));
+  margin-bottom: max(calc(-1 * var(--line-height) * var(--open)), calc(-1 * var(--arriving)));
   pointer-events: none;
   color: var(--text-secondary);
   font-size: 12.5px;
@@ -19,7 +20,8 @@
 
 .run-activity > svg {
   position: absolute;
-  top: calc(-26px - var(--arriving));
+  /* The open stroke sits at y=41, halfway down the caption. */
+  top: calc(var(--line-height) / 2 - 41px - var(--arriving));
   left: -6px;
   overflow: visible;
   stroke-linecap: round;
@@ -31,7 +33,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  height: 28px;
+  height: calc(var(--line-height) - 2px);
   opacity: var(--open);
   transform: translate(calc(var(--slide) * (var(--open) - 1)), calc(18px * (var(--open) - 1)));
 }

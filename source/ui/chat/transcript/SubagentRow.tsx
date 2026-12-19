@@ -8,6 +8,7 @@ import type { SubagentCall } from "../../sessions/SubagentCall.ts";
 import type { TranscriptRow } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { toolCallIcons } from "../ToolCallIcons.ts";
 import { backgroundWaitLabel } from "../RunActivity.ts";
+import { RunActivityIndicator } from "../RunActivityLine.tsx";
 import { contextMeter } from "../TokenCountFormatting.ts";
 import { modelDisplayName } from "../prepass/PrepassPresentation.ts";
 import {
@@ -21,9 +22,9 @@ import { SubagentCostControl } from "./tool-calls/SubagentCostControl.tsx";
 import type { SubagentRowPresentation } from "./tool-calls/SubagentPresentation.ts";
 import { SubagentReport } from "./tool-calls/SubagentReport.tsx";
 import { InlineMarkdownPreview } from "./tool-calls/InlineMarkdownPreview.tsx";
+import { ToolRowPreview } from "./tool-calls/ToolRow.tsx";
 import { subscribeToToolRowClock } from "./tool-calls/ToolRowClock.ts";
 import {
-  toolCallDisplay,
   toolElapsedMilliseconds,
   toolRowStatus,
   type ToolRowStatus,
@@ -330,7 +331,7 @@ export function SubagentRow({
         ) : (
           <div class="subagent-preview">
             {waiting ? (
-              backgroundWaitLabel(currentDetails?.backgroundTools)
+              <RunActivityIndicator label={backgroundWaitLabel(currentDetails.backgroundTools)} />
             ) : !settled && (outcome === "running" || naming) ? (
               <SubagentActivity details={live ? currentDetails : null} />
             ) : (
@@ -345,37 +346,22 @@ export function SubagentRow({
 
 function SubagentActivity({ details }: { details: SubagentCall | null }) {
   const activity = details?.activity;
-  const phase = details?.live ? details.phaseLabel : null;
-  const prefix = phase && (
-    <span class="subagent-phase">
-      {phase}
-      {activity && " · "}
-    </span>
-  );
-  if (!activity) return prefix;
-  if (activity.kind !== "runningTool" && activity.kind !== "lastTool")
+  if (!activity)
+    return details?.live && details.phaseLabel ? (
+      <RunActivityIndicator label={details.phaseLabel} />
+    ) : null;
+  if (activity.kind === "runningTool" || activity.kind === "lastTool")
     return (
-      <>
-        {prefix}
-        {activity.markdown ? (
-          <InlineMarkdownPreview markdown={activity.markdown} limit={240} />
-        ) : (
-          activity.text.replace(/\s+/gu, " ").trim()
-        )}
-      </>
+      <ToolRowPreview
+        name={activity.toolName ?? activity.text}
+        label={activity.toolLabel ?? null}
+        running={activity.kind === "runningTool"}
+      />
     );
-
-  const display = toolCallDisplay(activity.toolName ?? activity.text, activity.toolLabel ?? null);
-  return (
-    <span class={`subagent-activity-tool${display.mono ? " tool-row-mono" : ""}`}>
-      {prefix}
-      <span class="subagent-activity-prefix">
-        {activity.kind === "runningTool" ? "Running tool: " : "Last tool: "}
-      </span>
-      <Icon name={display.iconName} />
-      <span class="subagent-activity-title">{display.title || display.iconLabel}</span>
-      {display.detail && <span class="subagent-activity-detail">{display.detail}</span>}
-    </span>
+  return activity.markdown ? (
+    <InlineMarkdownPreview markdown={activity.markdown} limit={240} />
+  ) : (
+    activity.text.replace(/\s+/gu, " ").trim()
   );
 }
 

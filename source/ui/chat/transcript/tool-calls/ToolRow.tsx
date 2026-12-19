@@ -117,13 +117,8 @@ export function ToolRow({
     completion,
     kind: draftRow?.presentation.icon,
   });
-  const { iconName, iconLabel, detail } = display;
+  const { iconName, iconLabel } = display;
   const title = draftRow && display.kind === "terminal" ? iconLabel : display.title;
-  const args =
-    tool && display.kind === "terminal" && detail === null ? commandArguments(title) : "";
-  const glyph = <Icon name={iconName} />;
-  const mono = display.mono ? " tool-row-mono" : "";
-  const titleClass = `tool-row-title${mono}`;
   const inspectLabel = title && iconLabel !== title ? `${iconLabel}: ${title}` : iconLabel;
   const measuredElapsed = tool ? toolElapsedMilliseconds(tool, now, completion) : null;
   const registerInspection = interactions.registerInspection;
@@ -229,31 +224,12 @@ export function ToolRow({
           onBlur={(event) => interactions.blurSource(event.currentTarget, event.relatedTarget)}
           onClick={(event) => interactions.openInspection(event.currentTarget, "click")}
         >
-          {glyph}
+          <Icon name={iconName} />
         </button>
       ) : (
-        <span
-          class={`tool-row-icon${failed ? " is-failed" : ""}`}
-          aria-label={iconLabel}
-          role="img"
-          data-tool-icon={iconName}
-        >
-          {glyph}
-        </span>
+        <StaticToolIcon display={display} />
       )}
-      <div class="tool-row-content">
-        {title && (
-          <span class={titleClass} data-tool-title="" data-streaming-field="title">
-            {args ? title.slice(0, -args.length) : title}
-            {args && <span class="tool-row-arguments">{args}</span>}
-          </span>
-        )}
-        {detail !== null && (
-          <span class={`tool-row-detail${mono}`} title={detail} data-streaming-field="detail">
-            {detail}
-          </span>
-        )}
-      </div>
+      <ToolRowContent display={display} title={title} />
       {(showStatus || showRunning || showBackground || timeText !== null) && (
         <span class="tool-row-trailing">
           {showRunning && <span class="activity-dot" role="img" aria-label="Running" />}
@@ -268,6 +244,77 @@ export function ToolRow({
               {timeText}
             </span>
           )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+type ToolDisplay = ReturnType<typeof toolCallDisplay>;
+
+export function ToolRowPreview({
+  name,
+  label,
+  running,
+}: {
+  name: string;
+  label: ToolCallLabel | null;
+  running: boolean;
+}) {
+  const display = toolCallDisplay(name, label);
+  return (
+    <div class="tool-row is-preview">
+      <StaticToolIcon display={display} prefix={running ? "Running tool: " : "Last tool: "} />
+      <ToolRowContent display={display} title={display.title || display.iconLabel} preview />
+    </div>
+  );
+}
+
+function StaticToolIcon({ display, prefix = "" }: { display: ToolDisplay; prefix?: string }) {
+  return (
+    <span
+      class="tool-row-icon"
+      aria-label={prefix + display.iconLabel}
+      role="img"
+      data-tool-icon={display.iconName}
+    >
+      <Icon name={display.iconName} />
+    </span>
+  );
+}
+
+function ToolRowContent({
+  display,
+  title,
+  preview = false,
+}: {
+  display: ToolDisplay;
+  title: string;
+  preview?: boolean;
+}) {
+  const { kind, detail } = display;
+  const args = kind === "terminal" && detail === null ? commandArguments(title) : "";
+  const mono = display.mono ? " tool-row-mono" : "";
+  // A preview belongs to another call; its fields must not replace the host's streaming targets.
+  return (
+    <div class="tool-row-content">
+      {title && (
+        <span
+          class={`tool-row-title${mono}`}
+          data-tool-title=""
+          data-streaming-field={preview ? undefined : "title"}
+        >
+          {args ? title.slice(0, -args.length) : title}
+          {args && <span class="tool-row-arguments">{args}</span>}
+        </span>
+      )}
+      {detail !== null && (
+        <span
+          class={`tool-row-detail${mono}`}
+          title={detail}
+          data-streaming-field={preview ? undefined : "detail"}
+        >
+          {detail}
         </span>
       )}
     </div>

@@ -1,5 +1,6 @@
 :root {
   --tool-rail: #34373a;
+  --tool-faint: #8e8e8e;
 }
 
 .tool-row {
@@ -93,7 +94,8 @@
   font-size: 12.5px;
 }
 
-.tool-row.is-call-row {
+.tool-row.is-call-row,
+.tool-row.is-preview {
   gap: 6px;
   cursor: default;
 }
@@ -120,7 +122,7 @@
   cursor: pointer;
 }
 
-.tool-row-icon:hover {
+button.tool-row-icon:hover {
   background: #292929;
 }
 
@@ -258,24 +260,31 @@
   overflow: hidden;
 }
 
-.tool-row.is-call-row .tool-row-title,
-.tool-row.is-call-row .tool-row-detail {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tool-row.is-call-row .tool-row-title {
+.tool-row-content .tool-row-title {
   flex: none;
   max-width: 100%;
-  color: var(--text-primary);
   font-weight: 600;
 }
 
-.tool-row.is-call-row .tool-row-detail {
+.tool-row-content .tool-row-detail {
   flex: 0 1 auto;
   color: var(--text-secondary);
+}
+
+.tool-row.is-preview {
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  color: var(--text-secondary);
+}
+
+.tool-row.is-preview .tool-row-title {
+  color: inherit;
+  font-weight: 500;
+}
+
+.tool-row.is-preview :is(.tool-row-icon, .tool-row-detail, .tool-row-arguments) {
+  color: var(--tool-faint);
 }
 
 .tool-row-trailing {

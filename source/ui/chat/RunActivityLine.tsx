@@ -1,3 +1,4 @@
+import type { RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { prefersReducedMotion } from "../preferences/MotionPreference.ts";
 import type { ActivityPhase } from "../sessions/SessionActivity.ts";
@@ -146,13 +147,40 @@ function Activity({
     };
   }, [leaving, dismiss, wait]);
 
+  return (
+    <RunActivityIndicator
+      label={wait.label}
+      line={line}
+      grouped={grouped}
+      open={open}
+      leaving={leaving}
+      elapsed={elapsed}
+    />
+  );
+}
+
+export function RunActivityIndicator({
+  label,
+  line,
+  grouped = false,
+  open = 1,
+  leaving = false,
+  elapsed = 0,
+}: {
+  label: string;
+  line?: RefObject<HTMLDivElement | null>;
+  grouped?: boolean;
+  open?: number;
+  leaving?: boolean;
+  elapsed?: number;
+}) {
   const turn = lowerTurn(open);
   const zone = grouped
     ? `M7.5 ${0.65 + 28.35 * open} ${turn}`
     : `M9.5 ${23 + 18 * open} h${19 * open}`;
   return (
     <div
-      ref={line}
+      ref={line ?? null}
       class={`run-activity${grouped ? " is-batched" : ""}`}
       role="status"
       aria-hidden={leaving || undefined}
@@ -166,7 +194,7 @@ function Activity({
         </g>
       </svg>
       <div class="run-activity-caption">
-        <span class="run-activity-label">{wait.label}</span>
+        <span class="run-activity-label">{label}</span>
         {elapsed >= 3_000 && (
           <span class="run-activity-time" role="timer" aria-live="off">
             {formatLiveDuration(elapsed)}

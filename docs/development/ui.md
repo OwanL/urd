@@ -419,11 +419,12 @@ the same visible call across row replacement while it is still hovered, focused 
 The card shows a tool-specific preview and a **Raw** disclosure. Only **Show more** requests the
 full transcript; the request is abortable and scoped to the call and its history revision.
 
-Subagent calls use single-line rows showing the child title, model, elapsed assignment time, and
-cost including descendants. Visible rows refresh pending titles, live metrics and the current phase
-alongside the most recent tool or output preview. Selecting a
-resolved child opens its read-only transcript within the primary tab, including after the child
-completes. The elapsed-time control opens the report for failed or unresolved calls. Breadcrumbs
+Subagent calls show the child title, model, context, elapsed assignment time and cost including
+descendants. Visible rows refresh pending titles and live metrics. The single preview line shows
+the latest tool as a muted, read-only tool row or the latest output. Background waits take priority;
+otherwise the standard activity line shows the current phase only when there is no preview.
+Selecting a resolved child opens its read-only transcript within the primary tab, including after
+the child completes. The icon opens call details. Breadcrumbs
 navigate back to the primary or an ancestor, and nested children open in turn. The tab's agent menu
 lists live descendants on hover while the tab is busy. Use **Live agents** in the
 busy tab’s context menu to open it explicitly. Each agent gets

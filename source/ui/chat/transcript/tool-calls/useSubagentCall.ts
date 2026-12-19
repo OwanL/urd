@@ -81,7 +81,10 @@ export function useSubagentCall(
                 modelId: link.modelId ?? current.modelId,
                 contextUsage: link.contextUsage ?? current.contextUsage ?? null,
                 contextWindow: link.contextWindow ?? current.contextWindow ?? null,
-                activity: link.activity ?? current.activity ?? null,
+                // A fresh quiet phase must not be hidden by the previous poll's tool or text.
+                activity:
+                  link.activity ??
+                  (link.live && link.phaseLabel ? null : (current.activity ?? null)),
                 phaseLabel: link.phaseLabel ?? null,
                 backgroundTools:
                   link.backgroundTools !== undefined

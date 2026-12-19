@@ -6,7 +6,6 @@
   --subagent-idle: #121212;
   --subagent-active: #161616;
   --subagent-hover: #1a1a1a;
-  --subagent-faint: #8e8e8e;
   position: relative;
   margin-block: 2px 6px;
   padding: 10px 14px 12px 10px;
@@ -83,9 +82,7 @@
 .subagent-model,
 .subagent-cost-amount,
 .subagent-context-amount,
-.subagent-elapsed-value,
-.subagent-activity-title,
-.subagent-activity-detail {
+.subagent-elapsed-value {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -96,7 +93,7 @@
   flex: none;
   width: 12px;
   height: 12px;
-  color: var(--subagent-faint);
+  color: var(--tool-faint);
   opacity: 0;
   transform: rotate(-90deg);
 }
@@ -133,7 +130,7 @@ button.subagent-title:hover .subagent-title-text {
 .subagent-cost {
   flex: 0 1 auto;
   min-width: 0;
-  color: var(--subagent-faint);
+  color: var(--tool-faint);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -204,7 +201,6 @@ button.subagent-title:hover .subagent-title-text {
 /* Exactly one text line, even if loading, empty, or receiving a long report. */
 .subagent-preview {
   display: block;
-  width: calc(100% - 32px);
   min-height: 20px;
   margin: 3px 0 0 32px;
   padding: 0;
@@ -246,50 +242,12 @@ button.subagent-title:hover .subagent-title-text {
   cursor: wait;
 }
 
-.subagent-activity-tool {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+.subagent-preview:has(> .run-activity) {
+  margin-left: 0;
 }
 
-.subagent-phase {
-  flex: 0 0 auto;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: system-ui, sans-serif;
-  color: var(--text-primary);
-}
-
-.subagent-activity-prefix {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-
-.subagent-activity-tool > .icon {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  color: var(--subagent-faint);
-}
-
-.subagent-activity-title {
-  flex: 0 1 auto;
-  font-weight: 500;
-}
-
-.subagent-activity-detail {
-  flex: 1 1 0;
-  color: var(--subagent-faint);
-  font-weight: 400;
-}
-
-.subagent-activity-tool.tool-row-mono {
-  font-size: 12px;
+.subagent-preview .run-activity {
+  --line-height: 20px;
 }
 
 @container (max-width: 440px) {

@@ -279,15 +279,14 @@ export function Workspace({
   // Keep the exposed tab in the strip during retries, even if its run is busy.
   const shownTabs =
     showingAcceptedDraft && !promotedFailed ? openTabs.filter((id) => id !== promotedId) : openTabs;
-  const tabPresentation = useCompactTabs() ? "menu" : "strip";
-  const { visibleTabs, workingTabs, workingTabId } = projectWorkspaceTabs(
+  const compact = useCompactTabs();
+  const { visibleTabs, menuTabs, workingTabs, workingTabId } = projectWorkspaceTabs(
     shownTabs,
     shownActiveId,
     pinnedTabs,
     layout !== null && !tabView?.readFailed,
     events,
     promotedFailed ? promotedId : null,
-    tabPresentation,
   );
   const { recordVisibleStrip, selectAfterTabDisappears } = navigation;
   useLayoutEffect(() => {
@@ -430,13 +429,16 @@ export function Workspace({
     (events.connected ? events.error : null);
 
   const viewport = useWorkspaceViewport();
+  const providerWarning = providerWarningVisible(providerHealth) && (
+    <ProviderHealthWarning health={providerHealth} focusFallback={settingsAnchor} />
+  );
   const view = (
     <main ref={viewport} class="workspace">
       <header class="top-strip">
         <ChatTabs
-          key={tabPresentation}
-          compact={tabPresentation === "menu"}
-          tabs={visibleTabs.map((id) => ({
+          key={compact ? "menu" : "strip"}
+          compact={compact}
+          tabs={(compact ? menuTabs : visibleTabs).map((id) => ({
             id,
             title: chats[id]?.title ?? "Chat",
             pinned: pinnedTabs.has(id),
@@ -484,9 +486,7 @@ export function Workspace({
           }
           emptyFocusTarget={newChatButton}
         />
-        {providerWarningVisible(providerHealth) && (
-          <ProviderHealthWarning health={providerHealth} focusFallback={settingsAnchor} />
-        )}
+        {!compact && providerWarning}
         <IconButton
           buttonRef={newChatButton}
           icon="plus"
@@ -501,6 +501,7 @@ export function Workspace({
             else if (access.read().activeId === null) newChatFocusRequested.current = true;
           }}
         />
+        {compact && providerWarning}
         <IconButton
           buttonRef={settingsAnchor}
           icon="settings"

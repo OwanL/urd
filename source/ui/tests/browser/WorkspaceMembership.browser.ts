@@ -241,7 +241,7 @@ void test("the composer follows the keyboard without losing the draft or transcr
   assert.ok(await input.evaluate((el) => el === document.activeElement));
 });
 
-void test("the mobile title and right-hand chevron open one menu for all chats", async (t) => {
+void test("mobile keeps the active tab and working sessions beside the all-chats chevron", async (t) => {
   const running = chatId(2);
   const other = chatId(3);
   const longTitle = "Review the mobile navigation and simplify the chat header";
@@ -257,42 +257,66 @@ void test("the mobile title and right-hand chevron open one menu for all chats",
   const picker = header.getByRole("button", { name: /Open chats/ });
   const newChat = header.getByRole("button", { name: "New chat", exact: true });
   const menu = page.getByRole("menu", { name: "Open chats" });
-  await header.getByText(longTitle).waitFor();
-  assert.equal(await page.getByRole("tablist").count(), 0);
-  assert.equal(await page.getByRole("button", { name: /Working sessions/ }).count(), 0);
+  const active = header.getByRole("tab", { selected: true });
+  const launcher = header.getByRole("button", { name: "Working sessions: 1" });
+  await active.getByText(longTitle).waitFor();
+  assert.equal(await header.getByRole("tab").count(), 1);
+  assert.equal(await header.getByRole("button", { name: /Actions for/ }).count(), 0);
+  await launcher.waitFor();
   assert.ok(
     await header.evaluate((el) => el.scrollWidth === el.clientWidth && el.clientHeight <= 48),
   );
-  const actions = await header.getByRole("button", { name: /Actions for/ }).boundingBox();
+  const close = await header.getByRole("button", { name: `Close ${longTitle}` }).boundingBox();
   const chevron = await picker.boundingBox();
   const plus = await newChat.boundingBox();
-  assert.ok(actions && chevron && plus);
-  assert.ok(actions.x + actions.width <= chevron.x && chevron.x + chevron.width <= plus.x);
+  assert.ok(close && chevron && plus);
+  assert.ok(close.x + close.width <= chevron.x && chevron.x + chevron.width <= plus.x);
   assert.equal(chevron.width, plus.width);
   assert.equal(chevron.height, plus.height);
   await picker.tap();
   await menu.waitFor();
   await picker.tap();
   await menu.waitFor({ state: "hidden" });
-  await header.getByText(longTitle).tap();
+  await active.tap();
   await menu.getByRole("menuitem", { name: /Pinned Chat 1/ }).waitFor();
   await menu.getByRole("menuitem", { name: /Chat 4 Answer needed/ }).waitFor();
   assert.equal(await menu.locator('[aria-current="true"]').innerText(), longTitle);
   const working = menu.getByRole("menuitem", { name: "Chat 2 Running" });
   await working.getByText("$1.23").waitFor();
   await working.tap();
-  await header.getByText("Chat 2").waitFor();
+  await active.getByText("Chat 2").waitFor();
+  assert.equal(await header.getByRole("tab").count(), 1);
+  assert.equal(await header.getByRole("button", { name: "Close Chat 2" }).count(), 0);
+  assert.ok(await active.evaluate((el) => !!el.closest(".working-tab-slot")));
+  await launcher.waitFor();
   await picker.press("Enter");
   assert.equal(await menu.getByRole("menuitem").count(), 4);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  await header.getByText(longTitle).waitFor();
+  await active.getByText(longTitle).waitFor();
+  await launcher.tap();
+  await active.getByText("Chat 2").waitFor();
   await newChat.tap();
-  await header.getByText("Open chats").tap();
+  await active.waitFor({ state: "hidden" });
+  await picker.tap();
   await menu.getByRole("menuitem", { name: /Pinned Chat 1/ }).tap();
-  await header.getByText("Chat 1").waitFor();
-  await page.getByRole("button", { name: "Actions for Chat 1" }).tap();
-  await page.getByRole("menuitem", { name: "Unpin tab" }).waitFor();
+  await header.getByRole("tab", { name: /Chat 1, Pinned/, selected: true }).waitFor();
+  const touch = await page.context().newCDPSession(page);
+  const avatar = await active.boundingBox();
+  assert.ok(avatar);
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: avatar.x + avatar.width / 2, y: avatar.y + avatar.height / 2 }],
+  });
+  const unpin = page.getByRole("menuitem", { name: "Unpin tab" });
+  await unpin.waitFor();
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await afterPaint(page);
+  assert.ok(await unpin.isVisible());
+  assert.equal(await menu.count(), 0);
+  await page.keyboard.press("Escape");
+  await active.press("Shift+F10");
+  await unpin.waitFor();
   await page.keyboard.press("Escape");
   await picker.press("ArrowDown");
   await menu.waitFor();
@@ -304,7 +328,6 @@ void test("the mobile title and right-hand chevron open one menu for all chats",
   assert.equal(await picker.count(), 0);
   await page.getByRole("tab", { name: longTitle }).waitFor();
   assert.equal(await page.getByRole("tab").count(), 3);
-  const launcher = header.getByRole("button", { name: "Working sessions: 1" });
   await launcher.press("ArrowDown");
   const desktopMenu = page.getByRole("menu", { name: "Working sessions" });
   const row = desktopMenu.getByRole("menuitem");
@@ -313,6 +336,46 @@ void test("the mobile title and right-hand chevron open one menu for all chats",
   assert.ok(await row.evaluate((el) => el === document.activeElement));
   await page.keyboard.press("Escape");
   assert.ok(await launcher.evaluate((el) => el === document.activeElement));
+});
+
+void test("mobile cycles working sessions and keeps the next idle chat on close", async (t) => {
+  const first = chatId(1);
+  const second = chatId(2);
+  const host = await startMembershipHost(t, [first, second, chatId(3), chatId(4)]);
+  host.status(second, "running");
+  host.status(chatId(3), "running");
+  const { page, url } = await host.view(first, { mobile: true });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(url);
+  const active = page.getByRole("tab", { selected: true });
+  const launcher = page.getByRole("button", { name: "Working sessions: 2" });
+  await active.getByText("Chat 1").waitFor();
+  await launcher.tap();
+  await active.getByText("Chat 2").waitFor();
+  await active.tap();
+  await active.getByText("Chat 3").waitFor();
+  await active.press("ArrowDown");
+  const menu = page.getByRole("menu", { name: "Working sessions" });
+  const row = menu.getByRole("menuitem");
+  await row.getByText("Chat 2").waitFor();
+  assert.equal(await row.count(), 1);
+  await row.tap();
+  await active.getByText("Chat 2").waitFor();
+  await active.press("ArrowLeft");
+  await active.getByText("Chat 1").waitFor();
+  assert.ok(await active.evaluate((el) => el === document.activeElement));
+  await page.getByRole("button", { name: "Close Chat 1" }).tap();
+  await active.getByText("Chat 4").waitFor();
+  assert.ok(await active.evaluate((el) => el === document.activeElement));
+  assert.deepEqual(host.closed, [first]);
+  await launcher.waitFor();
+  host.status(chatId(4), "running");
+  await page.getByRole("button", { name: "Working sessions: 3" }).waitFor();
+  await active.locator(".activity-dot").waitFor();
+  await active.press("Delete");
+  host.status(chatId(4), "idle");
+  await page.getByRole("button", { name: "Close Chat 4" }).waitFor();
+  assert.deepEqual(host.closed, [first]);
 });
 
 void test("narrow Settings keeps one scrollable row and reveals the selected category on reopen", async (t) => {

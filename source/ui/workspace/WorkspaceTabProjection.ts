@@ -14,23 +14,23 @@ export function projectWorkspaceTabs(
   layoutKnown: boolean,
   { statuses, questionStatuses }: TabActivity,
   exposedTabId: string | null,
-  presentation: "strip" | "menu" = "strip",
 ) {
-  if (!layoutKnown) return { visibleTabs: openTabs, workingTabs: [], workingTabId: null };
+  if (!layoutKnown)
+    return { visibleTabs: openTabs, menuTabs: openTabs, workingTabs: [], workingTabId: null };
 
   const groups: Record<TabGroup, string[]> = { pinned: [], waiting: [], regular: [] };
-  const workingTabs: string[] = [];
-  let workingTabId: string | null = null;
+  const working = new Set<string>();
   for (const id of openTabs) {
     const group = tabGroup(pinnedTabs.has(id), !!questionStatuses[id]);
-    const working = id !== exposedTabId && group === "regular" && isBusySessionStatus(statuses[id]);
-    if (presentation === "strip" && working) {
-      workingTabs.push(id);
-      if (id !== activeId) continue;
-      workingTabId = id;
-    }
     groups[group].push(id);
+    if (id !== exposedTabId && group === "regular" && isBusySessionStatus(statuses[id]))
+      working.add(id);
   }
-  const visibleTabs = [...groups.pinned, ...groups.waiting, ...groups.regular];
-  return { visibleTabs, workingTabs, workingTabId };
+  // The all-chats menu includes background work; the strip and close fallback never do.
+  const menuTabs = [...groups.pinned, ...groups.waiting, ...groups.regular];
+  const visibleTabs = working.size
+    ? menuTabs.filter((id) => id === activeId || !working.has(id))
+    : menuTabs;
+  const workingTabId = activeId && working.has(activeId) ? activeId : null;
+  return { visibleTabs, menuTabs, workingTabs: [...working], workingTabId };
 }

@@ -74,6 +74,23 @@
   border-radius: 0 var(--radius-7) var(--radius-7) 0;
 }
 
+/* In compact mode the joined tab takes the regular strip's place. */
+.is-compact.has-working-tab .chat-tabs-frame {
+  display: none;
+}
+
+.is-compact.has-working-tab .working-tab-slot {
+  flex: 1;
+  min-inline-size: 0;
+  margin-inline-end: 0;
+}
+
+.is-compact .working-tab-slot .chat-tab.is-active {
+  inline-size: auto;
+  min-inline-size: 0;
+  max-inline-size: none;
+}
+
 .working-tab-slot.is-docking {
   overflow: visible;
 }

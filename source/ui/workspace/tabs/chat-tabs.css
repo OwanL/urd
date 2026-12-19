@@ -304,38 +304,25 @@
   width: 174px;
 }
 
-.compact-chat {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  gap: var(--strip-gap);
+.chat-tab-bar.is-compact .chat-tabs-frame {
+  margin-inline-end: 0;
 }
 
-.compact-chat .chat-tab,
-.compact-chat .tab-label {
+.chat-tab-bar.is-compact .chat-tab:not(.is-pinned) {
   flex: 1;
 }
 
-.compact-chat .chat-tab .icon-button .icon {
-  width: 18px;
-  height: 18px;
-  stroke-width: 3;
-}
-
-.compact-chat .tab-label {
-  height: 38px;
-  padding-inline: 8px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.compact-chat .tab-title {
-  flex: 1;
+.chat-tab-bar.is-compact .tab-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.chat-switcher {
+  position: relative;
+  display: flex;
+  flex: none;
+  margin-inline-start: var(--strip-gap);
 }
 
 /* Background activity belongs to the menu, not the displayed chat. */

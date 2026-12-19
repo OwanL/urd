@@ -31,12 +31,13 @@ bucket and directory recovery.
 
 The workspace has closable, reorderable tabs, transcript, model and reasoning
 selectors, one contextual play/stop control and integrated [provider settings](../features/providers.md).
-At widths up to 600px the chevron beside **+** opens the same dropdown as Working sessions,
-but lists all open chats instead of just running ones. It replaces the scrolling strip and
-separate Working sessions control. Pinned chats, unanswered questions and available work metrics
-appear in the list. Tap the title or chevron, or press Arrow Down to open it; Escape returns focus.
-Tap **…** beside the title or press Shift+F10 for actions such as Pin, Snooze and Close.
-From New chat, **Open chats** appears when there are chats to return to.
+At widths up to 600px the header keeps the selected tab and **Working sessions** instead of
+showing the entire strip. A selected working chat still joins the badge; tap either to cycle.
+The chevron beside **+** opens **Open chats** using the same dropdown as Working sessions,
+but lists all chats, including pins, pending questions and available work metrics. Tap the
+chevron or press Arrow Down on it, even from New chat. Tapping a regular tab also opens the
+list. Escape returns focus to the chevron. Long-press the tab or press Shift+F10 for actions
+such as Pin, Live agents and Snooze.
 
 On wider screens tabs take the header's remaining width beside New chat, Settings and Snoozed chats.
 Each tab fits within its scroll strip; activation, title changes and strip resizing reveal the active

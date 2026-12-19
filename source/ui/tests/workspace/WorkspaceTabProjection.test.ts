@@ -44,6 +44,16 @@ void test("question tabs lead the unpinned strip without changing saved order", 
       "active-working",
       "opening",
     ],
+    menuTabs: [
+      "pinned",
+      "pinned-question",
+      "first-question",
+      "last-known-question",
+      "ordinary",
+      "working",
+      "active-working",
+      "opening",
+    ],
     workingTabs: ["working", "active-working"],
     workingTabId: "active-working",
   });
@@ -72,4 +82,5 @@ void test("unknown layout keeps all tabs in their original positions", () => {
     null,
   );
   assert.equal(projected.visibleTabs, open);
+  assert.equal(projected.menuTabs, open);
 });

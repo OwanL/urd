@@ -4,6 +4,43 @@ using Xunit;
 namespace Urd.Backend.Tests.Hosting;
 
 public sealed class CommandCatalogTests {
+  [Fact]
+  public async Task BareCommandPrintsUsage() {
+    using var output = new StringWriter();
+    Assert.Equal(0, await CommandLine.RunAsync([], output));
+    Assert.Equal(CommandLine.Usage + Environment.NewLine, output.ToString());
+  }
+
+  [Theory]
+  [InlineData("providers")]
+  [InlineData("mcp")]
+  [InlineData("onboarding")]
+  public async Task BareGroupsShowTheSameOfflineHelpAsTheHelpFlag(string group) {
+    using var input = new StringReader("private");
+    using var output = new StringWriter();
+    using var error = new StringWriter();
+    using var help = new StringWriter();
+    Assert.Equal(0, await ProfileCommand.RunAsync([group, "--help"], help, error));
+    Assert.Equal(0, await ProfileCommand.RunAsync([group], output, error, input: input));
+    Assert.Equal(help.ToString(), output.ToString());
+    Assert.Contains($"urd {group} [command]", output.ToString(), StringComparison.Ordinal);
+    Assert.Empty(error.ToString());
+    Assert.Equal("private", await input.ReadToEndAsync());
+  }
+
+  [Theory]
+  [InlineData("private")]
+  [InlineData("--private")]
+  [InlineData("inspect")]
+  public async Task InvalidGroupArgumentsStillFailWithoutEchoingInput(string argument) {
+    using var output = new StringWriter();
+    using var error = new StringWriter();
+    Assert.Equal(2, await ProfileCommand.RunAsync(["providers", argument], output, error));
+    Assert.Empty(output.ToString());
+    Assert.DoesNotContain("private", error.ToString(), StringComparison.Ordinal);
+    Assert.Contains("--help", error.ToString(), StringComparison.Ordinal);
+  }
+
   [Theory]
   [InlineData("providers", "add-custom", "JSON")]
   [InlineData("providers", "rename", "<id> <name>")]

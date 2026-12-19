@@ -22,7 +22,7 @@ internal sealed class CommandCatalog {
       foreach (string name in command.Path.Split(' ')) {
         Command? child = node.Subcommands.SingleOrDefault(c => c.Name == name);
         if (child is null) {
-          child = new Command(name);
+          child = new Command(name, CommandLine.GroupDescription(name));
           node.Subcommands.Add(child);
         }
         node = child;
@@ -62,7 +62,12 @@ internal sealed class CommandCatalog {
     }
   }
 
-  internal ParseResult Parse(string[] args) => root.Parse(args, parsing);
+  internal ParseResult Parse(string[] args) {
+    // Only a bare, non-executable group implies help. Extra tokens must still fail validation.
+    if (args is [var name] && root.Subcommands.Any(command => command.Name == name && !handlers.ContainsKey(command)))
+      args = [name, "--help"];
+    return root.Parse(args, parsing);
+  }
 
   internal Handler Resolve(ParseResult parsed) {
     Command command = parsed.CommandResult.Command;

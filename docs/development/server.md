@@ -242,6 +242,8 @@ SQL and other profile reads require a live host; there is no offline fallback.
 | `mcp --help` | Connect, inspect and remove remote MCP servers. |
 | `onboarding status` / `onboarding complete` | Inspect or complete the same setup checks as the UI. |
 
+Run `urd` without arguments for an overview. `urd providers`, `urd mcp` and `urd onboarding`
+list their subcommands. `urd settings` reads preferences; use `urd settings --help` for its commands.
 Help works offline, including `urd providers add --help`. Profile configuration commands print JSON.
 Failures go to stderr with exit 1 (failed or unverified) or 2 (usage). A lost reply does not imply
 failure to save. Inspect the profile before retrying. If the CLI and running server disagree on
@@ -337,8 +339,8 @@ access boundary. macOS has no Bash tool/session binding for this parameter.
 `urd sql --help` includes a current-history prompt query. Assistant text is chunked; closing a
 primary deletes detailed history. This is not a transcript archive.
 
-JSON contains `Version` (SQLite `user_version`, or formatter version for `--cache`), `Columns`
-and `Rows`. Row arrays follow column order even for duplicate names. Blobs use `{"Base64":"…"}`.
+JSON contains `version` (SQLite `user_version`, or formatter version for `--cache`), `columns`
+and `rows`. Row arrays follow column order even for duplicate names. Blobs use `{"base64":"…"}`.
 Exit 0 means a complete result, including zero rows; 2 means usage error and 1 means failure.
 The limits are 16 KiB per encoded request, 64 KiB per encoded response and 500 rows. Narrow
 large queries with filters, `LIMIT` or `substr()`. No offline fallback or automatic startup.

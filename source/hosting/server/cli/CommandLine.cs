@@ -1,7 +1,14 @@
 namespace Urd.Server;
 
 internal static class CommandLine {
-  internal const string Usage = """
+  internal static string? GroupDescription(string name) => name switch {
+    "providers" => "Manage connections, credentials, sign-in and models",
+    "mcp" => "Manage remote MCP servers",
+    "onboarding" => "Check or complete initial setup",
+    _ => null
+  };
+
+  internal static readonly string Usage = $"""
       Usage: urd <command>  (or Urd.Server --cli <command>)
 
       Running profile (append --data-root <absolute directory> to select one):
@@ -9,9 +16,9 @@ internal static class CommandLine {
         open                      Open the verified URL in a browser
         builds | logs             Inspect builds or recent server events
         settings                  Read or change preferences, models and instruction sources
-        providers                 Manage connections, credentials, sign-in and models
-        mcp                       Manage remote MCP servers
-        onboarding                Check or complete initial setup
+        providers                 {GroupDescription("providers")}
+        mcp                       {GroupDescription("mcp")}
+        onboarding                {GroupDescription("onboarding")}
         sql                       Query profile databases (read-only, potentially sensitive)
 
       Checkout (nearest Urd source tree, or add --source <root>):
@@ -35,7 +42,7 @@ internal static class CommandLine {
       await output.WriteLineAsync($"urd {CliVersion.Value}");
       return 0;
     }
-    if (args is ["--help" or "-h"]) {
+    if (args is [] or ["--help" or "-h"]) {
       await output.WriteLineAsync(Usage);
       return 0;
     }

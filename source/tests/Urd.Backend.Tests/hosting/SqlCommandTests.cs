@@ -44,14 +44,12 @@ public sealed class SqlCommandTests {
       Assert.Equal(0, exit);
       Assert.Empty(error);
       using JsonDocument result = JsonDocument.Parse(output);
-      Assert.True(result.RootElement.TryGetProperty("Version", out _));
-      Assert.True(result.RootElement.TryGetProperty("Columns", out _));
-      Assert.True(result.RootElement.TryGetProperty("Rows", out _));
+      Assert.Equal(new[] { "version", "columns", "rows" }, result.RootElement.EnumerateObject().Select(property => property.Name));
     }
 
     using JsonDocument tables = JsonDocument.Parse((await Run(["--tables"], options.DataRoot)).Output);
-    Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, tables.RootElement.GetProperty("Version").GetInt64());
-    Assert.Contains(tables.RootElement.GetProperty("Rows").EnumerateArray(), row => row[1].GetString() == "execution_tools");
+    Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, tables.RootElement.GetProperty("version").GetInt64());
+    Assert.Contains(tables.RootElement.GetProperty("rows").EnumerateArray(), row => row[1].GetString() == "execution_tools");
     var (schemaExit, schemaOutput, _) = await Run(["--schema", "execution_tools"], options.DataRoot);
     Assert.Equal(0, schemaExit);
     Assert.Contains("execution_tools", schemaOutput, StringComparison.Ordinal);
@@ -131,11 +129,15 @@ public sealed class SqlCommandTests {
     await using var server = new RunningServer(options);
     await server.WaitForReadyAsync();
 
-    var (stdinExit, stdinOutput, stdinError) = await Run([], options.DataRoot, new StringReader("SELECT 7 AS answer;"));
+    var (stdinExit, stdinOutput, stdinError) = await Run([], options.DataRoot, new StringReader("SELECT 7 AS Answer, X'FB', 'Rows';"));
     Assert.Equal(0, stdinExit);
     Assert.Empty(stdinError);
     using JsonDocument value = JsonDocument.Parse(stdinOutput);
-    Assert.Equal(7, value.RootElement.GetProperty("Rows")[0][0].GetInt32());
+    Assert.Equal("Answer", value.RootElement.GetProperty("columns")[0].GetString());
+    JsonElement row = value.RootElement.GetProperty("rows")[0];
+    Assert.Equal(7, row[0].GetInt32());
+    Assert.Equal("""{"base64":"+w=="}""", row[1].GetRawText());
+    Assert.Equal("Rows", row[2].GetString());
     var (bothExit, _, bothError) = await Run(["SELECT 1"], options.DataRoot, new StringReader("SELECT 2"));
     Assert.Equal(2, bothExit);
     Assert.Contains("argument or on stdin", bothError, StringComparison.Ordinal);

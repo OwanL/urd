@@ -8,7 +8,7 @@ internal static class SqlCommand {
       Read one SQLite query from an argument or redirected stdin. Requires a running profile.
       Default: profile history and settings. --cache: transcript rendering. --instructions: indexed paths.
       Caches are unavailable until Urd creates them. Use --tables or --schema [table] with either selector.
-      JSON: Version, Columns, Rows. Blobs are Base64 objects. Limits: 16 KiB request, 64 KiB reply, 500 rows.
+      JSON: version, columns, rows. Blobs use {"base64":"…"}. Limits: 16 KiB request, 64 KiB reply, 500 rows.
       Raw data includes other chats and stored credentials, possibly plaintext. Nothing is decrypted.
       Bash inputs and results can enter chat history and model context. Select only the fields you need.
 
@@ -84,7 +84,17 @@ internal static class SqlCommand {
     using var reply = JsonDocument.Parse(result);
     if (reply.RootElement.TryGetProperty("Error", out var message))
       return Fail(message.GetString()!, 1);
-    await output.WriteLineAsync(result);
+    await output.WriteLineAsync(FormatResult(reply.RootElement));
     return 0;
   }
+
+  // Keep the profile protocol stable when the CLI and server come from different builds.
+  private static string FormatResult(JsonElement result) => JsonSerializer.Serialize(new {
+    version = result.GetProperty("Version"),
+    columns = result.GetProperty("Columns"),
+    rows = result.GetProperty("Rows").EnumerateArray().Select(row => row.EnumerateArray().Select(FormatCell))
+  });
+
+  private static object FormatCell(JsonElement cell) => cell.ValueKind == JsonValueKind.Object
+      ? new { base64 = cell.GetProperty("Base64").GetBytesFromBase64() } : cell;
 }

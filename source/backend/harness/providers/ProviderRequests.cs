@@ -248,9 +248,10 @@ internal sealed class ProviderRequests(
     }
   }
 
-  internal async Task<ProviderModelTestResult> TestCopilotModelAsync(Provider provider, ProviderState state,
-      string modelId, CancellationToken token) {
+  // Share the conversation adapter and accounting, without joining conversation health or pause/retry policy.
+  internal async Task<ProviderModelTestResult> TestModelAsync(ProviderState state, string modelId, CancellationToken token) {
     const int previewLimit = 4096;
+    var provider = new Provider(state.Connection, this);
     ChatMessage[] input = [new(ChatRole.User, "Reply with one short greeting.")];
     var (transport, options) = provider.SelectInference(state, new() { ModelId = modelId }, null);
     var preview = new StringBuilder();

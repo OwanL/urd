@@ -60,11 +60,6 @@ internal readonly struct Provider(ProviderConnection connection, ProviderRequest
         IsCopilot ? model.Api : null);
   }
 
-  internal Task<ProviderModelTestResult> TestModelAsync(ProviderState state, string modelId,
-      OpenAIModelProbe probe, CancellationToken token) => IsCopilot
-      ? requests.TestCopilotModelAsync(this, state, modelId, token)
-      : probe.TestModelAsync(state, modelId, token);
-
   internal Task<ProviderCredentials> RefreshCredentialsAsync(ProviderState state, ChatGptAuthentication chatGpt,
       GitHubCopilotAuthentication copilot, CancellationToken token) => IsCopilot
       ? copilot.RefreshAsync(state.Registration!, state.Credentials!, token)

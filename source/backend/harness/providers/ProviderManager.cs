@@ -59,7 +59,7 @@ public sealed class ProviderManager : IDisposable {
     this.copilotClientId = string.IsNullOrWhiteSpace(copilotClientId)
         ? GitHubCopilotAuthentication.DefaultClientId : copilotClientId.Trim();
     copilot = new(client, this.copilotClientId, copilotClock);
-    modelProbe = new(client, store.Usage, prices);
+    modelProbe = new(client);
     clock = retryClock ?? TimeProvider.System;
     copilotModels = new(client);
     var inference = new OpenAIInferenceClient(client, connectSocket: connectSocket, diagnose: diagnose, readClock: readClock);
@@ -483,7 +483,7 @@ public sealed class ProviderManager : IDisposable {
       throw new ArgumentException("A model ID must be nonempty and at most 256 characters.", nameof(modelId));
     return requests.RunRequestAsync(connectionId,
         (state, token) => ServiceUnavailableRetry.RunOnceAsync(
-            () => new Provider(state.Connection, requests).TestModelAsync(state, modelId, modelProbe, token),
+            () => requests.TestModelAsync(state, modelId, token),
             clock, token), cancellationToken);
   }
 

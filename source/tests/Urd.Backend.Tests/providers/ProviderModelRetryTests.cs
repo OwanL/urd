@@ -17,7 +17,7 @@ public sealed class ProviderModelRetryTests {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);
     int calls = 0;
-    string stream = api == LlmApi.OpenAIResponses ? ResponseStream() : ChatStream();
+    string stream = api == LlmApi.OpenAIResponses ? ProviderModelStreams.Responses() : ChatStream();
     var handler = new ControlledProviderHandler((request, _) => {
       int call = Interlocked.Increment(ref calls);
       var response = call == 1
@@ -46,6 +46,29 @@ public sealed class ProviderModelRetryTests {
         Assert.NotNull(attempt.FinishedAt);
       });
       Assert.Equal(2, attempts.Select(attempt => attempt.Id).Distinct().Count());
+    } finally {
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+      manager.Dispose();
+    }
+  }
+
+  [Theory]
+  [InlineData(LlmApi.OpenAIResponses)]
+  [InlineData(LlmApi.OpenAIChatCompletions)]
+  public async Task DiagnosticRejectsContradictoryOutputWithoutRetry(LlmApi api) {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    string wire = api == LlmApi.OpenAIResponses
+        ? ProviderModelStreams.Responses(text: "different from completed output")
+        : ChatStream(done: false) + ProviderModelStreams.ChatChunk(new { content = "late" }) + "data: [DONE]\n\n";
+    using var handler = new ScriptedOpenAIHandler(wire);
+    var manager = new ProviderManager(store, () => new Uri("http://localhost/callback"), handler);
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(new("Fixture", api,
+          new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => manager.TestModelAsync(connection.Id, "fixture-model"));
+      Assert.Equal(ProviderFailure.InvalidProviderResponse, failure.Failure);
+      Assert.Single(handler.Requests);
     } finally {
       await manager.ShutdownAsync().WaitAsync(TestTimeout);
       manager.Dispose();

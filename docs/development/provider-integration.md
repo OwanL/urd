@@ -1,6 +1,6 @@
 # Provider integration — working comparison
 
-19 December 2026 · Research and proposed trials, not a migration decision. [Providers](../features/providers.md)
+19 December 2026 · Research and offline trials, not a migration decision. [Providers](../features/providers.md)
 owns current behaviour and qualification; [usage](../features/usage.md) owns accounting.
 
 **Keep the Microsoft.Extensions.AI (MEAI) caller and existing logins. Fix stream validation
@@ -8,16 +8,17 @@ before expanding provider coverage.** In offline tests Urd returned two tool cal
 an error in the stream, but rejected a scripted usage trailer matching OpenRouter's documented
 format. Neither failure requires a transport change to reproduce.
 
-1. Harden Chat Completions and scoped replay. Compare a repaired baseline with **PiSharp.AI**
-   first, not a blank implementation. Don't move working routes on source evidence alone.
+1. Harden Chat Completions and scoped replay in Urd. **No tested package replaces those
+   checks.** [PiSharp.AI](#pinned-package-trials) caught the embedded errors but let an
+   output limit followed by a tool finish become a successful tool response.
 2. Make connect → discover → select one server-owned flow. A provider preset should be
    sufficient for a known protocol and login. A new wire format needs a tested adapter.
 3. Measure draft visibility separately from request bytes. Keep HTTPS as the default.
 
-The [offline experiments](#what-the-experiments-show) used Urd at `94f329e7` with scripted
-transports and dummy credentials. Catalog comparisons used public data. No competing package
-was installed or run, no account was accessed and no inference was requested for these tests.
-The older live observations below are separate.
+The [offline experiments](#what-the-experiments-show) used Urd at `94f329e7` and isolated
+.NET 10 package projects with scripted transports and dummy credentials. Catalog comparisons
+used public data. No account access, inference or tool execution in these tests. The older
+live observations below are separate.
 
 ## Comparison at a glance
 
@@ -25,7 +26,7 @@ The older live observations below are separate.
 | --- | --- | --- | --- | --- |
 | Official .NET + MEAI | Reuse Urd logins and vault | Per-vendor calls | Varies by endpoint; no common rates | Existing SSE path; inspect native events for replay |
 | PiSharp.AI | Inject credentials; bypass Copilot login | Packaged models, not live grants | Snapshot plus thinking mappings | Indexed tool fragments and opaque replay; cached socket path for Codex |
-| Pi.Ai | Separate C# port; avoid ambient credentials | Filters configured lists; refresh hooks | Embedded limits, effort and tiered costs | Indexed calls; check buffering and cancellation; Codex socket |
+| Pi.Ai | Separate C# port; avoid ambient credentials | Filters configured lists; refresh hooks | Embedded limits, effort and tiered costs | Indexed calls; separate event queue; Codex socket |
 | Pi AI (TypeScript) | New Node process and secret handoff | Provider-specific filters and helpers | Broad generated catalog; updates outside core | Useful reference; Codex socket, plus process overhead |
 | LlmTornado | Instance per connection; avoid default Codex token file | Explicit model requests | Some rich capabilities, no common price | Native Responses socket candidate; error and signature gaps |
 
@@ -212,7 +213,8 @@ verified restore, dependency graph or live qualification.
 ### What can change on upgrade
 
 Check what changed on the wire, not how many releases a repository produced. These are
-source and .NET 10 dependency declarations, **not** a resolved graph or a binary audit.
+source and .NET 10 dependency comparisons. The trials resolved isolated projects, not a
+combined Urd dependency graph or an upgrade.
 
 - [MEAI OpenAI 10.11.0][meai-now] accepts Urd's OpenAI 2.14.0. [11.1.0][meai-next] needs
   OpenAI ≥2.15.0 and abstractions ≥11.1.0. Upgrade and rerun the failure fixtures together.
@@ -262,6 +264,56 @@ Validate identity and both finish fields against the original event, not against
 Only admit documented accounting trailers for the right route. Preserve known usage on failure
 without allowing further output, unbounded draining or double charging.
 
+### Pinned package trials
+
+The **same 37 Chat Completions cases** ran through three native APIs and a separate MEAI
+bridge. The package projects used .NET SDK 10.0.405, locked local restores, offline NuGet
+signature checks and a socket-blocked runner. Each got an intercepted HTTP client, a dummy
+key and a `lookup` declaration with an optional string argument. No agent loop. We compared
+terminal messages or callbacks, not permission to run tools. The five embedded errors and
+matching usage trailer are defined above.
+
+| Observation | Urd `94f329e7` | [PiSharp.AI 1.9.0.2][sharp] | [Pi.Ai 1.10.0][pinet] | [LlmTornado 3.8.87][tornado] native |
+| --- | --- | --- | --- | --- |
+| Five embedded errors | Both calls returned in all five | All five failed | Both calls returned in all five | Both calls returned in all five |
+| Explicit error finish after calls | Rejected | Failed | Failed | Reported tool finish with both calls |
+| `length` then `tool_calls`, duplicate tool finish or late text | No successful calls | Tool success | Tool success | Tool success |
+| Broken argument JSON | Rejected | Tool success; `{}` with error marker | Tool success; `{}` with error marker | Callback with broken JSON |
+| Matching OpenRouter text and tool trailers | Rejected | Accepted | Accepted | Accepted |
+| Wrong ID on repeated finish or conflicting usage after it | Rejected the repeated finish | Accepted | Accepted | Accepted |
+| Only input count 7 reported¹ | 7 / ? / ? | 7 / 0 / 7 | 7 / 0 / 7 | 7 / 0 / 0 |
+| Input 7, output 4, reported total 99¹ | Kept 99 | Returned 11 | Returned 11 | Kept 99 |
+
+¹ Input / output / total at the adapter, **not a charge**; `?` means unknown. Urd's
+[accounting][observation] separately checks totals against their components. Urd distinguished
+missing usage from explicit zero. Both Pi ports returned numeric zeros for both. Tornado's
+usage callback distinguished them; its finish counters didn't. Pi.Ai's raw callback exposed
+usage and embedded errors, but [skips the end marker][net-events]. PiSharp stopped at the
+error before subsequent usage. A failed or cancelled message can still contain calls.
+
+**Rejection of a repeated finish doesn't prove the usage belongs to this request.** Seven
+additional cases used the ordinary `choices: []` usage frame after two calls. Urd and all
+three native packages accepted the clean frame, a changed response ID, a changed model,
+an identical repeat and a second total of 50 after 11. Urd emitted two usage snapshots
+for each repeat, not two charges. With an error on the usage frame or immediately after
+it but before `[DONE]`, only PiSharp failed in both cases. Validate the frame's identity
+and error state before publishing its counters, not just before returning tools.
+
+All three native paths assembled A and B correctly in either arrival order and exposed
+partial arguments. They stopped within the 500 ms grace period on a blocked read after frame
+three without releasing the gate, disposed all 36 streaming bodies and sent once per case,
+including HTTP 429. These are `CompletionsHttpSseTransport.StreamAsync`,
+`OpenAiCompletions.Stream` (retries off) and `Conversation.StreamResponseRich`. The test
+measured neither backpressure nor higher-level retries, and frames read aren't paint times.
+
+**The MEAI bridge is a separate decision.** With [bridge 1.1.74][tornado-bridge], core
+3.8.87 and MEAI 10.11.0, [Urd-style declarations][declarations] in `ChatOptions.Tools`
+were absent from the outgoing JSON. The scripted interleaved reply produced a tools finish
+without calls. The [converter][tornado-converter] selects `AIFunction`, not a bare declaration;
+[the core reader][tornado-reader] checks for requested tools. Supplying native `ChatRequest.Tools`
+instead sent `lookup` and returned both calls only at the end, including on all five embedded
+errors. Don't expose invokable tools to work around a conversion problem.
+
 ### Replay: inspect the next request
 
 The 15 December portable result reproduced at `94f329e7`. Serialize `LlmProviderResponse`
@@ -274,6 +326,21 @@ on just one call, [existing replay][projection] sent the markers in the original
 Changing connection, generation, API or requested model independently removed them while both
 results remained. This wasn't a profile restart, split-record test, [native Gemini][google-signatures]
 round trip or provider acceptance test.
+
+**Package replay.** After each port's JSON message round trip, PiSharp preserved both
+OpenRouter details and Copilot opaque data; Pi.Ai preserved only the OpenRouter details.
+Tornado's in-memory assistant messages kept the two calls but none of those markers. Default
+Newtonsoft.Json serialization and restoration of those messages lost the assistant calls on
+the wire, leaving orphaned results. This wasn't a dedicated persistence format. None of the
+three replayed the Gemini-compatible signature on call A. These are compatible Chat
+Completions fields, not tests of native Gemini, subscription login or a live endpoint.
+
+We then **explicitly supplied the same restored history** to each Pi port, changing only the
+host, dummy key or model ID. The encrypted OpenRouter marker survived host-only and key-only
+changes in both ports, as did Copilot's opaque marker in PiSharp. Changing only the model
+removed those markers. Both tool results remained. The ports weren't given Urd's grant
+identity; this isn't automatic cross-account access. Filter history **before** handing it
+to an adapter. Matching provider and model names aren't enough.
 
 ### Tool drafts: distinguish provider, buffer and browser
 
@@ -368,12 +435,12 @@ Preserve separate transport-silence and model-progress checks; heartbeats aren't
    no hidden sends and one usage record per exchange. Verify [replay][replay-tests] after an
    owned profile restart with old records, split details, per-part signatures and opaque
    Copilot data. Bound and allowlist native data; never persist arbitrary SDK objects.
-2. **Run the same fixtures against the repaired baseline and PiSharp.AI.** First try
-   `length` followed by `stop`, malformed arguments on an all-optional tool, and absent vs
-   explicit zero vs partial usage. The [PiSharp reader][sharp-in] can represent broken JSON
-   as `{}` plus an error; require that error to reach Urd. Check late failures, body and
-   disposal cancellation, slow consumers and disconnects. Reject a route if preserving the
-   evidence requires parsing the stream twice or weakening safety or memory bounds.
+2. **Compare any replacement with the repaired baseline.** The native packages all need
+   more than a final-message mapper. If a new route justifies another trial, start with
+   PiSharp's [parsed chunk input][sharp-chunks]. Check whether Urd can validate finishes,
+   errors and accounting in one pass while delegating enough work to justify the dependency.
+   Test slow consumers, cancellation during disposal and disconnects. Reject a route if it
+   requires parsing the stream twice or weakening safety or memory bounds.
 3. **Exercise setup and picker independently.** Two accounts with disjoint lists, new IDs
    absent from packaged data, scope changes during refresh, pagination, empty, denied, offline,
    stale, unknown and free prices. Compare UI and CLI choices. Verify no policy writes, probes,
@@ -386,7 +453,7 @@ Preserve separate transport-silence and model-progress checks; heartbeats aren't
    retries and disconnects. Record durations and counts, not payloads. Keep HTTPS unless warm
    reuse materially improves repeated turns without worse tail waits, privacy or recovery.
 
-**Decision after the trial:** if the roadmap is compatible servers, prefer reviewed presets
+**Adoption rule:** if the roadmap is compatible servers, prefer reviewed presets
 and small protocol differences. If it includes multiple native protocols, measure the cost of
 adding the **second** one and performing the **first upstream upgrade**. Count retained Urd
 code, conversion and compatibility layers, dependency changes, debugging and rollback work,
@@ -412,12 +479,14 @@ test this.
 [feed]: ../../source/backend/harness/usage/ModelsDevPriceSource.cs
 [cache]: ../../source/backend/harness/usage/ModelPriceCatalog.cs
 [prices]: ../features/usage.md#pricing-and-uncertainty
+[observation]: ../../source/backend/harness/usage/UsageObservation.cs
 [client]: ../../source/backend/harness/providers/ProviderChatClient.cs
 [packages]: ../../source/backend/Urd.Core.csproj
 [inference]: ../../source/backend/harness/providers/openai/OpenAIInferenceClient.cs
 [messages]: ../../source/backend/harness/providers/anthropic/AnthropicInferenceClient.cs
 [requests]: ../../source/backend/harness/providers/ProviderRequests.cs
 [execution]: ../../source/backend/harness/execution/SessionToolExecution.cs
+[declarations]: ../../source/backend/harness/providers/openai/AgentToolDeclaration.cs
 [projection]: ../../source/backend/harness/providers/openai/LlmMessageProjection.cs
 [capture]: ../../source/backend/harness/providers/openai/LlmProviderContext.cs
 [state]: ../../source/backend/harness/providers/openai/ProviderStreamState.cs
@@ -457,6 +526,7 @@ test this.
 [sharp-upgrade]: https://github.com/jkelly/PiSharp/compare/v1.9.0.1...v1.9.0.2
 [sharp-notices]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/THIRD-PARTY-NOTICES.md
 [sharp-factory]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Providers/NativeProviderFactory.cs
+[sharp-chunks]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Providers/OpenAICompletionsWireSource.cs#L41-L62
 [sharp-in]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Providers/OpenAICompletionsWireSource.cs#L354-L566
 [sharp-out]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Protocols/OpenAICompletions/CompletionsTranscriptProjector.cs#L279-L347
 [sharp-catalog]: https://github.com/jkelly/PiSharp/blob/v1.9.0.2/src/PiSharp.AI/Catalogs/CurrentModelCatalog.cs
@@ -467,6 +537,7 @@ test this.
 
 [pinet]: https://www.nuget.org/packages/Pi.Ai/1.10.0
 [net-upgrade]: https://github.com/AIDotNet/pi.net/compare/v1.9.0...v1.10.0
+[net-events]: https://github.com/AIDotNet/pi.net/blob/d40ba1240a96cfbd5e962294aac6e10328631ab6/src/Pi.Ai/Api/OpenAiCompletions.cs#L1870-L1880
 [net-chat]: https://github.com/AIDotNet/pi.net/blob/d40ba1240a96cfbd5e962294aac6e10328631ab6/src/Pi.Ai/Api/OpenAiCompletions.cs#L1672-L1718
 [net-models]: https://github.com/AIDotNet/pi.net/blob/d40ba1240a96cfbd5e962294aac6e10328631ab6/src/Pi.Ai/Models/Models.cs#L322-L487
 [net-auth]: https://github.com/AIDotNet/pi.net/blob/d40ba1240a96cfbd5e962294aac6e10328631ab6/src/Pi.Ai/Models/ModelsAuth.cs#L239-L298
@@ -491,6 +562,8 @@ test this.
 [tornado-spec]: https://api.nuget.org/v3-flatcontainer/llmtornado/3.8.87/llmtornado.nuspec
 [tornado-diff]: https://github.com/lofcz/LlmTornado/compare/d014ceb7568e7871b5ddf45aafaeec4995e96419...0b6b2b0d7f8785d4535363e3c5dc1d454c616e11
 [tornado-build]: https://github.com/lofcz/LlmTornado/blob/0b6b2b0d7f8785d4535363e3c5dc1d454c616e11/.github/workflows/release.yml#L172-L201
+[tornado-converter]: https://github.com/lofcz/LlmTornado/blob/6332bb612df9e0e0557c42017d6e35356742cf26/src/LlmTornado.Microsoft.Extensions.AI/TypeConverters.cs#L367-L384
+[tornado-reader]: https://github.com/lofcz/LlmTornado/blob/d014ceb7568e7871b5ddf45aafaeec4995e96419/src/LlmTornado/Vendor/OpenAi/OpenAiEndpointProvider.cs#L345
 [tornado-client]: https://github.com/lofcz/LlmTornado/blob/d014ceb7568e7871b5ddf45aafaeec4995e96419/src/LlmTornado.Microsoft.Extensions.AI/TornadoChatClient.cs
 [tornado-auth]: https://github.com/lofcz/LlmTornado/blob/d014ceb7568e7871b5ddf45aafaeec4995e96419/src/LlmTornado/TornadoApi.cs#L51
 [tornado-list]: https://github.com/lofcz/LlmTornado/blob/d014ceb7568e7871b5ddf45aafaeec4995e96419/src/LlmTornado/Model/ModelsEndpoint.cs#L59-L97

@@ -45,6 +45,16 @@ internal sealed class BuildManagement : IAsyncDisposable {
       runner = new BuildRunner(buildsRoot!, sourceRoot ?? "");
   }
 
+  internal DateTimeOffset? ReadCurrentBuildReadyAt() {
+    if (stateStore is null)
+      return null;
+    BuildHostState state = stateStore.Read();
+    // During a trial CurrentBuildId still names the previous, confirmed build.
+    if (state.ActiveTrial is { } trial && trial.CandidateBuildId == buildId && trial.AttemptId == attemptId)
+      return trial.ReadyAtUtc;
+    return state.CurrentBuildId == buildId ? state.CurrentBuildReadyAtUtc : null;
+  }
+
   internal async Task<BuildsStatus> StatusAsync() {
     int sessions = await activeSessions();
     lock (gate)

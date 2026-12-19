@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Urd.Core.Storage;
 
 namespace Urd.Server;
@@ -20,8 +21,25 @@ internal sealed class DiagnosticCommands(string root, Uri origin, BuildManagemen
     };
   }
 
-  [Command("logs", "List recent server events without raw log contents.")]
-  public ProfileLog Logs() => ProfileLog.Read(root);
+  [Command("logs", "Count retained server events and list the latest 50. Use --summary for counts only. " +
+      "--since accepts 24h, 7d (s/m/h/d/w), build (supervised readiness), lifetime (server process start), " +
+      "or an inclusive ISO timestamp. --until is exclusive and defaults to now. Durations end at --until. " +
+      "Include a timezone, e.g. --since 2026-12-19T06:00+13:00 --until 2026-12-19T08:00+13:00.")]
+  public object Logs(string? since = null, string? until = null, bool summary = false) {
+    DateTimeOffset? readyAt = since == "build" ? builds.ReadCurrentBuildReadyAt() : null;
+    DateTimeOffset startup = since == "lifetime" ? ServerStartedAt() : default;
+    var window = LogWindow.Parse(since, until, DateTimeOffset.UtcNow, readyAt, startup);
+    ProfileLog log = ProfileLog.Read(root, window, summary);
+    return new {
+      window.Since, window.Until, log.Available, log.OldestAvailable, log.Incomplete, log.Omitted,
+      log.Total, log.Counts, events = summary ? null : log.Events
+    };
+  }
+
+  private static DateTimeOffset ServerStartedAt() {
+    using var server = Process.GetCurrentProcess();
+    return server.StartTime.ToUniversalTime();
+  }
 
   [Command("builds", "List installed builds and the active trial.")]
   public async Task<object> Builds() {

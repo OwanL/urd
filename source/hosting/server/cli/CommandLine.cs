@@ -14,7 +14,8 @@ internal static class CommandLine {
       Running profile (append --data-root <absolute directory> to select one):
         status [--verbose]        Verified URL or profile, setup, build and log status
         open                      Open the verified URL in a browser
-        builds | logs             Inspect builds or recent server events
+        builds                    Inspect builds and the active trial
+        logs [--since <window>]   Inspect server events, e.g. --since 24h or --since build
         settings                  Read or change preferences, models and instruction sources
         providers                 {GroupDescription("providers")}
         mcp                       {GroupDescription("mcp")}

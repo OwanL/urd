@@ -235,7 +235,7 @@ SQL and other profile reads require a live host; there is no offline fallback.
 | `status` / `open` | Print the verified loopback origin. `open` also requests the default browser. |
 | `status --verbose` | Target, server version, setup checks, credential storage, supervision and log availability. |
 | `builds` | Current build, schema, trial and at most 100 catalogue entries. No raw build output. |
-| `logs` | Up to 50 timestamped event names from the final 64 KiB of each structured log rotation. No details or `server.log`. |
+| `logs` | Counts and the latest 50 timestamped event names in a [time window](#log-windows). No details or `server.log`. |
 | `sql --help` | Read-only SQLite examples for the running profile and its two optional caches. |
 | `settings` / `settings --help` | Read preferences or discover edits to scalar settings, model choices and instruction sources. |
 | `providers --help` | Manage provider connections, credentials, sign-in and model catalogs. |
@@ -248,6 +248,32 @@ Help works offline, including `urd providers add --help`. Profile configuration 
 Failures go to stderr with exit 1 (failed or unverified) or 2 (usage). A lost reply does not imply
 failure to save. Inspect the profile before retrying. If the CLI and running server disagree on
 the protocol, use the CLI bundled with that server. There is no HTTP fallback.
+
+### Log windows
+
+```sh
+urd logs --since 24h
+urd logs --since 7d --summary
+urd logs --since build
+urd logs --since lifetime
+urd logs --since 2026-12-20T06:00+13:00 --until 2026-12-20T08:00+13:00
+```
+
+`--since` is inclusive and `--until` is exclusive. Timestamps require `Z` or an explicit
+UTC offset. With no bounds, `urd logs` reads all retained events up to now. A duration is a
+positive whole number of seconds (`s`), minutes (`m`), hours (`h`), days (`d`) or weeks (`w`)
+ending at `--until` (default: now). A day is 24 hours, not a calendar date.
+
+`build` starts when the supervisor recorded the running build as ready, including a trial
+before confirmation. It isn't the build's compilation time. `lifetime` starts when the current
+server process launched, including startup. Use it when there is no supervisor.
+
+`total` and `counts` cover all matching events in the two retained structured logs, not just
+the newest 50 shown in `events`. `--summary` skips the list. `oldestAvailable` is the earliest
+recognised timestamp before filtering. A window can reach further back than retained history.
+`available: false` means neither file could be read. `incomplete` flags unreadable, oversized,
+unknown or partial records; `omitted` also flags a shortened event list. Missing events do not
+prove a request succeeded.
 
 ### Configure a profile
 

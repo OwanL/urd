@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 namespace Urd.Server;
 
 internal sealed class ServerErrorLog {
+  internal const int MaximumFileBytes = 1024 * 1024;
   private static readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web) {
     Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
   };
@@ -16,7 +17,7 @@ internal sealed class ServerErrorLog {
   private readonly long maximumBytes;
   private bool closed;
 
-  internal ServerErrorLog(string dataRoot, long maximumBytes = 1024 * 1024) {
+  internal ServerErrorLog(string dataRoot, long maximumBytes = MaximumFileBytes) {
     ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
     ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
 

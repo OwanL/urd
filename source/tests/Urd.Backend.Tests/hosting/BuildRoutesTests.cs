@@ -71,6 +71,7 @@ public sealed class BuildRoutesTests {
     Assert.Equal("new", Assert.Single(status.Builds, build => build.IsCurrent).BuildId);
     Assert.Equal("old", Assert.Single(status.Builds, build => build.IsPrevious).BuildId);
     Assert.Equal("old", fixture.Store.Read().CurrentBuildId);
+    Assert.Equal(trial.ReadyAtUtc, management.ReadCurrentBuildReadyAt());
 
     JsonElement confirmed = await ReadJsonAsync<JsonElement>(client, HttpMethod.Post, "/api/builds/confirm", JsonBody("{}"));
     Assert.Equal("new", confirmed.GetProperty("currentBuildId").GetString());
@@ -78,6 +79,7 @@ public sealed class BuildRoutesTests {
     BuildHostState state = fixture.Store.Read();
     Assert.Equal("new", state.CurrentBuildId);
     Assert.Equal(trial.ReadyAtUtc, state.CurrentBuildReadyAtUtc);
+    Assert.Equal(trial.ReadyAtUtc, management.ReadCurrentBuildReadyAt());
     Assert.Equal("old", state.PreviousBuildId);
     Assert.Null(state.ActiveTrial);
     Assert.Equal("promoted", state.LastOutcome?.Status);

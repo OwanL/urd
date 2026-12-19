@@ -1,56 +1,82 @@
+using System.Buffers;
 using System.Text.Json;
 
 namespace Urd.Server;
 
-internal sealed record ProfileLog(bool Available, bool Omitted, IReadOnlyList<LogEvent> Events) {
-  private const int MaximumBytes = 64 * 1024;
+internal sealed class ProfileLog(LogWindow? window, bool summary) {
+  private const int StatusTailBytes = 64 * 1024;
   private const int MaximumEvents = 50;
+  private readonly PriorityQueue<LogEvent, (DateTimeOffset Timestamp, int Order)> latest = new();
+  private readonly Dictionary<string, int> counts = new(StringComparer.Ordinal);
 
-  internal static ProfileLog Read(string root) {
-    var events = new Queue<LogEvent>();
-    bool omitted = false;
-    bool available = false;
-    foreach (string name in new[] { "errors.previous.jsonl", "errors.jsonl" }) {
-      string path = Path.Combine(root, name);
-      try {
-        using var stream = OperatingSystem.IsWindows() ? WindowsProfileLease.OpenRegularFile(path) : UnixCommandFiles.OpenRegularFile(path);
-        long length = stream.Length;
-        int size = (int)Math.Min(length, MaximumBytes);
-        stream.Position = length - size;
-        byte[] buffer = new byte[size];
-        stream.ReadExactly(buffer);
-        available = true;
-        ReadOnlyMemory<byte> tail = buffer;
-        if (length > size) {
-          omitted = true;
-          int first = tail.Span.IndexOf((byte)'\n');
-          if (first < 0)
-            continue;
-          tail = tail[(first + 1)..];
-        }
-        while (tail.Span.IndexOf((byte)'\n') is >= 0 and var end) {
-          if (Parse(tail[..end]) is { } item) {
-            if (events.Count == MaximumEvents) {
-              events.Dequeue();
-              omitted = true;
-            }
-            events.Enqueue(item);
-          } else {
-            omitted = true;
-          }
-          tail = tail[(end + 1)..];
-        }
-        omitted |= !tail.IsEmpty;
-      } catch (FileNotFoundException) {
-        // Neither file exists until an error is logged.
-      } catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) {
-        omitted = true;
+  public bool Available { get; private set; }
+  public DateTimeOffset? OldestAvailable { get; private set; }
+  public bool Incomplete { get; private set; }
+  public bool Omitted => Incomplete || (!summary && Total > MaximumEvents);
+  public int Total { get; private set; }
+  public IReadOnlyDictionary<string, int> Counts => counts;
+  public IReadOnlyList<LogEvent> Events { get; private set; } = [];
+
+  internal static ProfileLog Read(string root, LogWindow? window = null, bool summary = false) {
+    var log = new ProfileLog(window, summary);
+    log.ReadFile(Path.Combine(root, "errors.previous.jsonl"));
+    log.ReadFile(Path.Combine(root, "errors.jsonl"));
+    log.Events = log.latest.UnorderedItems.OrderBy(item => item.Priority).Select(item => item.Element).ToArray();
+    return log;
+  }
+
+  private void ReadFile(string path) {
+    try {
+      using var stream = OperatingSystem.IsWindows() ? WindowsProfileLease.OpenRegularFile(path) : UnixCommandFiles.OpenRegularFile(path);
+      // Status only needs a tail probe. Time filtering must see both rotations before limiting the result.
+      long length = stream.Length;
+      int size = (int)Math.Min(length, window is null ? StatusTailBytes : ServerErrorLog.MaximumFileBytes);
+      stream.Position = length - size;
+      using var buffer = MemoryPool<byte>.Shared.Rent(size);
+      Memory<byte> tail = buffer.Memory[..size];
+      stream.ReadExactly(tail.Span);
+      Available = true;
+      if (length > size) {
+        Incomplete = true;
+        int first = tail.Span.IndexOf((byte)'\n');
+        if (first < 0)
+          return;
+        tail = tail[(first + 1)..];
       }
+      while (tail.Span.IndexOf((byte)'\n') is >= 0 and var end) {
+        if (Parse(tail[..end]) is { } item)
+          Record(item);
+        else
+          Incomplete = true;
+        tail = tail[(end + 1)..];
+      }
+      Incomplete |= !tail.IsEmpty;
+    } catch (FileNotFoundException) {
+      // Neither file exists until an error is logged.
+    } catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) {
+      Incomplete = true;
     }
-    return new(available, omitted, events.ToArray());
+  }
+
+  private void Record(LogEvent item) {
+    if (OldestAvailable is null || item.Timestamp < OldestAvailable)
+      OldestAvailable = item.Timestamp;
+    if (window is { } range && (item.Timestamp < range.Since || item.Timestamp >= range.Until))
+      return;
+    Total++;
+    counts[item.Event] = counts.GetValueOrDefault(item.Event) + 1;
+    if (summary)
+      return;
+    // Queued diagnostics can be written after newer events. Keep file order for equal timestamps.
+    if (latest.Count == MaximumEvents)
+      latest.EnqueueDequeue(item, (item.Timestamp, Total));
+    else
+      latest.Enqueue(item, (item.Timestamp, Total));
   }
 
   private static LogEvent? Parse(ReadOnlyMemory<byte> line) {
+    if (line.IsEmpty)
+      return null;
     try {
       using var document = JsonDocument.Parse(line);
       JsonElement record = document.RootElement;
@@ -63,7 +89,7 @@ internal sealed record ProfileLog(bool Available, bool Omitted, IReadOnlyList<Lo
           or "output-retraction" or "replacement-outcome" or "tool-rejected" or "prompt-dispatch-uncertain"
           or "session-metrics-read" or "transcript-sync-read" or "profile-secrets-prompt-queues"
           ? new LogEvent(timestamp, value) : null;
-    } catch (Exception failure) when (failure is JsonException or InvalidOperationException) {
+    } catch (JsonException) {
       return null;
     }
   }

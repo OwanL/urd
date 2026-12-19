@@ -171,6 +171,9 @@ directory; writes are never automatically repeated.
 The composer gives the caret its new line immediately as the top edge eases into place.
 Sending or deleting a multiline draft clears the text immediately, then returns the spare height
 without moving the toolbar. Reduced motion makes both size changes instant.
+On mobile the workspace fits above the keyboard. Readers keep their place in the transcript;
+those at the bottom still see the latest message. When typing at the end of a long draft, the
+last line stays visible unless the user has scrolled up. Tapping Send keeps the input focused.
 Enter in the composer remains opportunistic steering while work is active; Shift+Enter inserts a newline. Unclaimed inputs form a quiet, compact queue at the
 transcript tail. Once a request claims an input, its preview moves to Preparing, including during
 startup and post-compaction pruning. It becomes a transcript message only when the send attempt

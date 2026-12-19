@@ -146,8 +146,15 @@ export function ComposerAction({
             enterTimer.current = window.setTimeout(() => setOpen(true), 300);
           }}
           onPointerLeave={closeAfterGap}
-          onPointerDown={() => {
+          onPointerDown={(event) => {
             pressedAction.current = actionIdentity;
+            // Tapping Send shouldn't dismiss the keyboard between messages.
+            if (
+              action === "send" &&
+              event.pointerType === "touch" &&
+              event.currentTarget.form?.querySelector("textarea:focus")
+            )
+              event.preventDefault();
           }}
           onPointerCancel={() => {
             pressedAction.current = null;

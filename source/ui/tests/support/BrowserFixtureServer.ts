@@ -52,7 +52,7 @@ export async function startFixtureServer() {
       const chunk = manifest[entry];
       if (!chunk) return response.writeHead(404).end();
       const viewport = mobile
-        ? '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        ? '<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">'
         : "";
       response.setHeader("Content-Type", "text/html");
       return response.end(

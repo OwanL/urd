@@ -19,7 +19,7 @@ import { firstExecutionId, selection, snapshot } from "../workspace/WorkspaceCom
 export const registrationLimit = 128;
 const pageSize = 60;
 const boot = "membership-fixture";
-const fixture = viteBrowserFixture("WorkspaceMembershipFixture");
+const fixture = viteBrowserFixture("WorkspaceMembershipFixture", { mobileViewport: true });
 export const chatId = (number: number) =>
   `10000000-0000-0000-0000-${String(number).padStart(12, "0")}`;
 type Invalidation = "sessions-changed" | "workspace-tabs-changed";
@@ -396,12 +396,16 @@ export async function startMembershipHost(
       view.listGate = { started: started.resolve, released: released.promise };
       return { started: started.promise, release: released.resolve };
     },
-    async view(selected: string, rejectFirstList = false) {
+    async view(selected: string, { rejectFirstList = false, mobile = false } = {}) {
       const key = String(views.size + 1);
       const view = new View();
       view.rejectFirstList = rejectFirstList;
       views.set(key, view);
-      const page = await fixture.newPage(t, { extraHTTPHeaders: { "X-Membership-View": key } });
+      const page = await fixture.newPage(t, {
+        extraHTTPHeaders: { "X-Membership-View": key },
+        isMobile: mobile,
+        hasTouch: mobile,
+      });
       page.setDefaultTimeout(5_000);
       const url = new URL(`${entry.pathname}#${selected}`, server.origin);
       return { view, page, url: url.href };

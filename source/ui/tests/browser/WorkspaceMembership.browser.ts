@@ -5,6 +5,7 @@ import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSub
 import { decodeWorkspace } from "../../workspace/WorkspaceState.ts";
 import { deferred } from "../support/Deferred.ts";
 import { selection } from "../workspace/WorkspaceCommandsFixture.ts";
+import { afterPaint } from "./TranscriptFrames.ts";
 import { chatId, startMembershipHost } from "./WorkspaceMembershipHost.ts";
 
 void test(
@@ -158,6 +159,87 @@ void test(
     assert.equal(connections, 2);
   },
 );
+
+void test("the composer follows the keyboard without losing the draft or transcript position", async (t) => {
+  const host = await startMembershipHost(t, [chatId(1)]);
+  const { page, url } = await host.view(chatId(1), { mobile: true });
+  const width = 390;
+  const height = 750;
+  await page.setViewportSize({ width, height });
+  await page.goto(url);
+  const cdp = await page.context().newCDPSession(page);
+  const chat = page.locator(`#chat-view[aria-labelledby="tab-${chatId(1)}"]`);
+  const input = chat.getByRole("textbox", { name: "Message" });
+  const transcript = chat.locator(".transcript");
+  const composer = chat.locator(".composer");
+  const bottom = () => composer.evaluate((el) => el.getBoundingClientRect().bottom);
+  const setKeyboard = async (size: number) => {
+    await cdp.send(
+      "Emulation.setVirtualKeyboardGeometryOverride",
+      size ? { keyboardRect: { x: 0, y: height - size, width, height: size } } : {},
+    );
+    await afterPaint(page);
+  };
+  const draft = "Unsent draft\n".repeat(7) + "Last line";
+  await input.tap();
+  await page.keyboard.insertText(draft);
+  await afterPaint(page);
+  const baseline = await bottom();
+  for (const size of [280, 330, 0]) {
+    await setKeyboard(size);
+    assert.ok(Math.abs((await bottom()) - (baseline - size)) <= 1);
+    const field = await input.evaluate((el) => ({
+      height: el.clientHeight,
+      below: el.scrollHeight - el.clientHeight - el.scrollTop,
+      line: parseFloat(getComputedStyle(el).lineHeight),
+    }));
+    assert.ok(field.height <= (height - size) / 4 + 1);
+    assert.ok(field.below < field.line / 2, "the last line of the draft should stay visible");
+    const remaining = await transcript.evaluate(
+      (el) => el.scrollHeight - el.clientHeight - el.scrollTop,
+    );
+    assert.ok(Math.abs(remaining) <= 1);
+  }
+  await input.evaluate((el) => (el.scrollTop = 0));
+  await transcript.evaluate((el) => (el.scrollTop = 100));
+  await page.getByRole("button", { name: "Jump to latest" }).waitFor();
+  // Loading the earlier rows can change scrollTop without moving the text.
+  const readingPoint = () =>
+    transcript.evaluate((el) => {
+      const top = el.getBoundingClientRect().top;
+      const row = [...el.querySelectorAll("[data-transcript-block]")].find(
+        (block) => block.getBoundingClientRect().bottom > top,
+      )!;
+      return [row.getAttribute("data-transcript-block"), row.getBoundingClientRect().top - top];
+    });
+  const anchor = await readingPoint();
+  for (const size of [300, 0]) {
+    await setKeyboard(size);
+    assert.deepEqual(await readingPoint(), anchor);
+    assert.equal(await input.evaluate((el) => el.scrollTop), 0);
+  }
+  // Some browsers pan the page instead of resizing the layout viewport.
+  const setVisualViewport = (visibleHeight: number, offsetTop: number, scale: number) =>
+    page.evaluate(
+      (values) => {
+        const viewport = window.visualViewport!;
+        for (const [name, value] of Object.entries(values))
+          Object.defineProperty(viewport, name, { value, configurable: true });
+        viewport.dispatchEvent(new Event("resize"));
+      },
+      { height: visibleHeight, offsetTop, scale },
+    );
+  await setVisualViewport(420, 80, 1);
+  const panned = await bottom();
+  assert.ok(Math.abs(panned - (baseline - height + 420 + 80)) <= 1);
+  // Pinching and panning shouldn't reflow the chat or undo the keyboard inset.
+  await setVisualViewport(210, 180, 2);
+  assert.equal(await bottom(), panned);
+  await setVisualViewport(height / 2, 180, 2);
+  assert.equal(await bottom(), baseline);
+  assert.equal(await input.inputValue(), draft);
+  assert.ok(await input.evaluate((el) => el === document.activeElement));
+});
 
 void test("narrow workspaces can switch directly to a background chat without growing the strip", async (t) => {
   const running = chatId(2);

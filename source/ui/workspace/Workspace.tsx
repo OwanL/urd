@@ -22,6 +22,7 @@ import { ChatSwitcher } from "./tabs/ChatSwitcher.tsx";
 import { ChatTabs } from "./tabs/ChatTabs.tsx";
 import { savedTabMoveAnchor } from "./tabs/TabOrder.ts";
 import { WorkspaceChatPane } from "./WorkspaceChatPane.tsx";
+import { useWorkspaceViewport } from "./useWorkspaceViewport.ts";
 import {
   SubagentNavigationContext,
   type SubagentLink,
@@ -426,8 +427,9 @@ export function Workspace({
     navigation.error ||
     (events.connected ? events.error : null);
 
+  const viewport = useWorkspaceViewport();
   const view = (
-    <main class="workspace">
+    <main ref={viewport} class="workspace">
       <header class="top-strip">
         <ChatTabs
           tabs={visibleTabs.map((id) => ({

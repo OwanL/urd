@@ -1,7 +1,8 @@
 .workspace {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  --workspace-height: min(100dvh - env(keyboard-inset-height, 0px), var(--visual-height, 100dvh));
+  height: var(--workspace-height);
   min-width: 0;
 }
 

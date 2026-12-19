@@ -28,6 +28,15 @@ function fitText(field: HTMLTextAreaElement) {
   field.style.height = `${field.scrollHeight}px`;
 }
 
+// The keyboard can clip the last line without a new keystroke. Only follow
+// the caret if it was at the end and the user hadn't scrolled up in the draft.
+function keepEndCaretVisible(field: HTMLTextAreaElement, previousHeight: number) {
+  if (document.activeElement !== field || field.selectionStart !== field.value.length) return;
+  const below = field.scrollHeight - field.scrollTop - previousHeight;
+  if (below < parseFloat(getComputedStyle(field).lineHeight) / 2)
+    field.scrollTop = field.scrollHeight;
+}
+
 export function useComposerSizing(input: RefObject<HTMLTextAreaElement | null>, text: string) {
   const updateSize = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
@@ -56,6 +65,7 @@ export function useComposerSizing(input: RefObject<HTMLTextAreaElement | null>, 
       }
       const delta = size.height - last.height;
       if (Math.abs(delta) < 1) return;
+      if (!changed && delta < 0) keepEndCaretVisible(field, last.height);
       if (!changed || instantValue === field.value || prefersReducedMotion()) {
         cancelMotion(field);
         return;

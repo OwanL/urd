@@ -8,7 +8,7 @@ import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
 const attention = viteBrowserFixture("AttentionSoundsFixture");
 const tabScroll = viteBrowserFixture("ChatTabsScrollFixture", { mobileViewport: true });
-const composerActions = viteBrowserFixture("ComposerActionsFixture");
+const composerActions = viteBrowserFixture("ComposerActionsFixture", { mobileViewport: true });
 const composerSizing = viteBrowserFixture("ComposerSizingFixture");
 const optimisticClose = viteBrowserFixture("OptimisticCloseFixture");
 const workingTime = viteBrowserFixture("WorkingTimeFixture", { mobileViewport: true });
@@ -309,6 +309,17 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await focused(action), true);
     assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
+  });
+
+  void test("tapping Send keeps a focused mobile composer ready for the next message", async (t) => {
+    const page = await composerActions.newPage(t, { hasTouch: true, isMobile: true });
+    await page.goto(await composerActions.url());
+    const input = page.getByRole("textbox", { name: "Message" });
+    await input.tap();
+    await page.keyboard.insertText("Hello");
+    await page.getByRole("button", { name: "Send" }).tap();
+    assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["send"]);
+    assert.equal(await focused(input), true);
   });
 
   void test("composer grows to a cap and keeps keyboard focus visible without reflow", async (t) => {

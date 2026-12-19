@@ -42,7 +42,7 @@
   overflow-wrap: normal;
   text-wrap: balance;
 }
-@media (max-width: 285px) {
+@media (max-width: 480px) {
   .settings-tabs {
     grid-template-columns: repeat(3, minmax(min-content, 1fr));
   }

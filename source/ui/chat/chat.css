@@ -261,7 +261,13 @@
   }
 
   .chat-working-directory {
+    grid-template-columns: minmax(0, 1fr);
     font-size: inherit;
+  }
+
+  .chat-working-directory-path {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 }
 

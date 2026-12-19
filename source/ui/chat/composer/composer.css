@@ -51,6 +51,11 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border-subtle) transparent;
 }
+@media (pointer: coarse) {
+  .composer-input {
+    font-size: 16px;
+  }
+}
 .composer-input:focus-visible {
   outline: none;
 }

@@ -52,18 +52,26 @@ export function runActivity(
   return { label, startedAt: part.startedAt };
 }
 
+export interface QuietPhase extends ActivityPhase {
+  readonly awaitingFirstBlock?: boolean;
+}
+
 // Keep the execution live for row clocks even when output is its own feedback.
 export function quietPhase(
   activity: ActivityPhase | null,
   snapshot: SessionSnapshot | null | undefined,
-): ActivityPhase | null {
+): QuietPhase | null {
   const part = snapshot?.workingTime?.breakdown?.active;
-  if (
-    part?.category === "model" &&
-    (part.kind === "generation" || part.kind === "toolCallsAndData")
-  )
-    return null;
   if (snapshot?.pendingResponse?.preparation.some(({ state }) => state === "running")) return null;
+  if (part?.category === "model" && part.kind === "toolCallsAndData") return null;
+  // Generation can begin with whitespace. Let the transcript yield to the first rendered block.
+  if (
+    activity &&
+    part?.category === "model" &&
+    part.kind === "generation" &&
+    !snapshot?.isCompacting
+  )
+    return { ...activity, label: "Waiting for model", awaitingFirstBlock: true };
   return activity;
 }
 

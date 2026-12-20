@@ -178,8 +178,8 @@ function heightTargets(
   }
   for (const row of root.querySelectorAll<HTMLElement>("[data-streaming-draft]"))
     add(row, `tool/${row.dataset.streamingDraft!}`, true);
-  const tail = root.querySelector<HTMLElement>("[data-live-height-tail]");
-  if (tail) add(tail, "tail", false);
+  for (const tail of root.querySelectorAll<HTMLElement>("[data-live-height-tail]"))
+    add(tail, `tail/${tail.dataset.liveHeightTail}`, false);
   return targets;
 }
 

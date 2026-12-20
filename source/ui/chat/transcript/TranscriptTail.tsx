@@ -10,20 +10,35 @@ import { ToolDraftRow } from "./tool-calls/ToolDraftRow.tsx";
 import type { PendingToolDraft } from "./TranscriptTailDrafts.ts";
 import type { ViewportActivity } from "./ViewportActivity.ts";
 
+// Keep the activity line's own height animation out of the measured tail sections.
+export function TailSection({
+  name,
+  children,
+}: {
+  name: "prepass" | "status";
+  children: ComponentChildren;
+}) {
+  return (
+    <div data-live-height-tail={name} style={{ display: "flow-root" }}>
+      <div data-live-height-content style={{ display: "flow-root" }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export const TranscriptTail = memo(function TranscriptTail({
   window,
   pendingDrafts,
   renderPrepass,
   emptyState,
   viewport,
-  children,
 }: {
   window: TranscriptWindow;
   pendingDrafts?: readonly PendingToolDraft[] | undefined;
   renderPrepass?: RenderPrepass | undefined;
   emptyState?: ComponentChildren;
   viewport: ViewportActivity;
-  children?: ComponentChildren;
 }) {
   const rows = window.rows.map(({ entry }) => entry);
   const tail = (
@@ -73,12 +88,7 @@ export const TranscriptTail = memo(function TranscriptTail({
           </ToolDraftRow>
         );
       })}
-      <div data-live-height-tail style={{ display: "flow-root" }}>
-        <div data-live-height-content style={{ display: "flow-root" }}>
-          {renderPrepass?.(rows, viewport)}
-          {children}
-        </div>
-      </div>
+      <TailSection name="prepass">{renderPrepass?.(rows, viewport)}</TailSection>
     </>
   );
   return window.state.entryCount === 0 && !window.hasBefore && !window.hasAfter && emptyState ? (

@@ -1,8 +1,8 @@
 import type { RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { prefersReducedMotion } from "../preferences/MotionPreference.ts";
-import type { ActivityPhase } from "../sessions/SessionActivity.ts";
 import { formatLiveDuration } from "./LiveDuration.ts";
+import type { QuietPhase } from "./RunActivity.ts";
 import type { TranscriptItem } from "./transcript/TranscriptLayout.ts";
 import { lowerTurn } from "./transcript/tool-calls/ToolRail.tsx";
 import { subscribeToToolRowClock } from "./transcript/tool-calls/ToolRowClock.ts";
@@ -15,17 +15,22 @@ function showingWork(items: readonly TranscriptItem[], start: number, executionI
     const { block, row } = items[i]!;
     const { entry, tool, text, preparation } = row.entry;
     if (entry.executionId !== executionId || block.kind === "workedFor") continue;
-    if (text?.from.message.role === "assistant" && !text.isClosed) return true;
+    if (text?.from.message.role === "assistant" && !text.isClosed && block.markdown) return true;
     if (preparation?.some(({ state }) => state === "running")) return true;
     if (!tool) continue;
     const status = toolRowStatus(tool, block.kind === "toolCompletion");
-    // A background question has no running marker. The model may still be working.
-    if (status === "pending" || (status === "running" && tool.name !== "ask_user")) return true;
+    // Background calls can outlive a model request or be what the agent is waiting for.
+    if (
+      status === "pending" ||
+      (status === "running" && !tool.background && tool.name !== "ask_user")
+    )
+      return true;
   }
   return false;
 }
 
 interface Wait {
+  executionId: string;
   label: string;
   startedAt: number;
   block: string | undefined;
@@ -37,7 +42,7 @@ export function RunActivityLine({
   items,
   start,
 }: {
-  phase: ActivityPhase | null;
+  phase: QuietPhase | null;
   executionId: string | null | undefined;
   items: readonly TranscriptItem[];
   start: number;
@@ -47,17 +52,27 @@ export function RunActivityLine({
   const label =
     phase && executionId && !showingWork(items, start, executionId) ? phase.label : null;
   const startedAt = Date.parse(phase?.startedAt ?? "");
-  const block = items.at(-1)?.block.id;
+  const tail = items.at(-1);
+  const block = tail?.block.id;
+  // The generation clock can start before the first text row arrives, and leading
+  // whitespace creates a row with no rendered block. Neither interrupts the wait.
+  const continuing =
+    !leaving &&
+    wait?.executionId === executionId &&
+    wait?.label === label &&
+    (phase?.awaitingFirstBlock ||
+      (wait.startedAt === startedAt && tail?.block.kind === "text" && !tail.block.markdown));
   useLayoutEffect(() => {
+    if (continuing) return;
     // Even if the very same phase resumes, require another quiet interval.
     setLeaving(true);
-    if (!label) return;
+    if (!label || !executionId) return;
     const timer = window.setTimeout(() => {
-      setWait({ label, startedAt, block });
+      setWait({ executionId, label, startedAt, block });
       setLeaving(false);
     }, 320);
     return () => window.clearTimeout(timer);
-  }, [label, startedAt, block, executionId]);
+  }, [label, startedAt, block, executionId, continuing]);
 
   if (!wait) return null;
   return <Activity wait={wait} leaving={leaving} dismiss={setWait} />;
@@ -94,11 +109,12 @@ function Activity({
       : null;
     while (
       last instanceof HTMLElement &&
-      last.dataset.transcriptKind === "toolCompletion" &&
+      (last.dataset.transcriptKind === "toolCompletion" ||
+        last.dataset.transcriptKind === "text") &&
       !last.offsetHeight
     )
       last = last.previousElementSibling;
-    // A header, notice or queued message between the batch and the label breaks the rail.
+    // Only extend the rail when the line directly follows the batch.
     anchor.current =
       last instanceof HTMLElement &&
       Math.abs(last.getBoundingClientRect().bottom - node.getBoundingClientRect().top) < 1

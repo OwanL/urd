@@ -59,15 +59,15 @@ void test("waits describe what is blocking the run, not previously started tools
   assert.equal(label({ category: "retryWait", kind: "retryDelay" }), "Waiting to retry");
 });
 
-void test("model output stays live without a second activity line", () => {
+void test("only tool data suppresses the model phase before the transcript has visible output", () => {
   for (const kind of ["generation", "toolCallsAndData", "waitingForResponse", "reasoning"]) {
     const snapshot = phase({ category: "model", kind });
     const activity = runActivity({ snapshot, drafts: [] });
     assert.ok(activity);
-    assert.equal(
-      quietPhase(activity, snapshot),
-      kind === "generation" || kind === "toolCallsAndData" ? null : activity,
-    );
+    const quiet = quietPhase(activity, snapshot);
+    if (kind === "generation")
+      assert.deepEqual(quiet, { label: "Waiting for model", startedAt, awaitingFirstBlock: true });
+    else assert.equal(quiet, kind === "toolCallsAndData" ? null : activity);
   }
 });
 

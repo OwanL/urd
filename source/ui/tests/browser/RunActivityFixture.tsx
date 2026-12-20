@@ -1,5 +1,7 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
+import { PendingInputBubble } from "../../chat/PendingInputBubble.tsx";
+import { backgroundWaitLabel } from "../../chat/RunActivity.ts";
 import { TranscriptViewport } from "../../chat/transcript/TranscriptViewport.tsx";
 import { startMotionPreference } from "../../preferences/MotionPreference.ts";
 import { SessionClient } from "../../sessions/SessionClient.ts";
@@ -15,12 +17,17 @@ import {
   transcriptWindow,
 } from "./TranscriptFixtureData.ts";
 import "../../base.css";
+import "../../chat/chat.css";
 
 const client = new SessionClient(new URL(location.origin));
 const target = { kind: "tail" } as const;
 const waiting = {
   label: "Waiting for model",
   startedAt: new Date(Date.now() - 4_000).toISOString(),
+};
+const backgroundWait = {
+  label: backgroundWaitLabel({ names: ["bash"], additionalCount: 0 }),
+  startedAt: waiting.startedAt,
 };
 const drafts: ToolDraft[] = [
   {
@@ -40,7 +47,7 @@ const drafts: ToolDraft[] = [
   },
 ];
 
-function calls(...states: ("completed" | "running" | "pending" | "skippedAgent")[]) {
+function calls(...states: ("completed" | "running" | "pending" | "skippedAgent" | "background")[]) {
   const rows = states.map((status, index): TranscriptRow => {
     const entryId = `call-${index}`;
     return {
@@ -55,7 +62,7 @@ function calls(...states: ("completed" | "running" | "pending" | "skippedAgent")
           name: status === "skippedAgent" ? "subagent" : "bash",
           started: status !== "pending" && status !== "skippedAgent",
           interrupted: false,
-          background: false,
+          background: status === "background",
           batchedWithPrevious: index > 0,
           batchedWithNext: index < states.length - 1,
           outcome: status === "completed" ? "completed" : null,
@@ -96,28 +103,48 @@ const openText: TranscriptRow = {
   },
 };
 const group = calls("completed", "completed");
+const background = calls("background");
+const newPhase = { ...waiting, startedAt: new Date().toISOString() };
 const transcripts = {
   group,
+  restarted: group,
   draft: group,
   running: calls("running"),
   pending: calls("pending"),
   text: transcriptWindow([promptRow, openText], [promptBlock, block], 1),
   solo: calls("skippedAgent", "completed"),
   mixed: calls("completed", "skippedAgent", "completed"),
+  backgroundModel: background,
+  backgroundWait: background,
+  blank: transcriptWindow(
+    [promptRow, openText],
+    [promptBlock, { ...block, id: "empty", markdown: null }],
+    1,
+  ),
+  standalone: transcriptWindow([promptRow], [promptBlock], 1),
 };
+
+function activity(stage: keyof typeof transcripts) {
+  if (stage === "backgroundWait") return backgroundWait;
+  if (stage === "restarted") return newPhase;
+  if (stage === "blank") return { ...newPhase, awaitingFirstBlock: true };
+  return waiting;
+}
 
 function Fixture() {
   const [stage, setStage] = useState<keyof typeof transcripts>("group");
+  const [queued, setQueued] = useState(location.search === "?queue");
   const [applied, setApplied] = useState<TranscriptWindow | null>(null);
   return (
     <>
-      {(["draft", "running", "pending", "text", "solo", "mixed"] as const).map((next) => (
+      {(Object.keys(transcripts) as (keyof typeof transcripts)[]).map((next) => (
         <button onClick={() => setStage(next)}>{next}</button>
       ))}
+      <button onClick={() => setQueued(!queued)}>queue</button>
       <main style={{ display: "grid", height: "480px", width: "720px" }}>
         <TranscriptViewport
           active
-          activity={waiting}
+          activity={activity(stage)}
           liveExecutionId="execution"
           client={client}
           sessionId="session"
@@ -132,7 +159,14 @@ function Fixture() {
           onIncomplete={() => {}}
           onPositionChange={() => {}}
           onSeek={() => {}}
-        />
+        >
+          {queued && (
+            <section class="chat-pending-inputs" aria-label="Queued inputs">
+              <div class="chat-pending-inputs-label">Queued · 1</div>
+              <PendingInputBubble preview="Queued message" removalStatus={undefined} />
+            </section>
+          )}
+        </TranscriptViewport>
       </main>
     </>
   );

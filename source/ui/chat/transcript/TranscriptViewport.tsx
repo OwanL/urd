@@ -11,7 +11,7 @@ import {
 import { Icon } from "../../controls/Icon.tsx";
 import "../../controls/icon-button.css";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
-import type { ActivityPhase } from "../../sessions/SessionActivity.ts";
+import type { QuietPhase } from "../RunActivity.ts";
 import { RunActivityLine } from "../RunActivityLine.tsx";
 import {
   adjacentCoverage,
@@ -60,7 +60,7 @@ import { anchorPoint, captureReadingPoint } from "./SourceGeometry.ts";
 import { MeasuredTranscript } from "./MeasuredTranscript.ts";
 import { TranscriptRows } from "./TranscriptRows.tsx";
 import { LiveExecutionContext, ViewportActivity } from "./ViewportActivity.ts";
-import { TranscriptTail } from "./TranscriptTail.tsx";
+import { TailSection, TranscriptTail } from "./TranscriptTail.tsx";
 import { samePendingDrafts, tailDrafts } from "./TranscriptTailDrafts.ts";
 import { useLiveTranscriptMotion } from "./useLiveTranscriptMotion.ts";
 import { ToolHandoffBoundary } from "./ToolHandoffBoundary.tsx";
@@ -77,7 +77,7 @@ export interface TranscriptViewportProps {
   // A prepared pane must be laid out at its final width even while inactive.
   active: boolean;
   liveExecutionId?: string | null | undefined;
-  activity?: ActivityPhase | null;
+  activity?: QuietPhase | null;
   seekingLatest?: boolean | undefined;
   loadingAdjacent?: Direction | null;
   extendedReadAhead?: boolean;
@@ -1305,9 +1305,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                 renderPrepass={props.renderPrepass}
                 emptyState={props.emptyState}
                 viewport={surface.viewport}
-              >
-                {props.children}
-              </TranscriptTail>
+              />
             )}
             {endsHistory && rowActive && (
               <RunActivityLine
@@ -1316,6 +1314,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                 items={content.items}
                 start={range.start}
               />
+            )}
+            {endsHistory && props.children && (
+              <TailSection name="status">{props.children}</TailSection>
             )}
           </ToolHandoffBoundary>
         </div>

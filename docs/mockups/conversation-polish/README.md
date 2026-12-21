@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: 4 · Composer · Accounting.** Keep [D’s spacing](composer-closer.png) and [A’s model and effort hierarchy](composer-effort.png). Inspect the references before comparing how the composer shows time, cost and context. Leave Send/Stop for a separate decision.
+**Resume here: 4 · Composer · Accounting.** [Context details](composer-context.png): keep the current cache-only tooltip (A) or show context usage first (B)? Preview only. Both keep the same time, cost and context row. Leave Send/Stop for a separate decision.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -95,6 +95,12 @@ The implementation matched D pixel for pixel in Chromium at 335px, 390px, 456px 
 
 The owner chose A. The lighter weight is intentional: model selection matters more than reasoning effort. Preserve that hierarchy rather than matching the two labels. No production change was needed.
 
+### Accounting · context details · preview only
+
+[Zed](https://github.com/zed-industries/zed/blob/424843ec7fd80495be12ed3d7daaa4f4dbc4dacf/crates/agent_ui/src/conversation_view/thread_view.rs#L7470-L7525) puts the context percentage and token counts before optional cost in its tooltip. Its [timer](https://github.com/zed-industries/zed/blob/424843ec7fd80495be12ed3d7daaa4f4dbc4dacf/crates/agent_ui/src/conversation_view/thread_view.rs#L9052-L9061) measures the current turn. Urd shows session working time and API-equivalent cost with separate breakdowns. Keep both. [T3 Code’s thread details](https://github.com/pingdotgg/t3code/blob/8f37b79b83b989f5ccd16c069031a387119c9620/apps/web/src/components/chat/ThreadDetailsUsage.tsx#L348-L414) show used tokens and capacity together, with percentage and full counts first in the tooltip. Borrow that order without adding a bar to the composer.
+
+[At rest, A and B](composer-context.png). When Compact replaces `48.3k/400k` on hover, A shows cache reuse but no longer shows the context count. B restores the count and adds `12% used` above the cache figures. The tooltip covers more of the conversation but the composer is identical at rest. Checked the same draft and simulated usage at 528px in Chromium, including hover, keyboard focus and Escape. Both tooltips also fit at 335px (inside More options), 390px, 456px and 1200px with a mouse. Touch and compaction actions weren’t tested. No production changes.
+
 ## Cases
 
 | Case | What to try | What to judge |
@@ -104,7 +110,7 @@ The owner chose A. The lighter weight is intentional: model selection matters mo
 | **2 · Reading width** | Previewed full width, a 920px shared column and a 720px prose limit. **Agreed: keep full width.** Already shipped. | Keep the usable width of the browser or sidebar. No new width limit or setting. |
 | **3a · User messages** | Previewed the original grey, charcoal and a softer grey. **Agreed and shipped in source: `#989898`** with `#171717` text. | Keep dark text on light grey to distinguish the speakers. |
 | **3b · Other surfaces** | [Current and slightly lighter](conversation-colours.png). **Agreed: keep the current colours.** Already shipped. | Keep the composer distinct from the page. Reserve colour for meaning. |
-| **4 · Composer** | **Agreed and shipped in source:** [D · closer](composer-closer.png) for draft and control spacing. **Agreed: keep [A](composer-effort.png)** so effort stays secondary to the model. Still to review: accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
+| **4 · Composer** | **Agreed and shipped in source:** [D · closer](composer-closer.png) for draft and control spacing. **Agreed: keep [A](composer-effort.png)** so effort stays secondary to the model. [Context details](composer-context.png) previewed, not agreed. Send/Stop still to review. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | Quiet inactive tabs. Align title, status and close controls. Distinguish focus from selection. | Switch away while work runs. A question should bring the tab back without stealing focus. Check pins, drag, overflow and completion. Leave close/delete and snooze behaviour alone. |
 | **6 · Subagents** | Compare tighter cards with a grouped list. Pair task and latest activity; align model, elapsed time and cost. See the [earlier row study](../subagent-rows/README.md). | Try one, four and many agents. Find the blocked one, inspect a child, return and reopen folded work. Keep unavailable figures honest. |
 | **7 · Secondary surfaces** | Apply the agreed rules to one picker and its popover first. Then review settings one section at a time. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |

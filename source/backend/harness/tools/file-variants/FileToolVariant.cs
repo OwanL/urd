@@ -7,7 +7,7 @@ internal abstract class FileToolVariant(AgentTool generic) : AgentTool {
   public override ToolRelevance RelevantWhen => generic.RelevantWhen;
   internal override ToolOutput? CancelledBeforeStart => generic.CancelledBeforeStart;
   internal override bool RequiresWorkingDirectory => generic.RequiresWorkingDirectory;
-  internal override bool SupportsBackgroundOption => generic.SupportsBackgroundOption;
+  internal override BackgroundOption BackgroundOption => generic.BackgroundOption;
   internal override bool ForcesBackground(JsonElement arguments) => generic.ForcesBackground(arguments);
 
   public override Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {

@@ -18,6 +18,8 @@ internal sealed class ReadTool : AgentTool {
     ReferenceEquals(definition, ReadDefinition.Generic) && !ReferenceEquals(definition, target)
       ? new ReadTool(files, target) : this;
 
+  internal override BackgroundOption BackgroundOption => BackgroundOption.Ignored;
+
   public override string Name => definition.Name;
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => definition.Description;

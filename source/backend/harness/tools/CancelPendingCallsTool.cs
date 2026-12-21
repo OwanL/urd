@@ -4,6 +4,7 @@ namespace Urd.Core.Tools;
 
 internal sealed class CancelPendingCallsTool(PendingToolCalls pending) : AgentTool {
   internal override bool RequiresWorkingDirectory => false;
+  internal override BackgroundOption BackgroundOption => BackgroundOption.Ignored;
 
   public override string Name => "cancel_pending_calls";
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;

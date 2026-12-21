@@ -10,6 +10,7 @@ internal sealed class ListPendingCallsTool(PendingToolCalls pending, TimeProvide
   private long lastPollAt;
 
   internal override bool RequiresWorkingDirectory => false;
+  internal override BackgroundOption BackgroundOption => BackgroundOption.Ignored;
 
   public override string Name => "list_pending_calls";
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;

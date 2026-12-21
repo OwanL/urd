@@ -55,6 +55,36 @@ public sealed class ToolCatalogTests {
     }
   }
 
+  [Theory]
+  [InlineData(ModelFamily.OpenAI)]
+  [InlineData(ModelFamily.Anthropic)]
+  [InlineData(ModelFamily.Google)]
+  public void RestoresOnlyExactDeclarationsFromBeforeBackgroundWasIgnored(ModelFamily original) {
+    var pending = new PendingToolCalls();
+    var files = new FileMutationQueue();
+    var catalog = new ToolCatalog([new ListPendingCallsTool(pending), new CancelPendingCallsTool(pending),
+      new ListAgentsTool(), new AnswerAgentTool(), new ReadTool(files), new WriteTool(files), new EditTool(files)]);
+    var tools = catalog.ForFamily(original);
+    for (int i = 0; i < tools.Count; i++) {
+      AgentTool tool = tools[i];
+      var previous = AgentToolDeclaration.WithBackground(tool.Name, tool.Description, tool.ParametersSchema);
+      Assert.False(AgentToolDeclaration.Matches(tool, previous));
+      var changed = AIFunctionFactory.CreateDeclaration(tool.Name, previous.Description, ToolSchema.Parse("{}"));
+      var unknown = AIFunctionFactory.CreateDeclaration(tool.Name, "Different meaning", previous.JsonSchema);
+      foreach (ModelFamily family in Enum.GetValues<ModelFamily>()) {
+        AgentTool target = catalog.ForFamily(family)[i];
+        Assert.True(AgentToolDeclaration.Matches(target, Assert.Single(catalog.Restore([previous], family))));
+        if (target.Name == tool.Name) {
+          Assert.Same(changed, Assert.Single(catalog.Restore([changed], family)));
+          Assert.Same(unknown, Assert.Single(catalog.Restore([unknown], family)));
+        } else {
+          Assert.Empty(catalog.Restore([changed], family));
+          Assert.Empty(catalog.Restore([unknown], family));
+        }
+      }
+    }
+  }
+
   private sealed class TestTool(string name) : AgentTool {
     public override string Name => name;
     public override string Description => "Catalog fixture";

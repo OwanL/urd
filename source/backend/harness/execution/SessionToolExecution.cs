@@ -56,8 +56,8 @@ internal sealed class SessionToolExecution {
   private bool RunsInBackground(LlmToolCall call) {
     AgentTool? tool = tools.FirstOrDefault(candidate =>
         string.Equals(candidate.Name, call.Name, StringComparison.Ordinal));
-    return tool is not null && (tool.ForcesBackground(call.Arguments) || tool.SupportsBackgroundOption &&
-        call.Arguments.TryGetProperty("background", out JsonElement option) && option.ValueKind == JsonValueKind.True);
+    return tool is not null && (tool.ForcesBackground(call.Arguments) || tool.BackgroundOption == BackgroundOption.Enabled
+        && call.Arguments.TryGetProperty("background", out JsonElement option) && option.ValueKind == JsonValueKind.True);
   }
 
   internal async Task<ExecutionOutcome> RunBatchAsync(Guid requestId, IReadOnlyList<LlmToolCall> calls,

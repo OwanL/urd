@@ -22,12 +22,15 @@ internal abstract class AgentTool {
   // durable claim; an ask with wake false runs in the background because its answer may arrive
   // only opportunistically.
   internal virtual bool ForcesBackground(JsonElement arguments) => false;
-  internal virtual bool SupportsBackgroundOption => true;
+  internal virtual BackgroundOption BackgroundOption => BackgroundOption.Enabled;
 
   public abstract Task<ToolOutput> RunAsync(
     JsonElement arguments, ToolContext context, CancellationToken cancellation);
 }
 #pragma warning restore S1694
+
+// Ignored still exposes and validates the boolean; None leaves the tool's own arguments untouched.
+internal enum BackgroundOption { Enabled, Ignored, None }
 
 // Invocation identity and chat defaults; the working directory is not a sandbox.
 internal sealed record ToolContext(

@@ -173,6 +173,97 @@ public sealed class BackgroundToolExecutionTests {
     Assert.Equal((tool.RequestId, ToolArgumentRejection.BackgroundOptionNotBoolean), Assert.Single(reports));
   }
 
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  [InlineData("true")]
+  public async Task CoordinationToolsValidateBackgroundButAlwaysReturnDirectly(object background) {
+    using var database = new TemporaryDatabase();
+    using var store = TestStore.Open(database);
+    var arguments = new Dictionary<string, object?> { ["background"] = background };
+    int requests = 0;
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) == 1
+        ? ToolBatch(token, new FunctionCallContent("check", "list_pending_calls", arguments),
+            new FunctionCallContent("cancel", "cancel_pending_calls", arguments),
+            new FunctionCallContent("list", "list_agents", arguments),
+            new FunctionCallContent("reply", "answer_agent", new Dictionary<string, object?>(arguments) { ["answer"] = "yes" }))
+        : Complete(token));
+    using var wrapped = new PrepassTolerantChatClient(client);
+    await using var manager = new SessionManager(store, _ => wrapped);
+    var session = await manager.CreatePrimaryAsync();
+    var receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "start", TestLlmSelection.Default));
+    var result = await session.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value).WaitAsync(TestTimeout);
+
+    Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
+    var calls = StoredTools.Read(database);
+    Assert.Equal(["check", "cancel", "list", "reply"], calls.Select(call => call.CallId));
+    var replies = client.LastRequest.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
+        .ToDictionary(reply => reply.CallId, reply => Assert.IsType<string>(reply.Result));
+    Assert.All(calls, call => {
+      Assert.True(call.Started);
+      Assert.False(call.Background);
+      bool success = background is bool && call.Name != "answer_agent";
+      Assert.Equal(success ? ExecutionOutcome.Completed : ExecutionOutcome.Failed, call.Outcome);
+      using JsonDocument saved = JsonDocument.Parse(call.ArgumentsJson);
+      Assert.Equal(JsonSerializer.Serialize(background), saved.RootElement.GetProperty("background").GetRawText());
+      var offered = Assert.Single(client.Options[0]!.Tools!.OfType<AIFunctionDeclaration>(), tool => tool.Name == call.Name);
+      var option = offered.JsonSchema.GetProperty("properties").GetProperty("background");
+      Assert.Equal("boolean", option.GetProperty("type").GetString());
+      Assert.Contains("Ignored", option.GetProperty("description").GetString(), StringComparison.Ordinal);
+      if (background is not bool)
+        Assert.Contains("The background option must be a boolean.", replies[call.CallId], StringComparison.Ordinal);
+    });
+    if (background is bool) {
+      Assert.Equal("[]", replies["check"]);
+      Assert.Contains("Cancellation requested for 0", replies["cancel"], StringComparison.Ordinal);
+      Assert.Contains("(you)", replies["list"], StringComparison.Ordinal);
+      Assert.Contains("There is no current question to answer.", replies["reply"], StringComparison.Ordinal);
+    }
+  }
+
+  [Theory]
+  [InlineData(ModelFamily.OpenAI, "write", "edit", "read")]
+  [InlineData(ModelFamily.Anthropic, "Write", "Edit", "Read")]
+  [InlineData(ModelFamily.Google, "write_file", "replace", "read_file")]
+  public async Task FileToolsIgnoreBackgroundAndReturnOrderedResults(ModelFamily family, string write, string edit, string read) {
+    var files = new FileMutationQueue();
+    string path = family == ModelFamily.OpenAI ? "path" : "file_path";
+    var arguments = new Dictionary<string, object?> { [path] = "note.txt", ["background"] = true };
+    var change = new Dictionary<string, object?>(arguments);
+    if (family == ModelFamily.OpenAI) {
+      change["edits"] = new[] { new { oldText = "before", newText = "after" } };
+    } else {
+      change["old_string"] = "before";
+      change["new_string"] = "after";
+      if (family == ModelFamily.Google)
+        change["instruction"] = "Update the note.";
+    }
+    int requests = 0;
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) == 1
+        ? ToolBatch(token,
+            new("save", write, new Dictionary<string, object?>(arguments) { ["content"] = "before" }),
+            new("change", edit, change), new("check", read, arguments),
+            new("invalid", write, new Dictionary<string, object?> {
+              [path] = "rejected.txt", ["content"] = "invalid", ["background"] = "true"
+            }))
+        : Complete(token));
+    await using var fixture = new ExecutionFixture(client, tools: [new WriteTool(files), new EditTool(files), new ReadTool(files)]);
+    var selection = TestLlmSelection.Default with { Family = family };
+    var receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
+    var result = await fixture.Session.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value).WaitAsync(TestTimeout);
+
+    Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
+    Assert.All(StoredTools.Read(fixture.Database), call => {
+      Assert.False(call.Background);
+      Assert.Equal(call.CallId == "invalid" ? ExecutionOutcome.Failed : ExecutionOutcome.Completed, call.Outcome);
+    });
+    var replies = client.LastRequest.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToArray();
+    Assert.Equal(["save", "change", "check", "invalid"], replies.Select(reply => reply.CallId));
+    Assert.Equal("after", replies[2].Result);
+    Assert.Contains("The background option must be a boolean.", Assert.IsType<string>(replies[3].Result), StringComparison.Ordinal);
+    Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(fixture.Database.Path)!, "rejected.txt")));
+  }
+
   [Fact]
   public async Task WaitingSteeringAndCompletionShareOneDriverAndRespectRequestBoundaries() {
     var releaseTool = Signal();

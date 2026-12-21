@@ -95,8 +95,8 @@ internal static class ToolInvoker {
     if (!AgentToolDeclaration.Matches(tool, offered))
       throw new InvalidOperationException($"This session has an outdated definition of tool '{call.Name}'. Retrying won't help. " +
           "If you still need this tool, ask the user to compact the session to refresh its tool list.");
-    return tool.SupportsBackgroundOption
-        ? StripBackgroundOption(call.Arguments, requestId, reportRejection) : call.Arguments;
+    return tool.BackgroundOption == BackgroundOption.None
+        ? call.Arguments : StripBackgroundOption(call.Arguments, requestId, reportRejection);
   }
 
   // A session may have a working directory but no usable reader in this request's selected tools.

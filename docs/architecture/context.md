@@ -61,8 +61,9 @@ authored guidance separate from user/project resources.
   selected snapshot. Planning compaction reads the active context without discovery/selection.
   Ordinary continuation and reopening reuse the snapshot. Stored exposure does not authorize
   incompatible or disabled tools. On restore, recognize the exact previous declarations for
-  `list_pending_calls`, `cancel_pending_calls` and `web_read` so the scope clarifications and
-  optional paging argument work without compaction. Do not rewrite the saved boundary or calls.
+  `list_pending_calls`, `cancel_pending_calls` and `web_read` without requiring compaction.
+  Refresh their descriptions of background behaviour, scope and optional paging. Do not rewrite
+  the saved boundary or calls.
 
 ## Pruning
 

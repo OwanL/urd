@@ -222,14 +222,17 @@ rejected result, replay a recorded result through the pruner or retry an uncerta
   not cancel the batch. Express dependencies as separate replies or a chained Bash
   command; no general batch/meta tool. Inspection is lazy, using the
   [transcript read model](../features/transcript.md).
-- **Background:** the harness adds/strips `background: true` for tools that expose the generic
-  option; implementations do not implement scheduling. Auxiliary calls and remote MCP currently run
-  foreground only. A background call keeps one stable direct placeholder and later appends its
-  actual completion, never a replacement placeholder or second function result. Store the result and
-  completion event atomically. Claim completions once into the next request, after direct results
-  and before steering; do not mutate in-flight input. A run with pending calls and no next request
-  waits; input or a completion wakes the same execution. Stop or terminal provider failure joins
-  pending cleanup and saves without waking another request. Recover recorded but undelivered
+- **Background:** the harness exposes, validates and strips the optional `background` boolean
+  before invoking built-in tools. File tools (`read`, `write`, `edit` and their model-family aliases),
+  `list_pending_calls`, `cancel_pending_calls`, `list_agents` and `answer_agent` accept the flag
+  but ignore it. They return results directly without serializing independent calls in a batch.
+  Auxiliary calls and remote MCP also run in the foreground only.
+  A background call keeps one stable direct placeholder and later appends its actual completion,
+  never a replacement placeholder or second function result. Store
+  the result and completion event atomically. Claim completions once into the next request, after
+  direct results and before steering; do not mutate in-flight input. A run with only pending calls
+  waits for input or a completion to wake the same execution. Stop or terminal provider failure
+  joins pending cleanup and saves without waking another request. Recover recorded but undelivered
   completions without replaying effects; release never-attempted claims without rewriting attempted
   history. When only background work remains, the agent ends its turn with a short sentence
   naming what it is waiting for. Urd resumes the execution when a result arrives.

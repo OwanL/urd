@@ -6,6 +6,8 @@ namespace Urd.Core.Tools;
 // Answers the question currently presented to the calling agent; the asker receives this text
 // as its ask result. Answering continues the recipient's own task.
 internal sealed class AnswerAgentTool : HarnessTool {
+  internal override BackgroundOption BackgroundOption => BackgroundOption.Ignored;
+
   public override string Name => "answer_agent";
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description =>

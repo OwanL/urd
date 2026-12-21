@@ -62,6 +62,18 @@ internal static class PreviousToolDeclarations {
     }
     """));
 
+  internal static bool Matches(AgentTool tool, AIFunctionDeclaration saved) {
+    if (tool is BashTool)
+      return BashTool.HasPreviousSchema(saved.JsonSchema);
+    if (For(tool) is { } previous && AgentToolDeclaration.Matches(previous, saved))
+      return true;
+
+    // Reconstruct the original surface with scheduling enabled. Nothing except the
+    // background description may differ, including for model-specific file tools.
+    return tool.BackgroundOption == BackgroundOption.Ignored && AgentToolDeclaration.Matches(
+        AgentToolDeclaration.WithBackground(tool.Name, tool.Description, tool.ParametersSchema), saved);
+  }
+
   internal static AIFunctionDeclaration? For(AgentTool tool) => tool switch {
     ListPendingCallsTool => list,
     CancelPendingCallsTool => cancel,

@@ -1,10 +1,10 @@
 import { after, type TestContext } from "node:test";
-import { chromium, type Browser, type BrowserContextOptions, type LaunchOptions } from "playwright";
+import { chromium, type Browser, type BrowserContextOptions } from "playwright";
 
-export function chromiumFixture(options?: LaunchOptions) {
+export function chromiumFixture() {
   let browser: Promise<Browser> | undefined;
-  const shared = options === undefined ? process.env.URD_UI_TEST_CHROMIUM : undefined;
-  const launch = () => (browser ??= shared ? chromium.connect(shared) : chromium.launch(options));
+  const shared = process.env.URD_UI_TEST_CHROMIUM;
+  const launch = () => (browser ??= shared ? chromium.connect(shared) : chromium.launch());
   after(async () => {
     // A failed launch is already reported by the test awaiting it.
     const instance = await browser?.catch(() => undefined);

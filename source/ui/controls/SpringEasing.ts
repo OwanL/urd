@@ -2,7 +2,8 @@
  * A damped spring as a CSS `linear()` easing that settles within the animation's duration.
  * `damping` is the damping ratio: lower values overshoot more.
  */
-export function springEasing(damping: number, samples = 40): string {
+export function springEasing(damping: number): string {
+  const samples = 40;
   const decay = Math.log(1000); // The envelope reaches 0.1% at the end of the duration.
   const omega = decay / damping;
   const damped = omega * Math.sqrt(1 - damping * damping);

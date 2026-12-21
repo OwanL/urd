@@ -36,7 +36,7 @@ const forwards = "forwards" as const;
 const both = "both" as const;
 const gapMotion = { duration: 480, easing: easing.gap };
 
-function burst(layer: HTMLElement, x: number, y: number, count: number, reach: number, delay = 0) {
+function burst(layer: HTMLElement, x: number, y: number, count: number, reach: number) {
   for (let index = 0; index < count; index++) {
     const angle = (index / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
     const distance = reach * (0.75 + Math.random() * 0.5);
@@ -50,7 +50,6 @@ function burst(layer: HTMLElement, x: number, y: number, count: number, reach: n
         opacity: [1, 0],
       },
       {
-        delay,
         duration: 380 + (index % 3) * 60,
         easing: easing.out,
         fill: forwards,

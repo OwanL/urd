@@ -5,7 +5,7 @@ import { Footnote } from "./Footnote.tsx";
 import { Peek } from "./Peek.tsx";
 import { Sidecar } from "./Sidecar.tsx";
 
-export const designs = { footnote: Footnote, peek: Peek, sidecar: Sidecar };
+const designs = { footnote: Footnote, peek: Peek, sidecar: Sidecar };
 export type Design = keyof typeof designs;
 export const StudyContext = createContext<{
   design: Design;

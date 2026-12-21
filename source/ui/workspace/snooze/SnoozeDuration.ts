@@ -9,7 +9,8 @@ export function initialSnooze(now: Date): { from: number; minutes: number } {
   return { from, minutes: (end.getTime() - from) / minuteMs };
 }
 
-export function returnTime(until: Date, now = new Date()): string {
+export function returnTime(until: Date): string {
+  const now = new Date();
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
   const sameDay = (a: Date, b: Date) =>

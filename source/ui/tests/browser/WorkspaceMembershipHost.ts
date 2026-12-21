@@ -16,7 +16,7 @@ import { deferred } from "../support/Deferred.ts";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 import { firstExecutionId, selection, snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
 
-export const registrationLimit = 128;
+const registrationLimit = 128;
 const pageSize = 60;
 const boot = "membership-fixture";
 const fixture = viteBrowserFixture("WorkspaceMembershipFixture", { mobileViewport: true });

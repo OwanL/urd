@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Paused for a build. Resume when asked: 2 · Reading width.** Keep Inter and the 15px reading scale. Compare the current full width with a shared column and a prose-only limit in the [style lab](../style-lab.md). Include a wide code block or table. Keep tabs full width and colours unchanged. Stop for the owner's decision.
+**Resume here: 3a · User messages.** Keep Inter, the 15px reading scale and the current full width. Compare the light grey user message with charcoal in the [style lab](../style-lab.md). Keep the page and controls unchanged. Stop for the owner's decision.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -33,14 +33,21 @@ The larger rows exposed a fixture assumption: after a resize, the latest row nee
 
 Separate follow-up: at 390px with a coarse pointer, **Edit message** can cover the reply time at all three sizes, including the previous default. Not changed here.
 
+## 2 · Reading width · 22 December 2026
+
+[Full width, shared column and prose only](reading-width.png). At 1280px, the first line of the sample paragraph held about 165, 127 and 99 characters respectively. The 920px column also narrowed the composer, while the 720px prose limit left a wide gap between prompts and replies. At 390px all three layouts matched.
+
+The owner chose to keep full width. Long lines are possible in a wide browser, but a fixed limit offered little benefit on phones or in a resizable sidebar. No layout change was needed.
+
 ## Cases
 
 | Case | What to try | What to judge |
 | --- | --- | --- |
 | **1a · Typeface** | Previewed system UI, Inter and Geist Sans. **Agreed and shipped in source: Inter** for UI and prose, including tool details. | Consistent letter widths and weights across platforms. No changes to size, spacing or code fonts. |
 | **1b · Type scale** | Previewed 13px, 14px and 15px. **Agreed and shipped in source: 15px/1.55** for conversation prose and desktop drafts, 17px semibold H2, 13px monospace code. | Tab titles and composer model 13px; reasoning and session metrics 12px. No root-size or hit-target change. |
-| **2 · Reading width** | Compare a shared 900–1000px conversation/composer column with constraining prose alone. Aim for ~75–100 characters per line. Keep tabs full width. | Try long text, wide code, tables, diffs and images. Let technical content breathe. Avoid wasted margins on phones and in the VS Code sidebar. |
-| **3 · Surfaces** | Compare the `#a8a8a8` prompt with charcoal `#242424`. Try page `#0b0b0b`, controls `#141414`, text `#e5e5e5`, secondary `#a3a3a3`. | The speaker is clear without outshining the answer. Check focus, hover, disabled, pending, warning and failure states. Reserve colour for meaning. |
+| **2 · Reading width** | Previewed full width, a 920px shared column and a 720px prose limit. **Agreed: keep full width.** Already shipped. | Keep the usable width of the browser or sidebar. No new width limit or setting. |
+| **3a · User messages** | Compare the `#a8a8a8` prompt with charcoal `#242424`. | Can you spot your messages quickly without them outshining the answers? Check the inline editor too. |
+| **3b · Other surfaces** | Try page `#0b0b0b`, controls `#141414`, text `#e5e5e5`, secondary `#a3a3a3`. | Check focus, hover, disabled, pending, warning and failure states. Reserve colour for meaning. |
 | **4 · Composer** | Refine input insets, model/effort alignment, accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | Quiet inactive tabs. Align title, status and close controls. Distinguish focus from selection. | Switch away while work runs. A question should bring the tab back without stealing focus. Check pins, drag, overflow and completion. Leave close/delete and snooze behaviour alone. |
 | **6 · Subagents** | Compare tighter cards with a grouped list. Pair task and latest activity; align model, elapsed time and cost. See the [earlier row study](../subagent-rows/README.md). | Try one, four and many agents. Find the blocked one, inspect a child, return and reopen folded work. Keep unavailable figures honest. |

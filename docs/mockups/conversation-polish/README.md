@@ -1,12 +1,12 @@
 # Conversation polish — working plan
 
-**Resume here: 5 · Tabs · Inactive tabs.** Inspect the references before comparing how inactive tabs stand out against the selected tab. Keep tab behaviour unchanged.
+**Resume here: reading a busy conversation.** In the [first study](current.png), four agent cards took up about 300px above a one-line progress update. Check the current workspace with several agents running and one waiting for input. Can you pick out the reply and the request for help at a glance? Leave tabs alone.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
-## One decision at a time
+## One meaningful decision at a time
 
-1. Pick up from **Resume here**. Carry forward settled choices. Don't ask the owner to review the backlog again.
+1. Start with a problem in the whole conversation. The cases below are leads, not a checklist. Skip anything that works well. Only bring the owner a choice when there’s a real trade-off for someone using Urd. Use design judgement for details within an approved direction. Don’t reopen settled choices.
 2. Before proposing a change, inspect the [relevant references](#references-by-purpose) doing the same job. Link the actual screen, interaction or source. Say what to borrow, what differs in Urd and how that affects the proposal. A list of product names isn't research. Don't infer hit areas or exact CSS from a screenshot.
 3. Show the current treatment and at most two alternatives in context. Explain the main trade-off, recommend one, ask one question, then pause. Don't bundle the next case.
 4. Once authorised, implement and verify just that slice. Record the choice and reason in its row, distinguishing previewed, agreed and shipped. Commit verified work separately.
@@ -113,9 +113,9 @@ The owner chose A. Keep the smaller, cache-only tooltip rather than adding conte
 | **3a · User messages** | Previewed the original grey, charcoal and a softer grey. **Agreed and shipped in source: `#989898`** with `#171717` text. | Keep dark text on light grey to distinguish the speakers. |
 | **3b · Other surfaces** | [Current and slightly lighter](conversation-colours.png). **Agreed: keep the current colours.** Already shipped. | Keep the composer distinct from the page. Reserve colour for meaning. |
 | **4 · Composer** | **Agreed and shipped in source:** [D · closer](composer-closer.png) for draft and control spacing. **Agreed: keep [A](composer-effort.png)** so effort stays secondary to the model. **Agreed: keep [A’s cache-only tooltip](composer-context.png).** **Send/Stop: keep current.** The owner was happy with it. No alternatives previewed or changes made. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
-| **5 · Tabs** | Quiet inactive tabs. Align title, status and close controls. Distinguish focus from selection. | Switch away while work runs. A question should bring the tab back without stealing focus. Check pins, drag, overflow and completion. Leave close/delete and snooze behaviour alone. |
+| **5 · Tabs** | **Agreed: keep current.** No production changes. | The owner is happy with the existing tabs. |
 | **6 · Subagents** | Compare tighter cards with a grouped list. Pair task and latest activity; align model, elapsed time and cost. See the [earlier row study](../subagent-rows/README.md). | Try one, four and many agents. Find the blocked one, inspect a child, return and reopen folded work. Keep unavailable figures honest. |
-| **7 · Secondary surfaces** | Apply the agreed rules to one picker and its popover first. Then review settings one section at a time. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |
+| **7 · Secondary surfaces** | Revisit only if a picker, popover or setting gets in the way of a real task. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |
 | **8 · Identity, optional** | Compare one restrained accent or signature detail against neutral. | Does it help recognition without competing with questions or warnings? Keeping neutral is valid. |
 
 ## Preview and verification

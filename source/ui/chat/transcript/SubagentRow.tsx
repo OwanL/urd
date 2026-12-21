@@ -192,7 +192,6 @@ export function SubagentRow({
   useLayoutEffect(() => {
     if (!inspectButton.current || !tool) return;
     return registerInspection(inspectButton.current, {
-      focusAnchor: inspectButton.current,
       requestId: tool.requestId,
       callId: tool.callId,
       returned: inspectReturned,

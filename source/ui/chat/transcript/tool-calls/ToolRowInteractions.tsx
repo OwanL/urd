@@ -63,8 +63,6 @@ export function ToolRowInteractionsProvider({
   const dismissedHover = useRef<HTMLElement | null>(null);
   const popoverAnchor = useRef<HTMLElement | null>(null);
   popoverAnchor.current = active?.anchor ?? null;
-  const focusAnchor = useRef<HTMLElement | null>(null);
-  focusAnchor.current = active?.focusAnchor ?? active?.anchor ?? null;
 
   useLayoutEffect(() => {
     if (!enabled) return;
@@ -177,7 +175,7 @@ export function ToolRowInteractionsProvider({
           !isToolAnchorVisible(current.anchor, view.root)) &&
         isToolAnchorVisible(anchor, view.root)
       ) {
-        const rebound = { ...current, ...source, anchor, focusAnchor: anchor };
+        const rebound = { ...current, ...source, anchor };
         activeRef.current = rebound;
         setActive(rebound);
       }
@@ -336,7 +334,6 @@ export function ToolRowInteractionsProvider({
             scheduleClose();
           }}
           anchor={popoverAnchor}
-          focusAnchor={focusAnchor}
           class="tool-inspection-popover"
           label="Tool call details"
           placement="below"

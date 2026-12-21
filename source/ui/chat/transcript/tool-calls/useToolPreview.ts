@@ -18,9 +18,6 @@ export function useToolPreview(
     const controller = new AbortController();
     const identity: PreviewIdentity = {
       id: target.id,
-      requestId: target.requestId,
-      callId: target.callId,
-      historyRevision: target.historyRevision,
       payloadFinished: target.payloadFinished,
       returned: target.returned,
     };

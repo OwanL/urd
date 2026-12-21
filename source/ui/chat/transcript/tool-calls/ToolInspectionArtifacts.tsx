@@ -73,7 +73,7 @@ export function ToolInspectionArtifacts({
           <div class="tool-artifact-label">
             <span class="tool-artifact-command">$ {p.command}</span>
             <span>
-              {p.timeout !== null && p.timeout !== 120 ? `timeout ${p.timeout}s` : ""}{" "}
+              {p.timeout !== null ? `timeout ${p.timeout}s` : ""}{" "}
               {p.badge && <span class="is-danger">{p.badge}</span>}
             </span>
           </div>
@@ -86,8 +86,7 @@ export function ToolInspectionArtifacts({
             <span>{p.path}</span>
             <span>{p.range}</span>
           </div>
-          {p.lines.length > 0 && <Lines lines={p.lines} omitted={p.omitted} />}
-          {(p.danger || p.output === null || !p.lines.length) && output}
+          {p.lines.length ? <Lines lines={p.lines} omitted={p.omitted} /> : output}
         </>
       )}
       {p.kind === "write" && (
@@ -163,17 +162,16 @@ export function ToolInspectionArtifacts({
             ))}
             {p.omitted > 0 && <div class="tool-artifact-omitted">+{p.omitted} more</div>}
           </div>
-          {(p.danger || p.output === null || !p.results.length) && output}
+          {!p.results.length && output}
         </>
       )}
       {p.kind === "web_read" && (
         <>
           <div class="tool-artifact-label">
-            <span>{p.title || p.url}</span>
-            <span>{p.finalUrl || p.url}</span>
+            <span>{p.title}</span>
+            <span>{p.finalUrl}</span>
           </div>
-          {p.excerpt && <div class="tool-artifact-excerpt">{p.excerpt}</div>}
-          {(p.danger || p.output === null || !p.excerpt) && output}
+          <div class="tool-artifact-excerpt">{p.excerpt}</div>
         </>
       )}
       {p.kind === "browser" && (
@@ -228,7 +226,7 @@ export function ToolInspectionArtifacts({
       )}
       {p.kind === "generic" && (
         <>
-          {p.rows && p.rows.length > 0 && (
+          {p.rows && (
             <div class="tool-artifact-kv">
               {p.rows.map(({ key, value }, i) => (
                 <Fragment key={i}>
@@ -238,7 +236,7 @@ export function ToolInspectionArtifacts({
               ))}
             </div>
           )}
-          {!p.rows && p.rawInput && <pre class="tool-artifact-input">{p.rawInput}</pre>}
+          {p.rawInput && <pre class="tool-artifact-input">{p.rawInput}</pre>}
           {output}
         </>
       )}

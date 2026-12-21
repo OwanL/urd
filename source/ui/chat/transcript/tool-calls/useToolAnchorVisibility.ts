@@ -28,24 +28,19 @@ export function useToolAnchorVisibility(
   const activeId = active?.id;
   const anchor = active?.anchor;
   useLayoutEffect(() => {
-    if (!anchor || activeId === undefined) return;
+    if (!anchor) return;
     if (!isToolAnchorVisible(anchor, root)) {
       dismiss();
       return;
     }
     // Source registration reconciles a detached anchor after the surface commit.
-    function stillWatching() {
+    const stillWatching = () => {
       const current = activeRef.current;
-      return (
-        current !== null &&
-        current.id === activeId &&
-        current.anchor === anchor &&
-        anchor?.isConnected
-      );
-    }
-    function outsideRoot() {
-      if (anchor && stillWatching() && !isToolAnchorVisible(anchor, root)) dismiss();
-    }
+      return current?.id === activeId && current?.anchor === anchor && anchor.isConnected;
+    };
+    const outsideRoot = () => {
+      if (stillWatching() && !isToolAnchorVisible(anchor, root)) dismiss();
+    };
     const observer =
       typeof IntersectionObserver === "undefined"
         ? null

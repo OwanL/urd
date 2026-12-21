@@ -257,10 +257,14 @@ void test("handles deep JSON, read continuation and titleless pages", () => {
   const page = build(
     "web_read",
     json({ url: "https://a" }),
-    "web_read completed: https://a\n\nbody",
+    "web_read completed: https://b\n\nbody",
     "completed",
   );
   assert.equal(page.kind, "web_read");
+  if (page.kind === "web_read") {
+    assert.equal(page.title, "https://a");
+    assert.equal(page.finalUrl, "https://b");
+  }
 });
 
 void test("read inspection distinguishes a continuation from bracketed file content", () => {

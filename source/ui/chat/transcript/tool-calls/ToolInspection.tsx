@@ -41,10 +41,9 @@ export function ToolInspection({
   const [raw, setRaw] = useState(false);
   const [showDetail, setShowDetail] = useState(false);
   const { requestId, callId, historyRevision, returned } = active;
-  const expanded = preview?.truncated === true && showDetail;
   const read = useMemo(
     () =>
-      expanded && preview
+      showDetail && preview?.truncated === true
         ? (signal: AbortSignal) =>
             client.readToolCallTranscript(
               sessionId,
@@ -54,8 +53,9 @@ export function ToolInspection({
               signal,
             )
         : null,
-    [client, sessionId, requestId, callId, historyRevision, returned, preview, expanded],
+    [client, sessionId, requestId, callId, historyRevision, returned, preview, showDetail],
   );
+  const expanded = read !== null;
   const detail = useLatestRead(read);
   const failed = detail.failed || detail.value === null;
   const transcript = detail.value ?? preview;

@@ -3,7 +3,6 @@ import type { ToolCallTranscript } from "../../../sessions/transcript/Messages.t
 import type { ToolRowStatus } from "./ToolRowPresentation.ts";
 
 export interface InspectionSource {
-  readonly focusAnchor?: HTMLElement;
   readonly requestId: string;
   readonly callId: string;
   readonly returned: boolean;
@@ -25,14 +24,7 @@ export interface InspectionTarget extends InspectionSource {
   readonly focusOpen: boolean;
 }
 
-export interface PreviewIdentity {
-  readonly id: number;
-  readonly requestId: string;
-  readonly callId: string;
-  readonly historyRevision: number;
-  readonly payloadFinished: boolean;
-  readonly returned: boolean;
-}
+export type PreviewIdentity = Pick<InspectionTarget, "id" | "payloadFinished" | "returned">;
 
 export type Preview =
   | (PreviewIdentity & { readonly state: "loading" })

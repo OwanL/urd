@@ -6,7 +6,6 @@ type NumberedLine = { number: number; text: string };
 type DiffLine = { kind: "context" | "removed" | "added"; text: string };
 type Change = { lines: DiffLine[]; omitted: number; added: number | null; removed: number | null };
 type Common = {
-  status: ToolRowStatus;
   output: string | null;
   outputPlaceholder: string;
   danger: boolean;
@@ -34,11 +33,11 @@ export type ToolInspectionPresentation = Common &
     | {
         kind: "web_search";
         query: string;
-        results: { title: string; url: string; hostname: string; snippet: string }[];
+        results: { title: string; hostname: string; snippet: string }[];
         omitted: number;
         warning: string | null;
       }
-    | { kind: "web_read"; url: string; title: string; finalUrl: string; excerpt: string }
+    | { kind: "web_read"; title: string; finalUrl: string; excerpt: string }
     | { kind: "browser"; action: string; args: Row[] }
     | { kind: "ask_user"; question: string; context: string | null; choices: string[] }
     | {
@@ -187,7 +186,6 @@ export function buildToolInspectionPresentation(
 ): ToolInspectionPresentation {
   const data = parse(input);
   const common: Common = {
-    status,
     output,
     outputPlaceholder: placeholder(status),
     danger: status === "failed",
@@ -218,7 +216,6 @@ export function buildToolInspectionPresentation(
       if (match) {
         common.output = output.slice(0, -match[0].length);
         badge = match[1]!;
-        common.danger = true;
       }
     }
     return {
@@ -339,7 +336,6 @@ export function buildToolInspectionPresentation(
       try {
         results.push({
           title: match[2]!,
-          url: match[3]!,
           hostname: new URL(match[3]!).hostname,
           snippet: match[4] ?? "",
         });
@@ -368,9 +364,8 @@ export function buildToolInspectionPresentation(
       return {
         ...common,
         kind: "web_read",
-        url: data.url,
         finalUrl: match[1]!,
-        title: match[2] ?? "",
+        title: match[2] ?? data.url,
         excerpt: match[3]!,
       };
   }

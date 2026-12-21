@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: 3b · Other surfaces.** Compare the current page and control colours with the 3b palette in the same conversation. Keep the approved message and editor styling. No palette change agreed yet.
+**Resume here: 3b · Other surfaces.** [Current and slightly lighter](conversation-colours.png). Keep the near-black page or lighten the page and text slightly? Preview only. Wait for the owner’s decision before moving to the composer.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -57,6 +57,12 @@ The touch overlap noted in 1b also obscured the first line of a reply at 390px w
 4. **Editor width · agreed and shipped in source.** The owner chose the [wider box](edit-box.png). At 390px, [shortening the question](edit-width.png) used to shrink the text field from 301px to 146px. It now stays at 301px so the text doesn't jump sideways. Only the editor uses the full message width limit. The implementation matched the preview pixel for pixel in Chromium at 335px, 390px, 456px and 1200px. Checked long edits, keyboard focus and restoration of the original message and composer draft on Cancel. UI checks, unit tests, focused browser tests and the production UI build passed.
 5. **Editor spacing · agreed and shipped in source.** The owner chose [B](edit-spacing.png). The wide editor left a spare line above the buttons but no gap before the reply. The auto-sized field now starts at one line, with 12px top and bottom padding around the editor contents, 10px above the buttons and 12px before the reply. At 390px the editor is 100px tall instead of 120px. The implementation matched the preview pixel for pixel in Chromium at six widths from 320px to 1200px. Checked growth on the second line, scrolling for long edits, the manual resize fallback, keyboard focus, forced colours and composer draft preservation. UI checks, unit tests, the full browser suite and the production UI build passed.
 
+## 3b · Other surfaces · 22 December 2026
+
+[Current and slightly lighter](conversation-colours.png). A uses `#050505` for the page, `#e3e3e3` for text and `#a0a0a0` for secondary text. B uses `#0b0b0b`, `#e5e5e5` and `#a3a3a3`. The composer is already `#141414` in A. Its fill and the grey user messages stay the same in both. The lighter background makes the composer less distinct. Reply contrast is 15.9:1 in A and 15.6:1 in B. Secondary text on the page is 7.8:1 in both.
+
+Switched between the two palettes in the [style lab](../style-lab.md) at 335px, 390px, 772px and 1200px in Chromium. The layout, scroll position, inline edit and composer draft stayed intact. Checked keyboard focus, Send hover and disabled Send on desktop. Pending, warning and failure states were not exercised in this comparison.
+
 ## Cases
 
 | Case | What to try | What to judge |
@@ -65,7 +71,7 @@ The touch overlap noted in 1b also obscured the first line of a reply at 390px w
 | **1b · Type scale** | Previewed 13px, 14px and 15px. **Agreed and shipped in source: 15px/1.55** for conversation prose and desktop drafts, 17px semibold H2, 13px monospace code. | Tab titles and composer model 13px; reasoning and session metrics 12px. No root-size or hit-target change. |
 | **2 · Reading width** | Previewed full width, a 920px shared column and a 720px prose limit. **Agreed: keep full width.** Already shipped. | Keep the usable width of the browser or sidebar. No new width limit or setting. |
 | **3a · User messages** | Previewed the original grey, charcoal and a softer grey. **Agreed and shipped in source: `#989898`** with `#171717` text. | Keep dark text on light grey to distinguish the speakers. |
-| **3b · Other surfaces** | Try page `#0b0b0b`, controls `#141414`, text `#e5e5e5`, secondary `#a3a3a3`. | Check focus, hover, disabled, pending, warning and failure states. Reserve colour for meaning. |
+| **3b · Other surfaces** | [Preview only: current and slightly lighter](conversation-colours.png). | Check focus, hover, disabled, pending, warning and failure states. Reserve colour for meaning. |
 | **4 · Composer** | Refine input insets, model/effort alignment, accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | Quiet inactive tabs. Align title, status and close controls. Distinguish focus from selection. | Switch away while work runs. A question should bring the tab back without stealing focus. Check pins, drag, overflow and completion. Leave close/delete and snooze behaviour alone. |
 | **6 · Subagents** | Compare tighter cards with a grouped list. Pair task and latest activity; align model, elapsed time and cost. See the [earlier row study](../subagent-rows/README.md). | Try one, four and many agents. Find the blocked one, inspect a child, return and reopen folded work. Keep unavailable figures honest. |

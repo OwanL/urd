@@ -1,71 +1,166 @@
 # Transcript architecture
 
-Durable source and execution facts live in SQLite. The transcript renders that history at the reader’s saved position, or at the latest exchange. The render cache, watches and browser state are disposable. A cache miss never changes history, grants access or reruns a tool.
-
-The browser uses one transcript watch per page. The disposable cache is versioned independently of the durable database.
+Durable history and execution facts live in SQLite. Transcript projections, watches and browser
+state are disposable views. A cache miss never changes history, grants access or reruns a tool.
+For reader-facing behavior, see the [transcript feature guide](../features/transcript.md); this page
+owns server projection, watch/browser contracts and qualification gates.
 
 ## Formatting and storage
 
-The response writer batches up to 16 KiB of UTF-8 on complete Unicode scalar boundaries. When the next provider read would block, the runner flushes the first pending text or reasoning preview without waiting for the normal 100 ms deadline. Updates already available can still share one write, including the final marker. A flushed prefix is provisional: a retry can retract it, and a replacement starts with its own first chunk.
+The response writer emits chunks of at most 16 KiB on complete Unicode-scalar boundaries. It flushes
+pending text or reasoning before a provider read that would block, without waiting for the normal
+100 ms deadline. A flushed prefix is provisional: retry may retract it and a replacement starts with
+its own first chunk.
 
-The server reads an indexed range of committed entries and batches the row facts needed for that range. It releases database reads before formatting or encoding replies. Tool labels, child titles/model/cost, work disclosure metadata and managed image dimensions travel with the row. Detailed tool output, compaction summaries and image bytes are read only on demand. One work disclosure can control several indexed spans of assistant activity; intervening user messages and other visible rows keep their order without adding extra disclosures. Metrics use their own usage summaries and lightweight events; formatting is not on the execution or metrics write path.
+Committed messages are parsed whole with Markdig, then emitted as stable, independently renderable
+Markdown blocks with IDs, content stamps, source ranges and container context. Encoded blocks are
+bounded to 16 KiB; large structures split on meaningful content boundaries. Exceptional metadata
+is bounded. An unformattable reply reports failure rather than flashing source text.
 
-Markdig parses each committed message as a whole, so references, fences and list/table structure are resolved before slicing. The server emits independently renderable Markdown blocks with stable IDs, content stamps, source ranges and container context. Blocks are limited to 16 KiB encoded. Large structures split on meaningful content boundaries. Exceptional link and presentation metadata are bounded; a giant reply still renders as Markdown. An unformattable reply reports a specific failure instead of flashing source text.
+Projection reads indexed committed entries and batches the row facts for each bounded window. It
+releases database reads before formatting or encoding replies. Tool details, compaction summaries
+and image bytes load on demand. Large message misses use a serialized background formatting lane;
+intermediate revisions may be coalesced. An unusually large whole-message parse can still exceed
+ordinary CPU and temporary-memory targets: there is no hard heap ceiling.
 
-Ordinary misses share two scheduling slots. A long message is formatted on a separate, serialized background lane so it does not block ordinary viewports; intermediate revisions can be coalesced. The final format follows the same path. A huge whole-message parse can exceed ordinary CPU and temporary-memory targets; there is no hard heap ceiling. Reads and publication are fenced against edits, retractions and closure.
+Recheck source identity after formatting and before publishing. An edit, retraction or closure
+can invalidate a read already in flight. Discard the stale result even if the read succeeded;
+[frame publication](../../source/hosting/server/transcript-sync/TranscriptSyncPublisher.Watch.cs)
+also requires the same active watch and chat generation. On shutdown, stop the publisher and
+drain the [projection reader](../../source/backend/transcript-projection/TranscriptProjectionReader.cs)
+before closing the store.
 
-The host opens one projection reader over the store's bounded source reads and drains it before closing the store. The projection owns the optional profile-local cache, which stores compressed packs and a source/offset index in a separate versioned SQLite database. The formatter version and committed source identity fence reuse. Incomplete generations and invalid data are misses. Storage reports committed history retractions after edits, provisional response removal and closure, including each removed descendant. The projection evicts derived data and queues disk cleanup; the publisher fences affected watches. These notices carry no render instructions and do not perform cache I/O. The cache is bounded and expendable: corruption or disk pressure does not require changing the durable schema or deleting history. Derived files can contain private transcript data and are not an archive or a secure-erasure boundary.
+The optional profile-local render cache is a separate, versioned SQLite database of compressed
+blocks and a source/offset index. Formatter version and committed source identity fence reuse;
+incomplete or invalid generations are misses. Retractions from edits, provisional-output removal
+and closure invalidate derived data, including removed descendants. Cache storage and cleanup stay
+off the execution write path. Cache corruption or pressure can lose only derived data, never raw
+history. Cache files can contain private transcript data; they are not an archive or secure-erasure
+boundary. [TranscriptMessages](../../source/backend/transcript-projection/TranscriptMessages.cs)
+sets the production disk budget to **256 MiB total**. The [cache class](../../source/backend/transcript-projection/transcript-cache/TranscriptCache.cs)
+default of 320 MiB isn't the production setting.
 
 ## Watch and reveal
 
-An admitted page opens `/api/events` and registers its open primary chats. `POST /api/events/{streamId}/transcript` sets its transcript watch. It selects a primary chat or a child whose registered root owns it. A child can be inspected after its execution ends without recreating the execution. The page sends a tail, source anchor, indexed seek or adjacent cursor, along with viewport dimensions and fold choices. Increasing command numbers supersede older requests, including a clear command. Only the currently authorized watch publishes transcript frames to that page. The projection resolves the visible anchor and neighboring edges in the same bounded window; hosting encodes those edges as wire cursors. Live session notifications wake the watch for ordinary appends and control changes without claiming a history write occurred. Child summary updates (assignment, title and usage) and newly captured image metadata wake the owning viewport even when the transcript source cursor has not moved.
+An admitted page owns one [event stream](../development/server.md#browser-event-stream)
+and one [transcript watch](../../source/hosting/server/transcript-sync/TranscriptSyncPublisher.cs). The watch selects a
+registered primary chat or a child whose registered root owns it, including a child inspected after
+its execution ends. Increasing command numbers supersede earlier watches, including clear. Requests
+carry a tail, source anchor, indexed seek or adjacent cursor, plus viewport dimensions and fold
+choices. Only the currently authorized watch may publish transcript frames to that page. Keep
+standalone `tool-draft` events alongside frame drafts; validate each frame draft with the shared
+shape check and require its session to match the containing frame.
 
-The server sends a bounded snapshot and ordered splices for its exact preceding board. The browser requests row splices as well as block splices: a row can change independently of its blocks, and unchanged row metadata need not travel again as the answer grows. The publisher compares stamps of the encoded row facts, not just their entry IDs. A multipart update carries its row/control facts together; application is atomic after all pieces arrive. Measured coverage is required before reveal, not merely receipt of a response. A compatible update to the displayed tail applies its measured range to the existing host, preserving keyed rows and visible image resources. If the retained rows underfill a clipped tail, the measured stage takes over instead. Seeks, history revisions and held switches can still replace the host. Frame/epoch gaps, reconnect, late invalidations and watermark mismatch trigger a fresh bounded watch. Slow subscribers are reset; there is no replay log or separately fetched Markdown dependency chain.
+The server sends a bounded snapshot, then ordered splices against the preceding board. A child
+summary, usage update or captured image can wake the owning viewport without advancing the
+transcript cursor. Compare stamps of encoded row facts, not just entry IDs. Unchanged metadata
+need not be resent as Markdown grows. Apply multi-part updates atomically after all pieces arrive.
 
-A tab change or subagent inspection is a held switch: the previously applied pane, selected tab and composer target stay together until the destination viewport is measured and ready. This switch behavior is distinct from local scrolling. Scrolling the displayed pane responds through the ordinary native scrollport; it is not held while a distant destination is sought. The scrollbar range represents a contiguous, measured stretch of the transcript, not an estimate of the full chat. The browser mounts a bounded band of rows and retains a bounded index of measured heights and source anchors for offscreen rows. Native space for those rows stays in the scrollport when the DOM is trimmed. Scrolling directly into that space loads the measured source anchor; a width, font, fold or history change can invalidate measurements. Source identity, UTF-8 offset and pixel offset retain position across updates and resize. The viewport does the compensation itself with browser scroll anchoring disabled.
+Measured coverage is required before reveal; receipt
+of a response alone is not enough. Gaps, reconnects, late invalidations and watermark mismatch
+require a fresh bounded watch. Slow subscribers reset rather than consuming a replay log.
 
-As the reader approaches a loaded edge, the page requests the next indexed window with overlap around the exact source anchor and pixel reading point. It reads ahead in the same pane while preserving that point; an arriving window must cover the current reading point. If the reader has moved outside the overlap, the next read starts from the new exact source anchor. This also applies to the first read when leaving the live tail. Reaching an edge while a read is pending shows loading; a failed read can be retried. Home and End use the native measured extent; they do not seek through history that has not been measured. Jump to latest is an explicit placement at the true tail and restores follow. Work folding and Jump to latest target the displayed conversation and supersede a tab change that has not yet been revealed. Only reading intent detaches follow; Send also restores it.
+### Switching and scrolling
 
-The page measures delivery from opening a watch to its first complete window, excluding deferred formatting. Above 150 ms it starts network reads within 2,000 px of a loaded edge and requests more blocks in the direction of travel, including when leaving the live tail. At 80 ms or less it resumes the normal 320 px margin and compact windows. Only scrolling adapts: the live tail, explicit seeks, selection growth and coverage repairs keep their own sizing. DOM overscan and memory limits do not change.
+A tab change or subagent inspection is a held switch: the previously applied pane, selected tab and
+composer target stay together until the destination viewport is measured and ready. This is distinct
+from local scrolling. The displayed pane scrolls in its native scrollport while a distant window is
+sought; its scrollbar represents a contiguous measured stretch, not the entire conversation. The
+browser mounts a bounded row band and retains bounded height/source-anchor measurements for trimmed
+rows. Width, font, fold or history changes can invalidate those measurements. Source identity,
+UTF-8 offset and pixel offset preserve the reading point; browser scroll anchoring is disabled so the
+viewport can compensate directly.
 
-Scrolling records and saves the exact source anchor and pixel reading point without notifying chat-wide subscribers. A seek that does not own the watch cannot change the saved position. Follow transitions and explicit placement still notify subscribers.
+As the reader nears a loaded edge, the page requests the next indexed window with overlap around the
+exact source anchor and pixel reading point. The new window must cover the reader's current position;
+if they moved outside the overlap, the read starts from their new anchor. A pending read shows
+loading at the edge, and a failed read can be retried. Home and End stay in measured space; **Jump to
+latest** explicitly targets the true tail and restores follow. Only reading intent detaches follow;
+Send restores it.
 
-A same-chat reading seek retains confirmed indicators and execution controls while its destination is measured. Stop names the confirmed execution and expected action; the server rejects a stale target. Actions that depend on the applied viewport, including input placement, still require the current watch. Unconfirmed cached boards, disconnects and history invalidations do not supply those values.
+The page measures first-window delivery for each watch. Above 150 ms it starts edge reads within
+2,000 px and requests more blocks in the direction of travel; at 80 ms or less it returns to the
+normal 320 px margin and compact windows. This adapts scrolling only. Tail reads, explicit seeks,
+selection growth and coverage repair keep their own sizing.
 
-Pending Ask User questions scroll after the last message. A single editor lives outside the virtualized rows so a window replacement preserves the selected question and draft. A window that does not cover the tail hides the editor. Jump to latest shows a `?` badge while the pending question is out of view.
+Scrolling saves the exact source anchor and pixel offset without notifying chat-wide subscribers.
+A seek that does not own the watch cannot change the saved position. Confirmed indicators and
+execution controls remain during a same-chat reading seek, but actions still use confirmed state
+from the applied viewport. The server rejects a stale Stop target; cached boards, disconnects and
+history invalidations cannot authorize actions or input placement.
 
-Only pending question context can capture local Markdown images. Capture checks the execution before file access and again before publication. It uses the assistant image checks, additionally confining the resolved path and opened file to the working directory or, for explicit absolute paths, the OS temporary directory. Each question can capture up to eight distinct targets, 8 MiB per file and 16 MiB total. A shared 64 MiB source-byte budget covers pending questions and in-flight reservations. Missing or over-budget images fall back to alt text.
+### Questions and attachments
 
-The browser reads a snapshot by session, question and image key, never by path. Responses use `no-store` and bypass the transcript blob cache. Answering or stopping revokes access. No transcript attachment is written, and reading a tool call from history never imports files.
+Pending questions scroll after the last message. A single editor lives outside virtualized rows so a
+window replacement preserves the selected question and draft; it is hidden until the measured window
+covers the tail. Only pending-question context can capture local Markdown images. Capture checks the
+execution before file access and publication, confines paths to the working directory or an explicit
+OS temporary-directory path, and allows up to eight targets (8 MiB each, 16 MiB total) per question.
+A shared 64 MiB source-byte budget covers pending questions and in-flight reservations. The browser
+reads by session, question and image key, never by path; reads bypass the transcript blob cache and
+answering or stopping revokes access. No attachment is written to transcript history.
 
-When a bounded board contains the destination but does not fill the viewport, the page requests more coverage toward the measured shortfall and remeasures at the same destination. A short transcript at its real edges is already complete. The 192-block safety ceiling is separate from cache reuse; Markdown, frame bytes and client memory retain their existing bounds. Coverage that cannot fit those budgets reports a limit, does not publish a clipped offer as complete, and keeps any usable board already on screen.
+### Coverage and reuse
 
-On revisit the page may stage a known board at its saved anchor before the current watch is confirmed. It advertises up to 96 exact block IDs and stamps; the publisher sends block bodies only for misses. The board is last known until reconciled; it cannot enable current-only actions or settle input. If a reference is missing or invalid, one fresh watch omits the hints. Closed or invalidated boards are removed. The browser accounts for applied and in-flight data against a 12 MiB estimate, active plus at most three recent boards; hidden pages clear their watch and trim to 4 MiB. These are accounting constraints, not resident-memory guarantees. Pictures have separately bounded lazy decode work.
+A short transcript at its real edges is complete. A partial board that does not fill the viewport
+requests coverage toward its measured shortfall, up to a separate 192-block safety ceiling. Coverage
+that cannot fit the byte or memory budgets reports a limit instead of publishing a clipped board as
+complete, while keeping any usable board already on screen.
 
-Send acknowledges locally and restores follow without waiting for formatting. During a held switch it goes to the displayed composer, then reconciles using the original submission ID and durable receipt. Pending, accepted and placed states stay distinct; only ordered placement makes input part of the transcript. A missing response is reconciled, not silently replayed with a new ID.
+On revisit the browser may stage a known board at its saved anchor before the current watch is
+confirmed. It advertises up to 96 exact block IDs and stamps; the publisher sends bodies only for
+misses. This board is last-known until reconciled and cannot enable current-only actions or settle
+input. A missing or invalid reference triggers one fresh watch without hints. Applied and in-flight
+block/height data share a 12 MiB estimate across the active board and at most three recent boards;
+hidden pages clear their watch and trim to 4 MiB. These are accounting limits, not resident-memory
+guarantees. Image decode work is separately bounded and lazy.
 
-Open tabs, order and pins are host-wide. Reading positions, active tab, drafts and watch state are browser-local. Multiple pages can reuse immutable formatted content without sharing watches or selection. Closing a tab does not select a hidden working session.
+Send acknowledges locally and restores follow without waiting for formatting. During a held switch
+it targets the displayed composer, then reconciles with the original submission ID and durable
+receipt. Pending, accepted and ordered placement are distinct: only ordered placement puts input in
+the transcript. A missing response is checked, not silently replayed with a new ID. Tab membership,
+order and pins are host-wide; reading positions, active tab, drafts and watches are browser-local.
 
 ## Browser responsibilities
 
-The measured viewport works with one `TranscriptSync` coordinator. A complete update can be the base for the next network update before the reader sees it. Keep received, staged and applied windows distinct: receiving a new window must not confirm its controls or change the composer target. Use named options for `select` and `open` so callers distinguish a deliberate seek from a background read or recovery.
+[TranscriptSync](../../source/ui/sessions/transcript/TranscriptSync.ts) coordinates the page watch. Keep received, staged and applied windows
+distinct: receipt is not confirmation of controls or composer target. Use named navigation options
+so a caller distinguishes deliberate `select`/`open` from a background read or recovery. The
+coordinator decides when to start or supersede a request.
+[TranscriptCoverage](../../source/ui/sessions/transcript/TranscriptCoverage.ts) sizes the window.
+The viewport reports direction, mounted blocks and selection requirements, and owns pixel measurement
+and native selection.
 
-`TranscriptCoverage` owns window sizing. The viewport reports the direction, mounted block count and whether a selection needs those blocks preserved. One calculation determines whether more history fits and how many blocks to request on either side of the anchor. `TranscriptSync` owns whether to start or supersede a request. Pixel measurements and native selection stay in the viewport.
-
-Staging stays inside `TranscriptViewport`. Preparing and measuring a candidate needs the same live surface, interaction and focus state as scrolling and restoring a reading position. The viewport checks that the candidate is still wanted and safe to display before replacing the live surface.
+Staging stays in [TranscriptViewport](../../source/ui/chat/transcript/TranscriptViewport.tsx). A candidate must be prepared and measured on the same live
+surface as scrolling and reading-position restore, with the same interaction and focus state. The
+viewport decides whether it is still wanted and safe to show. Moving this staging elsewhere would
+require duplicating that state to cancel superseded handoffs; it does not justify a second cache or
+protocol.
 
 ## Qualification
 
-The targets are next-paint input feedback, 100 ms p95 from committed output to visible text, a 33 ms warm return and a 100 ms cold open, with no transcript-attributable task over 50 ms or settled layout shift. Test warm, valid-disk and ordinary-miss opens separately, including throttled Chromium. A huge first format, host startup and page navigation are reported independently. Synthetic desktop runs are not a physical phone/LAN trial or a resident-memory qualification. See the [feature guide](../features/transcript.md) for what readers can do.
+These are open qualification goals, not measured system limits: next-paint input feedback, 100 ms p95
+from committed output to visible text, 33 ms warm return and 100 ms cold open, with no
+transcript-attributable task over 50 ms or settled layout shift. Test warm, valid-disk and ordinary
+misses separately, including throttled Chromium. Report a huge first format, host startup and page
+navigation independently. Synthetic desktop runs do not qualify a physical phone/LAN trial or
+resident memory.
 
-These are qualification goals, not measured system limits:
+The resource values below are initial accounting targets, not resident-memory guarantees. Report
+p50/p95/max and trace breaches with viewport, refresh rate, fonts, RTT and throughput.
 
-| Layer | Initial budget or behavior |
+| Layer | Target or current source bound |
 | --- | --- |
 | Server hot set | ≤24 MiB accounted; ≤1 MiB optional retained blocks per watched chat. Drop speculation under pressure. |
-| Server work | ≤16 MiB extra for scratch, queues and serialization. Target ≤5 ms CPU per scheduling slice and ≤5 ms read-connection hold per viewport/metrics read at p95. No speculative formatting or polling without writes or watches. |
-| Server disk | 256 MiB soft / 320 MiB hard, including temporary files; byte-LRU packs, favoring current tails and anchors. Never delete raw data for cache pressure. |
-| Browser visible page | ≤12 MiB block/height data including staging across active and up to three recent chats; 24 MiB soft limit for estimated decoded images, at most two concurrent fetch/decode jobs. One oversized visible image may exceed the budget and is briefly kept just outside the viewport unless visible work needs the slot. Each active surface can reuse ≤12 MiB of validated encoded image data in memory; deactivation drops it. Target ≤2,000 mounted transcript elements for an ordinary viewport and ≤8 ms per scheduled main-thread work slice. |
-| Hidden page | No mounted hidden chat DOM beyond active transitions, image decodes or transcript jobs; trim retained transcript data to ≤4 MiB. Eviction may make a return cold. |
+| Server work | ≤16 MiB extra for scratch, queues and serialization; target ≤5 ms CPU per scheduling slice and ≤5 ms read-connection hold per viewport/metrics read at p95. No speculative formatting or polling without writes or watches. |
+| Server disk | Production derived-cache budget is 256 MiB total. Cache pressure evicts or misses; it never deletes raw history. |
+| Browser visible page | ≤12 MiB block/height accounting including staging across the active and up to three recent boards; image work uses a 24 MiB decoded-image budget and at most two concurrent fetch/decode jobs. An oversized visible image may exceed the budget to keep it usable. Each active surface can reuse ≤12 MiB of encoded image data; deactivation drops it. |
+| Hidden page | No mounted hidden-chat DOM beyond active transitions, image decodes or transcript jobs; trim retained transcript data to ≤4 MiB. Eviction may make a return cold. |
+| Viewport work | Target ≤2,000 mounted transcript elements for an ordinary viewport and ≤8 ms per scheduled main-thread work slice. |
 
-Latency gates are p95 under the stated conditions; long tasks, settled stability and correctness are per-trial gates. Report p50/p95/max and trace breaches, viewport, refresh rate, fonts, RTT and throughput. Exercise 5 MiB mixed Markdown and single huge constructs, RT37 ×10 across switchable chats, 200 subagents, 20 workspace chats, concurrent writers and multiple actual browser tabs. Measure requests, bytes, CPU, database hold and wait, live lag, managed and JS heap, DOM and process working sets through repeated switches and idle recovery. Hot-layer growth must not scale with whole history. Use owned test profiles, not live data.
+Exercise 5 MiB mixed Markdown and single huge constructs, a long synthetic transcript repeated
+ten times across switchable chats, 200 subagents, 20 workspace chats, concurrent writers and
+multiple actual browser tabs. Measure
+requests, bytes, CPU, database hold and wait, live lag, managed and JavaScript heap, DOM and process
+working sets through repeated switches and idle recovery. Hot-layer growth must not scale with whole
+history. Use owned test profiles, never live data.

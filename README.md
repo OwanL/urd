@@ -1,70 +1,56 @@
 # Urd
 
-Urd is a lightweight, first-party agent workspace, starting with software development.
-It rebuilds Pie's settled product direction without depending on Pi or another complete
-agent runtime. The aim is less code and coupling, not a different product for its own sake.
+Urd is a local-first, single-user agent workspace for software development. A C# backend
+runs sessions and tools, stores history in SQLite and serves the same Preact workspace to
+the browser and Windows VS Code sidebar. Agents can edit files, run shell commands,
+delegate work and use the web **on the backend machine**.
 
-The C# backend owns durable sessions, provider connections and tool execution in a shared
-SQLite store. An ASP.NET Core host serves the Preact workspace in the browser and Windows
-VS Code sidebar. Urd is single-user and local-first: loopback is the default; optional LAN
-hosting has no sign-in and belongs only on a trusted network.
+## Run a portable copy
 
-## Using Urd
+Extract to a writable folder. Launch `Start.exe` on Windows or `./Start.sh` on Linux and
+macOS. A normal launch uses the **same per-user profile across copies**. For a fresh trial,
+pass `--isolated-profile`. Don't run two hosts on the same profile. Urd listens on loopback
+by default; optional LAN access is plain HTTP with no sign-in. Use it only on a trusted network.
 
-Chats support model selection, streaming replies, input while busy, Stop, image attachments,
-inline message editing, snoozing and on-demand tool inspection. Agents can use file and shell
-tools, delegate bounded work, search the web and drive browser pages. Select the globe on
-the composer's upper-right edge to join an agent's browser and take over when needed.
+A normal launch registers `urd` on PATH when needed. In a fresh terminal:
 
-Closing an idle chat permanently deletes its conversation and tool history. Snooze keeps it
-for later; closing the browser or quitting Urd does not delete open chats. Editing a message
-replaces the later conversation but does not undo tool effects. Reopening never replays work.
-See the [UI guide](docs/development/ui.md) for workspace behavior and
-[browser guide](docs/features/browser.md) for browser handoff.
+```sh
+urd --help
+urd status --verbose
+```
 
-## Command line
+Without PATH setup, use `./app/Urd.Server --cli --help` (`.\app\Urd.Server.exe --cli --help`
+on Windows). See [profile setup](docs/development/server.md#configure-a-profile) for providers,
+models and settings, or [build from source](docs/releases/guide.md#build-and-package-editable-source)
+if you have a checkout rather than a runnable copy.
 
-Run `urd --help` in a fresh terminal, or use `./app/Urd.Server --cli --help` from a
-portable copy (`.\app\Urd.Server.exe --cli --help` on Windows). `urd --version` reports the
-CLI executable's version offline. A normal first launch registers `urd` on PATH when needed.
-Start the selected copy with `Start.sh` or `Start.exe`. Check `urd status --verbose`, then
-use `urd providers`, `urd settings`, `urd mcp` and `urd onboarding` with `--help` to
-[configure the running profile](docs/development/server.md#configure-a-profile) without a browser.
-`urd build` stages a build without activating it; `urd package` archives a clean Git commit.
+## Work in a chat
 
-## Start here
+Choose a model and send text or images. You can steer while work runs, use Stop or expand
+work to inspect tool calls. Reopening a chat doesn't replay its tools.
+When an agent has browser pages open, select the globe beside the composer to
+[join the live browser](docs/features/browser.md#handoff). Enter secrets on the page, not in chat.
 
-- [Documentation](docs/README.md): the topic index.
-- [Urd skill](source/backend/harness/context/skills/urd/SKILL.md): investigate sessions and tool
-  calls, or edit, test, build and package Urd.
-- [Build and release](docs/releases/guide.md): local builds and packages, maintainer release
-  archives with `urd package`, platform targets, Windows installation and isolated trials.
-- [Carry your changes forward](docs/releases/customization.md): review the shipped source
-  baseline and bring local commits to a newer release.
-- [Development](docs/development/backend.md): backend commands;
-  [server](docs/development/server.md) and [UI](docs/development/ui.md) guides cover the host
-  and workspace.
-- [Providers](docs/features/providers.md): connections, credentials and model settings.
-- [Architecture](docs/architecture/overview.md): product direction, boundaries and open decisions.
+- **Snooze** keeps the chat for later. Closing the browser or quitting Urd doesn't delete chats.
+- **Close** on an idle chat permanently deletes its conversation and tool history.
+- **Editing a message** replaces later history. It does not undo tool effects.
 
-Build the UI before the Server when staging browser assets. Verification stays local;
-see [testing](docs/development/testing.md). Do not use a user's live profile or provider account
-for tests without separate authorization. Schema 36 is the durable-data baseline; newer
-versions require automatic, recoverable migrations, never a reset or downgrade.
+## Develop Urd
 
-## Contributing
+Start with [AGENTS.md](AGENTS.md) and the [documentation map](docs/README.md). To investigate
+a session or tool call, use the [Urd skill](source/backend/harness/context/skills/urd/SKILL.md).
 
-Follow [AGENTS.md](AGENTS.md). Keep first-party code small, readable and responsive, with
-shared backend behavior across clients and source-based customization rather than an
-extension platform. Tests and helpers must not exceed application source size.
+| From a source checkout | What happens |
+| --- | --- |
+| [`urd test`](docs/development/testing.md#verification) | Runs local verification on Linux x64 with installed dependencies. |
+| [`urd build`](docs/releases/guide.md) | Stages local edits without changing the running build. |
+| [`urd package`](docs/releases/guide.md#build-a-maintainer-release-set) | Archives a clean Git commit, not a staged build. |
 
-**Cross-platform contract:** keep user-visible behavior the same on Windows, macOS and Linux,
-including builds and hot-swaps. Use native OS plumbing only where needed to provide that shared
-behavior. Cross-publishing or portable fixtures do not qualify native support; state exactly
-which platforms and flows have been tested.
+Releases include [editable source](docs/releases/customization.md). Use owned test profiles
+and fake providers. [Schema upgrades](docs/development/backend.md#storage-and-migration) must be
+recoverable from schema 36 onward. Keep behavior consistent across Windows, macOS and Linux;
+cross-publishing doesn't qualify native behavior. See the [architecture overview](docs/architecture/overview.md)
+for system boundaries and [testing](docs/development/testing.md#test-scope-and-budget) for the
+hard limit on test and helper size.
 
-Settled Pie behavior is a reference, not a mandatory parity checklist. Preserve useful
-capabilities; challenge complexity with evidence rather than silently cutting scope.
-Research and old approval records are not permission to implement unrelated proposals.
-
-Urd uses the [GNU AGPL v3 license](LICENSE).
+[GNU AGPL v3](LICENSE)

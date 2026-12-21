@@ -1,124 +1,164 @@
-# Test scope and budget
+# Testing and review
 
-Tests and their helpers must not exceed application source in size. This is a hard
-budget selected by the owner, not a target for compressed formatting. Prefer one
-clear behavioral owner per guarantee; remove duplicate scenarios before adding
-another fixture or abstraction. Keep independent cases named and failures useful.
+Use owned temporary data and fake providers. Do not test against a user's live profile,
+shell setup, OS keyring or provider account. Assign one owner for commands that write the
+same build outputs. Start with the smallest check that would catch the regression.
 
-Review the budget locally when changing tests. Count physical lines, including
-blanks, in first-party C#, JS/TS, JSX/TSX, CSS and HTML under `source/`. Test
-directories, test/spec files and helpers count against the test budget.
-Tracked and unignored new files count;
-deleted files, dependencies, generated outputs, docs and project metadata do not.
-Moving helpers elsewhere or packing statements onto one line is not a reduction
-in maintenance cost and must not be used to evade the budget.
+## Verification
 
-## Coverage ownership
-
-| Boundary | Representative guarantees |
+| Change | Start here |
 | --- | --- |
-| Storage | Admission/receipt atomicity, durable output ordering, Stop retirement rollback, tool claim/result failure, provider/native-context rollback, Unicode content paging, indexed recent history and keyset listing. |
-| Schema | Fresh creation, reopen, refusal of unsupported versions, current constraints and large payload retention. The `DatabaseSchema*Tests` classes cover targeted upgrades and rollbacks with reconstructed schemas. `Schema36UpgradeSmokeTests` verifies that opening a database created from frozen historical schema-36 DDL preserves representative synthetic data. This is not acceptance against a populated profile shipped by a historical release. |
-| Sessions | Concurrent exact retries, canonical handles, initiating selection, safe-boundary steering, stale Stop isolation, held cleanup/callbacks, failed Stop writes and multi-session shutdown. Starting-context composition and exact instruction/tool restoration across loops and reopening, without duplicate user input or stale-definition execution. |
-| Execution | Positive completion evidence, buffered Unicode output/deadline flush, write-failure fencing, parallel/background tool ownership, waiting, Stop/failure drain and explicit no-replay recovery. Real SDK loops exercise both provider APIs, direct/background image results, native context persistence and reopen. |
-| Providers | Issued identity/state/account binding, private context scope, uncertain refresh persistence/recovery, credential mutation and cancellation drain, representative rejected native output and secret-safe errors. |
-| HTTP | Representative session/provider wire/status/selection flows, browser admission, disconnected acknowledgements, host draining and exclusive process data ownership. Core policy is not replayed through every route. |
-| Browser logic | Fast Node tests own shared transport, client mappings, draft/receipt uncertainty and feature state/geometry models. Browser viewer input and layout have separate Chromium checks; offline real-server/SDK integration covers the HTTP boundary. |
+| Core, storage, host or CLI | [Filtered .NET tests](backend.md#prerequisite-and-commands) from `source/`; for schema changes also check [upgrade and failure recovery](backend.md#storage-and-migration). |
+| Browser UI | [UI checks](ui.md#toolchain-and-checks) from `source/ui/`: `npm run check`, `npm test`. Add `npm run test:browser` for Chromium interaction and layout, `npm run test:integration` for the built test server. |
+| Browser tool or web reader | [Backend loopbacks](backend.md#prerequisite-and-commands), not just the UI viewer tests. |
+| VS Code sidebar | `npm --prefix source/vscode test` from the root; [native handoff](../releases/guide.md#windows-trial) needs a separate trial. |
+| Launcher, package or release tooling | [Command and release fixtures](#release-packages); [native acceptance](../releases/guide.md#release-qualification-gates) is separate. |
+| Integrated change | `urd test` from the checkout (Linux x64); use `--source <root>` to select another tree. |
 
-Use small data tables when cases exercise genuinely different outcomes through the
-same setup. Assert observable results, not private task identity or incidental
-serialization/planner wording. A wire field, transactional boundary or bounded
-query requirement may itself be a contract: retain a direct assertion where it is
-needed. Keep cancellation and cleanup barriers deterministic and waits bounded.
+### Full local suite
 
-Deadline-policy tests should advance a controlled monotonic clock rather than race
-short wall-clock sleeps. Polling intervals may wait for an observable condition;
-elapsed time alone does not prove asynchronous work has finished. Release held work
-and join its cleanup on assertion-failure paths before disposing its storage.
-Resource-selection fixtures should own their candidate files and exclude bundled or
-ambient resources unless discovery of those resources is the behavior under test.
-When a provider handles both auxiliary and main requests, route scripted replies by
-request role rather than arrival order. Compare repeated runs of the same source and
-build before classifying a failure as intermittent; record intervening fixes separately.
+Use the pinned [SDK](backend.md#prerequisite-and-commands), [Node, npm, locked UI dependencies
+and Playwright Chromium](ui.md#toolchain-and-checks). Before the first run and after dependency
+changes, restore the solution **and both packaging tools** from `source/`:
 
-## Coverage limits
+```sh
+dotnet restore Urd.slnx --locked-mode
+dotnet restore tools/portable-archive/PortableArchive.csproj --locked-mode
+dotnet restore tools/release-repository/ReleaseRepository.csproj --locked-mode
+```
 
-The owner-approved budget reductions removed coverage, not application behavior. The
-retained suite is **not coverage-equivalent** to the former suite: it keeps representative
-boundaries rather than exhaustive CRUD, validation, codec, cancellation, timer, lifecycle,
-provider-refresh and combined-failure matrices. HTTP failures, tool/image edge cases,
-live-web routes and browser settings races remain selectively covered. A host-crash
-child-cleanup case does not qualify every process integration.
+`urd test` runs [scripts/test.sh](../../scripts/test.sh) with installed tools. To run it
+directly use `bash scripts/test.sh` from the root. It builds the UI and Release backend
+in parallel, stages that UI into the test server and runs the checks above. The runner
+uses `bin/LocalTests/` and `obj/LocalTests/` with the existing locked restore. It doesn't
+replace `source/ui/dist` or a development server's normal output. Only these local builds
+omit the Git revision and disable Source Link to avoid rebuilds after commits.
 
-The general workspace/renderer DOM suite was removed; browser-viewer tests do not restore
-it. Chromium tool cases retain a wide actionable spill, output budgeting, pre-commit
-cancellation and post-commit navigation timeout, not the former deep spill, exact cut
-notice or held-response pre-commit timeout cases. Viewer dialog reopening is checked by
-click, not every key/deadline variation. Agent communication retains a foreground child
-report and primary-only user-question checks, including CRLF/Unicode answers, not every
-answer-input variation.
+Check the printed per-stage logs on failure. Warm the backend Chromium cache with a focused
+loopback run before timing. A green Linux run does not include Windows-only fixtures,
+public websites, real accounts, native desktop acceptance or a candidate release package.
 
-Browser tests check screenshot coordinates in Chromium and block a resize during a
-controlled click, not repeated real-browser resize races. Web rendering uses one
-intercepted page, not a burst of concurrent reads. Login submission covers clicks
-with navigation and Enter with navigation prevented. Tests check dialogs during
-click-triggered navigation, not direct navigation to the same alert. Tab selection
-covers diffs and unchanged pages, not the first view after listing an unseen tab.
-Snapshot and diagnostic tests sample changes and deduplication, not every size or
-cancellation boundary.
+## Test scope and budget
 
-Provider integrations sample reasoning levels and retry paths. Interrupted tool drafts
-are retried on Chat Completions and stopped on Responses. Manual compaction and model
-switching are checked separately, not as a combined ChatGPT flow.
+**Tests and helpers must not exceed application source in size.** Count physical lines,
+including blanks, of first-party C#, JS/TS, JSX/TSX, CSS and HTML under `source/`. Test
+directories, test/spec files and helpers count as tests. Include tracked and unignored new
+files; exclude deletions, dependencies, generated output, documentation and project metadata.
+Review the budget locally when changing tests. Strengthen an existing case or replace a weak
+one before adding a new fixture. Don't move helpers or compress formatting to beat the count.
 
-The backend suite samples model buckets and compaction provider scopes. Edit-and-reopen
-tests keep the first and middle turns, and history navigation covers an abort while
-already waiting. Route validation, cache access bookkeeping and title fallback checks
-are selective rather than exhaustive.
+### Coverage ownership
 
-Routine transcript tests use smaller histories and indexed query-plan checks, not a
-100,000-entry latency workload. Formatting fixtures cross background-format and cache-pack
-boundaries; they do not qualify multi-megabyte message latency or memory use. Catalog
-fixtures cover selection and scripted overflow, not large-catalog stress. Qualify scale
-and native resource recovery separately.
+| Boundary | What belongs here |
+| --- | --- |
+| Storage | Atomic decisions and receipts, rollback, durable ordering, Unicode paging, indexed plans, upgrades and reopen. Frozen schema-36 DDL with synthetic rows is not a shipped historical profile. |
+| Sessions | Exact retries, selection, safe steering, stale Stop, cleanup and shutdown, restored instructions and tool definitions. |
+| Execution | Completion evidence, deadline flushes, write failures, parallel/background ownership, Stop and explicit recovery without replay. |
+| Providers | Account and private-context scope, refresh uncertainty, cancellation, native output validation and secret-safe errors. Use real SDKs against scripted endpoints. |
+| HTTP | Wire fields and status, browser access, disconnected acknowledgements, draining and exclusive profile ownership. Don't replay every Core rule through every route. |
+| UI | Fast Node tests for state, transport and geometry. Chromium for focus, layout, input, first Send and transcript interactions. Integration for UI-to-server behavior. |
 
-Schemas below 36 are unsupported. Every later durable schema change still requires
-migration and failure-recovery verification under [the data policy](../../AGENTS.md).
-Historical test counts and reset-era checks are not current compatibility evidence.
-For new regressions, strengthen an existing behavioral owner or replace a weak scenario
-where possible while respecting the hard budget.
+The suite samples boundaries, not exhaustive combinations of validation, retries, lifecycle
+races and failures. Indexed plans and small histories don't qualify huge catalogs, long
+transcripts, multi-megabyte messages or sustained resource use. Measure those separately.
 
-## Separate Chromium checks
+### Agent behavior regressions
 
-The browser viewer has its own input and layout tests. Run
-`npm run test:browser` from `source/ui/` to exercise those tests; `npm test` does not
-launch Chromium. The backend browser-tool loopbacks have a separate filter. See
-[backend development](backend.md#prerequisite-and-commands).
-The old general workspace/renderer DOM coverage is not restored.
+Check [guidance](../../source/backend/harness/context/guidance/) against the actual tool
+offer, including a [restored declaration](../../source/backend/harness/tools/runtime/PreviousToolDeclarations.cs).
+A prompt instruction isn't a runtime guarantee. Use scripted clients to force the ordering:
 
-### Release packages
+- **Late result:** a tool-free wait, then a background result. Verify one delivery and a
+  self-contained final answer: earlier text can fold into **Worked for…**. Repeated status
+  checks aren't a substitute for waiting. See [background execution](../../source/tests/Urd.Backend.Tests/execution/BackgroundToolExecutionTests.cs).
+- **Agent questions:** distinguish a background call ID from an addressable title. Check
+  ambiguous names, a parked parent, a foreground wait cycle and a cancelled question.
+  Verify offers and late answers after compaction with both full and pruned catalogs. See
+  [scheduling](../../source/tests/Urd.Backend.Tests/execution/AskAgentSchedulingTests.cs) and
+  [wait cycles](../../source/tests/Urd.Backend.Tests/execution/AgentWaitCycleTests.cs).
+- **Cancellation:** during resume, hold a saved child before restore. Test individual
+  cancellation and `cancel_pending_calls` separately. The cancelled branch must settle
+  without reopening descendants; its sibling can finish. Check failed saves and whole-tree
+  Stop separately. See [paused execution recovery](../../source/tests/Urd.Backend.Tests/execution/PausedExecutionRecoveryTests.cs).
+- **Bash previews:** compare successful and failed searches, mixed pipelines and spills on
+  both sides of the size limit. Check that grouping retains paths, line numbers, a lone match
+  among errors, the exit status and any uncertainty about cleanup. Before changing limits,
+  measure task accuracy and follow-up reads, not just initial token savings.
+- **Restricted tools:** test paths and instructions with a reduced tool catalog. A spill
+  notice may refer to a file the agent cannot read. Check [composition](../../source/tests/Urd.Backend.Tests/tools/ToolCompositionTests.cs)
+  as well as [output bounds](../../source/tests/Urd.Backend.Tests/tools/ToolOutputLimitTests.cs).
 
-Run `node --test scripts/package.test.mjs scripts/package-target.test.mjs scripts/capture-source.test.mjs`
-for release selection, source capture and failure handling. For ZIP, tar and VSIX layout checks,
-build `source/tools/portable-archive/PortableArchive.csproj` in Release and run
-`node --test source/tools/portable-archive/portable-archive.test.mjs`. Run
-`scripts/release-repository.test.sh` via `sh`, with the built `ReleaseRepository.dll` path,
-for the editable Git baseline and cross-target executable modes. These fixture checks don't
-replace packaging from an actual clean commit and inspecting the resulting archives.
+### Test design
 
-The Linux x64 suite includes command setup. To rerun it separately after the build, use
-`bash scripts/command-setup.test.sh source/hosting/server/bin/LocalTests/Release/net10.0`.
-This copies the test apphost to a temporary package and uses a disposable home for registration,
-repair and removal. The lifecycle fixture also uses an owned temporary profile to check command
-target changes and `start` / `stop` behavior:
-`bash scripts/command-lifecycle.test.sh source/hosting/server/bin/LocalTests/Release/net10.0`.
-Never test setup against your own shell files or live profile.
+- For [workspace navigation](../../source/ui/workspace/useWorkspaceNavigation.ts), check a
+  URL fragment change separately from a tab click. Hold a read for B, navigate to C and
+  delay C's snapshot by two paints. A past regression rewrote the hash to B before C's
+  watch started. Also release B after C is visible and check focus and draft retention.
+- Assert outcomes, not helper calls or incidental scheduling. For stored state, use the
+  [shared `Stored*` readers](../../source/tests/Urd.Backend.Tests/support/). Construct invalid
+  state only in fixture setup. If a `*Tests.cs` must use `.Scalar(`, add `// raw-sql:` and
+  a reason on the **line containing the opening parenthesis**, even for a multiline query.
+  The hook checks the entire staged file. Examples: schema constraints and fixture-owned tables.
+- Own the candidate files in discovery tests. Route scripted replies by request role, not
+  arrival order, when a provider handles both main and auxiliary work.
+- Use a controlled monotonic clock for deadlines. Wait for an observable condition with a
+  bound, not an arbitrary sleep. Release barriers and join cleanup on assertion failure
+  before disposing storage. Don't let teardown obscure the original failure.
+- For critical guarantees, verify that a small change breaking the behavior fails the test,
+  not just compilation. Repeat failures against the same source and build before calling
+  them intermittent; report any intervening fixes separately.
 
-On Windows, run `node --test scripts/windows-entrypoints.test.mjs` for the build wrapper and
-immutable per-build entrypoint layout. It checks that `builds/<id>/Start.exe` is produced and a
-legacy `staged/` folder remains untouched; it does not qualify native Windows profile discovery
-or lifecycle behavior. Windows and macOS CLI transport/lifecycle still need native testing.
-Cross-publishing and portable fixtures alone do not establish native support.
+## Code shape and review
+
+Follow [AGENTS.md](../../AGENTS.md) and the [build-time quality gate](backend.md#code-quality-gate).
+When reviewing a change, trace one operation from its caller through success, refusal,
+uncertainty and cleanup. Check that:
+
+- One owner controls each mutable state group and lifetime. Expose consistent snapshots,
+  not live collections. Keep identity and revision checks, transactions, cancellation and
+  settlement visible. Don't start hidden work in constructors.
+- Names say what actually happened. Submission isn't acceptance; saving a reply doesn't
+  mean cleanup finished. Use the same words across sessions, execution and storage. Prefer
+  `SubmitUserMessage`, `QueuePrompt` and `CreateNextRequest` to abstract `Claim` or `Admit`.
+  Name the receiver, then keep the operation short: `store.SessionInputs.SubmitUserMessage`.
+  `Create` makes a record, `Start` begins work, `Complete` records the outcome. Use `Try`
+  for expected refusal, not a storage failure. Use `Llm` for Urd-owned model request and
+  response types, not ambiguous `Chat` or `Output`; keep external SDK names unchanged.
+- Give each type a one-line description. Explain non-obvious constraints, not syntax.
+  Name units, facts and decision priorities. Put normal loop termination in the header;
+  don't hide it inside `while (true)` or `for (;;)`. Show progress or a bounded wait.
+  Don't start another async read while one is pending or abandon its cleanup.
+- Abstractions represent real variation. Review methods over roughly 60 meaningful lines,
+  classes over 500 or constructors with more than five collaborators for mixed duties.
+  These are prompts, not gates. Don't hide an atomic decision behind tiny helpers or
+  parameter bags.
+
+Before a structural change, show the current call path, the invariant at risk and a
+before/after example. Distinguish a reproduced bug from a maintainability concern.
+Compare a local fix with changing ownership or leaving the code alone. Get the owner's
+design decision first. Keep mechanical moves separate from behavior changes. Compare
+identical workloads before and after: visible results, ordering, model inputs, tool effects,
+retries and cost. Get an independent review of the first conversion before repeating it.
+
+## Release packages
+
+From the root, `bash scripts/test-release-fixtures.sh` runs source-capture, package,
+smoke/publish fixture, archive-layout and editable Git baseline checks. It builds the
+packaging tools. For launcher and host bootstrap fixtures, run
+`node --test scripts/host-bootstrap.test.cjs scripts/windows-entrypoints.test.mjs`;
+run Windows-specific checks on Windows.
+
+To repeat the Linux x64 command tests after `urd test`, use the local test apphost:
+
+```bash
+app=source/hosting/server/bin/LocalTests/Release/net10.0
+bash scripts/command-setup.test.sh "$app"      # PATH registration, repair and removal
+bash scripts/command-lifecycle.test.sh "$app"  # profile selection and exclusive ownership
+bash scripts/command-host.test.sh "$app"       # trial, rollback, confirmation and restart
+```
+
+The scripts own their homes and profiles. They exercise launchers and host actions,
+not `urd start` or `urd stop` commands. The CLI doesn't control the server lifetime.
 
 ### Packaged Linux browser acceptance
 
@@ -166,137 +206,3 @@ of the observed Chromium processes. It removes its temporary profile and cache o
 exit; remove `"$TRIAL"` yourself after the trial. This is a **seeded-cache** check, not
 proof of Urd's cold first-use download or a successful public-page read. `--self-test` checks
 the fixture and preparation guards only; it does not launch Urd or Chromium.
-
-## Verification
-
-On Linux x64, run `bash scripts/test.sh` for local end-to-end verification. It checks
-and builds the UI, builds the Release backend, and runs the backend, Chromium,
-UI/server integration, VS Code, command setup and release fixture suites. The backend and UI
-builds overlap. The real-server suites use this run's UI bundle without replacing
-`source/ui/dist`. The runner reports each stage's time, total wall time, and a
-directory with all logs. Only the local test build omits the Git revision from
-assembly versions and disables Source Link, so committing already-built source
-does not force a full rebuild. Release builds retain both.
-Windows-only fixtures skip on Linux. Actual release packaging and native desktop acceptance
-are still separate.
-
-Before using the runner, install the pinned tools, locked UI dependencies and Playwright
-Chromium as described in [UI development](ui.md#toolchain-and-checks) and
-[backend development](backend.md#prerequisite-and-commands). Restore NuGet dependencies
-from `source/` before the first run and after package changes:
-
-```bash
-dotnet restore Urd.slnx --locked-mode
-dotnet restore tools/portable-archive/PortableArchive.csproj --locked-mode
-dotnet restore tools/release-repository/ReleaseRepository.csproj --locked-mode
-```
-
-Warm the pinned backend Chromium cache with a focused `Category=BrowserToolLoopback` run
-before timing this command. The runner uses `bin/LocalTests/` and `obj/LocalTests/`
-for backend builds and reuses the locked restore in `obj/`. It does not replace a
-running development server's build. For focused checks,
-use the commands in [backend development](backend.md#prerequisite-and-commands) and
-[browser development](ui.md#toolchain-and-checks).
-
-The size budget is a maintenance constraint, not a substitute for these checks or for
-reviewing whether assertions would catch a real regression. Test fixtures must
-use owned temporary data and fake providers, never the user's live profile.
-
-
-## Code shape and review
-
-These are engineering review signals, not hard limits or substitutes for behavioral requirements. Follow [AGENTS.md](../../AGENTS.md) for code style.
-
-## What matters more than size
-
-1. **One clear responsibility and lifetime.** A class should own a recognizable piece
-   of behavior/state, not collect everything related to sessions or the backend.
-   Keep invariants that must change together under one coordinating owner.
-2. **Controlled state.** Mutable fields are private; callers issue meaningful commands
-   rather than change flags or collections directly. Read models are consistent
-   snapshots, not references to live mutable collections. Identify who may write each
-   state group and when; private visibility alone does not prevent stale writes.
-3. **Explicit boundaries.** Make admission, execution identity/revision checks,
-   transaction boundaries, cancellation and settlement visible in the design. Avoid
-   hidden constructor I/O or background work; start/stop resources deliberately.
-4. **Useful abstraction, not ceremony.** Use an interface for a real boundary or
-   variation, not for every class. Composition is the default; retain the selected
-   small session hierarchy without inventing unsupported base hooks. No generic
-   managers, event buses, factory/service chains or DTO wrappers without a current need.
-5. **Readable operations.** A method should describe a coherent operation; extract
-   helpers when their names clarify it or provide genuine reuse. Do not scatter an
-   atomic operation across tiny methods merely to make each one short.
-6. **Behavioral evidence.** Test boundary behavior and invariants, not private helper
-   structure. Review the initial implementation against the approved design; document
-   material departures instead of allowing the first draft to become accidental policy.
-
-Favor concrete domain names, direct operations and cohesive classes. Shorter code is not
-automatically clearer.
-
-## Naming and discoverability
-
-- Make each snippet understandable locally through its names and structure. The owner
-  reaffirmed this priority during the incremental quality review: code should document
-  itself, rather than depend on a tour of the surrounding system.
-- Read operation names at their call sites: identify the action and its subject.
-  The receiver supplies context, not a missing purpose. A reader should not need to
-  open a method body to discover what is submitted, recorded, stopped or returned.
-  Do not lengthen names that are already unambiguous in context.
-- Names must describe the actual effect and completion guarantee. Submitting input
-  is not accepting it; acceptance is not successful execution; saving final text is
-  not finishing cleanup. Keep these distinctions visible without encoding the whole
-  contract in a method name.
-- Name flags and intermediate values for the facts they represent, including units
-  where relevant. Do not use one label for different lifecycle states, or hide a
-  semantic mismatch behind a friendlier name. Important conditions should read from
-  named facts rather than unexplained numeric reader positions or nested ternaries;
-  keep decision priority and transaction boundaries visible.
-- Name data types for the values or facts they represent, rather than phrases that
-  read as instructions. Operations belong in method names. A cohesive record is
-  justified by keeping related data together; unclear naming alone is not a reason
-  to replace it with a parameter list.
-- Use `Llm` for Urd-owned data types describing language-model requests, responses
-  or their outcomes, so their source or target is explicit. Avoid ambiguous `Chat`
-  or `Output` labels for those concepts. Keep external SDK names such as `IChatClient`
-  and `ChatMessage` unchanged; session/run concepts retain their own vocabulary.
-- Give each class its own file. Small data-only types (records, enums) of one concept
-  share a file named for that concept, such as `Input.cs` or `Messages.cs`. Give each
-  type a one-line comment saying what it is.
-- File placement and short boundary comments should make purpose, producer/consumer
-  roles and important lifecycle guarantees apparent. Do not cram the whole contract
-  into a long identifier or require a separate glossary to understand a declaration.
-
-## Control flow and failure paths
-
-- Put a loop's normal termination condition in its header. Use `foreach` / `await foreach`
-  for straightforward enumeration; use a meaningful condition for polling or manual reads.
-  Do not use `while (true)` or `for (;;)` with exits hidden in the body, or replace them
-  with a flag that merely disguises the same control flow.
-- Keep progress visible: each pass consumes input, advances a cursor, or awaits a specific
-  event. Polling tests need a deadline. A bounded loop may still exit early when the next
-  item will not fit; keep that reason beside the exit rather than adding artificial state.
-- Separate waiting from processing when their responsibilities differ. For an async stream
-  with timed flushes, make the pending read and its cleanup ownership explicit; never start
-  a second read while the first is pending or dispose work before it has stopped.
-- Name the facts behind decisions and preserve their priority. Prefer guard clauses to
-  nested branches, and let SQL ordering name its columns instead of their positions.
-- Comments explain constraints and reasons, not what an obvious statement does. Do not
-  replace meaningful names with narration or turn an uncertain failure into success.
-
-## Size signals — prompts for review, not targets
-
-| Signal | Review question |
-| --- | --- |
-| Method exceeds roughly **60 meaningful lines** | Does it contain separable operations or tangled branching? Is the longer form clearer for an explicit state transition/transaction? |
-| Substantial class exceeds roughly **500 meaningful lines** | Does it still have one coherent responsibility and lifetime, or has it accumulated unrelated jobs? |
-| Constructor needs more than roughly **5 collaborators** | Does this object really coordinate all of them, or is it absorbing another owner's work? |
-| Several unrelated mutable-state groups or a broad public surface | Can we explain one owner/invariant for each? Are callers being handed internal controls? |
-
-These size signals are **not automatic failure thresholds**. Comments, data literals,
-generated code and test fixtures need judgment, not identical line-count treatment.
-Do not create parameter/state bags solely to beat a count. Small classes are fine;
-a justified larger class/method can also be the better design. No file-size gate is
-proposed. The separate [code-quality gate](backend.md#code-quality-gate)
-enforces selected analyzer rules during builds and tests; its findings need real fixes
-or narrow, documented exceptions, not code reshuffling to beat a metric. Neither these
-signals nor analyzer rules override accepted behavioral requirements.

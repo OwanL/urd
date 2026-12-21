@@ -4,9 +4,8 @@ By default, Urd uses Latchkey's native OS vault backend to hold a random encrypt
 profile: Windows Credential Manager, macOS Keychain, or Linux Secret Service. An administrator
 can explicitly configure [a systemd service credential](#headless-linux-system-service) for an
 unbound Linux profile. There is no plaintext fallback. The profile key protects provider
-credentials in SQLite, Urd's browser
-session-cookie sidecar, and new MCP credential payloads. Authenticated MCP and saved browser
-password filling retain their existing Windows-only scope.
+credentials in SQLite, Urd's browser session-cookie sidecar, and new MCP credential payloads.
+Authenticated MCP and saved browser password filling remain Windows-only.
 
 This protects stored credential values, not the entire profile. Connection names, account
 registration metadata, model catalogs and chat history are not encrypted by this feature.
@@ -16,6 +15,13 @@ memory, may still obtain credentials. The key is cached in memory for the runnin
 the OS vault afterward is not a live revocation mechanism for that host.
 
 ## Startup and availability
+
+For a running profile, check `urd status --verbose` first. Verify the target and
+`credentialStorage` separately from provider setup and `mcpCredentialsSupported`.
+A saved account isn't evidence that its key can be read. Trace initialization in
+[ProfileSecrets](../../source/hosting/server/security/ProfileSecrets.cs), availability in
+[the settings hook](../../source/ui/profile-secrets/useProfileSecrets.ts), and payload
+protection in [Core](../../source/backend/harness/security/ProfileSecretProtector.cs).
 
 The host holds the existing exclusive profile lease. Vault work runs outside SQLite transactions
 and off the startup thread. Urd opens even if the vault is locked, missing or unavailable.
@@ -67,7 +73,8 @@ command. A restart during a trial rolls back to the prior build and checkpoint. 
 select the new build again to verify setup. If the prior build has already bound the profile to
 Secret Service, selecting the newer build will not change the binding.
 
-The command uses systemd's **host key**, not a TPM. It protects credentials in a copied profile
+The [provisioning script](../../source/hosting/server/security/SystemdProfileSetup.sh) uses
+systemd's **host key**, not a TPM. It protects credentials in a copied profile
 when the original host key is not also obtained. It does not protect against root, a compromised
 service identity (including commands or builds running under that identity), or theft of a disk
 or backup containing both the key material and the profile. A distinct service account is needed
@@ -84,9 +91,9 @@ in this setup flow.
 
 ## Key initialization and crash ordering
 
-Schema 71 adds the profile-key binding and a separate encrypted provider-credential column.
-Schema 73 adds the binding's immutable backend identity; every existing binding stays native.
-The schema migrations are SQL-only; they do not contact the vault or change sidecar files.
+The [schema migrations](../development/backend.md#storage-and-migration) add the key binding,
+encrypted credential column and immutable backend identity without contacting the vault or
+changing sidecars. Pre-existing native bindings stay native.
 
 For a profile with no binding, initialization first verifies that no shared-format ciphertext
 already exists. Unknown or unreadable storage blocks initialization. The host creates a fresh

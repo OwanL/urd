@@ -1,7 +1,10 @@
 # API-equivalent usage
 
 Usage is published API-equivalent USD, not invoices or subscription charges.
-There are no budgets, limits or enforcement policies.
+There are no spend limits or enforcement policies. To trace a discrepancy, compare
+[attempt accounting](../../source/backend/harness/usage/), [the stored ledger](../../source/backend/harness/storage/usage/),
+[HTTP reports](../../source/hosting/server/UsageRoutes.cs) and [UI aggregation](../../source/ui/usage/).
+For a warning beside the context count, start with [low reuse](#low-reuse-warning), not pricing.
 
 ## Capture and durability
 
@@ -67,11 +70,14 @@ reporting windows nor leaves a readable conversation or per-session request arch
 
 ## Pricing and uncertainty
 
-The reference catalog attaches one text rate card to a canonical model ID, not
+### Matching a model
+
+The [reference catalog](../../source/backend/harness/usage/ModelPriceCatalog.cs) attaches
+one text rate card to a canonical model ID, not
 one rate per serving provider. It prefers a maker's Standard listing, then a
 paid OpenRouter listing for the same base model, then a single Standard listing
-from Mistral, then a single unambiguous Standard listing from Copilot or Ollama Cloud. Free listings and rates that
-require peak/off-peak or unsupported text pricing rules are not used. Subscription,
+from Mistral, then a single unambiguous Standard listing from Copilot or Ollama Cloud.
+Free listings and rates that require peak/off-peak or unsupported text pricing rules are not used. Subscription,
 regional, batch and optional service-tier adjustments are not applied.
 
 Model IDs and aliases are matched locally. Verified OpenAI/ChatGPT, Copilot,
@@ -95,6 +101,8 @@ single canonical model can resolve when normal matching fails. Other variant tag
 remain significant. Collisions and missing rate cards stay unknown; there is no
 nearest-name or model-prefix guessing.
 
+### Reference data and offline use
+
 Urd fetches rates from the public [Models.dev v2 chat feed][models-feed]. It ships
 no starter prices or rate overrides. At startup it reads the profile's `model-prices.json`.
 If the cache is missing, invalid or at least 24 hours old, a shared download starts in
@@ -103,12 +111,15 @@ or after 24 hours; retries are limited to one attempt per 15 minutes after compl
 The GET sends no model IDs, connection details, credentials or prompt data. The same cache
 stores release dates, model series, canonical IDs and image input support for exact provider
 listings, including unpriced listings. Upgrading a rates-only cache keeps its prices usable
-while fetching the added metadata in the background.
+while fetching the added metadata in the background. Don't infer missing model coverage
+from a failed refresh.
 
 On a fresh offline install, costs are unknown. After the first successful download,
 the last valid fetched catalog works offline, even when stale. A failed download,
 import or cache write does not replace it. The cache is separate from the usage
 ledger. Shutdown cancels and joins any refresh before releasing the profile lease.
+
+### Pricing an attempt
 
 Input, cached input, exclusive cache-write buckets and output are priced separately,
 including a supported long-context breakpoint. The supported write buckets are
@@ -124,6 +135,8 @@ download. Settled quotes, including unknown ones, are not recomputed. A wider
 catalog does not imply support for new provider routes or new tokenizers.
 
 [models-feed]: https://models.dev/experimental/v2.0/api.json?type=chat
+
+### Live estimates
 
 Live estimates use local o200k text BPE with approximate message/tool framing.
 On the Anthropic Messages route, the opening output count is provisional. Visible
@@ -293,7 +306,8 @@ request. Click the triangle for the sampled totals and coverage. The context
 count and Compact action are unchanged. The Last turn and Session rows do not
 use this filter.
 
-The warning requires consecutive successfully completed requests with valid
+[PromptCacheMonitor](../../source/backend/harness/usage/PromptCacheMonitor.cs) requires
+consecutive successfully completed requests with valid
 provider input and cached-input counts. Urd compares bounded fingerprints of the
 actual full-history request: the latest request must append to the preceding
 input without changing the earlier input or request configuration. The preceding
@@ -308,10 +322,4 @@ with unqualified cache reporting do not trigger this warning. A custom Responses
 adapter can report a zero even when it has no native cache count. Custom Chat
 Completions and Copilot’s OpenAI-compatible routes need a positive reported cache
 count on the comparable prefix before low reported reuse is actionable. The
-warning does not identify why reuse was low.
-
-
-Past synthetic ChatGPT-plan tests reported both zero and positive cache reads under
-different request/session conditions; they do not establish a general restriction,
-miss cause, future savings or current acceptance. Copilot Anthropic fixed-prefix writes
-and reads were observed, but growing-history reuse remains unverified live.
+warning does not identify why reuse was low or predict future savings.

@@ -1,10 +1,10 @@
 # Provider resilience and pause/resume
 
-Steps 1–5 have shipped in the backend and step 6 is implemented in the browser. This document also
-records the current Stop admission, acknowledgement and recovery-reporting behavior. The current
-contracts are in [providers](../features/providers.md), [execution](execution.md#send-attempt-and-result-recording)
-and [sessions](sessions.md#stop-recovery-and-shutdown). The design is for one server process on
-one machine, not distributed coordination.
+This guide owns request admission, retry, provider health, pause, interruption and recovery
+contracts for one server process on one machine; it does not describe distributed coordination.
+Route, authentication and model-selection contracts live in [providers](../features/providers.md).
+The shared execution and session contracts are in [execution](execution.md#send-attempt-and-result-recording)
+and [sessions](sessions.md#stop-recovery-and-shutdown).
 
 ## Provider architecture
 
@@ -63,28 +63,6 @@ that cannot retract it. Withhold terminal success until the manager accepts the 
 [Session execution](execution.md#send-attempt-and-result-recording) retains compaction and
 the one-off tool-free replacement for oversized output with pending work. For ChatGPT, prefer
 refreshing with a saved background result after safe retraction rather than resending stale input.
-
-## Today
-
-- [`ProviderOperationException.cs`](../../source/backend/harness/providers/ProviderOperationException.cs)
-  classifies inference failures. [`ProviderRequests.cs`](../../source/backend/harness/providers/ProviderRequests.cs)
-  retries transient failures on the same model, including dropped streams. A retry retracts the
-  failed attempt's provisional response before sending again. The shared tracker owns the outage
-  deadline; classified quota or billing errors pause the affected request immediately.
-- A child failure becomes tool error text through
-  [`SubagentRuns`](../../source/backend/harness/sessions/agents/SubagentRuns.cs) and
-  [`SubagentTool`](../../source/backend/harness/tools/runtime/SubagentTool.cs). Stop interrupts an
-  active primary's tree or ends a paused tree; settled cancellation projects as idle in
-  [`SessionStatus.cs`](../../source/backend/harness/sessions/state/SessionStatus.cs). The browser
-  submits the action it observed (`interrupt` or `endPaused`); a conflicting state change is stale,
-  not permission to perform the other action. An accepted interrupt has a durable ID that correlates
-  its receipt with the matching paused checkpoint and later snapshot.
-- Startup recovery in [`UrdStore.cs`](../../source/backend/harness/storage/UrdStore.cs) leaves
-  saved trees paused and fails other unfinished work. It records uncertain results for started
-  tools rather than replaying them.
-  [`ModelSelector`](../../source/backend/harness/providers/ModelSelector.cs) chooses randomly
-  within a bucket. `ProviderManager`, `ModelSelector` and `SessionManager` are shared by the
-  server process in [`Program.cs`](../../source/hosting/server/Program.cs).
 
 ## Provider requests and health
 
@@ -271,18 +249,17 @@ refreshing with a saved background result after safe retraction rather than rese
   their owning chats. It neither tests provider connections nor refreshes credentials or catalogs.
   The response is display-only; it is not an admission decision or an account connectivity check.
 
-## Delivery plan
+## Verification boundary
 
-1. **Shipped — Classification and mid-stream retry:** distinguish transient, permanent and quota
-   failures; retract failed attempts and retry without executing their tools.
-2. **Shipped — Provider health:** shared tracker, cancellable queue, single probe and gradual ramp.
-3. **Implemented — Provider pause:** the shared outage deadline and immediate quota/billing pause
-   preserve affected work for an explicit resume through the primary.
-4. **Shipped — Interrupt and resume:** pause the whole tree on interrupt, resume it only via the main
-   session, and recover paused trees on restart, preserving uncertain tool results and pending
-   child reports.
-5. **Shipped — Subagent start fallback:** avoid down providers within the requested bucket and
-   provider scope. With no eligible alternative, use normal admission on the original connection.
-6. **Implemented — UI:** show the global provider warning, live transcript retry/queue rows (including
-   while another request is paused), pause notices, and the saved-model resume and terminal Stop
-   controls.
+- Exercise both `LlmModel` and `IChatClient` with [scripted streams](../features/providers.md#offline-checks).
+  Cover clients with and without retraction, cancellation during disposal, health waits,
+  manual pause and persisted recovery. An invalid or uncertain response must not dispatch tools.
+- For binding changes, start with [ProviderManagerTests](../../source/tests/Urd.Backend.Tests/providers/ProviderManagerTests.cs).
+  Check shared refresh with one caller leaving, credentials changing in flight, a late result
+  after removal and an independent connection continuing to work. Test Copilot protocol drift
+  through the bound model, not just a direct client call.
+- Use owned test profiles for recovery. Never induce failures against live providers.
+
+Synthetic streams and loopback transports establish adapter behavior only, not provider acceptance,
+account entitlement or end-to-end latency. The observed route-specific evidence and any separate
+live qualification gates are recorded in [provider management](../features/providers.md#qualification-and-open-gates).

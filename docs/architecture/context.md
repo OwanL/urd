@@ -2,8 +2,10 @@
 
 Keep four jobs separate: discover available resources, prune the starting catalog, recover an
 eligible capability without rewriting history, and compact old model history. [Shortening tool output](execution.md#running-a-call)
-is separate from selecting tools. Neither selection nor past exposure grants execution authority. Original
-readable history stays available until [edit or final close](sessions.md#ownership-and-retention).
+is separate from selecting tools. Guidance describes expected behavior; tool descriptions and
+schemas describe the model-visible call contract. Neither selection, saved exposure nor instruction
+text grants execution authority: dispatch still checks the accepted offer and current permissions.
+Original readable history stays available until [edit or final close](sessions.md#ownership-and-retention).
 
 ## SessionContextManager
 
@@ -14,11 +16,11 @@ A cold resume without a saved snapshot rebuilds without rerunning title or pruni
 SQLite owns durable history. Reconstruct messages from the records captured for each request;
 do not keep a second mutable copy of that history.
 
-**Planned extension:** each [session type](sessions.md#session-core) uses `SessionContextManager`
-to assemble its own input, not to share the parent's conversation or capabilities. Title
-and pruning use `SessionLoop` with focused prompts, limited tools and their
-own conversations. Neither launches nested prepasses. Summary generation is a separate
-one-shot operation without tools or workspace discovery.
+Each [session type](sessions.md#session-core) uses its own manager and history; it does not share
+the parent's conversation or capabilities. Title and pruning use `SessionLoop` with focused prompts,
+limited tools and separate conversations. They may run concurrently with one another and the main
+request; turns within each auxiliary conversation are sequential. Neither launches nested prepasses.
+Summary generation is a separate one-shot operation without tools or workspace discovery.
 
 Keep the existing division of labour. `StartingContextBuilder` constructs a snapshot;
 `StartingContextStorage` reads and activates it. Activation stays in the transaction that starts
@@ -49,7 +51,8 @@ authored guidance separate from user/project resources.
 - **Index:** a shared path-only SQLite catalog beside the session DB
   (`<DataRoot>/urd.sqlite.instructions.sqlite`) survives restart. Serve last-known paths while
   single-flight reconciliation works in the background; watch active roots incrementally. If
-  coverage is lost, re-reconcile; a root that cannot be watched settles after reconciliation.
+  coverage is lost, re-reconcile. A completed scan without watcher coverage is not live coverage;
+  reconcile again on later requests.
   Cancelling one caller does not cancel shared scans. The bundled `fd` is resolved from the backend
   layout, not `PATH`; unknown/remote mount traversal fails closed. Revalidate opened resources. If
   the index misses an explicitly protected path, check that path directly under the same scope,
@@ -258,23 +261,21 @@ unqualified by synthetic streams.
 ## Pruning evidence and remaining work
 
 The [sanitized classification CSV](pruning-classification-summary.csv) preserves strategy, stage
-and domain metrics; stages and scopes overlap, so do not sum their run counts. The 18-task
-fixed-guidance comparison measured labelled relevance and preparation latency, not task success or
-provider-token savings. Conservative parallel selection kept required groups but only 55.7% of
-optional useful entries (34.3% for skills); at a 5:1 useful-loss penalty keep-all had the lower
-observed loss, but the difference was uncertain. Larger penalties favored keep-all; uncalibrated
-confidence thresholds did not solve harmful losses. Whole-guidance trials failed the
-required-instruction gate. These do not reverse the selected pruning policy or qualify instruction
-retention with live exploration.
+and domain results not repeated here. Stages and scopes overlap; their run counts are not independent
+trials and must not be summed. The 18-task fixed-guidance comparison measured labelled relevance and
+preparation latency, not task success or provider-token savings. Conservative parallel selection kept
+required groups but retained only 55.7% of optional useful entries (34.3% for skills). At a 5:1
+useful-loss penalty, keep-all had lower observed loss, though the difference was uncertain. Larger
+penalties favored keep-all; uncalibrated confidence thresholds did not remove harmful losses. Whole-
+guidance trials failed the required-instruction gate. This evidence does not change the selected
+policy or qualify instruction retention with live exploration.
 
-Keep current file-pruning defaults; do not enable heading previews on inconclusive replays. Test
-grouped skill catalogs against flat with the same read access, fresh tasks and independent labels;
-smaller inputs alone are not better selection or end-to-end savings. Score required workspace rules,
-helpful optional rules and out-of-scope copies separately; compare explicit protection of
-always-applicable rules with inference, without pinning every nested instruction file. Repeated
-catalogs create a cache opportunity, not permission to reuse another task's selection. A limited
-synthetic Luna lookup showed warm hits with catalog-first ordering and a stable isolated ID; real
-selections changed in local replay. Verify relevance, full prepass latency and retained follow-up
-context before rollout, and never share an ID across account/project boundaries. Published scanner
-layout and end-to-end discovery still need qualification across platforms. See
+Keep current file-pruning defaults; do not enable heading previews on inconclusive replays. Open
+verification is whether grouped skill catalogs outperform flat catalogs with the same read access,
+fresh tasks and independent labels, and whether any selection improvement survives follow-up context
+and end-to-end latency. Score required workspace rules, helpful optional rules and out-of-scope copies
+separately. Compare protection of always-applicable rules with inference without pinning every nested
+instruction file. Repeated catalogs are a cache opportunity, not permission to reuse another task's
+selection. A limited synthetic lookup is not evidence of stable relevance or cost savings. Published
+scanner layout and end-to-end discovery still need cross-platform qualification. See
 [testing](../development/testing.md) for deterministic checks, not live quality approval.

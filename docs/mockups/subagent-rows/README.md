@@ -1,4 +1,8 @@
-# Subagent rows
+# Subagent rows — design reference
+
+This is the earlier study used in [conversation polish](../conversation-polish/README.md),
+not the live UI. For current behavior see [the cost control](../../../source/ui/chat/transcript/tool-calls/SubagentCostControl.tsx)
+and [row tests](../../../source/ui/tests/browser/SubagentRow.cases.ts).
 
 [Interactive mockup](index.html) · [Wide and narrow panes](preview.png) · [Narrow pane with cost breakdown](narrow.png)
 
@@ -20,6 +24,4 @@ Open the subagent from its title to read the report; don’t add an inline previ
   than `0:00`; a running row pairs its time with a running indicator.
 - **Model** names the model on this row, not the models used by its descendants.
 
-This is a standalone design mockup with synthetic, fixed values. Only the cost
-breakdown is interactive. The rolled-up cost is proposed for these rows; the
-existing session cost indicator is unchanged.
+The mockup uses synthetic, fixed values. Only the cost breakdown is interactive.

@@ -13,14 +13,15 @@ SessionBase
 ```
 
 The registry, transcript publisher and shutdown path use `SessionBase` for members of the
-session tree. Require `PrimarySession` where the tree root is needed rather than casting a
-`SessionBase` inside `WithTreeAsync`. `SessionBase` coordinates admission, stored history,
-starting context, questions and the current execution through focused collaborators. Pass
-the manager explicitly rather than discovering it by casting a subagent runner.
+session tree. `SessionBase` coordinates admission, stored history, starting context, questions
+and the current execution through focused collaborators. Keep tree-root operations typed to
+`PrimarySession` and pass the manager explicitly rather than discovering it by casting a subagent
+runner. **These are target boundaries, not the current wiring:** `SessionBase` still casts the
+subagent runner to `SessionManager`, and `PrimarySession.QueuePromptAsync` still forwards through
+`SessionBase` to `SessionInputs`. Treat those as open ownership cleanup, not completed refactors.
 
 - `PrimarySession` owns user commands, the prompt queue, history editing, snoozing and control
-  of the agent tree. A primary-only command such as `QueuePromptAsync` should call `SessionInputs`
-  directly, without a second name and forwarding method on `SessionBase`.
+  of the agent tree.
 - `SubagentSession` owns its assignment, inherited resource selection and final report. It has
   its own history, but the parent tool call owns the delegation and cleanup.
 
@@ -99,7 +100,7 @@ to its parent, and title and pruning sessions can fall back when selection or ge
 A failure to save or clean up is not a failed selection and must not be hidden by a fallback.
 
 Record each diagnostic failure once. A later recovery decision or outcome is a separate fact,
-not a reason to log the same exception again. See the [diagnostics plan](../development/error-handling-plan.md).
+not a reason to log the same exception again. See [local diagnostics](../development/diagnostics.md).
 
 ## Ownership and retention
 
@@ -194,14 +195,14 @@ omits only a failed, cancelled or dangling final assistant message from model co
 errors, successful replies or paired tool results. The omission survives reopen without changing the
 visible transcript or repeating tools. Ordinary Send and compaction do not create it.
 
-**Scheduled follow-ups are selected, not delivered.** Preserve the deadline of an explicit delayed
-request across backend restarts. Run due, known-undispatched work automatically through ordinary
-admission once the backend is available; discard closed targets rather than reopen them. Tie
-dispatch identity to input admission so recovery can distinguish a never-dispatched request from
-already-admitted input and uncertain effects. Never replay uncertain delivery or effects. Snooze
-remains idle-only; its interaction with pending follow-ups and exact scheduler/admission mechanics
-still need design. This is not a general trigger system, after-run queue or exactly-once
-external-effect guarantee.
+**Scheduled follow-ups are an unimplemented target, not delivered work.** Preserve the deadline of
+an explicit delayed request across backend restarts. Run due, known-undispatched work automatically
+through ordinary admission once the backend is available; discard closed targets rather than reopen
+them. Tie dispatch identity to input admission so recovery can distinguish a never-dispatched
+request from already-admitted input and uncertain effects. Never replay uncertain delivery or
+effects. Snooze remains idle-only; its interaction with pending follow-ups and exact
+scheduler/admission mechanics still need design. This is not a general trigger system, after-run
+queue or exactly-once external-effect guarantee.
 
 ## Stop, recovery and shutdown
 
@@ -332,31 +333,34 @@ blocker; it cannot solicit or relay approval for another agent's protected actio
   backgrounded. `wake: false` always runs in the background and requires a live recipient execution;
   it does not start or resume the recipient. Either way, the ask stays pending until answered,
   failed or cancelled. Background execution lets the sender keep working, not finish with the ask
-  outstanding.
+  outstanding. A non-waking ask is opportunistic, not fire-and-forget: it remains pending and can
+  hold a child open while its recipient is parked. The tool API has no single-call cancellation;
+  whether an unanswered ask should be individually cancellable or retire on attempted final report
+  remains open.
 - A background child can wake its parked parent to ask a question. Delivery stays FIFO; an
   already-presented unanswered head cannot trigger another turn on its own. A foreground child
   or descendant cannot ask an ancestor blocked on that delegation, even via a background ask.
   Reject other blocking dependency cycles, including waits that would turn an outstanding
   nonblocking ask into a cycle. Release dependencies on answer, failure or cancellation.
 - Each recipient has one current question; queue others in arrival order. `answer_agent(answer)`
-  answers that question once and lets the recipient continue. An unanswered presented question fails
-  if its run ends. If the run fails before presenting a waking question, report it undelivered
-  rather than starting another run. An unpresented non-waking question fails if the recipient's
-  work ends without a follow-on run. It never appears in the recipient's transcript. Stop on a
-  primary can leave unpresented waking questions queued. A finishing child fails everything that
-  remains.
+  can answer only the question presented to its current request. A stale or late answer fails rather
+  than consuming the next queued question. An unanswered presented question fails if its run ends.
+  If the run fails before presenting a waking question, report it undelivered rather than starting
+  another run. An unpresented non-waking question fails if the recipient's work ends without a
+  follow-on run. It never appears in the recipient's transcript. Stop on a primary can leave
+  unpresented waking questions queued. A finishing child fails everything that remains.
 
 Queues and routing are live only. Persist the presented exchange and normal tool evidence, not a
 durable mailbox. Compaction retains/re-presents the current question, and outstanding asks retain
 their IDs and full input like other pending calls. Restart interrupts questions/asks without
 restoring or replaying them. The transcript distinguishes agent exchanges from human inputs. One-way
-notices are a candidate, not a selected API.
+notices are not selected; do not treat a question as a durable notification channel.
 
 ## Qualification still needed
 
-Retained tests cover addressed Stop, stale writes, host recovery, delegation and question/wait
-boundaries. Qualify ownership under representative nested fan-out, concurrent clients and
+Open verification: qualify ownership under representative nested fan-out, concurrent clients and
 noncooperative external work; scripted tests do not establish leak-free cleanup for every
-integration. Scheduled admission/recovery and snooze interaction are open. See
-[overview](overview.md#durable-data) for process-crash durability and
-[execution](execution.md#qualification) for tool/provider limits.
+integration. Scheduled admission/recovery and snooze interaction remain design work. See
+[overview](overview.md#durable-data) for process-crash durability,
+[execution](execution.md#qualification) for tool/provider limits and
+[local diagnostics](../development/diagnostics.md) for shipped diagnostic limits.

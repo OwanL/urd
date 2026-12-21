@@ -7,6 +7,10 @@ use Responses or Chat Completions, with an API key or no authentication. The Oll
 uses the custom Chat Completions route. Urd owns chat history and tool execution for every
 connection.
 
+- **Set up a connection:** [CLI](../development/server.md#configure-a-profile) or [browser settings](#browser-settings). For sign-in failures see [GitHub Copilot](#github-copilot-device-sign-in), [ChatGPT](#chatgpt-flow) and [profile keys](profile-secrets.md).
+- **Change a route:** [source responsibilities](#source-responsibilities), [HTTP contract](#local-http-contract), [inference](#shared-model-requests) and [qualification](#qualification-and-open-gates).
+- **Trace a reply:** [transport fallback](#responses-transport-and-fallback), [validation](#stream-validation-and-diagnostics), [replay](#native-history-and-replay) and [pause and retry](../architecture/provider-resilience.md).
+
 ## Response compatibility warnings
 
 Urd shows a non-blocking warning when it detects provider data that a completed chat response
@@ -34,7 +38,8 @@ format and the kind of field affected, never the provider's field name or value.
 
 ## Source responsibilities
 
-Under `source/backend/harness/providers/`:
+Under [the providers directory](../../source/backend/harness/providers/):
+
 - The root holds connection/model contracts and `ProviderManager`, which owns admission,
   credential fencing and shutdown. Model selections remain frozen execution inputs.
 - `authentication/` holds sign-in attempt ownership and provider-specific OAuth flows.
@@ -44,25 +49,22 @@ Under `source/backend/harness/providers/`:
   discovers catalogs. Diagnostic prompts and conversations use the same inference adapter,
   stream validation and usage accounting. Absent counts remain unknown rather than becoming zero.
 
-These are source organisation boundaries, not a new provider framework. Shared async locking
-lives outside the session and provider domains.
+For a compatible server, prefer a preset over a new adapter. A new protocol needs explicit
+stream validation, replay rules and [offline tests](#qualification-and-open-gates). Keep
+[request ownership](../architecture/provider-resilience.md#who-owns-what) in Urd; don't
+introduce ambient credential lookup or an SDK-owned agent loop.
 
 ## Storage and ownership
 
-`UrdStore` replaces the former `SessionStore` name and owns the shared SQLite database.
-[`DatabaseSchema.cs`](../../source/backend/harness/storage/DatabaseSchema.cs) owns the current schema
-and supported version. Provider connections, host identity, model settings, native context,
-frozen selections and transcript/request facts share that schema; there is no second database
-or lease. Schema 36 is the durable-data baseline; the server upgrades supported schemas on startup
-before loading provider data. Failed upgrades must leave the prior data recoverable; never
-reset or attempt to downgrade a newer database.
+Connections, model settings, frozen selections and native context share the
+[profile database](../development/backend.md#storage-and-migration) with session history.
 `ProviderManager` borrows the store and owns the HTTP transport and WebSocket connector.
 It drains requests, sign-ins and refresh/revocation work before disposal. The host joins
 this drain with its existing HTTP/session shutdown barrier.
 
-Provider credentials are encrypted in SQLite using the profile key held in the OS vault;
+Provider credentials are encrypted in SQLite using the profile key;
 see [profile secret protection](profile-secrets.md) for migration, availability and recovery limits.
-Older records remain untouched until the vault is usable and migration succeeds. Old backups
+Legacy credentials remain intact until key initialization and migration succeed. Old backups
 and plaintext remnants are not retroactively protected. Keep the data directory out of Git
 and do not share database copies. HTTP reads expose configuration and credential status,
 including credential-storage unavailability, never keys, tokens, refresh credentials or PKCE
@@ -78,9 +80,8 @@ a changed grant invalidates it and cannot be undone by a late discovery response
 
 ## Local HTTP contract
 
-Start the [local server](../development/server.md) and use its actual readiness origin.
-All `/api` requests require `X-Urd-Client: browser`. The existing loopback-peer,
-exact-Host/Origin rules apply; responses are `Cache-Control: no-store`.
+Use the running server's origin and [browser access rules](../development/server.md#http-and-local-access).
+All `/api` requests require `X-Urd-Client: browser`; responses use `Cache-Control: no-store`.
 POST bodies require JSON; commands shown as `{}` require an empty object.
 JSON member/enum names are camelCase. There are no implicit network calls on GET.
 
@@ -234,9 +235,14 @@ Construction is offline; requests supply `ChatOptions.ModelId` and optional
 request validation and transport without inheriting each other's session state. Disposing
 a client view does not dispose the manager or another consumer's transport.
 
-Both Responses and compatible Chat Completions stream through the official SDK/MEAI
-adapter. Ordinary inference has no total wall-clock cutoff. Urd allows two minutes for
-headers and the first decoded update. Subsequent reads have the same limit except on ChatGPT.
+Responses and compatible Chat Completions stream through the OpenAI SDK and
+Microsoft.Extensions.AI adapter. See [Urd.Core](../../source/backend/Urd.Core.csproj) for pins.
+These clients translate one exchange; Urd owns selection, validation, tool authorization,
+retry/recovery, replay scope and accounting, with no provider-side agent loop. Ordinary
+inference has no total wall-clock cutoff. Urd allows two minutes for headers and the first
+decoded update. Subsequent reads have the same limit except on ChatGPT.
+
+### Responses transport and fallback
 
 Main agent runs on the built-in ChatGPT OAuth and OpenAI API-key connections prefer
 `wss://api.openai.com/v1/responses`. Each run owns its authenticated connection and uses
@@ -262,6 +268,8 @@ applies to fallback HTTPS: a gateway error, timeout or lost reply cannot trigger
 An explicit HTTP 429 before streaming still follows the rate-limit or quota policy.
 **Continue** can repeat billed inference; it does not repeat tools whose results were saved.
 
+### Timeouts and retries
+
 ChatGPT can buffer an entire answer. After the first update, Urd watches two independent signals:
 
 - **Transport:** WebSockets use ping/pong (25-second interval, 20-second timeout). Over
@@ -276,58 +284,24 @@ triggers a warning in that chat. It shows when the request will pause and clears
 progress resumes or the attempt ends. A paused chat distinguishes a model wait from a
 repeated transport timeout. **Continue** retries the saved request.
 
-Neither timeout penalizes shared connection health. A timeout cancels and drains the read,
-then reports the phase that stalled. It does not prove the provider never received the request.
-Stop, disconnect and shutdown still cancel and drain owned work.
-Diagnostics retain their separate two-minute total limit. `GetResponseAsync` consumes the same
-guarded streaming path, not a second unvalidated implementation.
+These ChatGPT transport/model timeouts pause the affected attempt without penalizing shared
+connection health. The timeout cancels and drains the read, but does not prove the provider never
+received the request. Stop, disconnect and shutdown still cancel and drain owned work.
+`GetResponseAsync` consumes the same guarded streaming
+path, not a second unvalidated implementation.
 
-Conversations, prepasses and compaction retry transient inference failures on the same model:
-HTTP 5xx (including 529 overload), ordinary 429 rate limits, other HTTP timeouts, connection
-resets and HTTP streams cut short before positive completion. The uncertain send rule for
-WebSockets and fallback HTTPS above takes precedence. Known quota and billing failures pause
-without retry. Authentication, invalid requests and content-policy rejections fail without
-retry. Context-length errors retain the existing compaction path. Unrecognized provider errors
-are not assumed transient, and an attempt whose stream cannot be cleaned up is not retried.
-
-Retries use a shared per-connection cooldown for classified transient failures, even before the
-provider is marked down; this cooldown delays retries, not new calls. Healthy cooldown jitter is
-0.5–1 second. Three transient inference failures in a rolling 30-second window mark the provider
-down; a success does not erase failures still in that window. A 429 with a positive `Retry-After` marks it down immediately.
-
-While down, live inference requests queue by connection ID and only one newly admitted probe may
-run at a time. Diagnostics and model discovery bypass this queue and health tracking. Outage probe
-backoff starts with 0.5–1 second jitter, grows exponentially to a 30–60 second cap, and respects
-positive `Retry-After` as a minimum. After a successful probe, admission ramps from concurrency 1:
-10 seconds and a successful completion from an attempt admitted at that limit are required before
-doubling to 2, 4, 8, and then removing the limit. The probe counts at 1. Older attempts occupy
-capacity but cannot validate a later limit. Only a transient failure returns the provider to down
-state; queued work is admitted only into available slots.
-
-A connection has one ten-minute wait deadline measured in monotonic time from the later of its
-last useful wire progress or reply and the first transient failure of the current streak. Time
-spent idle before the streak does not count. When the deadline expires, requests still waiting
-on that connection pause; attempts already admitted and
-work on other connections continue. Classified quota or billing errors pause the affected request
-immediately. Queue waits remain cancellable by Stop, credential or binding replacement, disconnect
-and shutdown. Provider recovery does not resume paused work. Only a new accepted prompt or Continue
-on the primary chat resumes it, on the same selected model. The existing countdown still describes
-timed retries after an ordinary rate limit, not every queued request. For the health read model, see
-[provider resilience](../architecture/provider-resilience.md#provider-requests-and-health).
-
-Each retry reuses the logical request and exact input, including saved tool results. Urd retracts
-provisional text, reasoning previews and tool drafts from the failed attempt before sending again.
-The attempt contributes no tool effects or model history, but retries can duplicate billed work;
-usage accounting tracks provider exchanges separately. Compaction uses only the completed attempt's
-summary. Each retry rebuilds the input from local history.
-
-Model-test diagnostics keep their separate two-minute deadline and existing one short retry for
-an explicit HTTP 503 before stream output where supported. Catalog reads and credential lifecycle
-operations are not covered by the inference retry policy.
+Shared retry classification, cooldowns, health admission, outage deadlines, same-bucket child
+fallback and retraction rules are owned by [provider resilience](../architecture/provider-resilience.md#provider-requests-and-health).
+Retries may duplicate billed inference, but never replay tool effects; each provider exchange is
+accounted separately. Model-test diagnostics retain their separate two-minute deadline and one
+short retry for an explicit pre-stream HTTP 503 where supported. Catalog and credential lifecycle
+operations do not use the inference retry policy.
 
 ChatGPT maps system instructions to `developer` messages at the request boundary; the plan
 Responses endpoint rejects `system` messages. Saved starting context and other routes keep
 their original roles.
+
+### Stream validation and diagnostics
 
 Failed requests retain their classification, HTTP status and available provider error message,
 code, parameter and request ID. A Responses stream error can carry its message, code and parameter
@@ -374,6 +348,9 @@ ChatGPT function declarations use the permitted `urd` namespace; this is offline
 qualification, not live tool/discovery qualification. Unsupported content/options are
 rejected rather than silently omitted, including named speakers, hosted tools, raw option
 factories and explicit strict-function schema settings on the plan namespace path.
+
+### Reasoning and image support
+
 Protocol support for a reasoning effort does not establish support by a particular model.
 ChatGPT plan and Copilot account catalogs advertise per-model `reasoningEfforts` in provider
 spelling. Urd intersects advertised levels with the selected transport's supported levels;
@@ -417,6 +394,8 @@ submission freezes its selection. If the chat still has an older selection after
 Urd blocks another image request locally rather than dropping the image. Reload Urd and reselect
 the model to pick up the setting, or enable Images in model settings to override it.
 
+### Native history and replay
+
 `LlmProviderContext` captures a versioned native response scoped to connection ID, binding
 generation, API and exact **requested** model ID, not the provider's resolved alias.
 `LlmMessageProjection` prepares replay and adapts image/tool-result content for model requests.
@@ -439,101 +418,107 @@ never replayed to repair context. Private reasoning is not appended to public tr
 
 ## Browser settings
 
-The workspace gear opens Settings. `source/ui/settings/Settings.tsx` owns
-the shell; `source/ui/providers/settings/` owns the Providers page's connection forms and operation state.
-Shared UI colour tokens and popover controls keep it aligned with the workspace.
-The initial view has a compact **Add provider** header action and a plain list of set-up
-providers, without routine connected-status labels. Setup means saved credentials or a
-no-auth configuration, not current validity, model discovery or plan entitlement. Expired
-credentials remain in the list with an attention label. Disconnect or binding changes that
-clear required credentials return the connection to unfinished setup; no records are deleted
-by this presentation rule. Unknown credential reads are reported rather than treated as
-unfinished or silently omitted without explanation.
+[Provider settings](../../source/ui/providers/settings/) distinguishes saved configuration,
+credential availability, catalog discovery and model entitlement:
 
-Add asks how to connect. **Sign in with ChatGPT** starts browser sign-in for Codex access
-through a ChatGPT plan. **Use an OpenAI API key** uses separate API billing. **Ollama**
-prefills `http://127.0.0.1:11434/v1` with Chat Completions and no API key. Change the URL
-if Ollama runs elsewhere; the endpoint must be reachable from the Urd server, not just the
-browser. Start Ollama and install a tool-capable model before using it with Urd. Urd discovers
-models from Ollama; it does not download them or check their tool support. **Custom endpoint**
-is for other compatible server URLs. The same chooser is used during onboarding.
-Its **Finish setup** section resumes saved configurations that still need credentials and
-allows their confirmed removal without completing setup; **Check setup** keeps failed/unknown
-reads reachable. Production model pickers and bucket suggestions use only `/available`
-connections, so unfinished or currently unusable connections remain manageable here without
-appearing as model providers. Successful authentication offers **Done**
-to return to the main list in Settings. In onboarding, **Next** becomes available when a usable
-provider has models instead. Selecting a set-up provider opens its connection view; Back
-returns to the list and search can
-return directly to matching providers without stealing typing focus. Connected providers do
-not show setup forms. Configuration, saved models and removal live under **Advanced**.
-Catalog discovery runs automatically; a failed discovery offers **Retry**. A successful
-empty catalog is not a failure.
-New custom endpoints are named from their hostname; the Ollama preset is saved as a custom
-connection named **Ollama**. Custom connections display their saved name. Successful creation
-opens the connection view; rejected custom creation retains its draft.
+- **Add provider** shares its chooser with onboarding. ChatGPT subscription sign-in and
+  OpenAI API-key billing are separate. The Ollama preset creates a custom connection at
+  `http://127.0.0.1:11434/v1` with Chat Completions and no key. The endpoint must be
+  reachable **from the server**. Urd discovers models; it doesn't install them or verify
+  tool support. Rejected custom creation retains the draft.
+- The main list contains connections with credentials or no authentication, including expired
+  credentials needing attention. **Finish setup** resumes or removes unfinished connections.
+  Unknown status isn't missing data. Model pickers and bucket suggestions use `/available`;
+  an unavailable connection can still be managed. Setup needs a usable provider with models.
+- Discovery runs automatically. Offer a retry on failure; a successful empty catalog isn't a
+  failure. Saved models, configuration and removal live under **Advanced**. Confirm binding
+  changes, disconnect and removal because they can cancel work. Disconnection doesn't delete
+  the connection. Local removal doesn't guarantee remote revocation.
 
-The page supports ChatGPT, GitHub Copilot, OpenAI API-key and custom compatible connections: create,
-custom binding changes, replace-only keys, sign-in/status/cancel, disconnect,
-local removal and model discovery recovery. Binding changes, disconnect and removal require
-inline confirmation because they may cancel active work. Removal does not promise remote
-revocation. A connection status is not proof of model entitlement.
-
-The owner remains mounted when the panel closes. Metadata refreshes automatically every
+The settings controller stays mounted when the panel closes. Metadata refreshes automatically every
 10 seconds while visible, every 2 seconds during pending sign-in, and on returning to the
 panel. Read failures recover at the slower interval; there is no manual status button.
 Reads stop while closed/hidden; accepted commands are not cancelled, automatically retried
 or forgotten on panel reopen. Lost acknowledgements automatically reread saved state but
-remain uncertain until the user explicitly permits another command. This is not a durable command receipt
-across a full browser restart. The backend owns authentication regardless of panel lifetime.
+remain uncertain until the user explicitly permits another command. This is not a durable
+receipt across a browser restart. The backend owns authentication regardless of panel lifetime.
 Sign-in opens through an explicit external link; completion is observed through status
 reads, not inferred from a popup closing. Key fields clear on dispatch, selection change
-and close, and are never saved in browser storage. The UI discloses plaintext local storage.
+and close, and are never saved in browser storage. The UI reports credential storage availability.
 Provider changes trigger offline catalog rereads without silently replacing chat selection.
 
 ## Usage and provider removal
 
-A connection is mutable configuration, not the identity store for historical usage.
-Submitted selections snapshot the connection ID, route, API, endpoint, requested model and
-reasoning option independently of `provider_connections`. Removing or editing a connection
-does not rewrite that snapshot or delete session receipts. Hostnames and display labels are
-not unique accounting keys; recreating the same host must not merge distinct connections.
-
-For chat requests, provider-reported usage is also persisted with request completion in
-`execution_requests.usage_json`. The separate accounting ledger provides summaries and
-API-equivalent prices; missing values remain unknown, never guessed from a live connection
-or silently counted as zero. The submitted selection preserves its secret-free provider/API/
-endpoint/model binding. Credentials, OAuth registration, catalogs and native response
-envelopes are not required for usage retention.
-
-See [usage accounting](usage.md) for closure and attribution.
-
+A saved connection is mutable configuration, not the identity of historical usage. Frozen
+selections retain their secret-free connection, route, API, endpoint and requested model;
+editing or removing a connection does not rewrite completed requests or merge a recreated host
+with the old connection. Missing usage and price remain unknown. See [usage accounting](usage.md)
+for ledger retention, attribution and closure.
 
 ## Qualification and open gates
 
-Authentication, granted scopes, discovery, inference, tool execution and billing are
-separate observations. Historical checks do not establish current acceptance for all
-accounts, models or reasoning settings. Live sign-in and inference need separate user
-approval; a diagnostic prompt has no guaranteed spending cap.
+Authentication, granted scopes, discovery, inference, tool execution and billing are separate
+observations. Historical checks do not establish current acceptance for every account, model or
+reasoning setting. Live sign-in and inference require separate approval; diagnostics have no
+guaranteed spending cap. Never inspect existing third-party credentials to qualify a route.
 
-A bounded ChatGPT `gpt-6-luna` check covered sign-in, catalog, text, a harmless tool
-round trip, SQLite continuation, Stop and revocation. A local Ollama `qwen3.5:9b`
-check covered text, tools, reasoning-bearing continuation and Stop. Neither qualifies
-other models, forced refresh, billing, UI or all failure modes. A separate two-turn ChatGPT
-WebSocket adapter check predates production integration. Loopback upgrades and synthetic
-recovery tests do not qualify the production connector, disconnect recovery or latency
-against either live service. Separate one-prompt checks observed completed `max` requests for ChatGPT
-`gpt-6-astra` and Copilot `claude-opus-5.5`, the latter with adaptive thinking. These checks
-covered account discovery and native request serialization over HTTPS, not tools, UI or
-continuation. See [usage](usage.md) for cache measurement and its limits.
+### Offline checks
 
-Copilot uses the owner-selected VS Code Chat integration despite its undocumented,
-unsupported standalone endpoints. A historical account check covered token exchange,
-catalog and basic `claude-haiku-4.5` text; tools, images, continuation, cancellation,
-rate limits and other accounts and policies remain unqualified. Catalog visibility is
-not entitlement. API-key and custom routes require their own model/project and billing
-qualification; standalone Anthropic and native Ollama adapters are not delivered.
+Use [scripted provider tests](../../source/tests/Urd.Backend.Tests/providers/) and
+[UI fixtures](../../source/ui/tests/providers/) before considering a live check:
 
-A ChatGPT loopback OAuth callback reaches `127.0.0.1` on the browser device. A LAN
-client cannot assume that is the backend; remote onboarding needs a separately qualified
-flow. Never read existing third-party credentials to qualify a route.
+- Compare cached CLI and picker choices for accounts with disjoint catalogs. Include grant
+  changes mid-refresh, unknown IDs, denied, empty and offline listings. Don't silently change
+  saved models or buckets. A reference price isn't evidence of model access.
+- Check error and finish ordering, including errors after provisional output. Require no tool
+  dispatch on failure, retraction of drafts, one usage record per exchange, no hidden sends
+  and bounded cleanup after disconnect or cancellation.
+- Inspect the **next outbound request** after reopen. Preserve portable results but strip
+  private markers on scope changes. Include split reasoning, per-call signatures and opaque
+  data; saving a final message alone doesn't prove replay.
+
+### Evidence and limits
+
+Keep the current Microsoft.Extensions.AI/OpenAI path. In 37 scripted Chat Completions
+cases, none of the tested PiSharp.AI, Pi.Ai or LlmTornado adapters covered all of Urd's
+error and finish ordering, malformed-call handling, usage identity and replay safeguards.
+These were isolated HTTP fixtures, not live trials or a combined dependency build. Compare
+alternatives against the current regression suite. Stop if safety requires a second parse,
+unbounded buffering, hidden retries or agent execution, weaker native-history scoping or
+lost usage on failure.
+
+Offline replay inspection after SQLite close/reopen verified same-scope OpenRouter reasoning
+details, Copilot opaque data and Gemini-compatible call signatures in the next outbound request.
+Changing connection, credential generation, API or requested model dropped private markers while
+retaining tool results. This did not test split signatures, native Gemini, a live provider or full
+profile-restart recovery.
+
+A 64-turn local TLS fixture sent much less request JSON over a continuing socket than
+over HTTPS, but a three-turn socket loop was slower. Suffix savings don't establish a
+live speed, billing or prompt-cache advantage.
+
+### Live checks
+
+A bounded ChatGPT `gpt-6-luna` check covered sign-in, catalog, text, a harmless tool round trip,
+SQLite continuation, Stop and revocation. A local Ollama `qwen3.5:9b` check covered text, tools,
+reasoning-bearing continuation and Stop. Neither qualifies other models, forced refresh, billing,
+UI or all failure modes. Separate one-prompt checks observed completed `max` requests for ChatGPT
+`gpt-6-astra` and Copilot `claude-opus-5.5`, the latter with adaptive thinking; these covered
+account discovery and native HTTPS request serialization, not tools, UI or continuation.
+A separate two-turn ChatGPT WebSocket adapter check predates production integration. Loopback
+upgrades and synthetic recovery tests do not qualify the production connector, disconnect recovery
+or live latency.
+
+Copilot uses the owner-selected VS Code Chat integration despite its undocumented, unsupported
+standalone endpoints. A historical account check covered token exchange, catalog and basic
+`claude-haiku-4.5` text; tools, images, continuation, cancellation, rate limits and other accounts
+and policies remain unqualified. Catalog visibility is not entitlement. API-key and custom routes
+need their own model/project and billing qualification; standalone Anthropic and native Ollama
+adapters are not delivered.
+
+A ChatGPT loopback OAuth callback reaches `127.0.0.1` on the browser device. A LAN client cannot
+assume that is the backend; remote onboarding needs a separately qualified flow. Qualification
+must record sign-in, discovery, text, harmless tool round trip, restart, Stop and usage separately,
+with durations and counts rather than payloads. Compare matched long loops and short turns over
+pooled HTTPS and socket paths, including request bytes, cleanup, retries and uncertain-send recovery.
+No live route or performance claim follows from local fixtures.

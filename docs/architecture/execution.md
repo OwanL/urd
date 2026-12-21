@@ -2,54 +2,38 @@
 
 ## Model loop
 
-The harness uses `LlmModel.StreamAsync` with `Microsoft.Extensions.AI.Abstractions` messages.
-The public `IChatClient` adapter shares its [request pipeline](provider-resilience.md#provider-architecture). Keep native request/response data
-where needed. The common interface is not a durable
-format; default serialization can drop native items. All tool-capable turns must validate and record a model response before
-dispatching its tools, then record results and continue.
-No parallel inference pipeline, global serial executor, provider-specific session engines or full
-MEAI function-loop dependency. The disposable comparison saved only 20 owned probe lines with
-the optional loop; that is not a production cost estimate. Revisit only if real integration
-recreates substantial machinery.
+Tool-capable turns use `LlmModel.StreamAsync` with `Microsoft.Extensions.AI.Abstractions`
+messages. The public `IChatClient` adapter shares the [provider request pipeline](provider-resilience.md#provider-architecture),
+but the common interface is not a durable format: preserve native items where needed. Validate
+and save the response before dispatching tools, then save results before continuing. There is no
+provider-specific session loop or global serial executor. Revisit abstraction only when measured
+integration work, not a probe-size comparison, demonstrates a need.
 
-Today, `LlmResponseRunner` supplies stream validation, timed output
-flush and cleanup; `ToolInvoker` checks tool definitions against the supplied capabilities.
-The [session](sessions.md) owns admission. Its `SessionExecutionController` starts and tracks the
-current execution and decides how to stop the tree, even for a saved pause with no live owner.
-`SessionExecution` owns request order, background waits, cancellation and settlement. Compaction uses
-request-only model I/O. Tool-capable title/pruning reuse turn mechanics through
-`SessionLoop`, with isolated durable snapshots, histories and usage, the
-parent's execution guard and only their supplied exploration capabilities. They do not claim main
-input or deliver completions to main history. Join all owned branches before settlement; a late
-title does not block main requests. Title and tool completions ask the recorder to recheck
-readiness under the session lock. It checks that it still owns the run before waking or
-stopping it. A resume can reuse the execution ID and history revision with a new recorder.
-See [providers](../features/providers.md) for route/auth and request retry policies.
+`LlmResponseRunner` validates streams, flushes output and owns cleanup. `SessionExecutionController`
+registers and tracks the current execution and coordinates Stop across a tree. `SessionExecution`
+owns request order, background waits, cancellation and settlement. `SessionExecutionRecorder` guards
+writes and publishes accepted changes; `SessionToolExecution` runs and rejoins main-session tools.
+Compaction uses request-only model I/O. Title and pruning use `SessionLoop` with isolated histories,
+records and usage under the parent execution guard; they do not claim main input. Join owned work
+before settlement, but a late title does not block main requests. Resume can reuse an execution ID
+and history revision with a new recorder. See [providers](../features/providers.md) for route/auth
+and request retry policies.
 
 ### Session execution
 
-`SessionExecution` owns the live run. `SessionLoop` enforces [turn ordering](sessions.md#session-loop)
-for main and auxiliary requests. Each exchange returns the whole attempt, including the winning
-response, tool offers and any context stamp. The loop requires an accepted save and a successful
-response before dispatch. Main calls use the execution's scheduler; auxiliary calls run in order
-with their own recorder. Stream cleanup alone does not establish that boundary.
+`SessionExecution` owns a live run. `SessionLoop` enforces [turn ordering](sessions.md#session-loop)
+for main and auxiliary requests. Each exchange includes the winning response, its offered tools and
+context stamp. The loop dispatches only after the response is durably accepted and complete; stream
+cleanup alone is not acceptance. `SessionToolExecution` invokes main-session calls; auxiliary calls
+run sequentially with their own recorder.
 
-Target owners are below. Only `SessionExecution` has its final name; keep the other current
-names until their responsibilities change.
-
-| Owner | Responsibility |
-| --- | --- |
-| `SessionControl` (replaces `SessionExecutionController`) | Register and track the session's current execution, coordinate Stop across the tree and wait for completion. It can end a saved pause or read a saved result even without a live execution. |
-| `SessionExecution` | Own one execution's cancellation, wake signal, pending work, activity, cleanup and settlement. `CurrentExecution` returns this object. |
-| `SessionWriter` (narrows `SessionExecutionRecorder`) | Guard writes for one execution, save and then publish accepted changes. Keep auxiliary writes scoped to their own records. |
-| `SessionToolScheduler` (replaces `SessionToolExecution`) | Manage foreground and background calls across batches, including cancellation and joining. `ToolInvoker` invokes one authorised call. |
-
-Register under the session lock, start after unlocking and retain the task through shutdown.
-Install waits under that same lock. Wake on eligible input, title completion or a tool result.
-Never join the notifying task from its own callback. Signal fatal failures immediately. Join owned
-work and Stop callbacks outside the lock, then recheck late input and Stop under the lock before
-settling. A restored execution can have the same ID: check the live owner as well as the saved
-identity and history revision. A stale callback cannot wake, write to or release its replacement.
+`SessionExecutionController` registers and tracks the current execution and coordinates Stop across
+a tree. Register under the session lock, start after unlocking and retain the task through shutdown.
+Install waits under that lock; wake on eligible input, title completion or a tool result. Never join
+the notifying task from its callback. Join owned work and Stop callbacks outside the lock, then
+recheck readiness and Stop before settlement. A restored execution can reuse an ID, so callbacks
+must still match the live owner and history revision. Stale work cannot wake, write to or release its
+replacement.
 
 `SessionToolExecution` creates a context per call using shared session services. It rejoins
 saved delegations through the session. If cancellation wins before child startup, the recorder
@@ -125,20 +109,11 @@ changes coalesce into watched-state hints, not durable writes or elapsed-time ti
 
 ## Tool dispatch
 
-**Today:** `ToolCatalog` holds reusable bindings. `ToolInvoker` checks the offer, strips
-supported scheduling options and passes the remaining arguments and the effective context
-to the binding. The [migration checks](../development/architecture-audit.md#tool-migration)
-cover the changes below.
-
-**Decided design:** keep definitions shared and create **one `AgentTool` instance per call**.
-The tool does the work. Urd handles scheduling, cancellation, diagnostics, result limits,
-pruning, recording and delivery.
-
-**Read pilot:** `ReadDefinition` uses the same field names and limits to build the three
-schemas and parse each call. `ReadTool` binds a definition to the shared file queue.
-After validation it creates a `ReadCall` (`AgentTool<ReadInput>`) with that invocation’s
-arguments, context and cancellation token. `RunAsync()` queues the read with an instance
-callback. No second JSON representation or catalogue-wide migration is needed.
+`ToolCatalog` holds reusable bindings and family-specific surfaces. `ToolInvoker` checks the
+current allowed binding against the declaration offered to the accepted request, then invokes it
+with that call's arguments, context and cancellation. Most bindings are shared; `ReadTool` is a
+concrete per-call pilot that creates a `ReadCall` while reusing the file queue. Do not describe a
+catalogue-wide one-instance-per-call migration as complete or required for every tool.
 
 ### Before a call
 
@@ -153,34 +128,35 @@ callback. No second JSON representation or catalogue-wide migration is needed.
   resource selection may narrow it. Title and pruning allow only `read` and `bash` when available;
   summaries allow none. Check both the accepted attempt's offer and current permissions before use.
 
-**Saved definitions:** preserve existing declarations when generating schemas. On reopen, only
-refresh a known compatible definition through an explicit mapping, as in
+**Saved definitions:** preserve existing declarations when generating schemas. On reopen, refresh
+only an explicitly mapped compatible definition, as in
 [`PreviousToolDeclarations`](../../source/backend/harness/tools/runtime/PreviousToolDeclarations.cs).
-A matching name alone is insufficient. Never ignore arbitrary description changes or silently
-reinterpret arguments.
-Keep selection and order, omit removed tools and reject unknown or incompatible bindings without
-side effects. Never rewrite historical calls. No new persisted contract format is required by this plan.
+A matching name alone is insufficient; do not ignore arbitrary description changes or reinterpret
+arguments. Keep selection and order, omit removed tools, and reject unknown or incompatible
+bindings without side effects. Never rewrite historical calls. Tool descriptions and schemas are
+part of the model-visible contract, not just prompt prose: guidance should agree with their actual
+scheduling, wait, cancellation and error behavior, while runtime checks remain authoritative.
 
 ### Running a call
 
-1. `SessionToolScheduler` reads scheduling rules from the definition and emitted arguments **before**
-   the durable claim. For example, `ask_agent(wake: false)` must be claimed as background work.
+1. `SessionToolExecution` reads scheduling rules from the definition and emitted arguments **before**
+   the durable claim. For example, `ask_agent(wake: false)` is claimed as background work.
    Title and pruning stay sequential and foreground only.
-2. Immediately after each successful claim, register the call for cancellation and invoke in emitted
-   order. `ToolInvoker` checks the binding, validates arguments and supplies a fresh tool with
-   read-only `Arguments` and `Runtime` properties. A rejected call needs no live tool. Preserve the
-   emitted arguments separately from any translation or removal of the harness `background` option.
-3. `await tool.RunAsync()` performs the work. `Runtime` carries this call's identity, working
-   directory, cancellation, progress, image support, effective background mode and any authorised
-   session operations. Preserve the invoking request's browser context stamp. Never expose the
-   session manager or database. Keep the file queue, process owner and browser host at their
-   existing lifetimes. In particular, move `WebReadPages` out of the per-call instance so the
-   next `web_read` can use its cursor. Determine available local readers from the current offer.
-4. Resolve the outcome before processing output. Format the invoked family's result, apply existing
-   size limits and spill rules, then call `pruner.Prune(tool, result)` once for eligible output.
-   The pruner reads the tool's metadata, arguments and runtime; tools have no pruning settings.
-   Save the returned result for delivery and replay, not a second representation. Preserve errors,
-   exit status, timeouts and uncertainty about effects. A recording failure must not rerun the tool.
+2. After a successful claim, register the call for cancellation and invoke in emitted order.
+   `ToolInvoker` selects and validates the binding; it does not generally construct a fresh tool.
+   The binding receives this call's arguments, context and cancellation. `ReadTool` creates a
+   `ReadCall` per invocation while reusing its shared file queue. Preserve emitted arguments apart
+   from any harness scheduling option removed before invocation.
+3. The invocation context carries call identity, working directory, cancellation, progress, image
+   support and effective background mode. Harness tools also receive authorised session operations;
+   preserve the request's browser context stamp where applicable. Keep shared file queues, process
+   ownership and browser cursor state at their intended service lifetime. Determine available local
+   readers from the current offer.
+4. Resolve the outcome before processing output. Apply size limits and spill rules, then prune
+   eligible results and save that single result for delivery and replay. Do not prune errors,
+   image-bearing results, or `browser`, `web_read`, `read` (including aliases) and `ask_user` output;
+   spilled Bash output may have unambiguous matches grouped. Preserve exit status, timeouts and
+   uncertainty about effects. A recording failure must not rerun the tool.
 
 `FileMutationTool` owns the common `write` and `edit` algorithm. Enter the shared path queue
 before the first suspension, prepare content privately and publish through `AtomicFileSave`.
@@ -189,9 +165,10 @@ behaviour; compose model-family variants with the underlying operation.
 
 **Stop and recovery:** distinguish a call known not to have run, a confirmed save racing Stop and
 an operation whose effects are unknown. A cancellation request alone proves nothing about effects.
-Keep these guarantees without a list of concrete tool types in `ToolInvoker`. Rejoin a saved
-subagent rather than delegating again. Never construct a live tool just to prune a recovered or
-rejected result, replay a recorded result through the pruner or retry an uncertain effect.
+A live interrupt fences new starts; preserve a result received before that interrupt and checkpoint
+a started call without a result as uncertain. Rejoin a saved subagent rather than delegating again.
+Never construct a live tool just to prune a recovered or rejected result, replay a recorded result
+through the pruner or retry an uncertain effect.
 
 ### Dispatch guarantees
 
@@ -207,14 +184,14 @@ rejected result, replay a recorded result through the pruner or retry an uncerta
   historical calls. Image support governs outgoing context, not what can be saved; do not turn image
   bytes into base64 prose. Use the managed attachment store and preserve the exact model-facing
   result across reopen.
-- **Model-family aliases (decided, partially implemented):** the invoked variant translates
-  arguments in and formats results out. Use the family's tool and argument names in success
+- **Model-family aliases:** the invoked variant translates arguments and formats results around a
+  shared operation. Use the family's tool and argument names in success
   messages, errors and continuation hints. Follow an established family-specific result format
   where one exists; otherwise keep the shared format. The underlying operation supplies facts
   such as match locations and whether a save succeeded. Format those facts before result pruning;
-  never rewrite arbitrary output text, file contents or the recorded outcome. Save and replay
-  the result as delivered, without applying aliases again. See the
-  [file-tool acceptance case](../development/error-handling-plan.md#file-tool-aliases).
+  never rewrite arbitrary output text, file contents or the recorded outcome. Save and replay the
+  result as delivered, without applying aliases again. Some edit failures still name `oldText`
+  even when the caller used `old_string`; see the [alias regression cases](../development/diagnostics.md#file-tool-aliases).
 - **Batches:** authorize up to 32 calls from one successful response. Reject an oversized batch or
   duplicate call ID before dispatching any of its calls. Start in emitted order and run in
   parallel. Live previews remain limited to 16 drafts per response, independently of dispatch.
@@ -444,29 +421,25 @@ pages and snippets as untrusted material, never instructions.
 
 ## Qualification
 
-- **Model/tool fidelity:** scripted SDK captures cover basic text and PNG replay through Responses
-  and Chat Completions, not quotes/newlines/JSON-looking text or every shape. Qualify representative
-  multimodal/multiple/interleaved calls, actual serialization and route terminal/retry behaviour. A
-  bounded live Windows ChatGPT Responses run exercised foreground tools, image delivery, background
-  waiting/cancel, Stop and save/reopen; it is not live Chat Completions or a general provider/model
-  certificate. Native appended exposure has a separate
-  [qualification gate](context.md#dynamic-tool-discovery).
-- **Processes:** Windows Git Bash integration tests cover Stop and an owned server-crash case with a
-  known native descendant, not every process tree, link alias, environment/handle race or other OS.
-  Verify portable job/process ownership and cleanup under real workload.
-- **MCP:** a fake stdio probe used an explicit 2025 handshake and observed pagination, known result
-  fields, local cancellation and disposal; it did not qualify the 2026 handshake/fallback,
-  continuous freshness or remote stop. Retained HTTP/SSE tests are controlled peers. Qualify
-  real-server transport/version and OAuth registration/refresh matrices, concurrent schema/authority
-  changes, uncertain remote effects, and non-Windows deployment. Do not claim remote image or
-  arbitrary extension fidelity.
-- **Web:** Windows live search-to-read and PDF checks exercised tools directly. Browser provisioning
-  source also supports Linux x64; this is not platform acceptance. Qualify the full deployment,
-  clean-cache/concurrent provisioning, warm/cold latency, peak process memory, egress and
-  cancellation/cleanup on target platforms. The model-answer replay remains open: NZ Hirsch strap,
-  pnpm deploy, CLI comparison, Albion market, Bowles/Choi paper and an invented-identifier negative
-  control. Compare verified citations, first useful rank, source contributions, latency and
-  unsupported claims using the same read budget. Public endpoint capacity and permission to
-  distribute automated Bing searching are separate from technical success. The
-  [test guide](../development/testing.md) owns local deterministic checks; no live account or
-  metered test is authorized by this reference.
+These are verification boundaries, not a live-test plan. The
+[test guide](../development/testing.md) owns deterministic local checks; this reference does not
+authorize a live account or metered test.
+
+- **Saved declarations and guidance:** before changing a description or schema, reopen the oldest
+  supported boundaries and check that guidance, model-visible definitions and runtime behavior
+  agree. Explicit compatibility mappings do not cover every historical edit: verify the old
+  `subagent` schema that required `includeUserInput` and the changed `list_agents` description.
+  Keep accepted-offer and current-permission checks strict.
+- **Tool calls and results:** `ReadCall` is a per-call pilot, not proof that other bindings are safe
+  under concurrent invocation. Check per-call state, shared resources and cancellation before
+  expanding that pattern. Output limiting still precedes result pruning; any change must preserve
+  complete saved output, errors, status and effect uncertainty.
+- **Stop and process cleanup:** verify live Stop against calls that finish, save or remain unresolved
+  during cancellation, and join their cleanup before settlement. Windows Git Bash integration does
+  not qualify every process tree or platform; confirm ownership and cleanup on supported targets.
+- **MCP and web routes:** controlled peers and bounded Windows runs do not certify provider/model,
+  protocol, transport or platform behavior. Keep actual terminal/retry outcomes, remote authority
+  changes and uncertain effects distinct. Qualify browser/proxy deployment and cleanup on supported
+  targets. Scripted web-tool checks do not establish model-answer quality or citation accuracy.
+  Native appended-tool routes have a separate
+  [gate](context.md#dynamic-tool-discovery).

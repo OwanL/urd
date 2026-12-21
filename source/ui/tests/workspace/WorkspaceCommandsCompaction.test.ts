@@ -100,7 +100,7 @@ void test("compaction can be queued during an execution when the server permits 
     },
   });
 
-  await coordinator.compact(sessionId, snapshot({ unsettledExecutionId: firstExecutionId }), true);
+  await coordinator.compact(sessionId, snapshot({ unsettledExecutionId: firstExecutionId }));
 
   assert.equal(starts, 1);
   const operation = coordinator.status.compactions[sessionId];
@@ -150,8 +150,8 @@ void test("acknowledged queued compaction allows enqueueing but prevents duplica
     },
   });
   const active = snapshot({ unsettledExecutionId: firstExecutionId });
-  await coordinator.compact(sessionId, active, true);
-  await coordinator.compact(sessionId, active, true);
+  await coordinator.compact(sessionId, active);
+  await coordinator.compact(sessionId, active);
   await coordinator.enqueuePrompt(sessionId, active, selection);
   assert.equal(starts, 1);
   assert.equal(prompts, 1);
@@ -174,7 +174,7 @@ void test("manual compaction locks selection until confirmed, then binds the que
       return compactionReceipt(operationId, null);
     },
   });
-  await coordinator.compact(sessionId, snapshot(), true);
+  await coordinator.compact(sessionId, snapshot());
   function status(current: ReturnType<typeof snapshot>) {
     const waiting = compactionAwaitingSnapshot(current, coordinator.status.compactions[sessionId]);
     return deriveChatStatus(
@@ -230,7 +230,7 @@ void test("queued compaction is not reconciled until it leaves the server queue"
       return null;
     },
   });
-  await coordinator.compact(sessionId, snapshot({ unsettledExecutionId: firstExecutionId }), true);
+  await coordinator.compact(sessionId, snapshot({ unsettledExecutionId: firstExecutionId }));
   const operation = coordinator.status.compactions[sessionId];
   assert.equal(operation?.phase, "observing");
   if (operation?.phase !== "observing") return;
@@ -266,7 +266,7 @@ for (const previousOperation of [false, true]) {
         if (operation?.phase === "settled" && operation.message === message) settled.resolve();
       },
     );
-    if (previousOperation) await coordinator.compact(sessionId, snapshot(), true);
+    if (previousOperation) await coordinator.compact(sessionId, snapshot());
     coordinator.observeSnapshot(snapshot({ queuedCompactionId: firstExecutionId }), null);
     assert.equal(coordinator.status.compactions[sessionId]?.phase, "observing");
     coordinator.observeSnapshot(snapshot(), null);
@@ -293,7 +293,7 @@ void test("a later compaction receipt updates queued state", async () => {
       if (operation?.phase === "observing" && !operation.queued) checked.resolve();
     },
   );
-  await coordinator.compact(sessionId, snapshot(), true);
+  await coordinator.compact(sessionId, snapshot());
   coordinator.observeSnapshot(snapshot(), null);
   await checked.promise;
   const operation = coordinator.status.compactions[sessionId];
@@ -317,9 +317,9 @@ void test("compaction ignores duplicate starts while the first start is pending"
     },
   });
 
-  const first = coordinator.compact(sessionId, snapshot(), true);
+  const first = coordinator.compact(sessionId, snapshot());
   await started.promise;
-  await coordinator.compact(sessionId, snapshot(), true);
+  await coordinator.compact(sessionId, snapshot());
   assert.equal(starts, 1);
 
   start.resolve(compactionReceipt(operationId));
@@ -340,7 +340,7 @@ void test("manual compaction displays a failed receipt error when provided", asy
     }),
   });
 
-  await coordinator.compact(sessionId, snapshot(), true);
+  await coordinator.compact(sessionId, snapshot());
 
   assert.deepEqual(coordinator.status.compactions[sessionId], {
     phase: "settled",
@@ -355,7 +355,7 @@ void test("manual compaction keeps the fallback for a failed receipt without an 
     startCompaction: async (_id, submission) => compactionReceipt(submission.operationId, "failed"),
   });
 
-  await coordinator.compact(sessionId, snapshot(), true);
+  await coordinator.compact(sessionId, snapshot());
 
   assert.deepEqual(coordinator.status.compactions[sessionId], {
     phase: "settled",
@@ -384,7 +384,7 @@ void test("a missing compaction receipt resolves to unconfirmed without losing t
     },
   );
 
-  await coordinator.compact(sessionId, snapshot(), true);
+  await coordinator.compact(sessionId, snapshot());
   const operation = coordinator.status.compactions[sessionId];
   assert.equal(operation?.phase, "uncertain");
   if (operation?.phase !== "uncertain") return;
@@ -424,7 +424,7 @@ void test("a transient compaction receipt read recovers on the next snapshot", a
     },
   );
 
-  await coordinator.compact(sessionId, snapshot(), true);
+  await coordinator.compact(sessionId, snapshot());
   const operation = coordinator.status.compactions[sessionId];
   assert.equal(operation?.phase, "uncertain");
   if (operation?.phase !== "uncertain") return;

@@ -99,7 +99,6 @@ export function WorkspaceNewChat({
       onSend={() => {
         if (
           canSend &&
-          selection &&
           !images.isPasting() &&
           readyToPrepare() &&
           !preferences.saveBlocks("prepare") &&

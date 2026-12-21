@@ -97,8 +97,8 @@ export function deriveChatStatus(
     chat.messageEdit?.submission ||
     pendingCommand ||
     stopId ||
-    snapshot?.stopRequested ||
-    snapshot?.admissionFenced ||
+    snapshot.stopRequested ||
+    snapshot.admissionFenced ||
     chat.knownExecutionId,
   );
   const saved = snapshot?.queuedInputExecutionId

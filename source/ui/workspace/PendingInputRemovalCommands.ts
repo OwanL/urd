@@ -31,13 +31,8 @@ export class PendingInputRemovalCommands {
     this.access = access;
   }
 
-  async remove(
-    id: string,
-    executionId: string,
-    submissionId: string,
-    canRemove: boolean,
-  ): Promise<void> {
-    if (!canRemove || !id || !executionId || !submissionId) return;
+  async remove(id: string, executionId: string, submissionId: string): Promise<void> {
+    if (!id || !executionId || !submissionId) return;
     const key = pendingInputRemovalKey(id, executionId, submissionId);
     if (this.requests.has(key) || this.access.get(key)) return;
     this.requests.add(key);

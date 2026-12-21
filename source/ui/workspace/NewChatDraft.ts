@@ -136,17 +136,15 @@ export class NewChatDraft {
         this.reject("Start interrupted.", true);
         return;
       }
-      if (result?.status === "requested" || result?.status === "stale") {
-        const receipt = await this.client.getMessageReceipt(
-          sessionId,
-          operationId,
-          AbortSignal.timeout(10_000),
-        );
-        if (receipt && this.stopOperationId === operationId) {
-          this.running?.controller.abort();
-          this.running = null;
-          this.resolve(sessionId, attempt, receipt);
-        }
+      const receipt = await this.client.getMessageReceipt(
+        sessionId,
+        operationId,
+        AbortSignal.timeout(10_000),
+      );
+      if (receipt && this.stopOperationId === operationId) {
+        this.running?.controller.abort();
+        this.running = null;
+        this.resolve(sessionId, attempt, receipt);
       }
     } catch (cause) {
       if (this.stopOperationId === operationId)

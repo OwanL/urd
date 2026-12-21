@@ -47,7 +47,7 @@ export function runActivity(
   // A direct question or a provider pause can suspend the clock without settling the run.
   const part = snapshot.workingTime?.breakdown?.active;
   if (!part) return snapshot.auxiliaryWait ?? null;
-  if (part.startedAt !== snapshot.workingTime?.startedAt || part.kind === "ask_user") return null;
+  if (part.startedAt !== snapshot.workingTime.startedAt || part.kind === "ask_user") return null;
   const label = phaseLabel(part, snapshot, publication.drafts);
   return { label, startedAt: part.startedAt };
 }

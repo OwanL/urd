@@ -85,7 +85,6 @@ interface ChatProps {
   models: ModelOptionsState;
   preferences: PreferencesState;
   connected: boolean;
-  unavailable: boolean;
   closing: boolean;
   providerHealth: readonly ProviderHealth[];
   canPersist: boolean;
@@ -128,7 +127,6 @@ export function Chat({
   models,
   preferences,
   connected,
-  unavailable,
   closing,
   providerHealth,
   canPersist,
@@ -144,7 +142,7 @@ export function Chat({
   removeDraftImage,
   selectModel,
 }: ChatProps) {
-  const ready = connected && !unavailable && !closing;
+  const ready = connected && !closing;
   const savingSubagentProviders = commands.status.savingSubagentProviders.has(sessionId);
   const executionSettingsSaving =
     savingSubagentProviders || preferenceSaveBlocks(preferences.pendingFor, "execute");
@@ -209,8 +207,7 @@ export function Chat({
   const uploadsPending = composerUploads.images.length > 0 || editUploads.images.length > 0;
   const readPaste = useRef<(event: ClipboardEvent) => void>(() => {});
   readPaste.current = (event) => {
-    if (event.defaultPrevented || !canPersist || closing || unavailable || panel.current?.hidden)
-      return;
+    if (event.defaultPrevented || !canPersist || closing || panel.current?.hidden) return;
     const input = composerInput.current;
     const target = pasteTarget(event.composedPath(), input);
     if (target === "other") return;
@@ -475,7 +472,7 @@ export function Chat({
   };
   const canResume = Boolean(
     !explicitStart &&
-    (state.canContinue || (!unavailable && !closing && queueCheckpoint)) &&
+    (state.canContinue || (!closing && queueCheckpoint)) &&
     !pendingResumeOperationId &&
     !workingDirectoryLocked &&
     !executionSettingsSaving &&
@@ -599,9 +596,7 @@ export function Chat({
         )
       : undefined;
   const renderEmptyState = () =>
-    unavailable ? (
-      <p>Session unavailable on this server.</p>
-    ) : (showWorkingDirectory || workingDirectoryLocked) && snapshot ? (
+    (showWorkingDirectory || workingDirectoryLocked) && snapshot ? (
       <EmptyChatOverview
         client={client}
         sessionId={sessionId}
@@ -752,9 +747,7 @@ export function Chat({
             notice={
               <TranscriptNotice
                 error={live.error}
-                status={
-                  live.projection && live.ready?.window ? "Showing last known transcript." : null
-                }
+                status={live.projection && live.ready ? "Showing last known transcript." : null}
                 onRetry={
                   live.projection?.retryable !== false ? () => sync.retry(sessionId) : undefined
                 }
@@ -818,7 +811,7 @@ export function Chat({
                 snapshot && offerCompact
                   ? () => {
                       if (!workingDirectoryGate.current)
-                        void commands.compact(sessionId, snapshot, true, defaultSelection);
+                        void commands.compact(sessionId, snapshot, defaultSelection);
                     }
                   : undefined,
             }}

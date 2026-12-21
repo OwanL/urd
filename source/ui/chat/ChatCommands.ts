@@ -115,12 +115,7 @@ export interface ChatCommands {
     executionId: string,
     submissionId: string,
   ): PendingInputRemovalState | undefined;
-  removePendingInput(
-    id: string,
-    executionId: string,
-    submissionId: string,
-    canRemove: boolean,
-  ): Promise<void>;
+  removePendingInput(id: string, executionId: string, submissionId: string): Promise<void>;
   checkPendingInputRemoval(id: string, executionId: string, submissionId: string): Promise<void>;
   saveSubagentProviders(
     id: string,
@@ -129,7 +124,6 @@ export interface ChatCommands {
   compact(
     id: string,
     snapshot: SessionSnapshot,
-    canCompact: boolean,
     defaultSelection: LlmSelection | null,
   ): Promise<void>;
   cancelCompaction(id: string, snapshot: SessionSnapshot): Promise<void>;

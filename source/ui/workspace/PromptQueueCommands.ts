@@ -40,9 +40,9 @@ export class PromptQueueCommands {
     id: string,
     snapshot: SessionSnapshot,
     selection: LlmSelection,
-    onJournaled?: (submissionId: string) => void,
-    captured?: PromptDraft,
-    startsWork = false,
+    onJournaled: (submissionId: string) => void,
+    captured: PromptDraft | undefined,
+    startsWork: boolean,
   ) {
     const chat = this.access.read().chats[id];
     if (snapshot.sessionId !== id || !this.access.canPersist() || !chat)
@@ -84,7 +84,7 @@ export class PromptQueueCommands {
       }));
       return Promise.resolve(null);
     }
-    onJournaled?.(original.submissionId);
+    onJournaled(original.submissionId);
     return this.reconcile(id, "enqueue");
   }
 

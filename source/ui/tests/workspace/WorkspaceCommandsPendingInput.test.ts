@@ -30,12 +30,7 @@ void test("pending-input removal reports progress and reads the snapshot after a
     },
   };
   const coordinator = commands(workspace.access, client);
-  const request = coordinator.removePendingInput(
-    sessionId,
-    firstExecutionId,
-    "queued-submission",
-    true,
-  );
+  const request = coordinator.removePendingInput(sessionId, firstExecutionId, "queued-submission");
 
   assert.equal(
     coordinator.pendingInputRemoval(sessionId, firstExecutionId, "queued-submission")?.status,
@@ -66,7 +61,7 @@ void test("a removal read begun before Continue acceptance cannot settle the new
     },
   });
   const continuing = coordinator.continueSession(sessionId, continuableSnapshot(), true);
-  const removing = coordinator.removePendingInput(sessionId, firstExecutionId, "queued", true);
+  const removing = coordinator.removePendingInput(sessionId, firstExecutionId, "queued");
   await reading.promise;
   continuation.resolve(continuationReceipt(original!));
   await continuing;
@@ -91,7 +86,7 @@ void test("uncertain pending-input removal checks its snapshot without repeating
       return snapshot({ unsettledExecutionId: firstExecutionId, pendingInputs: [] });
     },
   });
-  await coordinator.removePendingInput(sessionId, firstExecutionId, "queued-submission", true);
+  await coordinator.removePendingInput(sessionId, firstExecutionId, "queued-submission");
   assert.equal(
     coordinator.pendingInputRemoval(sessionId, firstExecutionId, "queued-submission")?.status,
     "uncertain",

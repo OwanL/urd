@@ -54,7 +54,6 @@ export class SubmissionCommands {
   async continueSession(
     id: string,
     snapshot: SessionSnapshot,
-    canContinue: boolean,
     defaultSelection: LlmSelection | null,
     interrupt?: { operationId: string; interruptId: string },
   ): Promise<ContinuationReceipt | null> {
@@ -65,7 +64,6 @@ export class SubmissionCommands {
       : idleChatSelection(latest, snapshot, defaultSelection);
     const expectedLastExecutionId = pausedId ?? snapshot.lastSettlement?.executionId;
     if (
-      !canContinue ||
       this.coordinator.executionSettingsSaving(id) ||
       !this.access.canPersist() ||
       snapshot.sessionId !== id ||

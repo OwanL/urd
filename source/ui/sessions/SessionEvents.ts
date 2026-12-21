@@ -49,8 +49,6 @@ export type BrowserProvisioningStage = "downloading" | "ready" | "failed";
 const provisioningStages = new Set<BrowserProvisioningStage>(["downloading", "ready", "failed"]);
 
 interface StreamRegistration {
-  readonly generation: number;
-  readonly streamId: string;
   readonly watched: Set<string>;
   readonly metrics: Set<string>;
 }
@@ -71,7 +69,6 @@ export class SessionEvents {
   private updateController: AbortController | null = null;
   private readonly timers = new SessionEventTimers();
   private streamId: string | null = null;
-  private connected = false;
   private boot: string | null = null;
   private readonly metricsEligible = new Set<string>();
   private desiredOpen: string[] = [];
@@ -153,12 +150,12 @@ export class SessionEvents {
       // The read watchdog only starts after headers. Require a connected event even if
       // the server (or a proxy) sends headers and then only keepalive comments.
       const timeout = setTimeout(() => {
-        if (this.streamController !== controller || this.connected) return;
+        if (this.streamController !== controller || this.streamId !== null) return;
         this.clearConnection(controller);
         this.reportError("Session event connection timed out.");
       }, handshakeTimeout);
       let failure: unknown;
-      let aborted = false;
+      let aborted: boolean;
 
       try {
         await this.openStream(controller, generation);
@@ -242,7 +239,7 @@ export class SessionEvents {
 
     if (message.event === "connected") {
       if (
-        this.connected ||
+        this.streamId !== null ||
         typeof event.stream !== "string" ||
         !event.stream ||
         typeof event.boot !== "string" ||
@@ -252,7 +249,6 @@ export class SessionEvents {
 
       this.streamId = event.stream;
       this.boot = event.boot;
-      this.connected = true;
       this.registration = null;
       this.updatePending = true;
       const capabilities = {
@@ -266,7 +262,7 @@ export class SessionEvents {
       return;
     }
 
-    if (!this.connected) return;
+    if (this.streamId === null) return;
 
     const name = message.event;
     if (isTranscriptEvent(name)) {
@@ -356,8 +352,6 @@ export class SessionEvents {
       const registration = this.registration;
       if (
         registration === null ||
-        registration.generation !== generation ||
-        registration.streamId !== this.streamId ||
         event.boot !== this.boot ||
         !registration.metrics.has(event.session) ||
         !this.desiredMetrics.includes(event.session) ||
@@ -380,8 +374,6 @@ export class SessionEvents {
       const registration = this.registration;
       if (
         registration === null ||
-        registration.generation !== generation ||
-        registration.streamId !== this.streamId ||
         !registration.watched.has(event.session) ||
         !this.desiredWatched.includes(event.session) ||
         !isToolDraft(event)
@@ -433,8 +425,6 @@ export class SessionEvents {
         const controller = new AbortController();
         this.updateController = controller;
         this.registration = {
-          generation,
-          streamId,
           watched: new Set(watched),
           metrics: new Set(metrics),
         };
@@ -487,6 +477,7 @@ export class SessionEvents {
   private clearConnection(controller: AbortController | null): void {
     if (controller === null || this.streamController !== controller) return;
 
+    const wasConnected = this.streamId !== null;
     this.streamController = null;
     this.streamId = null;
     this.boot = null;
@@ -505,10 +496,7 @@ export class SessionEvents {
     this.activeReader = null;
     if (reader !== null) void reader.cancel().catch(() => undefined);
 
-    if (this.connected) {
-      this.connected = false;
-      this.call(() => this.callbacks.disconnected());
-    }
+    if (wasConnected) this.call(() => this.callbacks.disconnected());
   }
 
   private isCurrent(generation: number): boolean {

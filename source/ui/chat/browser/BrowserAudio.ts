@@ -105,8 +105,8 @@ export class BrowserAudio {
     this.state = initialAudioState;
   }
 
-  receive({ requestId, error }: BrowserAudioReply): void {
-    if (error !== true || requestId !== this.activeRequestId) return;
+  receive({ requestId }: BrowserAudioReply): void {
+    if (requestId !== this.activeRequestId) return;
     this.fail("Browser audio is unavailable.");
   }
 

@@ -487,7 +487,7 @@ export function Workspace({
           onOpenSubagent={inspect}
           onClose={closeTab}
           onSnooze={(id, until) => snoozed.change(id, { until })}
-          canArrange={connected && tabView?.canArrange === true}
+          canArrange={connected && tabView.canArrange}
           onReorder={(sessionId, anchor) => {
             if (!layout) return false;
             const beforeId = savedTabMoveAnchor(layout.tabs, anchor);
@@ -720,13 +720,12 @@ export function Workspace({
                 commands={commands}
                 messageEditing={messageEditing}
                 stop={commandState.stopping[id]}
-                resuming={commandState.resuming?.[id]}
+                resuming={commandState.resuming[id]}
                 checking={commandState.checking[id] ?? false}
                 checkingContinuation={commandState.checkingContinuations[id] ?? false}
                 models={models}
                 preferences={preferences}
                 connected={connected}
-                unavailable={events.knownStatuses[id] === "unavailable"}
                 closing={commandState.closing.has(id)}
                 providerHealth={id === activeId && !inspected ? providerHealth : noProviderHealth}
                 canPersist={canPersist}

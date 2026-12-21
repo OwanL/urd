@@ -394,7 +394,7 @@ export class WorkspaceCommands {
       stopping?.pending && stopping.action === "interrupt" && stopping.executionId === executionId;
     const checkpoint = interrupting ? stopping.interruptId : snapshot.interruptId;
     if (!executionId || (!interrupting && !checkpoint)) {
-      await this.submissions.continueSession(id, snapshot, canContinue, defaultSelection);
+      await this.submissions.continueSession(id, snapshot, defaultSelection);
       return;
     }
 
@@ -417,7 +417,6 @@ export class WorkspaceCommands {
     await this.submissions.continueSession(
       id,
       { ...snapshot, unsettledExecutionId: executionId, canContinue: true, interruptId },
-      true,
       defaultSelection,
       { operationId, interruptId },
     );
@@ -440,13 +439,11 @@ export class WorkspaceCommands {
   async compact(
     id: string,
     snapshot: SessionSnapshot,
-    canCompact: boolean,
     defaultSelection: LlmSelection | null = null,
   ): Promise<void> {
     const chat = this.access.read().chats[id];
     const selection = idleChatSelection(chat, snapshot, defaultSelection);
     if (
-      !canCompact ||
       this.state.closing.has(id) ||
       this.executionSettingsSaving(id) ||
       snapshot.sessionId !== id ||
@@ -489,14 +486,9 @@ export class WorkspaceCommands {
     );
   }
 
-  removePendingInput(
-    id: string,
-    executionId: string,
-    submissionId: string,
-    canRemove: boolean,
-  ): Promise<void> {
+  removePendingInput(id: string, executionId: string, submissionId: string): Promise<void> {
     if (this.state.closing.has(id)) return Promise.resolve();
-    return this.removals.remove(id, executionId, submissionId, canRemove);
+    return this.removals.remove(id, executionId, submissionId);
   }
 
   checkPendingInputRemoval(id: string, executionId: string, submissionId: string): Promise<void> {

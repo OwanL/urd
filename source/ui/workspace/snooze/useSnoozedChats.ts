@@ -38,17 +38,18 @@ export function useSnoozedChats(client: SnoozeClient, enabled: boolean) {
   }, [refresh]);
 
   useEffect(() => {
-    const next = snapshot?.sessions[0];
-    if (!enabled || (!failures && !next)) return;
-    // Deadlines are measured against the server's clock. Re-read rather than applying a stale
-    // timer to a chat that may already have been restored and snoozed again.
-    const remaining =
-      next && snapshot
-        ? Date.parse(next.until) -
-          Date.parse(snapshot.now) -
-          (performance.now() - receivedAt.current)
-        : retryDelay;
-    const delay = failures ? retryDelay : Math.max(1, Math.min(maxTimeout, remaining));
+    if (!enabled) return;
+    let delay = retryDelay;
+    if (!failures) {
+      const next = snapshot?.sessions[0];
+      if (!next) return;
+      // Deadlines use the server clock. Re-read in case the chat was snoozed again.
+      const remaining =
+        Date.parse(next.until) -
+        Date.parse(snapshot.now) -
+        (performance.now() - receivedAt.current);
+      delay = Math.max(1, Math.min(maxTimeout, remaining));
+    }
     const timer = window.setTimeout(() => void refresh(), delay);
     return () => window.clearTimeout(timer);
   }, [enabled, failures, refresh, snapshot]);

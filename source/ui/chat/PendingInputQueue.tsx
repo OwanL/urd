@@ -47,7 +47,7 @@ export function PendingInputQueue({
     const onRemove =
       executionId && input.canRemove
         ? () => {
-            void commands.removePendingInput(sessionId, executionId, input.submissionId, true);
+            void commands.removePendingInput(sessionId, executionId, input.submissionId);
           }
         : undefined;
     const onCheck =

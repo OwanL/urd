@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: [compose a whole conversation](#visual-direction--22-december-2026).** The next review is about how Urd looks at first glance. Start with an ordinary exchange, then show the same design under load. No open approval request. Don’t go looking for another isolated rough edge.
+**Resume here: [Thread](#thread--preview).** Compare the current conversation with one typographic direction. Does the drawing belong in the work indicator, or is the hierarchy stronger on its own? Preview only.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -20,13 +20,17 @@
 
 [Today in source](today.png) · [Same scene beside the first experiment](composition.png). Replayed the scripted conversation with the same four tasks at 1200 × 765. The owner found typography and spacing made a visible difference. Fixes like keeping numbers together in a table are worthwhile but don’t deliver the original visual goal.
 
-The first experiment gave the prompt, work, answer and composer a common frame. The narrower column, quieter tabs and dark prompt did much of that together. We chose differently on those points. Today, the repeated card shapes dominate the screen and the actual update looks like a caption. The first experiment still has that problem. Neither yet gives an ordinary Urd reply a distinctive look.
+**Agreed: the hierarchy changes with the job.** While agents run, their separate cards should dominate, even over progress messages. On successful completion, [work folds away](../../features/transcript.md#work-and-replies) and the final answer leads. Don’t make the cards quieter to solve a reading problem. The owner wants a stronger type system and is open to art that serves a purpose. The [moving backgrounds](../style-lab.md#background-only) didn’t earn their space.
 
-**Next study: make the reply the centre of the composition.** Try an editorial layout: give the answer a consistent starting edge, align model information, progress and supporting work like annotations, and use a clear change of spacing and type between the work and the answer. Explore a recognisable Urd detail in that arrangement, not a decorative accent applied afterwards. Keep full width, the grey prompt, the base palette, separate agent cards, tabs and composer. No new actions.
+### Thread · preview
 
-- Start with a few everyday turns: a brief reply, a longer explanation with a heading and code, and a draft. It should look intentional even when there are no agents or tools. Then use the same treatment for the four-agent task above and a pending question.
-- Show a narrow chat and a desktop window. At thumbnail size, does the answer or decision stand out before the machinery? At reading size, are related elements aligned and the secondary details still legible? Does it feel like Urd without a name on screen?
-- Bring back one strong alternative against current, not a series of votes on the ingredients. If the difference is only apparent in an enlarged crop, it isn't the next visual direction.
+[A · Current and B · Thread](thread-reply.png) · [Short replies](thread-ordinary.png) · [Narrow technical answer](thread-tech.png) · [Four agents](thread-agents.png) · [Pending question](thread-question.png) · [Same run completed](thread-done.png)
+
+In A a [section heading](../../../source/ui/chat/transcript/markdown.css#L6-L9) is 17px at weight 600. A [subheading](../../../source/ui/markdown-rendering/markdown-renderer.css#L12-L26) is 16.5px at 650. Bold prose is heavier than both. Following [Primer’s distinction between titles, body and captions](https://primer.style/product/primitives/typography/), B gives each a role rather than scaling all text up. Sections are 24px (21px narrow), subheadings and pending questions 17px. Prose stays 15px Inter. Agent names use the reading size where there’s room. Work opens from the left; model, effort and time sit together beneath the prompt on the right. This clears the start of a short answer, but a long model name could need another line. The example phone question wraps to two lines.
+
+[Things’ progress pies](https://culturedcode.com/things/features/) make a small drawing do a job. Urd can’t tell how much work is left, but [it knows when it’s waiting on a specific number of agents](../../../source/ui/chat/RunActivity.ts#L21-L33). In [these four states](thread-states.png), the number of incoming threads follows the count. A closed loop marks folded work, not the number of agents that ran. Keep the text and chevron. No drawing on plain replies, no background, no new action. A trial with a mark and rule on every response made short chats look busier.
+
+Static Chromium study. A uses the built UI with scripted local providers and an isolated host. B restyles the same rendered content at the same sizes (390, 774 and 1200px wide). This doesn’t test interaction. Before shipping, check long labels, warnings, mixed waits, sticky work controls, split transcript windows, focus, reading position and reduced motion. Don’t fetch hidden work to draw the mark.
 
 ## 1a · Typeface · 21 December 2026
 
@@ -163,7 +167,7 @@ The owner chose B. A [browser test](../../../source/ui/tests/browser/TranscriptT
 | **6 · Subagents** | **Agreed: keep [A · separate cards](parallel-cards.png).** [Grouped rows](parallel-grouped.png) were previewed only. | Can you read the request, progress and pending question together? Keep activity inspectable, preserve reading position and distinguish work from questions for the user. |
 | **Reading after an interruption** | **Agreed: keep [A · current](reading-return.png).** Back to reading was a preview only. | Readers can scroll back after answering. |
 | **Comparing values in replies** | **Agreed and shipped in source: [B · Fit columns to content](table-comparison.png).** | Keep numbers readable even if the [table needs to scroll sideways](table-scroll.png). |
-| **Visual identity** | Study it as part of the [whole conversation](#visual-direction--22-december-2026). | Can the reading experience itself make Urd recognisable? |
+| **Hierarchy and identity** | [Thread](#thread--preview) · preview only. | Does the drawing add meaning without getting in the way? |
 | **Secondary surfaces** | Carry an agreed direction into menus and settings later. | Don’t start another control-by-control review. |
 
 ## Preview and verification

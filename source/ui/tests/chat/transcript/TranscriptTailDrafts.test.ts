@@ -80,12 +80,11 @@ void test("tail drafts keep promoted calls until durable and order batches by ex
   );
 });
 
-void test("consecutive subagent drafts share a plural heading", () => {
+void test("consecutive subagent drafts keep separate rows in the same batch", () => {
   const one = { ...draft("one", "execution", "request", 0), name: "subagent" };
   const two = { ...draft("two", "execution", "request", 1), name: "subagent" };
-  assert.deepEqual(
-    tailDrafts([one, two], []).pending.map((row) => row.subagentHeading),
-    ["Subagents", null],
-  );
-  assert.equal(tailDrafts([one], []).pending[0]?.subagentHeading, "Subagent");
+  assert.deepEqual(tailDrafts([two, one], []).pending, [
+    { draft: one, batchedWithPrevious: false, batchedWithNext: true },
+    { draft: two, batchedWithPrevious: true, batchedWithNext: false },
+  ]);
 });

@@ -45,14 +45,6 @@ export function tailDrafts(
       draft,
       batchedWithPrevious: index > 0 || continues,
       batchedWithNext: index < request.length - 1,
-      subagentHeading:
-        draft.name !== "subagent" ||
-        (index === 0 && continues && last.tool?.name === "subagent") ||
-        request[index - 1]?.name === "subagent"
-          ? null
-          : request[index + 1]?.name === "subagent"
-            ? "Subagents"
-            : "Subagent",
     }));
   });
   return { pending, continuesFrom };

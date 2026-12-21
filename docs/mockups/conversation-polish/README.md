@@ -1,12 +1,12 @@
 # Conversation polish — working plan
 
-**Resume here: no open design decision.** [Tables in replies](#comparing-values-in-a-reply) now fit columns to the content. That fixes a reading problem, not the overall appearance. Return to the first study and judge the whole composition. Don’t revisit individual controls or settled decisions.
+**Resume here: [compose a whole conversation](#visual-direction--22-december-2026).** The next review is about how Urd looks at first glance. Start with an ordinary exchange, then show the same design under load. No open approval request. Don’t go looking for another isolated rough edge.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
 ## One meaningful decision at a time
 
-1. Start with a problem in the whole conversation. The cases below are leads, not a checklist. Skip anything that works well. Only bring the owner a choice when there’s a real trade-off for someone using Urd. Use design judgement for details within an approved direction. Don’t reopen settled choices.
+1. A decision here is a visual direction, not a CSS property. Design related elements together, then compare complete screens. The cases below record decisions, not a backlog. Use design judgement for details. Keep routine usability fixes separate from the visual review.
 2. Before proposing a change, inspect the [relevant references](#references-by-purpose) doing the same job. Link the actual screen, interaction or source. Say what to borrow, what differs in Urd and how that affects the proposal. A list of product names isn't research. Don't infer hit areas or exact CSS from a screenshot.
 3. Show the current treatment and at most two alternatives in context. Explain the main trade-off, recommend one, ask one question, then pause. Don't bundle the next case.
 4. Once authorised, implement and verify just that slice. Record the choice and reason in its row, distinguishing previewed, agreed and shipped. Commit verified work separately.
@@ -14,7 +14,19 @@
 
 ## First study · 21 December 2026
 
-[Current at capture](current.png) · [Proposed direction](proposed.png) — same 1200 × 765 Chromium workspace, scripted replies and four running agents. The CSS experiment combines Inter, larger prose, a 900px column, a dark prompt, quieter tabs and tighter rows. It shows a direction, not which change helped. Separate those decisions below. Narrow screens and interactions weren't tested in this study.
+[Current at capture](current.png) · [Proposed direction](proposed.png) — same 1200 × 765 Chromium workspace, scripted replies and four running agents. The CSS experiment combines Inter, larger prose, a 900px column, a dark prompt, quieter tabs and tighter rows. It shows a direction, not which change helped. Narrow screens and interactions weren't tested in this study.
+
+## Visual direction · 22 December 2026
+
+[Today in source](today.png) · [Same scene beside the first experiment](composition.png). Replayed the scripted conversation with the same four tasks at 1200 × 765. The owner found typography and spacing made a visible difference. Fixes like keeping numbers together in a table are worthwhile but don’t deliver the original visual goal.
+
+The first experiment gave the prompt, work, answer and composer a common frame. The narrower column, quieter tabs and dark prompt did much of that together. We chose differently on those points. Today, the repeated card shapes dominate the screen and the actual update looks like a caption. The first experiment still has that problem. Neither yet gives an ordinary Urd reply a distinctive look.
+
+**Next study: make the reply the centre of the composition.** Try an editorial layout: give the answer a consistent starting edge, align model information, progress and supporting work like annotations, and use a clear change of spacing and type between the work and the answer. Explore a recognisable Urd detail in that arrangement, not a decorative accent applied afterwards. Keep full width, the grey prompt, the base palette, separate agent cards, tabs and composer. No new actions.
+
+- Start with a few everyday turns: a brief reply, a longer explanation with a heading and code, and a draft. It should look intentional even when there are no agents or tools. Then use the same treatment for the four-agent task above and a pending question.
+- Show a narrow chat and a desktop window. At thumbnail size, does the answer or decision stand out before the machinery? At reading size, are related elements aligned and the secondary details still legible? Does it feel like Urd without a name on screen?
+- Bring back one strong alternative against current, not a series of votes on the ingredients. If the difference is only apparent in an enlarged crop, it isn't the next visual direction.
 
 ## 1a · Typeface · 21 December 2026
 
@@ -151,8 +163,8 @@ The owner chose B. A [browser test](../../../source/ui/tests/browser/TranscriptT
 | **6 · Subagents** | **Agreed: keep [A · separate cards](parallel-cards.png).** [Grouped rows](parallel-grouped.png) were previewed only. | Can you read the request, progress and pending question together? Keep activity inspectable, preserve reading position and distinguish work from questions for the user. |
 | **Reading after an interruption** | **Agreed: keep [A · current](reading-return.png).** Back to reading was a preview only. | Readers can scroll back after answering. |
 | **Comparing values in replies** | **Agreed and shipped in source: [B · Fit columns to content](table-comparison.png).** | Keep numbers readable even if the [table needs to scroll sideways](table-scroll.png). |
-| **7 · Secondary surfaces** | Revisit only if a picker, popover or setting gets in the way of a real task. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |
-| **8 · Identity, optional** | Compare one restrained accent or signature detail against neutral. | Does it help recognition without competing with questions or warnings? Keeping neutral is valid. |
+| **Visual identity** | Study it as part of the [whole conversation](#visual-direction--22-december-2026). | Can the reading experience itself make Urd recognisable? |
+| **Secondary surfaces** | Carry an agreed direction into menus and settings later. | Don’t start another control-by-control review. |
 
 ## Preview and verification
 

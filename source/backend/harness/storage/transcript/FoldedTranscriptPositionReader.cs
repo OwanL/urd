@@ -37,9 +37,8 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
       database.Scalar<long>(transaction, VersionSql, ("$session", state.SessionId), ("$revision", state.HistoryRevision));
 
   internal TranscriptPositionWindow Read(SqliteTransaction transaction, TranscriptPositionState state, long workVersion,
-      IReadOnlySet<Guid> openWork, double fraction, TranscriptPosition? exact = null,
-      int direction = 0, int pageSize = PageSize) {
-    Window window = ReadRows(transaction, state, workVersion, openWork, fraction, exact, direction, pageSize);
+      IReadOnlySet<Guid> openWork, double fraction, TranscriptPosition? exact = null) {
+    Window window = ReadRows(transaction, state, workVersion, openWork, fraction, exact);
     return new(window.State, window.Target,
         window.Rows.Select(row => new TranscriptPositionedEntry(row.Descriptor, row.Position, row.Work)).ToArray(),
         window.HasBefore, window.HasAfter, window.Settlements, workVersion);

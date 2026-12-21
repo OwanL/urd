@@ -45,7 +45,6 @@ internal sealed class SessionToolExecution {
   internal void CancelBackgroundTools() => pendingToolCalls.RequestCancelExecution(ExecutionId);
   internal Task JoinAsync() => pendingToolCalls.JoinExecutionAsync(ExecutionId);
 
-  internal IReadOnlyList<ActiveToolCall> ReadActiveCalls() => activeCalls.Read(int.MaxValue, out _);
   internal IReadOnlyList<ActiveToolCall> ReadActiveCalls(int limit, out int additionalCount) => activeCalls.Read(limit, out additionalCount);
   internal (string Name, ToolCallLabel? Label)? ReadInvokingTool() => activeCalls.ReadInvokingTool();
   internal bool HasActiveCall(Guid requestId, string callId) => activeCalls.Contains(requestId, callId);

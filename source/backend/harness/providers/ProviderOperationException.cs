@@ -196,8 +196,10 @@ public sealed class ProviderOperationException : Exception {
         FailureKind = ProviderFailureKind.SocketRejected
       };
 
-  internal static ProviderOperationException StreamInterrupted(string reason = "The provider stream ended before completion.") =>
-      new(ProviderFailure.IncompleteResponse, reason) { FailureKind = ProviderFailureKind.Transient };
+  internal static ProviderOperationException StreamInterrupted() =>
+      new(ProviderFailure.IncompleteResponse, "The provider stream ended before completion.") {
+        FailureKind = ProviderFailureKind.Transient
+      };
 
   internal static ProviderOperationException TransportStalled() =>
       new(ProviderFailure.ProviderUnavailable, "Timed out waiting for data on the ChatGPT response stream.") {

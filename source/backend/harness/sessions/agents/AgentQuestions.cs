@@ -403,7 +403,7 @@ internal sealed class AgentQuestions {
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public QueuedQuestion Observe() =>
-        new(QuestionId, SenderId, RecipientId, RequestId, CallId, Prompt, Wake, PresentedRequests is not null);
+        new(QuestionId, SenderId, RecipientId, RequestId, CallId, Prompt, Wake);
   }
 
   private sealed class Mailbox {
@@ -420,7 +420,7 @@ internal sealed record AgentQuestionResult(string? Answer, string? Error);
 
 // A bounded observation of one unanswered ask: sender, pinned recipient and call identity.
 internal sealed record QueuedQuestion(Guid QuestionId, Guid SenderId, Guid RecipientId, Guid RequestId,
-    string CallId, string Prompt, bool Wake, bool Presented);
+    string CallId, string Prompt, bool Wake);
 
 // The head captured for one recipient request. First marks the presentation written to history;
 // Wakes lets that presentation create a request on its own instead of riding along with other work.

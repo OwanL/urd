@@ -15,7 +15,7 @@ internal static class LlmRequestResultValidator {
       throw new ArgumentException($"A response may authorize at most {LlmToolCall.MaxPerResponse} tool calls.", nameof(completion));
 
     var calls = (completion.ToolCalls ?? []).Select(call => {
-      string arguments = StorageText.JsonText(call.Arguments, requireObject: true);
+      string arguments = StorageText.JsonObjectText(call.Arguments);
       return (call.CallId, call.Name, Arguments: arguments, Excerpt: ToolArgumentsExcerpt.Create(arguments));
     }).ToArray();
     if (calls.Any(call => string.IsNullOrWhiteSpace(call.CallId) || string.IsNullOrWhiteSpace(call.Name))

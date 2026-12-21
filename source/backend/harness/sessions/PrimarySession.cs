@@ -13,10 +13,8 @@ public sealed partial class PrimarySession : SessionBase {
   internal AsyncLock TreeLock { get; } = new();
 
   internal PrimarySession(SessionRecord record, UrdStore store, Func<ProviderConnection, IChatClient> createChatClient,
-      ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
-      PreferenceManager? preferences = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null)
-      : this(record, store, LlmModel.Borrow(createChatClient), tools, processes, pending,
-          preferences, modelSelector, subagents) { }
+      ToolCatalog? tools = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null)
+      : this(record, store, LlmModel.Borrow(createChatClient), tools, modelSelector: modelSelector, subagents: subagents) { }
 
   internal PrimarySession(SessionRecord record, UrdStore store, Func<LlmSelection, LlmModel> getModel,
       ToolCatalog? tools, IChatProcesses? processes = null, PendingToolCalls? pending = null,

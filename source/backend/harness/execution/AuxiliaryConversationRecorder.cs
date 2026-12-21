@@ -7,7 +7,6 @@ namespace Urd.Core.Execution;
 internal sealed class AuxiliaryConversationRecorder(SessionExecutionRecorder parent,
     AuxiliaryConversationStorage storage, Guid conversationId, string purpose) {
   private (char? Output, char? Reasoning) pendingPreview;
-  internal Guid ConversationId => conversationId;
 
   internal Task<bool> StartRequestAsync(Guid requestId) =>
     parent.RecordChangeAsync(() => storage.StartRequest(parent.Identity, conversationId, requestId),

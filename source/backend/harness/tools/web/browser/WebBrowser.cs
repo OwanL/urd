@@ -8,7 +8,6 @@ internal sealed class WebBrowser : IAsyncDisposable {
   private readonly CancellationTokenSource lifetime = new();
   private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private readonly string cache;
-  private readonly TimeSpan idleTimeout;
   private readonly IProgress<string>? progress;
   private Task<WebBrowserInstance>? running;
   private CancellationTokenSource? launch;
@@ -18,9 +17,8 @@ internal sealed class WebBrowser : IAsyncDisposable {
   private int participants;
   private int active;
 
-  public WebBrowser(string? cache = null, TimeSpan? idleTimeout = null, IProgress<string>? progress = null) {
+  public WebBrowser(string? cache = null, IProgress<string>? progress = null) {
     this.cache = Path.GetFullPath(cache ?? WebBrowserInstall.DefaultCache);
-    this.idleTimeout = idleTimeout ?? TimeSpan.FromMinutes(1);
     this.progress = progress;
   }
 
@@ -121,7 +119,7 @@ internal sealed class WebBrowser : IAsyncDisposable {
 
   private async Task WaitForIdleAsync(CancellationTokenSource countdown) {
     try {
-      await Task.Delay(idleTimeout, countdown.Token);
+      await Task.Delay(TimeSpan.FromMinutes(1), countdown.Token);
       lock (sync) {
         if (idle != countdown)
           return;

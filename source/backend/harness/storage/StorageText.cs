@@ -44,8 +44,8 @@ internal static class StorageText {
   }
 
   // Capture valid JSON text now rather than retaining a borrowed JsonDocument or serializing exceptions.
-  internal static string JsonText(JsonElement value, bool requireObject = false) {
-    if (value.ValueKind == JsonValueKind.Undefined || (requireObject && value.ValueKind != JsonValueKind.Object))
+  internal static string JsonObjectText(JsonElement value) {
+    if (value.ValueKind != JsonValueKind.Object)
       throw new ArgumentException("Tool payloads require valid JSON; arguments must be an object.", nameof(value));
 
     return value.GetRawText();

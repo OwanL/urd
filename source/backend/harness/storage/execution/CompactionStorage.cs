@@ -11,8 +11,8 @@ internal sealed class CompactionStorage(Database database, ToolResultCodec toolR
   // on any session cannot claim the same ID while a queued or discarded receipt is readable.
   private readonly HashSet<Guid> reservedQueueIds = [];
 
-  internal ModelHistory ReadContext(Guid sessionId, long revision, Guid? runId = null, Guid? requestId = null) =>
-      CaptureContext(sessionId, revision, runId, requestId)(CancellationToken.None);
+  internal ModelHistory ReadContext(Guid sessionId, long revision) =>
+      CaptureContext(sessionId, revision)(CancellationToken.None);
 
   internal Func<CancellationToken, ModelHistory> CaptureContext(Guid sessionId, long revision,
       Guid? runId = null, Guid? requestId = null) => database.Read(transaction =>

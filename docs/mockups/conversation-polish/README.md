@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: 4 · Composer · Model and effort alignment.** The owner chose [D · closer](composer-closer.png) for spacing. Keep those gaps. Check the references for model and effort controls before comparing alignment in the same conversation.
+**Resume here: 4 · Composer · Model and effort alignment.** [A · current, B · matched type](composer-effort.png). Should effort match the model’s size and weight, keeping the quieter colour? Preview only. Wait for the owner’s decision.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -87,6 +87,12 @@ The owner chose [D · closer](composer-closer.png) to keep B’s top inset and t
 
 The implementation matched D pixel for pixel in Chromium at 335px, 390px, 456px and 1200px with empty, short, five-line and scrolling drafts and a simulated image paste and removal. The gap below an image matches B’s 14px. A browser test caught the first line starting 2px outside the border with the old resize motion. Limiting travel to 8px keeps it 2px inside. Checked keyboard focus, forced colours, reduced motion and the short-window height cap. UI checks, unit tests, the full browser suite and the production UI build passed.
 
+### Model and effort alignment · preview only
+
+[Codex at 00:46](https://player.vimeo.com/video/1161130375?h=2470243d0c#t=46s) shows similarly sized model and effort labels with separate chevrons. [T3 Code](https://raw.githubusercontent.com/pingdotgg/t3code/8f37b79b83b989f5ccd16c069031a387119c9620/.github/readme/hero.webp) shows “Opus 5.5 Medium” in [one trigger](https://github.com/pingdotgg/t3code/blob/8f37b79b83b989f5ccd16c069031a387119c9620/apps/web/src/components/chat/ComposerControlsBar.tsx#L35-L41). Its [effort suffix](https://github.com/pingdotgg/t3code/blob/8f37b79b83b989f5ccd16c069031a387119c9620/apps/web/src/components/chat/ComposerModelEffort.tsx#L151-L165) uses muted text without reducing the word’s font size. Urd has two independent pickers. Keep the separator and test the type alone.
+
+[A · current, B · matched type](composer-effort.png). A already aligns the baselines, but “high” is smaller, thinner and dimmer than the model. B uses 13px regular instead of 12px light for effort, keeping its lowercase and colour. It takes 3px more width for “high”. The approved composer padding stays the same. In Chromium at 335px, 390px, 456px and 1200px, both pickers opened and dismissed, the draft survived, Send stayed in place and the visible accounting controls didn’t change. With a simulated long model and “Extra high”, the model truncated first on narrow screens. Child chats not yet tested.
+
 ## Cases
 
 | Case | What to try | What to judge |
@@ -96,7 +102,7 @@ The implementation matched D pixel for pixel in Chromium at 335px, 390px, 456px 
 | **2 · Reading width** | Previewed full width, a 920px shared column and a 720px prose limit. **Agreed: keep full width.** Already shipped. | Keep the usable width of the browser or sidebar. No new width limit or setting. |
 | **3a · User messages** | Previewed the original grey, charcoal and a softer grey. **Agreed and shipped in source: `#989898`** with `#171717` text. | Keep dark text on light grey to distinguish the speakers. |
 | **3b · Other surfaces** | [Current and slightly lighter](conversation-colours.png). **Agreed: keep the current colours.** Already shipped. | Keep the composer distinct from the page. Reserve colour for meaning. |
-| **4 · Composer** | **Agreed and shipped in source:** [D · closer](composer-closer.png) for draft and control spacing. Still to review: model/effort alignment, accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
+| **4 · Composer** | **Agreed and shipped in source:** [D · closer](composer-closer.png) for draft and control spacing. [Model and effort alignment · preview only](composer-effort.png). Still to review: accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | Quiet inactive tabs. Align title, status and close controls. Distinguish focus from selection. | Switch away while work runs. A question should bring the tab back without stealing focus. Check pins, drag, overflow and completion. Leave close/delete and snooze behaviour alone. |
 | **6 · Subagents** | Compare tighter cards with a grouped list. Pair task and latest activity; align model, elapsed time and cost. See the [earlier row study](../subagent-rows/README.md). | Try one, four and many agents. Find the blocked one, inspect a child, return and reopen folded work. Keep unavailable figures honest. |
 | **7 · Secondary surfaces** | Apply the agreed rules to one picker and its popover first. Then review settings one section at a time. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |

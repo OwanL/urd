@@ -102,10 +102,17 @@ void test("the prompt opens editing without a floating action on mouse, touch or
 
   await page.getByRole("button", { name: "Toggle row" }).press("Tab");
   assert.ok(await edit.evaluate((button) => button === document.activeElement));
-  assert.notEqual(await prompt.evaluate((node) => getComputedStyle(node).outlineStyle), "none");
+  const outlined = (node: Element) => getComputedStyle(node).outlineStyle !== "none";
+  assert.ok(await prompt.evaluate(outlined));
   assert.deepEqual(await prompt.boundingBox(), bubble);
   await page.keyboard.press("Space");
-  await page.getByRole("textbox", { name: "Edit message" }).waitFor();
+  await editor.waitFor();
+  const surface = page.locator("[data-message-editor]");
+  assert.ok(await surface.evaluate(outlined), "field focus outlines the whole message");
+  assert.equal(await editor.evaluate(outlined), false);
+  await page.keyboard.press("Tab");
+  assert.ok(await page.getByRole("button", { name: "Cancel" }).evaluate(outlined));
+  assert.equal(await surface.evaluate(outlined), false);
   await page.getByRole("button", { name: "Toggle row" }).click();
   await page.getByRole("textbox", { name: "Outside editor" }).focus();
   await page.evaluate(() => document.querySelector<HTMLButtonElement>("button")!.click());
@@ -152,5 +159,6 @@ void test("the prompt opens editing without a floating action on mouse, touch or
   const touchEdit = touch.getByRole("button", { name: "Edit message" });
   assert.equal(await touchEdit.evaluate((button) => getComputedStyle(button).opacity), "0");
   await touch.getByText("Example prompt").tap();
-  await touch.getByRole("textbox", { name: "Edit message" }).waitFor();
+  const touchEditor = touch.getByRole("textbox", { name: "Edit message" });
+  assert.equal(await touchEditor.evaluate((node) => getComputedStyle(node).fontSize), "16px");
 });

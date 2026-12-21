@@ -236,7 +236,13 @@ export function InlineMessageEditor({
         <button type="button" disabled={Boolean(draft.submission)} onClick={onCancel}>
           Cancel
         </button>
-        <button type="button" aria-label="Send edited message" disabled={!canSend} onClick={send}>
+        <button
+          class="message-editor-send"
+          type="button"
+          aria-label="Send edited message"
+          disabled={!canSend}
+          onClick={send}
+        >
           Send
         </button>
       </div>

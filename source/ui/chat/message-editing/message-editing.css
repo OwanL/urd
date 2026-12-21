@@ -25,8 +25,8 @@
   visibility: hidden;
 }
 
-.message-editor {
-  width: min(86%, 52rem);
+.message-user.message-editor {
+  width: 100%;
 }
 
 .message-editor textarea {

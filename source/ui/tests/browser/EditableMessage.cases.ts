@@ -95,7 +95,10 @@ void test("the prompt opens editing without a floating action on mouse, touch or
   await prompt.hover();
   assert.equal(await edit.evaluate((button) => getComputedStyle(button).opacity), "0");
   await prompt.click();
-  await editor.waitFor();
+  await editor.fill("A longer question that wraps across several lines. ".repeat(6));
+  const width = await editor.evaluate((field) => field.clientWidth);
+  await editor.fill("How long?");
+  assert.equal(await editor.evaluate((field) => field.clientWidth), width);
   await page.keyboard.press("Escape");
   await prompt.waitFor();
   assert.ok(await edit.evaluate((button) => button === document.activeElement));

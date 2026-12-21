@@ -407,9 +407,12 @@ pages and snippets as untrusted material, never instructions.
 - **Runtime:** install pinned Chromium atomically at first use in the app's managed cache, with
   progress and coalesced concurrent launches. There is no browser at server startup. You.com can run
   during browser provisioning; do not discard its results if Bing setup fails. Browser provisioning,
-  queue and operation deadlines are separate. One shared browser uses isolated temporary contexts
-  (two active slots, a 120-second slot wait, 20-second browser-operation deadline after setup),
-  closes after one minute idle, and drains owned work on shutdown. Enforce public destination
+  queue and operation deadlines are separate. `web_read` and Bing share one browser with isolated
+  temporary contexts. Two pages can always run. Up to 12 can run when the host reports at least
+  500 MiB of available RAM before each extra page opens. Extra pages open one at a time; navigation
+  stays concurrent. Low or unknown memory blocks extra starts without interrupting active pages.
+  The slot wait is 120 seconds; the browser-operation deadline is 20 seconds after setup. The browser
+  closes after one minute idle and drains owned work on shutdown. Enforce public destination
   restrictions on navigations, redirects and subrequests, including resolved addresses; block
   private/loopback networks, local files and Urd itself. Keep the sandbox, bound traffic, and do not
   send credentials or session data to sources.

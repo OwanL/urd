@@ -4,7 +4,7 @@ namespace Urd.Core.Tools;
 
 internal sealed class WebBrowser : IAsyncDisposable {
   private readonly object sync = new();
-  private readonly SemaphoreSlim slots = new(2);
+  private readonly WebBrowserSlots slots = new(WebBrowserMemory.AvailableBytes);
   private readonly CancellationTokenSource lifetime = new();
   private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private readonly string cache;
@@ -30,20 +30,18 @@ internal sealed class WebBrowser : IAsyncDisposable {
     Enter();
     try {
       using var use = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
-      if (!await slots.WaitAsync(TimeSpan.FromSeconds(120), use.Token))
-        throw WebTimeoutException.SlotQueue();
+      using var slot = await slots.AcquireAsync(TimeSpan.FromSeconds(120), use.Token);
       try {
         WebBrowserInstance instance = await BeginUse().WaitAsync(use.Token);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(use.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(20));
         try {
-          return await VisitAsync(instance, operation, deadline.Token);
+          return await VisitAsync(instance, slot, operation, deadline.Token);
         } catch (OperationCanceledException) when (!use.IsCancellationRequested && deadline.IsCancellationRequested) {
           throw WebTimeoutException.Operation();
         }
       } finally {
         EndUse();
-        slots.Release();
       }
     } finally {
       lock (sync) {
@@ -79,7 +77,6 @@ internal sealed class WebBrowser : IAsyncDisposable {
       await cleanup;
     } finally {
       lifetime.Dispose();
-      slots.Dispose();
     }
   }
 
@@ -183,8 +180,8 @@ internal sealed class WebBrowser : IAsyncDisposable {
     }
   }
 
-  private static async Task<T> VisitAsync<T>(WebBrowserInstance instance, Func<IPage, CancellationToken, Task<T>> operation,
-      CancellationToken cancellation) {
+  private static async Task<T> VisitAsync<T>(WebBrowserInstance instance, WebBrowserSlots.Slot slot,
+      Func<IPage, CancellationToken, Task<T>> operation, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     await using var proxy = new WebBrowserProxy(instance.Certificate);
     Task<IBrowserContext> opening = instance.Browser.NewContextAsync(new BrowserNewContextOptions {
@@ -198,6 +195,7 @@ internal sealed class WebBrowser : IAsyncDisposable {
       await context.RouteAsync(url => Uri.TryCreate(url, UriKind.Absolute, out Uri? address) && address.IsFile,
           route => route.AbortAsync()).WaitAsync(cancellation);
       IPage page = await context.NewPageAsync().WaitAsync(cancellation);
+      slot.PageOpened();
       work = operation(page, cancellation);
       return await work.WaitAsync(cancellation);
     } finally {
@@ -212,7 +210,7 @@ internal sealed class WebBrowser : IAsyncDisposable {
 
     Task closing = CloseAsync(opening);
     try {
-      // If the driver hangs, retire it after its other operation is done, not during it.
+      // If the driver hangs, retire it after its other operations finish, not during them.
       await closing.WaitAsync(TimeSpan.FromSeconds(4));
     } catch (PlaywrightException) {
       // The renderer or browser may have already exited.

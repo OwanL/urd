@@ -40,9 +40,11 @@ internal sealed class EditTool(FileMutationQueue files) : FileMutationTool<JsonE
   }
 
   protected override async Task<FileSaveResult> ApplyAsync(
-      string path, string absolutePath, JsonElement edits, CancellationToken cancellation) {
+      string absolutePath, JsonElement edits, CancellationToken cancellation) {
     await FileEdits.ApplyAsync(absolutePath, edits, cancellation).ConfigureAwait(false);
-    return new FileSaveResult($"Successfully replaced {edits.GetArrayLength()} block(s) in {path}.");
+    int count = edits.GetArrayLength();
+    string blocks = count == 1 ? "1 block" : $"{count} blocks";
+    return new FileSaveResult($"Replaced {blocks}.");
   }
 
   protected override string FailureMessage(Exception error) => error is DecoderFallbackException

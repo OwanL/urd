@@ -23,12 +23,13 @@ internal sealed class WriteTool(FileMutationQueue files) : FileMutationTool<stri
   protected override string ParseChange(JsonElement arguments) => ToolArguments.RequireString(arguments, "content");
 
   protected override async Task<FileSaveResult> ApplyAsync(
-      string path, string absolutePath, string content, CancellationToken cancellation) {
+      string absolutePath, string content, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     int byteCount = utf8.GetByteCount(content);
     await AtomicFileSave.SaveAsync(absolutePath, create: true,
         (_, stage, token) => WriteContentAsync(stage, content.AsMemory(), byteCount, token), cancellation).ConfigureAwait(false);
-    return new FileSaveResult($"Successfully wrote {byteCount} bytes to {path}");
+    string size = byteCount == 1 ? "1 byte" : $"{byteCount} bytes";
+    return new FileSaveResult($"Wrote {size}.");
   }
 
   private static async Task WriteContentAsync(

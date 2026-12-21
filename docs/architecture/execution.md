@@ -265,7 +265,9 @@ This coordinates Urd file tools, not external editors or Bash.
 and enters the queue before its first await. Each operation still owns the actual change.
 If cancellation prevents invocation, `ToolInvoker` asks the tool for its pre-start result.
 File mutations and their aliases can then confirm that nothing was saved. Once a mutation
-starts, its result, not the Stop signal alone, determines whether it saved the file.
+starts, its result, not the Stop signal alone, determines whether it saved the file. Successful
+writes report the UTF-8 byte count and edits report the number of replacements without repeating
+the path. Read pages give the next `offset` or `start_line` when more content remains.
 
 On Windows and Linux, `edit` and `write` prepare changes privately. Cancellation observed before
 publication leaves the destination unchanged; publication itself is not cancellable. Parent

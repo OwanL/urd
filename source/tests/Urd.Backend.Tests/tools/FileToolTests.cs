@@ -16,7 +16,7 @@ public sealed class FileToolTests : IDisposable {
     const string original = "\uFEFFα\r\nbeta\nlast\r\n";
     var write = await Run(new WriteTool(files), new { path, content = original });
     Assert.False(write.IsError, write.Text);
-    Assert.Contains(Encoding.UTF8.GetByteCount(original).ToString(System.Globalization.CultureInfo.InvariantCulture), write.Text, StringComparison.Ordinal);
+    Assert.Equal($"Wrote {Encoding.UTF8.GetByteCount(original)} bytes.", write.Text);
     var edit = await Run(new EditTool(files), new {
       path,
       edits = new[] {
@@ -25,12 +25,38 @@ public sealed class FileToolTests : IDisposable {
       }
     });
     Assert.False(edit.IsError, edit.Text);
+    Assert.Equal("Replaced 2 blocks.", edit.Text);
     byte[] expected = Encoding.UTF8.GetBytes("\uFEFFfirst\r\ninserted\r\nα\nlast\r\n");
     Assert.Equal(expected, await File.ReadAllBytesAsync(Path.Combine(directory, path)));
     Assert.Equal(Encoding.UTF8.GetString(expected), (await Run(new ReadTool(files), new { path })).Text);
     var outside = await Run(new WriteTool(files), new { path = "../outside.txt", content = "allowed" }, workingDirectory: Path.Combine(directory, "nested"));
     Assert.False(outside.IsError, outside.Text);
     Assert.Equal("allowed", await File.ReadAllTextAsync(Path.Combine(directory, "outside.txt")));
+  }
+
+  [Fact]
+  public async Task MutationReceiptsUseCorrectSingularAndPluralWithoutPaths() {
+    var singleByte = await Run(new WriteTool(files), new { path = "single.txt", content = "a" });
+    Assert.Equal("Wrote 1 byte.", singleByte.Text);
+    var multipleBytes = await Run(new WriteTool(files), new { path = "multiple.txt", content = "é" });
+    Assert.Equal("Wrote 2 bytes.", multipleBytes.Text);
+
+    string path = Path.Combine(directory, "blocks.txt");
+    await File.WriteAllTextAsync(path, "one\ntwo\nthree");
+    var singleBlock = await Run(new EditTool(files), new {
+      path,
+      edits = new[] { new { oldText = "one", newText = "first" } }
+    });
+    Assert.Equal("Replaced 1 block.", singleBlock.Text);
+    var multipleBlocks = await Run(new EditTool(files), new {
+      path,
+      edits = new[] {
+        new { oldText = "first", newText = "1" },
+        new { oldText = "two", newText = "2" },
+        new { oldText = "three", newText = "3" }
+      }
+    });
+    Assert.Equal("Replaced 3 blocks.", multipleBlocks.Text);
   }
 
   [Fact]
@@ -194,17 +220,18 @@ public sealed class FileToolTests : IDisposable {
     Assert.False(first.IsError, first.Text);
     Assert.StartsWith("1\n2\n", first.Text, StringComparison.Ordinal);
     int nextLine = first.Details!.Value.GetProperty("nextOffset").GetInt32();
-    Assert.Contains($"offset={nextLine}", first.Text, StringComparison.Ordinal);
+    Assert.EndsWith($"[lines 1-{nextLine - 1} of 2003; offset={nextLine}]", first.Text, StringComparison.Ordinal);
     Assert.InRange(first.Text.Split('\n').Length, 1998, 2000);
     Assert.Equal(string.Join('\n', Enumerable.Range(nextLine, 2004 - nextLine)), (await Run(tool, new { path, offset = nextLine })).Text);
-    Assert.Contains("offset=4", (await Run(tool, new { path, offset = 2, limit = 2 })).Text, StringComparison.Ordinal);
+    Assert.EndsWith("[2000 more lines; offset=4]",
+        (await Run(tool, new { path, offset = 2, limit = 2 })).Text, StringComparison.Ordinal);
     Assert.True((await Run(tool, new { path, offset = 2004 })).IsError);
     Assert.True((await Run(tool, new { path, limit = 0 })).IsError);
 
     string unicodeLine = new('é', 1000);
     await File.WriteAllTextAsync(path, string.Join('\n', Enumerable.Repeat(unicodeLine, 30)));
     var bytes = await Run(tool, new { path });
-    Assert.Contains("50KB limit", bytes.Text, StringComparison.Ordinal);
+    Assert.EndsWith("[lines 1-25 of 30; 50KB limit; offset=26]", bytes.Text, StringComparison.Ordinal);
     int next = bytes.Details!.Value.GetProperty("nextOffset").GetInt32();
     string page = bytes.Text.Split("\n\n[", StringSplitOptions.None)[0];
     Assert.True(Encoding.UTF8.GetByteCount(page) <= 50 * 1024);

@@ -8,7 +8,7 @@ internal abstract class FileMutationTool<TChange>(FileMutationQueue files) : Age
 
   protected abstract TChange ParseChange(JsonElement arguments);
   protected abstract Task<FileSaveResult> ApplyAsync(
-      string path, string absolutePath, TChange change, CancellationToken cancellation);
+      string absolutePath, TChange change, CancellationToken cancellation);
   protected virtual string FailureMessage(Exception error) => error.Message;
 
   public sealed override async Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {
@@ -18,7 +18,7 @@ internal abstract class FileMutationTool<TChange>(FileMutationQueue files) : Age
       string absolutePath = ToolPaths.Resolve(path, context.WorkingDirectory);
       // Enter before the first suspension so changes from one reply keep their order.
       return await files.RunMutationAsync(absolutePath,
-          token => ApplyAsync(path, absolutePath, change, token), cancellation).ConfigureAwait(false);
+          token => ApplyAsync(absolutePath, change, token), cancellation).ConfigureAwait(false);
     } catch (OperationCanceledException failure) when (cancellation.IsCancellationRequested && failure.CancellationToken == cancellation) {
       return FileSaveResult.Interrupted;
     } catch (Exception error) when (ToolFailures.IsExpected(error)) {

@@ -107,9 +107,12 @@ internal sealed class TextFilePage(string path, int offset, int limit, string co
     }
     string text = string.Join("\n", output);
     if (cutoff is not null)
-      return text + $"\n\n[Showing lines {offset}-{nextOffset - 1} of {lineNumber}{(cutoff == "bytes" ? " (50KB limit)" : "")}. Use {continuationArgument}={nextOffset} to continue.]";
-    return nextOffset <= lineNumber
-      ? text + $"\n\n[{lineNumber - nextOffset + 1} more lines in file. Use {continuationArgument}={nextOffset} to continue.]" : text;
+      return text + $"\n\n[lines {offset}-{nextOffset - 1} of {lineNumber}{(cutoff == "bytes" ? "; 50KB limit" : "")}; {continuationArgument}={nextOffset}]";
+    if (nextOffset > lineNumber)
+      return text;
+    long remainingLines = lineNumber - nextOffset + 1;
+    string unit = remainingLines == 1 ? "line" : "lines";
+    return text + $"\n\n[{remainingLines} more {unit}; {continuationArgument}={nextOffset}]";
   }
 
   private void CompleteLine(bool endOfFile) {

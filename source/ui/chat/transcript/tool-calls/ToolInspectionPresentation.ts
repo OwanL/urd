@@ -236,9 +236,13 @@ export function buildToolInspectionPresentation(
     let body = output ?? "",
       range: string | null = null;
     if (body.length > MAX_PARSE || status === "failed") return generic();
-    const match = body.match(
-      /\n\n\[(?:Showing lines (\d+)-(\d+) of (\d+)[^\]]*|(\d+) more lines[^\]]*)\]$/,
-    );
+    const match =
+      body.match(
+        /\n\n\[(?:lines (\d+)-(\d+) of (\d+)(?:; 50KB limit)?|(\d+) more lines?); (?:offset|start_line)=\d+\]$/,
+      ) ??
+      body.match(
+        /\n\n\[(?:Showing lines (\d+)-(\d+) of (\d+)[^\]]*|(\d+) more lines in file[^\]]*)\]$/,
+      );
     if (match) body = body.slice(0, -match[0].length);
     const start =
       positive(data.offset) ??

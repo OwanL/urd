@@ -42,7 +42,8 @@ public sealed class FileToolVariantTests : IDisposable {
   public async Task WritesAndReplacesOnlyUniqueMatches(ModelFamily family) {
     AgentTool write = FileToolVariants.For(new WriteTool(files), family);
     AgentTool edit = FileToolVariants.For(new EditTool(files), family);
-    Assert.False((await Run(write, new { file_path = "test.txt", content = "one\r\ntwo\r\none\r\n" })).IsError);
+    ToolOutput written = await Run(write, new { file_path = "test.txt", content = "one\r\ntwo\r\none\r\n" });
+    Assert.Equal("Wrote 15 bytes.", written.Text);
     var replacement = new Dictionary<string, object> {
       ["file_path"] = "test.txt", ["old_string"] = "one", ["new_string"] = "changed"
     };
@@ -53,7 +54,7 @@ public sealed class FileToolVariantTests : IDisposable {
     Assert.Equal("one\r\ntwo\r\none\r\n", await File.ReadAllTextAsync(Path.Combine(directory, "test.txt")));
     replacement["old_string"] = "two";
     var changed = await Run(edit, replacement);
-    Assert.False(changed.IsError, changed.Text);
+    Assert.Equal("Replaced 1 block.", changed.Text);
     Assert.Equal("one\r\nchanged\r\none\r\n", await File.ReadAllTextAsync(Path.Combine(directory, "test.txt")));
     replacement["old_string"] = "changed";
     replacement["new_string"] = "unexpected";
@@ -71,11 +72,21 @@ public sealed class FileToolVariantTests : IDisposable {
     var page = await Run(read, new { file_path = "test.txt", start_line = 1, end_line = 2 });
     Assert.False(page.IsError, page.Text);
     Assert.Contains("Use offset=3 to continue.\ntwo", page.Text, StringComparison.Ordinal);
-    Assert.Contains("Use start_line=3 to continue.", page.Text, StringComparison.Ordinal);
+    Assert.EndsWith("[2 more lines; start_line=3]", page.Text, StringComparison.Ordinal);
     Assert.StartsWith("three\nfour", (await Run(read, new { file_path = "test.txt", start_line = 3, end_line = 4 })).Text, StringComparison.Ordinal);
     Assert.True((await Run(read, new { file_path = "test.txt", start_line = 3, end_line = 2 })).IsError);
     Assert.True((await Run(read, new { file_path = "test.txt", start_line = 0 })).IsError);
     Assert.True((await Run(read, new { file_path = "test.txt", end_line = 0 })).IsError);
+  }
+
+  [Fact]
+  public async Task GeminiByteCapKeepsRangeAndContinuationArgument() {
+    string line = new('é', 1000);
+    await File.WriteAllTextAsync(Path.Combine(directory, "test.txt"), string.Join('\n', Enumerable.Repeat(line, 30)));
+    AgentTool read = FileToolVariants.For(new ReadTool(files), ModelFamily.Google);
+    ToolOutput page = await Run(read, new { file_path = "test.txt" });
+    Assert.EndsWith("[lines 1-25 of 30; 50KB limit; start_line=26]", page.Text, StringComparison.Ordinal);
+    Assert.Equal(26, page.Details!.Value.GetProperty("nextOffset").GetInt32());
   }
 
   [Fact]
@@ -86,7 +97,7 @@ public sealed class FileToolVariantTests : IDisposable {
     Assert.False(page.IsError, page.Text);
     Assert.StartsWith("second", page.Text, StringComparison.Ordinal);
     Assert.DoesNotContain("third", page.Text, StringComparison.Ordinal);
-    Assert.Contains("Use offset=3 to continue.", page.Text, StringComparison.Ordinal);
+    Assert.EndsWith("[1 more line; offset=3]", page.Text, StringComparison.Ordinal);
   }
 
   [Fact]

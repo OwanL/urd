@@ -318,7 +318,7 @@ public sealed class ToolExecutionTests {
     Assert.Equal(savedBeforeStop ? "new" : "old", await File.ReadAllTextAsync(path));
     Assert.Equal(savedBeforeStop ? ExecutionOutcome.Completed : ExecutionOutcome.Cancelled, result.Outcome);
     using var json = JsonDocument.Parse(result.ResultJson!);
-    Assert.Equal(savedBeforeStop ? "Successfully wrote 3 bytes to note.txt" : "Interrupted. No file change was saved.",
+    Assert.Equal(savedBeforeStop ? "Wrote 3 bytes." : "Interrupted. No file change was saved.",
         json.RootElement.GetProperty("text").GetString());
   }
 

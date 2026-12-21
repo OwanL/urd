@@ -108,6 +108,20 @@ void test("read pages and write contents have bounded numbered lines", () => {
     ]);
     assert.equal(read.range, "lines 5–6 / 10");
   }
+  const compact = build(
+    "read_file",
+    json({ file_path: "a", start_line: 5 }),
+    "a\nb\n\n[lines 5-6 of 10; 50KB limit; start_line=7]",
+    "completed",
+  );
+  assert.equal(compact.kind, "read");
+  if (compact.kind === "read") {
+    assert.deepEqual(compact.lines, [
+      { number: 5, text: "a" },
+      { number: 6, text: "b" },
+    ]);
+    assert.equal(compact.range, "lines 5–6 / 10");
+  }
   const write = build(
     "write",
     json({ path: "a", content: Array(45).fill("x").join("\n") }),
@@ -232,6 +246,14 @@ void test("handles deep JSON, read continuation and titleless pages", () => {
   );
   assert.equal(read.kind, "read");
   if (read.kind === "read") assert.equal(read.range, "lines 5–6 / 9");
+  const compact = build(
+    "read",
+    json({ path: "a", offset: 5 }),
+    "one\ntwo\n\n[3 more lines; offset=7]",
+    "completed",
+  );
+  assert.equal(compact.kind, "read");
+  if (compact.kind === "read") assert.equal(compact.range, "lines 5–6 / 9");
   const page = build(
     "web_read",
     json({ url: "https://a" }),
@@ -239,6 +261,18 @@ void test("handles deep JSON, read continuation and titleless pages", () => {
     "completed",
   );
   assert.equal(page.kind, "web_read");
+});
+
+void test("read inspection distinguishes a continuation from bracketed file content", () => {
+  const args = json({ path: "a", offset: 5 });
+  const page = build("read", args, "one\n\n[1 more line; offset=6]", "completed");
+  assert.equal(page.kind, "read");
+  if (page.kind === "read") assert.equal(page.range, "lines 5–5 / 6");
+  for (const text of ["[1 more line of prose]", "[lines 5-6 of 10]"]) {
+    const file = build("read", args, `one\n\n${text}`, "completed");
+    assert.equal(file.kind, "read");
+    if (file.kind === "read") assert.equal(file.lines.at(-1)?.text, text);
+  }
 });
 
 void test("shows actual read bounds without inventing totals and accepts attempted empty edits", () => {

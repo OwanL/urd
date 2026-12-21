@@ -7,7 +7,7 @@ import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 
 function hasWindow(sync: TranscriptSync, session: string): boolean {
   const view = sync.read(session);
-  return Boolean(view.staging?.window ?? view.ready?.window);
+  return Boolean(view.staging || view.ready);
 }
 
 export function WorkspaceChatPane({

@@ -220,6 +220,12 @@ void test("detached scrolling saves exact reading points without publishing chat
       sync.select({ session: "chat", stream: "stream" });
       assert.deepEqual(watch().target, final.target, "a warm reopen uses the exact latest anchor");
       assert.deepEqual(sync.readingPosition("chat"), final);
+      const retained = sync.read("chat").ready?.window;
+      assert.ok(retained);
+      assert.equal(sync.canApply("chat", retained), true);
+      sync.setPosition("chat", reading(3, 12), false);
+      assert.equal(sync.canApply("chat", retained), false, "the board does not cover row three");
+      sync.setPosition("chat", final, false);
       for (const session of ["one", "two", "three", "four"])
         sync.select({ session, stream: "stream" });
       sync.select({ session: "chat", stream: "stream" });
@@ -497,6 +503,26 @@ void test("Transcript multipart frames are atomic and duplicate batches cannot a
     apply("chat");
     assert.deepEqual(sync.read("chat").ready?.placedInputIds, placedInputIds);
     sync.receive("transcriptDelta", next, 100);
+    assert.equal(sync.read("chat").ready?.cursor.sequence, 2);
+  } finally {
+    sync.select({ session: null, stream: null });
+  }
+});
+
+void test("metadata can update an established transcript but cannot replace its first window", () => {
+  const { sync, watch, frame, apply } = fixture();
+  try {
+    sync.select({ session: "chat", stream: "stream" });
+    const first = watch();
+    sync.receive("transcriptSnapshot", { ...frame(1), window: null }, 100);
+    assert.notEqual(watch(), first);
+    assert.equal(sync.read("chat").staging, null);
+    assert.equal(sync.read("chat").ready, null);
+
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    const window = apply("chat");
+    sync.receive("transcriptDelta", { ...frame(2), window: null }, 100);
+    assert.equal(sync.read("chat").ready?.window, window);
     assert.equal(sync.read("chat").ready?.cursor.sequence, 2);
   } finally {
     sync.select({ session: null, stream: null });

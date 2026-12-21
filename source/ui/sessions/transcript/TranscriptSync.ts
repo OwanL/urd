@@ -49,7 +49,7 @@ import {
 } from "./TranscriptBoardCoverage.ts";
 export interface TranscriptPublication {
   readonly cursor: TranscriptCursor;
-  readonly window: TranscriptWindow | null;
+  readonly window: TranscriptWindow;
   readonly snapshot: SessionSnapshot | null;
   readonly snapshotOrder: number;
   readonly drafts: readonly ToolDraft[];
@@ -329,7 +329,7 @@ export class TranscriptSync {
       !watch.rejectedLayout &&
       view.current &&
       view.sessionFacts === "confirmed" &&
-      view.ready?.window?.hasAfter === false &&
+      view.ready?.window.hasAfter === false &&
       this.readingPosition(session).followsLatest
     )
       return;
@@ -454,7 +454,7 @@ export class TranscriptSync {
     if (followChanged || (pending && view.ready && watch.coverage?.repair)) {
       const reading = this.readingTarget(session);
       if (!sameTarget(watch.request.target, reading)) this.open(reading);
-    } else if (view.staging?.window) {
+    } else if (view.staging) {
       this.recenterReading(watch, view.staging.window);
     }
   }
@@ -472,7 +472,7 @@ export class TranscriptSync {
     const view = this.read(session);
     if (view.staging) return view.staging.window === window;
     const retained = view.ready;
-    if (!retained?.window || retained.window !== window) return false;
+    if (retained?.window !== window) return false;
     if (view.current) return true;
     if (
       this.watch?.explicit ||
@@ -483,11 +483,7 @@ export class TranscriptSync {
     )
       return false;
     const target = this.readingTarget(session);
-    if (target.kind === "tail") return !retained.window.hasAfter;
-    return (
-      target.kind === "anchor" &&
-      coversTarget(target, target, { ...retained.window, anchor: target })
-    );
+    return target.kind === "tail" ? !window.hasAfter : coversAnchor(target, window);
   }
 
   apply(session: string, window: TranscriptWindow): void {
@@ -544,7 +540,7 @@ export class TranscriptSync {
       for (const board of watch.request.retainedBoards ?? []) {
         if (!frame.invalidatedSessions?.includes(board.session)) continue;
         const ready = this.read(board.session).ready;
-        const rows = ready?.window?.rows;
+        const rows = ready?.window.rows;
         if (
           ready?.cursor.historyRevision === board.historyRevision &&
           rows?.length === board.ordinals.length &&
@@ -591,7 +587,7 @@ export class TranscriptSync {
     const sameBoard =
       prior &&
       sameEpoch(frame, prior.cursor) &&
-      frame.formatterVersion === prior.window?.formatterVersion;
+      frame.formatterVersion === prior.window.formatterVersion;
     if (
       typeof frame.watermark !== "string" ||
       !frame.watermark ||
@@ -646,14 +642,15 @@ export class TranscriptSync {
     const prior = watch.received;
     const view = this.read(frame.session);
     const target = frame.target ?? (watch.coverage ? null : prior?.target) ?? watch.request.target;
-    if ((!prior && !window) || (window && !coversTarget(watch.request.target, target, window)))
+    // A metadata-only delta inherits the last window; it cannot establish a board.
+    const received = window ?? prior?.window;
+    if (!received || (window && !coversTarget(watch.request.target, target, window)))
       throw new Error("The requested transcript position was not reached.");
     const before = view.ready;
     if (
       before &&
       (frame.historyRevision < before.cursor.historyRevision ||
         (window &&
-          before.window &&
           frame.historyRevision === before.cursor.historyRevision &&
           window.state.positionVersion < before.window.state.positionVersion))
     )
@@ -673,7 +670,7 @@ export class TranscriptSync {
       !watch.explicit &&
       !watch.rejectedLayout &&
       window &&
-      before?.window &&
+      before &&
       rowStamp &&
       before.rowStamp === rowStamp &&
       !before.drafts.length &&
@@ -683,10 +680,12 @@ export class TranscriptSync {
         ? before
         : null;
     const nextWindow =
-      confirmed?.window ??
-      (window ? { ...window, openWork: view.openWork } : (prior?.window ?? null));
-    if (window && nextWindow && !confirmed) reusedByWindow.set(nextWindow, reused);
-    if (!confirmed) this.admit(watch, bytes, window ? nextWindow : null);
+      confirmed?.window ?? (window ? { ...window, openWork: view.openWork } : received);
+    if (!confirmed && reused.length) {
+      // Frame admission already charged the incoming JSON. Only reused records add bytes.
+      reusedByWindow.set(nextWindow, reused);
+      this.admit(watch, bytes, nextWindow);
+    }
     // Time the complete first window, not the POST acknowledgement or later live updates.
     // Ignore deferred formatting and leave a gap between switching on and off.
     if (!prior && !view.projection)
@@ -741,7 +740,7 @@ export class TranscriptSync {
   }
 
   private stage(watch: Watch, view: TranscriptChatView, staging: TranscriptPublication): void {
-    if (staging.window && !this.recenterReading(watch, staging.window))
+    if (!this.recenterReading(watch, staging.window))
       this.publish(watch.request.session, { ...view, staging });
   }
 
@@ -783,7 +782,7 @@ export class TranscriptSync {
       watch.received,
       this.displayed ? this.read(this.displayed).ready : null,
     ]) {
-      if (publication?.window) boards.set(publication.window, publication.bytes);
+      if (publication) boards.set(publication.window, publication.bytes);
     }
     if (nextWindow) boards.set(nextWindow, extra);
     let bytes = nextWindow ? 0 : extra;
@@ -896,7 +895,7 @@ export class TranscriptSync {
     });
   }
 
-  private readingTarget(session: string): TranscriptTarget {
+  private readingTarget(session: string): TranscriptAnchor | typeof latest {
     const { followsLatest, target } = this.readingPosition(session);
     return followsLatest ? latest : (target ?? latest);
   }
@@ -922,7 +921,7 @@ export class TranscriptSync {
     const size = this.measure();
     const retainedBoards = [...new Set([session, this.displayed])].flatMap((id) => {
       const board = id ? this.read(id).ready : null;
-      if (!id || !board?.window) return [];
+      if (!id || !board) return [];
       const root = id === session ? this.root : this.displayedRoot;
       return [
         {
@@ -935,9 +934,9 @@ export class TranscriptSync {
     });
     const retained = view.ready;
     const blocks =
-      !repairs && !retry ? retained?.window?.blocks.slice(0, maximumReusedBlocks) : null;
+      !repairs && !retry ? retained?.window.blocks.slice(0, maximumReusedBlocks) : null;
     const retainedBlocks =
-      retained?.window && blocks?.length
+      retained && blocks?.length
         ? {
             historyRevision: retained.cursor.historyRevision,
             formatterVersion: retained.window.formatterVersion,

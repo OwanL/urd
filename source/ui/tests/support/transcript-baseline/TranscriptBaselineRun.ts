@@ -60,7 +60,6 @@ export async function runTranscriptBaseline() {
   let browser: Awaited<ReturnType<typeof chromium.connect>> | undefined;
   let model: Awaited<ReturnType<typeof startLocalModelServer>> | undefined;
   let monitor: Worker | undefined;
-  let safeToRemove = false;
   try {
     await mkdir(data);
     await mkdir(browserTemp);
@@ -475,7 +474,7 @@ export async function runTranscriptBaseline() {
         cleanupErrors.push(String(error));
       }
     }
-    safeToRemove = cleanupErrors.length === 0 && !report.unconfirmedProcessExit;
+    const safeToRemove = cleanupErrors.length === 0 && !report.unconfirmedProcessExit;
     if (cleanupErrors.length > 0) {
       report.cleanupBlockers = cleanupErrors;
       process.exitCode = 1;

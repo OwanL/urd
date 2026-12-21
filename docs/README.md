@@ -33,8 +33,10 @@
 - [VS Code distribution](releases/guide.md#vs-code-distribution): Marketplace packaging decision and preview gates.
 - [Customization](releases/customization.md): shipped source, local changes and carrying edits to a newer release.
 
-Visual proposals and their assets live together under [mockups](mockups/). A mockup is not
-implementation approval or evidence that the feature is delivered.
+Visual proposals and their assets live together under [mockups](mockups/). See the
+[conversation polish plan](mockups/conversation-polish/README.md) for the next design case
+and comparison screenshots. A mockup is not implementation approval or evidence that the
+feature is delivered.
 
 ## Maintaining these docs
 

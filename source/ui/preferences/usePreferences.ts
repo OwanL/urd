@@ -8,7 +8,6 @@ import type {
   ConfiguredModel,
   ModelBucket,
   ModelChoice,
-  ModelFavorite,
   ModelIdentity,
   Preferences,
   PreferencesClient,
@@ -21,7 +20,6 @@ export type PreferenceKey =
   | "workingDirectory"
   | "compactionTriggerTokenCount"
   | "subagentProviderConnectionIds"
-  | "modelFavorites"
   | "hiddenModels"
   | "maxSubagentDepth"
   | `ui:${UiPreference}`
@@ -191,8 +189,6 @@ export function createPreferenceStore(client: PreferencesClient, notify: () => v
     ) => save(`modelBucket:${bucket}`, () => client.editBucketModels(bucket, expected, models)),
     saveSubagentProviders: (ids: SubagentProviderConnectionIds) =>
       save("subagentProviderConnectionIds", () => client.setSubagentProviders(ids)),
-    saveModelFavorites: (favorites: readonly ModelFavorite[]) =>
-      save("modelFavorites", () => client.setModelFavorites(favorites)),
     saveHiddenModels: (models: readonly ModelIdentity[], hidden: boolean) =>
       save("hiddenModels", () => client.setHiddenModels(models, hidden)),
     saveMaxSubagentDepth: (value: number, expected: number) =>

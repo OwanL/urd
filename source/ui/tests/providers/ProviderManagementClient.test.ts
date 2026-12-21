@@ -97,13 +97,6 @@ const mutations: {
     status: 201,
   },
   {
-    name: "rename",
-    call: (c) => c.rename(connectionId, "Renamed 雪", connection.name),
-    path: `${connectionPath}/rename`,
-    body: { name: "Renamed 雪", expectedName: connection.name },
-    response: { ...connection, name: "Renamed 雪" },
-  },
-  {
     name: "update custom",
     call: (c) => c.updateCustom(connectionId, connection, settings),
     path: `${connectionPath}/custom-settings`,
@@ -297,7 +290,7 @@ void test("removal accepts 204 without relaxing JSON-only acknowledgements", asy
   const origin = new URL("https://server.example");
   const client = new ProviderClient(origin);
   assert.equal(await client.remove(connectionId), undefined);
-  await assert.rejects(client.rename(connectionId, "New name", connection.name), TypeError);
+  await assert.rejects(client.updateCustom(connectionId, connection, settings), TypeError);
   await assert.rejects(requestJson(origin, "GET"), TypeError);
 
   fetchMock.mock.mockImplementation(

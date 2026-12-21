@@ -8,7 +8,6 @@ import type {
 import type {
   MessageContentCursor,
   MessageContentPage,
-  NotSentPage,
   ToolCallTranscript,
 } from "./transcript/Messages.ts";
 import type {
@@ -196,12 +195,6 @@ export class SessionClient {
     if (typeof result?.workingDirectory !== "string" || !result.workingDirectory)
       throw new TypeError("Server returned an invalid working directory.");
     return result.workingDirectory;
-  }
-
-  getNotSent(sessionId: string, cursor?: string, signal?: AbortSignal): Promise<NotSentPage> {
-    const url = this.sessionUrl(sessionId, "not-sent");
-    if (cursor !== undefined) url.searchParams.set("cursor", cursor);
-    return requestJson(url, "GET", undefined, signal);
   }
 
   readToolCallTranscript(

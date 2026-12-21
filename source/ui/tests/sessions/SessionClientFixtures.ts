@@ -124,12 +124,7 @@ export const prepassDetails = {
   error: null,
 };
 
-export const opaqueCursor = "opaque /+?&=#%雪";
-export const page = { sessionIds: [sessionId], nextCursor: opaqueCursor };
-export const notSentPage = {
-  inputs: [{ submissionId, executionId, preview: "not-sent preview" }],
-  nextCursor: null,
-};
+export const page = { sessionIds: [sessionId], nextCursor: "opaque /+?&=#%雪" };
 export const stopReceipt = {
   executionId,
   status: "requested",

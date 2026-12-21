@@ -24,8 +24,6 @@ export interface ModelIdentity {
   readonly modelId: string;
 }
 
-export type ModelFavorite = ModelIdentity;
-
 export interface AuxiliaryModelPreferences {
   readonly tools: ModelChoice;
   readonly skills: ModelChoice;
@@ -106,7 +104,7 @@ export interface Preferences {
   readonly protectedResources: ProtectedResourcePreferences;
   readonly sourceIgnores?: SourceIgnoreRules;
   readonly subagentProviderConnectionIds: SubagentProviderConnectionIds;
-  readonly modelFavorites: readonly ModelFavorite[];
+  readonly modelFavorites: readonly ModelIdentity[];
   readonly hiddenModels: readonly ModelIdentity[];
   readonly maxSubagentDepth: number;
   readonly ui: UiPreferences;
@@ -181,10 +179,6 @@ export class PreferencesClient {
 
   setSubagentProviders(connectionIds: SubagentProviderConnectionIds): Promise<Preferences> {
     return this.post("subagent-providers", { connectionIds });
-  }
-
-  setModelFavorites(favorites: readonly ModelFavorite[]): Promise<Preferences> {
-    return this.post("model-favorites", { favorites });
   }
 
   setHiddenModels(models: readonly ModelIdentity[], hidden: boolean): Promise<Preferences> {

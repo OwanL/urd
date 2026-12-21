@@ -59,13 +59,6 @@ export class ProviderClient {
     return requestJson(this.url("/custom"), "POST", settings);
   }
 
-  rename(connectionId: string, name: string, expectedName: string): Promise<ProviderConnection> {
-    return requestJson(this.url(`/${encodeURIComponent(connectionId)}/rename`), "POST", {
-      name,
-      expectedName,
-    });
-  }
-
   updateCustom(
     connectionId: string,
     expected: ProviderConnection,

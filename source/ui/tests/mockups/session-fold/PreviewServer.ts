@@ -289,7 +289,6 @@ export function installPreviewServer({ tabs }: { tabs?: typeof sampleSessions } 
       if (tool) return json(toolPayload(session.id, decodeURIComponent(tool[1]!)));
       if (tabs && operation === "prompt-queue") return json({ sessionId: session.id, entries: [] });
       if (operation === "user-questions" || operation === "subagents/live") return json([]);
-      if (operation === "not-sent") return json({ inputs: [], nextCursor: null });
       if (operation === "activity") return json(null);
     }
     return json({ error: "Not available in preview" }, 404);

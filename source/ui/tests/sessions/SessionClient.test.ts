@@ -5,7 +5,7 @@ import { RequestError } from "../../http/RequestError.ts";
 import { deferred } from "../support/Deferred.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 import { testSessionMappings, type MappingCase } from "./SessionClientMapping.ts";
-import { sessionId, snapshot, page, notSentPage } from "./SessionClientFixtures.ts";
+import { sessionId, snapshot, page } from "./SessionClientFixtures.ts";
 
 void test("session subagent provider requests preserve all, none, and explicit IDs", async (t) => {
   const path = "/api/sessions/session%2Fid/subagent-providers";
@@ -66,13 +66,6 @@ const mappings: MappingCase[] = [
     body: { workingDirectory: "C:\\workspace\\next" },
     response: { workingDirectory: "C:\\workspace\\next" },
     expected: "C:\\workspace\\next",
-  },
-  {
-    name: "not-sent without a cursor",
-    call: (client) => client.getNotSent(sessionId),
-    method: "GET",
-    path: `/api/sessions/${sessionId}/not-sent`,
-    response: notSentPage,
   },
 ];
 

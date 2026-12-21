@@ -83,7 +83,6 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
   for (const ids of [null, [], ["connection-2"]]) {
     assert.deepEqual(await client.setSubagentProviders(ids), saved);
   }
-  assert.deepEqual(await client.setModelFavorites(saved.modelFavorites), saved);
   assert.deepEqual(await client.setHiddenModels(saved.hiddenModels, true), saved);
   assert.deepEqual(await client.setHiddenModels(saved.hiddenModels, false), saved);
   assert.deepEqual(await client.setMaxSubagentDepth(0, 4), saved);
@@ -156,11 +155,6 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
         method: "POST",
         url: "/api/preferences/subagent-providers",
         body: '{"connectionIds":["connection-2"]}',
-      },
-      {
-        method: "POST",
-        url: "/api/preferences/model-favorites",
-        body: '{"favorites":[{"connectionId":"connection-1","modelId":"small-model"}]}',
       },
       {
         method: "POST",

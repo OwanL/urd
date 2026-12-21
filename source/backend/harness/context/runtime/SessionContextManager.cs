@@ -15,7 +15,8 @@ internal sealed class SessionContextManager(SessionBase session, SessionExecutio
   private StartingContext? startingContext;
   private Guid? automaticBoundary;
 
-  private StartingContextInput ContextInput() => new(session.Kind, selection.Family, session.WorkingDirectory);
+  private StartingContextInput ContextInput() => new(session.Kind, selection.Family, session.WorkingDirectory,
+      IncludeAllSkills: session is SubagentSession { Bucket: ModelBucket.Small or ModelBucket.Medium });
 
   private StartingContext? RestoreContext(StartingContext? saved) => saved is null ? null
       : saved with { Tools = toolCatalog.Restore(saved.Tools, selection.Family) };

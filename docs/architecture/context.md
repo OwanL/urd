@@ -101,8 +101,9 @@ No standalone manual re-prune.
 - **Children:** initially inherit the parent's active tool capabilities and instruction paths, then
   keep their own previous selections after their own compaction. Reapply identities to fresh
   discovery/catalog and current protections; drop missing entries and use current file text. A
-  missing inheritable category prunes normally. Skills always select separately; inherited
-  categories have no pruning row.
+  missing inheritable category prunes normally. At each fresh boundary, Small and Medium children
+  get all eligible skill names, descriptions and paths without a skill selector, including on cold
+  recovery. Large children select skills separately. Skipped categories have no pruning row.
 - **Models and fallback:** each primary prepass purpose defaults to the configured Small bucket,
   with a separate saved bucket/exact-model choice. Children use their assigned bucket under the
   primary's live provider policy. Skip unavailable choices with a warning, never substitute the main

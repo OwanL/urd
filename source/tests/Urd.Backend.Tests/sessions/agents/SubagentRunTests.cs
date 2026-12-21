@@ -386,8 +386,11 @@ public sealed class SubagentRunTests {
     }
   }
 
-  [Fact]
-  public async Task DelegatedPrepassUsesTheChildBucketWithinTheLiveProviderScope() {
+  [Theory]
+  [InlineData("small", false)]
+  [InlineData("medium", false)]
+  [InlineData("large", true)]
+  public async Task DelegatedPrepassUsesTheChildBucketWithinTheLiveProviderScope(string bucket, bool pruneSkills) {
     var requests = new System.Collections.Concurrent.ConcurrentQueue<ScriptedRequest>();
     var client = new ScriptedChatClient(Route);
     var unused = new TestAgentTool("unused", (_, _, _) => Task.FromResult(new ToolOutput("unused", [])));
@@ -396,17 +399,17 @@ public sealed class SubagentRunTests {
     Guid excluded = await fixture.AddProviderAsync();
     var preferences = new PreferenceManager(fixture.Store);
     preferences.SetWorkingDirectory(fixture.DatabaseDirectory);
-    preferences.SetBucketModels(ModelBucket.Medium, [new(excluded, "gpt-5.9-terra"), new(allowed, "gpt-5.10-terra")]);
-    preferences.SetModelChoice(AuxiliaryModelPurpose.Title, ModelChoice.ForBucket(ModelBucket.Small));
+    preferences.SetBucketModels(ModelSelector.ParseBucket(bucket), [new(excluded, "gpt-5.9-terra"), new(allowed, "gpt-5.10-terra")]);
+    preferences.SetModelChoice(AuxiliaryModelPurpose.Title, ModelChoice.ForModel(allowed, "subagent-fixture"));
     preferences.SetModelChoice(AuxiliaryModelPurpose.Skills, ModelChoice.ForModel(allowed, "subagent-fixture"));
     string skillDirectory = Path.Combine(fixture.DatabaseDirectory, "skills", "route");
     Directory.CreateDirectory(skillDirectory);
-    await File.WriteAllTextAsync(Path.Combine(skillDirectory, "SKILL.md"),
-        "---\nname: route\ndescription: Route planning.\n---\n");
+    string skillPath = Path.Combine(skillDirectory, "SKILL.md");
+    await File.WriteAllTextAsync(skillPath, "---\nname: route\ndescription: Route planning.\n---\nSkill body.");
     using (var settle = new CancellationTokenSource(TestTimeout)) {
       while (true) {
         var resources = await fixture.Store.InstructionDiscovery.FindAsync(fixture.DatabaseDirectory, settle.Token);
-        if (resources.Skills.Count > 0 && resources.Index.Phase == InstructionResourceIndexPhase.Complete)
+        if (resources.Skills.Any(skill => skill.Path == skillPath) && resources.Index.Phase == InstructionResourceIndexPhase.Complete)
           break;
         await Task.Delay(25, settle.Token);
       }
@@ -425,10 +428,17 @@ public sealed class SubagentRunTests {
         request => request.Purpose == "pruning.skills" && request.LastUserText.Contains("parent mission", StringComparison.Ordinal)).Options!.ModelId);
     Assert.Equal("gpt-5.10-terra", Assert.Single(captured,
         request => request.Purpose == "title" && request.LastUserText == AssignmentTask).Options!.ModelId);
-    Assert.Equal("gpt-5.10-terra", Assert.Single(captured,
-        request => request.Purpose == "pruning.skills" && request.LastUserText.Contains(AssignmentTask, StringComparison.Ordinal)).Options!.ModelId);
-    Assert.Equal("gpt-5.10-terra", Assert.Single(captured,
-        request => request.Purpose == "conversation" && HasUserText(request, AssignmentTask)).Options!.ModelId);
+    var selectors = captured.Where(request => request.Purpose == "pruning.skills"
+        && request.LastUserText.Contains(AssignmentTask, StringComparison.Ordinal));
+    if (pruneSkills)
+      Assert.Equal("gpt-5.10-terra", Assert.Single(selectors).Options!.ModelId);
+    else
+      Assert.Empty(selectors);
+    var child = Assert.Single(captured, request => request.Purpose == "conversation" && HasUserText(request, AssignmentTask));
+    Assert.Equal("gpt-5.10-terra", child.Options!.ModelId);
+    var skills = Assert.Single(child.Messages, message => message.Text.Contains("Route planning.", StringComparison.Ordinal));
+    Assert.Contains(skillPath, skills.Text, StringComparison.Ordinal);
+    Assert.DoesNotContain("Skill body.", skills.Text, StringComparison.Ordinal);
 
     IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
       requests.Enqueue(request);
@@ -439,7 +449,7 @@ public sealed class SubagentRunTests {
       if (HasUserText(request, AssignmentTask))
         return TextUpdates([ChildReport], token);
       return HasResult(request, "bucket-child") ? Complete(token)
-          : ToolBatch(token, Delegate("bucket-child", AssignmentTask, bucket: "medium"));
+          : ToolBatch(token, Delegate("bucket-child", AssignmentTask, bucket: bucket));
     }
   }
 

@@ -261,8 +261,11 @@ public sealed class StartingContextPreparationTests {
     }
   }
 
-  [Fact]
-  public async Task InheritedSelectionReplacesToolAndInstructionPruningWhileSkillsStillPrune() {
+  [Theory]
+  [InlineData(false, false)]
+  [InlineData(true, false)]
+  [InlineData(true, true)]
+  public async Task InheritedSelectionKeepsToolsAndInstructionsSeparateFromSkillPolicy(bool includeAll, bool recovering) {
     string root = Path.Combine(Path.GetTempPath(), $"urd-context-{Guid.NewGuid():N}");
     string project = Path.Combine(root, "project");
     string packaged = Path.Combine(root, "packaged");
@@ -270,6 +273,8 @@ public sealed class StartingContextPreparationTests {
       string rootDocument = Write(project, "AGENTS.md", "Root rule.\n");
       string nestedDocument = Write(project, Path.Combine("nested", "AGENTS.md"), "Nested rule.\n");
       string skill = Write(project, "skills/local/SKILL.md", "---\nname: local\ndescription: Local skill.\n---\n");
+      Write(packaged, "local/SKILL.md", "---\nname: local\ndescription: Shadowed skill.\n---\n");
+      string ignored = Write(packaged, "other/SKILL.md", "---\nname: other\ndescription: Ignored skill.\n---\n");
       var auxiliary = new ScriptedChatClient(token => TextUpdates(["{\"keptIds\":[\"s1\"]}"], token));
       await using RunningParent parent = await RunningParent.StartAsync();
       var runner = new SessionLoop(parent.Fixture.Session.Recorder, _ => auxiliary, [], project);
@@ -284,24 +289,30 @@ public sealed class StartingContextPreparationTests {
       var builder = new StartingContextBuilder(tools,
           new InstructionResourceDiscovery(catalog, packaged));
       var preferences = new UserPreferences(project, null) {
-        ProtectedResources = new() { Tools = ["write"], Skills = [], Instructions = [] }
+        SourceIgnores = new() { Skills = [ignored] },
+        ProtectedResources = new() { Tools = ["write"], Skills = [ignored], Instructions = [] }
       };
       var inherited = new StartingContext([], [AgentToolDeclaration.Create(tools.ForFamily(ModelFamily.Anthropic)[0]),
           AgentToolDeclaration.Create(TestTool("parent_only"))]) { InstructionPaths = [rootDocument] };
 
       StartingContext context = await builder.PrepareAsync(
-          new(SessionKind.Subagent, ModelFamily.Google, project), Guid.NewGuid(),
-          preferences, new HashSet<string>(StringComparer.Ordinal), pruner, CancellationToken.None, inherited)
+          new(SessionKind.Subagent, ModelFamily.Google, project, IncludeAllSkills: includeAll), Guid.NewGuid(),
+          preferences, new HashSet<string>(StringComparer.Ordinal), recovering ? null : pruner, CancellationToken.None, inherited)
           .WaitAsync(TestTimeout);
 
       string text = string.Join("\n", context.Instructions.Select(message => message.Text));
       Assert.Contains("Root rule.", text, StringComparison.Ordinal);
       Assert.DoesNotContain("Nested rule.", text, StringComparison.Ordinal);
       Assert.Contains("Local skill.", text, StringComparison.Ordinal);
+      Assert.DoesNotContain("Shadowed skill.", text, StringComparison.Ordinal);
+      Assert.DoesNotContain("Ignored skill.", text, StringComparison.Ordinal);
       Assert.Equal(new[] { "read_file", "write_file" }, context.Tools.Select(tool => tool.Name));
       Assert.Equal(new[] { rootDocument }, context.InstructionPaths);
-      Assert.Equal(1, auxiliary.Calls);
-      Assert.All(statuses, status => Assert.Equal("skills", status.Category));
+      Assert.Equal(includeAll ? 0 : 1, auxiliary.Calls);
+      if (includeAll)
+        Assert.Empty(statuses);
+      else
+        Assert.All(statuses, status => Assert.Equal("skills", status.Category));
     } finally {
       if (Directory.Exists(root))
         Directory.Delete(root, recursive: true);

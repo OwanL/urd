@@ -30,8 +30,8 @@ internal sealed class StartingContextBuilder {
     return Compose(input, tools, cancellation);
   }
 
-  // An inherited context supplies tools and instructions. A cold resume without a pruner uses
-  // the normal non-model fallback: all tools and only protected skills and instructions.
+  // An inherited context supplies tools and instructions. Cold resumes use the non-model
+  // fallback for categories that would otherwise require a selector.
   internal async Task<StartingContext> PrepareAsync(
       StartingContextInput input,
       Guid boundaryId,
@@ -63,7 +63,7 @@ internal sealed class StartingContextBuilder {
     AIFunctionDeclaration[] toolCandidates = allTools
         .Where(tool => !selectedCapabilities.Contains(toolCatalog.CapabilityName(tool.Name)))
         .ToArray();
-    DiscoveredSkill[] skillCandidates = resources.Skills
+    DiscoveredSkill[]? skillCandidates = input.IncludeAllSkills ? null : resources.Skills
         .Where(skill => !protectedSkills.Contains(CanonicalPath(skill.Identity)))
         .ToArray();
     DiscoveredInstructionDocument[] instructionCandidates = resources.Instructions
@@ -73,14 +73,14 @@ internal sealed class StartingContextBuilder {
     string? indexWarning = IndexWarning(input.WorkingDirectory, resources.Index);
 
     int protectedToolCount = allTools.Length - toolCandidates.Length;
-    int protectedSkillCount = resources.Skills.Count - skillCandidates.Length;
     int protectedInstructionCount = resources.Instructions.Count - instructionCandidates.Length;
 
     // Start all live selectors before joining, even when one fails or is cancelled.
     var toolPruning = inherited is null ? pruner?.PruneAsync(toolCandidates, protectedToolCount, cancellation) : null;
     if (inherited is not null)
       selectedCapabilities.UnionWith(inherited.Tools.Select(tool => toolCatalog.CapabilityName(tool.Name)));
-    var skillPruning = pruner?.PruneAsync(skillCandidates, protectedSkillCount, cancellation, indexWarning);
+    var skillPruning = skillCandidates is null ? null
+        : pruner?.PruneAsync(skillCandidates, resources.Skills.Count - skillCandidates.Length, cancellation, indexWarning);
     var instructionPruning = inherited?.InstructionPaths is null
         ? pruner?.PruneAsync(instructionCandidates, protectedInstructionCount, cancellation, indexWarning) : null;
     if (inherited?.InstructionPaths is { } inheritedPaths)
@@ -101,7 +101,7 @@ internal sealed class StartingContextBuilder {
 
     var retainedSkillPaths = skillPruning?.Result.Retained
         .Select(skill => CanonicalPath(skill.Identity)).ToHashSet(pathComparer);
-    DiscoveredSkill[] retainedSkills = resources.Skills
+    var retainedSkills = input.IncludeAllSkills ? resources.Skills : resources.Skills
         .Where(skill => protectedSkills.Contains(CanonicalPath(skill.Identity))
             || retainedSkillPaths?.Contains(CanonicalPath(skill.Identity)) == true)
         .ToArray();

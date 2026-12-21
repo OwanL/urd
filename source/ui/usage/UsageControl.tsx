@@ -12,18 +12,18 @@ export function UsageControl({
   label,
   sessionId,
   range,
-  active = true,
+  active,
   busy = false,
-  refreshKey = 0,
+  refreshKey,
   pushed,
   class: className,
 }: {
   label: string;
   sessionId?: string;
   range?: UsageRange;
-  active?: boolean;
+  active: boolean;
   busy?: boolean;
-  refreshKey?: number | string;
+  refreshKey: number | string;
   pushed?: SessionMetricsValue | null | undefined;
   class?: string;
 }) {

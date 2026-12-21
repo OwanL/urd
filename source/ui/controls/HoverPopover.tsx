@@ -8,10 +8,9 @@ export function HoverPopover({
   label,
   surfaceLabel,
   class: className,
-  surfaceClass = "hover-popover",
+  surfaceClass,
   placement = "above",
   enabled = true,
-  tabIndex,
   onReveal,
   children,
   content,
@@ -19,10 +18,9 @@ export function HoverPopover({
   label: string;
   surfaceLabel: string;
   class: string;
-  surfaceClass?: string;
+  surfaceClass: string;
   placement?: PopoverPlacement;
   enabled?: boolean;
-  tabIndex?: number;
   onReveal?: () => void;
   children: ComponentChildren;
   content: ComponentChildren;
@@ -72,7 +70,6 @@ export function HoverPopover({
         ref={anchor}
         type="button"
         class={className}
-        tabIndex={tabIndex}
         aria-label={label}
         aria-haspopup="dialog"
         aria-controls={id}

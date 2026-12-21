@@ -5,15 +5,15 @@ import type { DraftPreview } from "./ToolDraftPresentation.ts";
 export function ToolDraftRow({
   children,
   draftEntryId,
-  preview = null,
-  continueBatch = false,
-  immediateHeader = false,
+  preview,
+  continueBatch,
+  immediateHeader,
 }: {
   children: ComponentChildren;
   draftEntryId: string;
-  preview?: DraftPreview | null;
-  continueBatch?: boolean;
-  immediateHeader?: boolean;
+  preview: DraftPreview | null;
+  continueBatch: boolean;
+  immediateHeader: boolean;
 }) {
   return (
     <div class="tool-call-motion" data-streaming-draft={draftEntryId}>
@@ -27,16 +27,12 @@ export function ToolDraftRow({
   );
 }
 
-export function ToolDraftPreview({
+function ToolDraftPreview({
   preview,
-  continueBatch = false,
-  className = "",
-  hidden = false,
+  continueBatch,
 }: {
   preview: DraftPreview;
-  continueBatch?: boolean;
-  className?: string;
-  hidden?: boolean;
+  continueBatch: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -59,11 +55,10 @@ export function ToolDraftPreview({
   return (
     <div
       ref={panel}
-      class={`tool-row-draft-preview ${className}`}
+      class="tool-row-draft-preview"
       data-live-height-preview=""
       data-preview-style={preview.style}
       data-continue-batch={continueBatch}
-      aria-hidden={hidden || undefined}
     >
       <div ref={content} class="tool-row-draft-preview-content" data-streaming-field="preview">
         {preview.style === "edit"

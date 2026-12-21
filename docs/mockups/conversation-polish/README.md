@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: preview only.** When you jump to a pending question, should you be able to [return to the passage you left](reading-trip.png) in one step? [A · current and B · with return](reading-return.png). No production changes or owner decision yet.
+**Resume here: no open design decision.** Keep scrolling back after a question. Saving a few scrolls isn’t enough to justify another action and state to manage. Continue only for a concrete problem with reading or interacting across a conversation. Don’t work through individual controls.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -113,7 +113,7 @@ Used the real workspace in the [style lab](../style-lab.md) with simulated activ
 
 The owner chose A. Keep a separate card for each agent. B’s more compact layout was a preview only. No production changes.
 
-## Returning after a question · 22 December 2026 · preview only
+## Returning after a question · 22 December 2026 · agreed, keep current
 
 While you’re checking which old links must stay open, Urd asks how long **new** ones should last. [The question arriving](../../../source/ui/tests/browser/UserQuestions.browser.ts#L357-L379) doesn’t move the conversation. Following the **?** on [Jump to latest](../../../source/ui/chat/transcript/TranscriptViewport.tsx#L1216-L1229) [replaces the saved reading position](../../../source/ui/sessions/transcript/TranscriptSync.ts#L312-L319). Answering preserves the draft, but finding the passage again means scrolling back through history.
 
@@ -124,6 +124,8 @@ Telegram Desktop [remembers the origin of a message jump](https://github.com/tel
 In two runs with the unmodified viewport at 390 × 710px, it took four Page Ups after answering to bring the earlier prompt back into view. That’s specific to this 16-turn [style lab](../style-lab.md) chat, not a benchmark. B used the [source position and pixel offset](../../../source/ui/chat/transcript/SourceGeometry.ts#L77-L119) to restore the passage to within 1px at unchanged widths, even after the row left the DOM.
 
 Checked question arrival, answering, draft retention and return in Chromium at 335px, 390px, 924px and 1280px. Also checked keyboard access, simulated touch, dismissal, a plain jump, a mid-paragraph return, a custom answer draft and returning after a resize. The fixture used synthetic questions and supplied the full history. Live streaming, remote reads, replaced history and physical phones weren’t tested.
+
+The owner rejected B. Readers can scroll back when they want to. A separate return action and saved position add too much complexity for too little benefit. No production changes.
 
 ## Cases
 
@@ -137,7 +139,7 @@ Checked question arrival, answering, draft retention and return in Chromium at 3
 | **4 · Composer** | **Agreed and shipped in source:** [D · closer](composer-closer.png) for draft and control spacing. **Agreed: keep [A](composer-effort.png)** so effort stays secondary to the model. **Agreed: keep [A’s cache-only tooltip](composer-context.png).** **Send/Stop: keep current.** The owner was happy with it. No alternatives previewed or changes made. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | **Agreed: keep current.** No production changes. | The owner is happy with the existing tabs. |
 | **6 · Subagents** | **Agreed: keep [A · separate cards](parallel-cards.png).** [Grouped rows](parallel-grouped.png) were previewed only. | Can you read the request, progress and pending question together? Keep activity inspectable, preserve reading position and distinguish work from questions for the user. |
-| **Reading after an interruption** | [A · Current and B · With return](reading-return.png). **Preview only.** | Can you answer a question and get back to the passage you left without losing a draft? |
+| **Reading after an interruption** | **Agreed: keep [A · current](reading-return.png).** Back to reading was a preview only. | Readers can scroll back after answering. |
 | **7 · Secondary surfaces** | Revisit only if a picker, popover or setting gets in the way of a real task. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |
 | **8 · Identity, optional** | Compare one restrained accent or signature detail against neutral. | Does it help recognition without competing with questions or warnings? Keeping neutral is valid. |
 

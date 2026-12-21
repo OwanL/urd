@@ -164,4 +164,7 @@ void test("the prompt opens editing without a floating action on mouse, touch or
   await touch.getByText("Example prompt").tap();
   const touchEditor = touch.getByRole("textbox", { name: "Edit message" });
   assert.equal(await touchEditor.evaluate((node) => getComputedStyle(node).fontSize), "16px");
+  const oneLine = (await touchEditor.boundingBox())!;
+  await touchEditor.fill("First line\nSecond line");
+  assert.ok((await touchEditor.boundingBox())!.height > oneLine.height, "grow on the second line");
 });

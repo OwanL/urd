@@ -2,6 +2,10 @@
   position: relative;
 }
 
+.editable-message:has(> .message-editor) {
+  padding-bottom: 12px;
+}
+
 /* Keep a native keyboard action without wrapping selectable text and links in a button. */
 .message-edit-action {
   position: absolute;
@@ -27,6 +31,7 @@
 
 .message-user.message-editor {
   width: 100%;
+  padding-block: 12px;
 }
 
 .message-editor textarea {
@@ -46,7 +51,7 @@
 
 @supports (field-sizing: content) {
   .message-editor textarea {
-    min-height: 2lh;
+    min-height: 1lh;
     field-sizing: content;
     resize: none;
   }
@@ -56,7 +61,7 @@
   display: flex;
   justify-content: flex-end;
   gap: 6px;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .message-editor-actions button {

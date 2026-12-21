@@ -1,3 +1,11 @@
+@font-face {
+  font-family: Inter;
+  /* Transcript layout waits for fonts. Deliver Inter with the stylesheet, not a second request. */
+  src: url("./fonts/inter-latin-wght-normal.woff2?inline") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
   --surface-page: #050505;
@@ -24,9 +32,8 @@
   --focus-on-accent: var(--surface-input);
   --danger: #e4a099;
   --warning: #d5b77d;
-  font:
-    13px/1.6 system-ui,
-    sans-serif;
+  --font-sans: Inter, system-ui, sans-serif;
+  font: 13px/1.6 var(--font-sans);
   color: var(--text-primary);
   background: var(--surface-page);
 }

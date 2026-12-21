@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: 1a · Typeface.** The owner likes the direction of the [first study](proposed.png). No production changes yet. Compare **Inter and Geist Sans** in the existing [style lab](../style-lab.md), holding size, colour, layout and content constant. Keep Current available. Recommend one face and stop for that decision.
+**Resume here: 1b · Type scale.** Keep Inter. Compare the current scale with a reading-first scale and, if useful, a denser alternative in the [style lab](../style-lab.md). Show the same answer, heading, code, tabs and composer at the same width. Keep colours, column width and controls fixed. Stop for the owner's decision.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -15,11 +15,21 @@
 
 [Current at capture](current.png) · [Proposed direction](proposed.png) — same 1200 × 765 Chromium workspace, scripted replies and four running agents. The CSS experiment combines Inter, larger prose, a 900px column, a dark prompt, quieter tabs and tighter rows. It shows a direction, not which change helped. Separate those decisions below. Narrow screens and interactions weren't tested in this study.
 
-## Cases · all open
+## 1a · Typeface · 21 December 2026
+
+[Same conversation at 13px](typeface.png) · [Enlarged details](typeface-detail.png). The style lab changed only the face. Current resolved to DejaVu Sans on this Linux host. Geist Sans was the tightest and gave the lowercase `l` a foot. Inter sat between the two in width. The difference at 13px was subtle.
+
+[Linear](https://linear.app/now/how-we-redesigned-the-linear-ui) uses Inter for most text. [T3 Code](https://github.com/pingdotgg/t3code/blob/8f37b79b83b989f5ccd16c069031a387119c9620/apps/web/src/appearanceFonts.ts#L13-L15) puts Apple system fonts before [bundled Inter](https://github.com/pingdotgg/t3code/blob/8f37b79b83b989f5ccd16c069031a387119c9620/apps/web/src/main.tsx#L5). The owner chose Inter first on all platforms rather than varying the default by OS.
+
+The production stylesheet carries the same 48 KB Latin variable font as the preview, with the [licence and source](../../../source/ui/public/THIRD-PARTY-NOTICES.txt) in the build. A separate slow font request held up the transcript's first layout in a Chromium fixture. Embedding the font avoids that wait, including for clients loading Urd over LAN. System fonts cover missing glyphs. Code stays monospace.
+
+Verified the production bundle, UI checks and unit tests. Isolated Chromium checks covered 335–1200px viewports, a 2× display scale, drafts, keyboard focus, reduced motion, reading position through appends and resize, Japanese fallback and a broken font. The initial separate-file prototype had a timing-test failure that passed on rerun; the final embedded build passed the full focused browser set. No physical phone, remote network or other OS was tested.
+
+## Cases
 
 | Case | What to try | What to judge |
 | --- | --- | --- |
-| **1a · Typeface** | Inter vs Geist Sans. Consider IBM Plex Sans only if neither fits. Use local assets with licences. | Read a paragraph; scan filenames, `0/O`, `1/l/I`, models and costs. Check fallback glyphs. Today's 13px `system-ui` resolves to DejaVu Sans on the Linux test host. |
+| **1a · Typeface** | Previewed system UI, Inter and Geist Sans. **Agreed and shipped in source: Inter** for UI and prose, including tool details. | Consistent letter widths and weights across platforms. No changes to size, spacing or code fonts. |
 | **1b · Type scale** | Start with 15px/1.55 prose and desktop input, 17px semibold headings, 13px controls and titles, 12px secondary text and tabular metrics, 13–14px monospace code. | Distinguish reading from operating. Compare a denser reading size if needed. Use named text roles, not a blanket root-size increase. Preserve hit targets and mobile input size. |
 | **2 · Reading width** | Compare a shared 900–1000px conversation/composer column with constraining prose alone. Aim for ~75–100 characters per line. Keep tabs full width. | Try long text, wide code, tables, diffs and images. Let technical content breathe. Avoid wasted margins on phones and in the VS Code sidebar. |
 | **3 · Surfaces** | Compare the `#a8a8a8` prompt with charcoal `#242424`. Try page `#0b0b0b`, controls `#141414`, text `#e5e5e5`, secondary `#a3a3a3`. | The speaker is clear without outshining the answer. Check focus, hover, disabled, pending, warning and failure states. Reserve colour for meaning. |

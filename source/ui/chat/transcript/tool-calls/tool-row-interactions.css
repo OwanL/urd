@@ -113,9 +113,7 @@
   overflow-wrap: anywhere;
 }
 .tool-inspection-markdown {
-  font:
-    12px/1.5 system-ui,
-    sans-serif;
+  font: 12px/1.5 var(--font-sans);
 }
 .tool-inspection-markdown > :first-child {
   margin-top: 0;
@@ -125,9 +123,7 @@
 }
 .tool-inspection-output pre.is-prose {
   padding: 8px 10px;
-  font:
-    12px/1.5 system-ui,
-    sans-serif;
+  font: 12px/1.5 var(--font-sans);
 }
 .tool-inspection-output pre.is-muted {
   padding: 2px 0;

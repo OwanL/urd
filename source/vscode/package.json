@@ -24,10 +24,7 @@
     }
   },
   "activationEvents": [
-    "onUri",
-    "onView:urd.workspace",
-    "onCommand:urd.open",
-    "onCommand:urd.chooseCopy"
+    "onUri"
   ],
   "main": "./extension.js",
   "files": [

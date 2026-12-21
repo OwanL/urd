@@ -15,7 +15,6 @@ test('manifest declares the webview sidebar, stable URI owner and UI-only runtim
   assert.equal(manifest.capabilities.untrustedWorkspaces.supported, false);
   assert.equal(manifest.capabilities.virtualWorkspaces.supported, false);
   assert.ok(manifest.activationEvents.includes('onUri'));
-  assert.ok(manifest.activationEvents.includes('onView:urd.workspace'));
   assert.equal(manifest.contributes.views.urd[0].id, 'urd.workspace');
   assert.equal(manifest.contributes.views.urd[0].type, 'webview');
   assert.ok(manifest.contributes.commands.some(command => command.command === 'urd.open'));

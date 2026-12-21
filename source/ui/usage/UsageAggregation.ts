@@ -117,7 +117,7 @@ export function usageSources(breakdown: readonly UsageBreakdown[]): UsageItem[] 
   return sortUsageItems(Array.from(sources.values()));
 }
 
-export function emptyUsageTotals(): UsageTotals {
+function emptyUsageTotals(): UsageTotals {
   return {
     costUsd: 0,
     requests: 0,

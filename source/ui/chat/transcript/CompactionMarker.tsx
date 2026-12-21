@@ -6,7 +6,7 @@ import type {
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import { useLatestRead } from "../useLatestRead.ts";
 
-export interface CompactionMarkerProps {
+interface CompactionMarkerProps {
   client: SessionClient;
   sessionId: string;
   entry: TranscriptEntryRef;

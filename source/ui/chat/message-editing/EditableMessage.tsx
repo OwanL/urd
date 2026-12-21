@@ -17,7 +17,7 @@ import { imageLimitError, imageModelError, maxUserImages } from "../user-images/
 import type { ImageUploads } from "../user-images/useImageUploads.ts";
 import "./message-editing.css";
 
-export interface MessageEditingContextValue {
+interface MessageEditingContextValue {
   controller: MessageEditing;
   sessionId: string;
   draft: MessageEditDraft | undefined;

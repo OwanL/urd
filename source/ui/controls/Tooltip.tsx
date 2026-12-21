@@ -4,7 +4,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState } from "preact/ho
 import { Popover } from "./Popover.tsx";
 import type { PopoverPlacement } from "./PopoverGeometry.ts";
 
-export interface TooltipProps {
+interface TooltipProps {
   content: ComponentChildren;
   children: VNode;
   disabled?: boolean;

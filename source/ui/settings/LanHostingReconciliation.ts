@@ -16,7 +16,7 @@ export interface HostingDisplay {
 }
 
 // One token per read or command; a later one supersedes earlier outcomes.
-export type Acknowledgement = number;
+type Acknowledgement = number;
 
 // True when an outcome from this token may still be applied.
 export function acknowledged(observed: Acknowledgement, current: Acknowledgement): boolean {

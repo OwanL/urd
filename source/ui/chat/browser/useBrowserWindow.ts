@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 type DockEdge = "top" | "bottom" | "left" | "right";
-export type BrowserWindowMode = "floating" | DockEdge | "maximized";
+type BrowserWindowMode = "floating" | DockEdge | "maximized";
 export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 export const dividerEdge = { left: "e", right: "w", top: "s", bottom: "n" } as const;
 

@@ -5,7 +5,7 @@ type Breakdown = NonNullable<SessionWorkingTime["breakdown"]>;
 type Part = Breakdown["completed"][number];
 type GroupKey = WorkingTimeCategory | "compaction";
 
-export interface WorkingTimeRow {
+interface WorkingTimeRow {
   key: string;
   label: string;
   milliseconds: number;

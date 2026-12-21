@@ -15,7 +15,7 @@ export type SourceChange =
   | SourceSelection
   | SavedSourcePathRule
   | { filename: string; ignored: boolean };
-export type SourceCheck = boolean | "mixed";
+type SourceCheck = boolean | "mixed";
 
 function slashes(path: string): string {
   return /^[a-z]:/i.test(path) || /^(?:\\\\|\/\/)/.test(path) ? path.replaceAll("\\", "/") : path;

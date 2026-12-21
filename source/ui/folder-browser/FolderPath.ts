@@ -1,4 +1,4 @@
-export interface FolderBreadcrumb {
+interface FolderBreadcrumb {
   name: string;
   path: string;
 }

@@ -1,4 +1,4 @@
-export interface ComposerSubmissionState {
+interface ComposerSubmissionState {
   readonly action: "send" | "continue" | null;
   readonly label: "Send" | "Continue";
 }

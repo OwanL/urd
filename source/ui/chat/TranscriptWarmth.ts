@@ -11,11 +11,10 @@ export const Warmth = {
 } as const;
 
 export type WarmthPriority = (typeof Warmth)[keyof typeof Warmth];
-export type ScrollDirection = TranscriptScrollDirection;
 type Observer = (
   priority: WarmthPriority,
   distance: number,
-  direction: ScrollDirection | null,
+  direction: TranscriptScrollDirection | null,
   height: number,
 ) => void;
 

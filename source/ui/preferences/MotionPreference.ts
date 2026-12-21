@@ -4,7 +4,7 @@ const systemQuery = "(prefers-reduced-motion: reduce)";
 const reducedMotionAttribute = "data-reduced-motion";
 let alwaysAnimate = false;
 
-export function applyMotionPreference(enabled: boolean) {
+function applyMotionPreference(enabled: boolean) {
   alwaysAnimate = enabled;
   document.documentElement.toggleAttribute(
     reducedMotionAttribute,

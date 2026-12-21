@@ -66,7 +66,7 @@ import { useLiveTranscriptMotion } from "./useLiveTranscriptMotion.ts";
 import { ToolHandoffBoundary } from "./ToolHandoffBoundary.tsx";
 import "./transcript.css";
 
-export interface TranscriptViewportProps {
+interface TranscriptViewportProps {
   client: SessionClient;
   sessionId: string;
   window: TranscriptWindow | null;

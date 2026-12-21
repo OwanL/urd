@@ -33,6 +33,10 @@
   --danger: #e4a099;
   --warning: #d5b77d;
   --font-sans: Inter, system-ui, sans-serif;
+  --font-size-reading: 15px;
+  --line-height-reading: 1.55;
+  --font-size-control: 13px;
+  --font-size-secondary: 12px;
   font: 13px/1.6 var(--font-sans);
   color: var(--text-primary);
   background: var(--surface-page);

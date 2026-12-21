@@ -1,3 +1,17 @@
+.message .transcript-markdown {
+  font-size: var(--font-size-reading);
+  line-height: var(--line-height-reading);
+}
+
+.message .transcript-markdown h2 {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.message .transcript-markdown code {
+  font-size: 13px;
+}
+
 .message-user .transcript-markdown > :last-child {
   margin-bottom: 0;
 }

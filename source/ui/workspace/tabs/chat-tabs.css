@@ -102,7 +102,7 @@
   background: transparent;
   color: inherit;
   text-align: left;
-  font-size: 12px;
+  font-size: var(--font-size-control);
   user-select: none;
 }
 

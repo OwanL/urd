@@ -50,7 +50,10 @@ function Fixture() {
           position={undefined}
           target={{ kind: "tail" }}
           onPositionChange={() => {}}
-          onSeek={() => {}}
+          onSeek={(target) => {
+            // The latest row may be outside the mounted range after a resize.
+            if (target.kind === "tail") setCurrent(history(count));
+          }}
           onApplied={setApplied}
           onIncomplete={() => {}}
           validateViewport={() => true}

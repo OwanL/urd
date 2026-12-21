@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: 1b · Type scale.** Keep Inter. Compare the current scale with a reading-first scale and, if useful, a denser alternative in the [style lab](../style-lab.md). Show the same answer, heading, code, tabs and composer at the same width. Keep colours, column width and controls fixed. Stop for the owner's decision.
+**Paused for a build. Resume when asked: 2 · Reading width.** Keep Inter and the 15px reading scale. Compare the current full width with a shared column and a prose-only limit in the [style lab](../style-lab.md). Include a wide code block or table. Keep tabs full width and colours unchanged. Stop for the owner's decision.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -25,12 +25,20 @@ The production stylesheet carries the same 48 KB Latin variable font as the prev
 
 Verified the production bundle, UI checks and unit tests. Isolated Chromium checks covered 335–1200px viewports, a 2× display scale, drafts, keyboard focus, reduced motion, reading position through appends and resize, Japanese fallback and a broken font. The initial separate-file prototype had a timing-test failure that passed on rerun; the final embedded build passed the full focused browser set. No physical phone, remote network or other OS was tested.
 
+## 1b · Type scale · 21 December 2026
+
+[Before · 13px](scale-before.png) · [After · 15px](scale-after.png). Same 772px-wide workspace and draft. The owner chose the larger of the two alternatives for readability. The paragraph after the code takes two lines instead of one. The 15px implementation matched the approved preview pixel for pixel in Chromium at 772px and 390px. Touch input stays at 16px.
+
+The larger rows exposed a fixture assumption: after a resize, the latest row need not still be mounted. The viewport fixture now answers a tail seek instead of ignoring it, as the real session does. No navigation behaviour changed. UI checks, unit tests, the production bundle and focused Chromium checks passed, including Jump to latest and reading-anchor tests with an isolated server.
+
+Separate follow-up: at 390px with a coarse pointer, **Edit message** can cover the reply time at all three sizes, including the previous default. Not changed here.
+
 ## Cases
 
 | Case | What to try | What to judge |
 | --- | --- | --- |
 | **1a · Typeface** | Previewed system UI, Inter and Geist Sans. **Agreed and shipped in source: Inter** for UI and prose, including tool details. | Consistent letter widths and weights across platforms. No changes to size, spacing or code fonts. |
-| **1b · Type scale** | Start with 15px/1.55 prose and desktop input, 17px semibold headings, 13px controls and titles, 12px secondary text and tabular metrics, 13–14px monospace code. | Distinguish reading from operating. Compare a denser reading size if needed. Use named text roles, not a blanket root-size increase. Preserve hit targets and mobile input size. |
+| **1b · Type scale** | Previewed 13px, 14px and 15px. **Agreed and shipped in source: 15px/1.55** for conversation prose and desktop drafts, 17px semibold H2, 13px monospace code. | Tab titles and composer model 13px; reasoning and session metrics 12px. No root-size or hit-target change. |
 | **2 · Reading width** | Compare a shared 900–1000px conversation/composer column with constraining prose alone. Aim for ~75–100 characters per line. Keep tabs full width. | Try long text, wide code, tables, diffs and images. Let technical content breathe. Avoid wasted margins on phones and in the VS Code sidebar. |
 | **3 · Surfaces** | Compare the `#a8a8a8` prompt with charcoal `#242424`. Try page `#0b0b0b`, controls `#141414`, text `#e5e5e5`, secondary `#a3a3a3`. | The speaker is clear without outshining the answer. Check focus, hover, disabled, pending, warning and failure states. Reserve colour for meaning. |
 | **4 · Composer** | Refine input insets, model/effort alignment, accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |

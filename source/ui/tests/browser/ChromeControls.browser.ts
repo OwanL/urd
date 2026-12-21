@@ -204,7 +204,7 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
         const style = getComputedStyle(element);
         return [style.fontSize, style.fontWeight, style.textTransform];
       }),
-      ["11px", "300", "lowercase"],
+      ["12px", "300", "lowercase"],
     );
     await reasoning.press("ArrowDown");
     const menu = page.getByRole("listbox", { name: "Reasoning effort" });

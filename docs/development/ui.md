@@ -74,8 +74,10 @@ When the row cannot fit the session indicators, they move into More without disp
 reasoning or the play/stop control. There is no separate accounting footer. The conversation uses the
 available workspace width. Composer model and reasoning controls read as one phrase with a
 word-sized gap and no chevrons, but retain independent menus, hover and keyboard focus.
-The model is 12px; reasoning is lowercase, 11px and light-weight. Their existing 30px desktop
-and 38px coarse-pointer targets remain. The composer shows only the model name in its trigger;
+Conversation prose and fine-pointer drafts use 15px Inter at 1.55 line height. Coarse-pointer
+drafts stay at 16px. Tab titles and the composer model are 13px; session metrics and reasoning
+are 12px. Reasoning stays lowercase and light-weight. Model and reasoning keep their 30px desktop
+and 38px coarse-pointer targets. The composer shows only the model name in its trigger;
 hover or focus reveals the provider. Non-composer selector triggers are unchanged.
 The model picker shows model names, persistent provider labels and one selection check.
 A compact whole-row hover or keyboard popout shows only Input, Output, Cache and Images, without

@@ -51,6 +51,12 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border-subtle) transparent;
 }
+@media (pointer: fine) {
+  .composer-input {
+    font-size: var(--font-size-reading);
+    line-height: var(--line-height-reading);
+  }
+}
 @media (pointer: coarse) {
   .composer-input {
     font-size: 16px;
@@ -107,10 +113,11 @@
 .composer-selections .model-picker-trigger,
 .composer-model-label {
   color: #bcbcbc;
+  font-size: var(--font-size-control);
 }
 .composer-selections .reasoning-picker-trigger,
 .composer-effort-label {
-  font-size: 11px;
+  font-size: var(--font-size-secondary);
   font-weight: 300;
 }
 .composer-selections .reasoning-picker-trigger > span,
@@ -125,7 +132,6 @@
 }
 .composer-model-label {
   max-width: min(24rem, 46vw);
-  font-size: 12px;
 }
 .composer-effort-label {
   flex: none;
@@ -154,6 +160,7 @@
 .composer-accounting .session-usage-control {
   padding-inline: 5px;
   min-height: 30px;
+  font-size: var(--font-size-secondary);
 }
 .session-indicators {
   display: flex;
@@ -173,7 +180,7 @@
   border-radius: var(--radius-5);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--font-size-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -281,10 +288,6 @@
 }
 .composer-overflow-popover .session-indicator-name {
   display: inline;
-}
-.composer-overflow-popover .session-indicator,
-.composer-overflow-popover .composer-accounting .usage-control {
-  font-size: 12px;
 }
 .composer-activity-trigger {
   display: none;

@@ -7,7 +7,6 @@ internal sealed class CancelPendingCallsTool(PendingToolCalls pending) : AgentTo
   internal override BackgroundOption BackgroundOption => BackgroundOption.Ignored;
 
   public override string Name => "cancel_pending_calls";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => """
     Request cancellation of all pending background tool calls in this session except this call.
     This acknowledges requests, not completed cleanup or rollback; calls may already have had partial effects.

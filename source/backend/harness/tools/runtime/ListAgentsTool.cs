@@ -7,7 +7,6 @@ internal sealed class ListAgentsTool : HarnessTool {
   internal override BackgroundOption BackgroundOption => BackgroundOption.Ignored;
 
   public override string Name => "list_agents";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => "List live agents, their states and parent titles. The calling agent is marked (you). Placeholder titles are not addressable.";
   public override JsonElement ParametersSchema { get; } = ToolSchema.Parse("""
     {

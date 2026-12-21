@@ -8,7 +8,6 @@ namespace Urd.Core.Tools;
 // and may never be answered; with wake true it blocks unless background is requested.
 internal sealed class AskAgentTool : HarnessTool {
   public override string Name => "ask_agent";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description =>
       "Use when you need information, clarification or a decision from another agent to proceed, " +
       "or to challenge an assumption that could materially affect their work. " +

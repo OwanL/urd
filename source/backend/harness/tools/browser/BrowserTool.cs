@@ -18,7 +18,6 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
   private readonly BrowserSnapshots snapshots = new();
 
   public override string Name => "browser";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => """
     Drive this session's pages in shared headless Chromium. The user can watch or interact with
     the same live page via Join browser in chat. Share a live page in chat with

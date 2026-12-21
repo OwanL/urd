@@ -47,7 +47,6 @@ public sealed class HarnessToolTests {
   private sealed class InspectTool : HarnessTool {
     public override string Name => "inspect_session";
     public override string Description => "Inspect the calling session.";
-    public override ToolRelevance RelevantWhen => ToolRelevance.Always;
     public override JsonElement ParametersSchema { get; } = JsonSerializer.SerializeToElement(new { type = "object" });
     internal HarnessToolContext? Context { get; private set; }
     internal SessionRecord? Caller { get; private set; }

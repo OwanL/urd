@@ -7,7 +7,6 @@ namespace Urd.Core.Harness.Mcp;
 
 internal sealed class RemoteMcpAgentTool(IRemoteMcpTools remote, SavedMcpTool saved) : AgentTool {
   public override string Name { get; } = ModelName(saved);
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description { get; } = $"MCP server {Limit(saved.ServerName, 120)}: {Limit(saved.Tool.Description ?? saved.Tool.Title ?? saved.Tool.Name, 880)}";
   public override JsonElement ParametersSchema => saved.Tool.InputSchema;
   internal override bool RequiresWorkingDirectory => false;

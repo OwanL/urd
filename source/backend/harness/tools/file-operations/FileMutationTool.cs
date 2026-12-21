@@ -3,7 +3,6 @@ using System.Text.Json;
 namespace Urd.Core.Tools;
 
 internal abstract class FileMutationTool<TChange>(FileMutationQueue files) : AgentTool {
-  public sealed override ToolRelevance RelevantWhen => ToolRelevance.Always;
   internal sealed override BackgroundOption BackgroundOption => BackgroundOption.Ignored;
   internal sealed override ToolOutput CancelledBeforeStart => FileSaveResult.Interrupted;
 

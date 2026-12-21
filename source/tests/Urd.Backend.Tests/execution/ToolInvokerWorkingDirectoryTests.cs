@@ -78,7 +78,6 @@ public sealed class ToolInvokerWorkingDirectoryTests {
     private static readonly JsonElement schema = JsonSerializer.SerializeToElement(new { type = "object" });
 
     public override string Name => "optional_folder";
-    public override ToolRelevance RelevantWhen => ToolRelevance.Always;
     public override string Description => "Test tool";
     public override JsonElement ParametersSchema => schema;
     internal override bool RequiresWorkingDirectory => false;

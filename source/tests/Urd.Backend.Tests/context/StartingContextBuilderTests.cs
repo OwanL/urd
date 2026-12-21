@@ -128,7 +128,6 @@ public sealed class StartingContextBuilderTests {
   private sealed class TestTool(string name) : AgentTool {
     public override string Name => name;
     public override string Description => "Starting-context fixture";
-    public override ToolRelevance RelevantWhen => ToolRelevance.Always;
     public override JsonElement ParametersSchema => JsonSerializer.SerializeToElement(new {
       type = "object",
       properties = new { value = new { type = "string" } },

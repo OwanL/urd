@@ -5,7 +5,6 @@ namespace Urd.Core.Tools;
 // Runs one finite shell call; a completed shell may leave servers owned by the chat.
 internal sealed class BashTool(IChatProcesses processes, IReadOnlyDictionary<string, string> environment) : AgentTool {
   public override string Name => "bash";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => $"""
     Run a {(OperatingSystem.IsWindows() ? "Git Bash" : "Bash")} command in the working directory, including directory listings and scoped file searches.
     Commands time out after {BashCommand.DefaultTimeoutSeconds} seconds by default. For longer commands, set timeoutSeconds (maximum {BashCommand.MaximumTimeoutSeconds}).

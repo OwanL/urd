@@ -6,7 +6,6 @@ internal sealed class SubagentTool : HarnessTool {
   internal const string ToolName = "subagent";
 
   public override string Name => ToolName;
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => "Delegate a self-contained task to a fresh agent and return its final report.";
   public override JsonElement ParametersSchema { get; } = ToolSchema.Parse("""
     {

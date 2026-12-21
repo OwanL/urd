@@ -137,7 +137,6 @@ public sealed class AskAgentSchedulingTests {
   // A stand-in harness tool that records the calling context, including the decided mode.
   private sealed class ModeProbeTool : HarnessTool {
     public override string Name => "probe";
-    public override ToolRelevance RelevantWhen => ToolRelevance.Always;
     public override string Description => "Probe the harness context.";
     public override JsonElement ParametersSchema { get; } = JsonSerializer.SerializeToElement(new { type = "object" });
 

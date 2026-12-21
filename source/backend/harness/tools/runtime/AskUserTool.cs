@@ -5,7 +5,6 @@ namespace Urd.Core.Tools;
 
 internal sealed class AskUserTool(IUserQuestions userQuestions) : HarnessTool {
   public override string Name => "ask_user";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => "Ask the user one focused question and return their answer verbatim.";
   public override JsonElement ParametersSchema { get; } = ToolSchema.Parse("""
     {

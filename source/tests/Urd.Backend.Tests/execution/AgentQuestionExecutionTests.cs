@@ -545,7 +545,6 @@ public sealed class AgentQuestionExecutionTests {
     internal TaskCompletionSource? CleanupRelease { get; set; }
     public override string Name => "question_probe";
     public override string Description => "Capture a request context.";
-    public override ToolRelevance RelevantWhen => ToolRelevance.Always;
     public override JsonElement ParametersSchema { get; } = JsonSerializer.SerializeToElement(new { type = "object" });
 
     public override async Task<ToolOutput> RunAsync(JsonElement arguments, HarnessToolContext context, CancellationToken cancellation) {

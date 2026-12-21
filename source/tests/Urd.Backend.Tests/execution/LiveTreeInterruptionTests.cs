@@ -377,7 +377,6 @@ public sealed class LiveTreeInterruptionTests {
   private sealed class HoldDelegationTool(CancellationToken separateCancellation) : HarnessTool {
     public override string Name => "hold_delegation";
     public override string Description => "Runs a fixture child with separate cancellation.";
-    public override ToolRelevance RelevantWhen => ToolRelevance.Always;
     public override JsonElement ParametersSchema { get; } = JsonSerializer.SerializeToElement(new { type = "object" });
 
     public override async Task<ToolOutput> RunAsync(JsonElement arguments, HarnessToolContext context,

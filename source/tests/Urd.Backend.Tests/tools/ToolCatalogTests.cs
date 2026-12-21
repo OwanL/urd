@@ -30,6 +30,24 @@ public sealed class ToolCatalogTests {
   }
 
   [Fact]
+  public async Task DeclarationsKeepTheBuiltInToolDescriptions() {
+    if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+      return;
+    await using IChatProcesses processes = OperatingSystem.IsWindows()
+        ? new ChatProcesses(new GitBash()) : new LinuxChatProcesses("/bin/bash");
+    var files = new FileMutationQueue();
+    var pending = new PendingToolCalls();
+    AgentTool[] tools = [
+      new BashTool(processes, new Dictionary<string, string>()),
+      new ReadTool(files), new WriteTool(files), new EditTool(files),
+      new ListPendingCallsTool(pending), new CancelPendingCallsTool(pending)
+    ];
+
+    foreach (AgentTool tool in tools)
+      Assert.Equal(tool.Description, AgentToolDeclaration.Create(tool).Description);
+  }
+
+  [Fact]
   public async Task RestoresOnlyKnownPreviousToolDeclarations() {
     await using var browser = new WebBrowser();
     var pending = new PendingToolCalls();
@@ -106,7 +124,6 @@ public sealed class ToolCatalogTests {
   private sealed class TestTool(string name) : AgentTool {
     public override string Name => name;
     public override string Description => "Catalog fixture";
-    public override ToolRelevance RelevantWhen => ToolRelevance.Always;
     public override JsonElement ParametersSchema => JsonSerializer.SerializeToElement(new { type = "object" });
     public override Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) =>
       Task.FromResult(new ToolOutput("unused", []));

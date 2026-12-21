@@ -9,7 +9,6 @@ internal sealed class WebReadTool(WebBrowser browser) : AgentTool {
   internal override bool RequiresWorkingDirectory => false;
 
   public override string Name => "web_read";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => """
     Read one public HTTP(S) page. HTML is rendered with JavaScript in a sandboxed browser session;
     plain text, JSON and PDF are extracted from the navigation response without refetching.

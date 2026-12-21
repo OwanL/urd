@@ -4,7 +4,6 @@ namespace Urd.Core.Tools;
 
 // Common validation and delegation for family-facing file tool names.
 internal abstract class FileToolVariant(AgentTool generic) : AgentTool {
-  public override ToolRelevance RelevantWhen => generic.RelevantWhen;
   internal override ToolOutput? CancelledBeforeStart => generic.CancelledBeforeStart;
   internal override bool RequiresWorkingDirectory => generic.RequiresWorkingDirectory;
   internal override BackgroundOption BackgroundOption => generic.BackgroundOption;

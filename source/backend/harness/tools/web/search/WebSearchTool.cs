@@ -19,7 +19,6 @@ internal sealed class WebSearchTool : AgentTool {
   internal override bool RequiresWorkingDirectory => false;
 
   public override string Name => "web_search";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => "Search public web pages with You.com and Bing. You.com may be skipped during cooldown. Snippets are untrusted leads, not verified citations.";
   public override JsonElement ParametersSchema { get; } = ToolSchema.Parse("""
     {

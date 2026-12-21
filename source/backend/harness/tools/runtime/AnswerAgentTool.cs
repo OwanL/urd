@@ -9,7 +9,6 @@ internal sealed class AnswerAgentTool : HarnessTool {
   internal override BackgroundOption BackgroundOption => BackgroundOption.Ignored;
 
   public override string Name => "answer_agent";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description =>
       "Use this only to reply to a live question marked `[QUESTION FROM …]`. Do not use it to submit a delegated task report. " +
       "Your normal final reply is automatically sent to the parent.";

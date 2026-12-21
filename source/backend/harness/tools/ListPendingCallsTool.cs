@@ -13,7 +13,6 @@ internal sealed class ListPendingCallsTool(PendingToolCalls pending) : AgentTool
   internal override BackgroundOption BackgroundOption => BackgroundOption.Ignored;
 
   public override string Name => "list_pending_calls";
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => """
     List pending background tool calls in this session by ID and elapsed seconds. Only requested cancellations are flagged.
     Use only when knowing what is pending affects your next action and you cannot tell from the calls and results already in context.

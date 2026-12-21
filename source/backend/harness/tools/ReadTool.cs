@@ -21,7 +21,6 @@ internal sealed class ReadTool : AgentTool {
   internal override BackgroundOption BackgroundOption => BackgroundOption.Ignored;
 
   public override string Name => definition.Name;
-  public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => definition.Description;
   public override JsonElement ParametersSchema => definition.Schema;
 

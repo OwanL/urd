@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: 3b · Other surfaces.** Compare the current page background with a slightly lighter one in the [style lab](../style-lab.md). Keep the softer light grey user messages, controls, text and layout unchanged. Stop for the owner's decision.
+**Resume here: Message editing · Submitting an edit.** Keep click or tap on the message body. Review what happens to later conversation history before changing the editor layout. Return to 3b afterwards.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -47,7 +47,13 @@ The owner chose to keep full width. Long lines are possible in a wide browser, b
 
 The transcript matched the softer preview pixel for pixel in Chromium at 390px, 456px and 840px. Checked keyboard focus, forced colours, cancelling an edit and retaining the composer draft. UI checks, unit tests, focused editor browser tests and the production UI build passed.
 
-The separate touch overlap noted in 1b can also obscure the first line of a reply at 390px. Reproduced with both the original and softer greys. Not changed here.
+The touch overlap noted in 1b also obscured the first line of a reply at 390px with both greys. Addressed separately below.
+
+## Message editing · 22 December 2026
+
+1. **Opening an edit · agreed and shipped in source.** [Before and after](edit-label.png). The floating **Edit message** label covered the next reply on phones and on hover in narrow windows. The owner chose to remove it on both desktop and touch rather than add a pencil beside each message. Click or tap the message as before. Tab outlines it; Enter or Space opens the editor. No change to saving. The transcript matched the [style lab](../style-lab.md) preview in Chromium at 335px and 390px with simulated touch and at 455px and 1200px with a mouse. Checked focus return, forced colours, drag selection and composer draft preservation. UI checks, unit tests, focused browser tests and the production UI build passed.
+2. **Submitting an edit.** Even an unchanged message can enable **Save**. Enter and Save stop active work, replace the selected message and all later conversation history, and start another reply. There is no undo. Review that risk separately from how the editor opens. See [current behaviour](../../features/transcript.md#work-and-replies) and [history replacement](../../../source/backend/harness/storage/messages/MessageEditStorage.cs).
+3. **Writing the edit.** In the 456px fixture the field narrowed from 224px to 121px as the text was shortened. Check stable width, long messages, attachments, mobile keyboard space, focus on cancellation and preservation of the separate composer draft.
 
 ## Cases
 

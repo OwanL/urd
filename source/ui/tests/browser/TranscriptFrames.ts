@@ -94,15 +94,11 @@ export async function recordTranscriptFrames(page: Page, options?: { recordMissi
             )
               return [];
             if (rect.top >= bounds.bottom) return [];
-            // Appending can disable edit actions without changing the transcript content.
-            const text = row.querySelector(".message-edit-action")
-              ? row.innerText.replace(/\n{2}Edit message(?=\n|$)/, "")
-              : row.innerText;
             return [
               {
                 id: row.dataset.transcriptRow!,
                 block: row.dataset.transcriptBlock!,
-                text,
+                text: row.innerText,
                 top: rect.top - bounds.top,
                 height: rect.height,
                 titles: Array.from(row.querySelectorAll<HTMLElement>(".subagent-title"), (title) =>

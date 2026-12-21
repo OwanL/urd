@@ -63,7 +63,7 @@ void test("composition keys leave a valid edit open until Enter saves it once", 
   assert.deepEqual(saves, ["雪\n"]);
 });
 
-void test("the edit action follows the prompt, not the empty transcript row", async (t) => {
+void test("the prompt opens editing without a floating action on mouse, touch or keyboard", async (t) => {
   const url = await fixture.url();
   const page = await fixture.newPage(t, { viewport: { width: 1200, height: 400 } });
   await page.goto(url);
@@ -79,27 +79,22 @@ void test("the edit action follows the prompt, not the empty transcript row", as
   });
   const bubble = (await prompt.boundingBox())!;
   const edit = page.getByRole("button", { name: "Edit message" });
-  const opacity = () => edit.evaluate((button) => getComputedStyle(button).opacity);
-
-  await page.mouse.move(bubble.x / 2, bubble.y + bubble.height / 2);
-  assert.equal(await opacity(), "0", "blank row space does not reveal the edit action");
-  const action = (await edit.boundingBox())!;
-  const x = action.x + action.width / 2;
-  const y = action.y + action.height / 2;
-  await page.mouse.move(x, y);
-  assert.equal(await opacity(), "0", "the hidden action cannot be hit by the pointer");
-
-  await page.mouse.move(x, bubble.y + bubble.height / 2);
-  assert.equal(await opacity(), "1");
-  await page.mouse.move(x, y, { steps: 10 });
-  assert.equal(await opacity(), "1", "the action stays visible while moving onto it");
-  await page.mouse.click(x, y);
-  await page.getByRole("textbox", { name: "Edit message" }).waitFor();
-
+  const editor = page.getByRole("textbox", { name: "Edit message" });
+  await page.mouse.click(bubble.x / 2, bubble.y + bubble.height / 2);
+  assert.equal(await editor.count(), 0, "blank row space does not open the editor");
+  await prompt.hover();
+  assert.equal(await edit.evaluate((button) => getComputedStyle(button).opacity), "0");
+  await prompt.click();
+  await editor.waitFor();
   await page.keyboard.press("Escape");
-  await page.waitForFunction(() => document.activeElement?.textContent === "Edit message");
-  assert.equal(await opacity(), "1", "the keyboard-focused action stays visible");
-  await page.keyboard.press("Enter");
+  await prompt.waitFor();
+  assert.ok(await edit.evaluate((button) => button === document.activeElement));
+
+  await page.getByRole("button", { name: "Toggle row" }).press("Tab");
+  assert.ok(await edit.evaluate((button) => button === document.activeElement));
+  assert.notEqual(await prompt.evaluate((node) => getComputedStyle(node).outlineStyle), "none");
+  assert.deepEqual(await prompt.boundingBox(), bubble);
+  await page.keyboard.press("Space");
   await page.getByRole("textbox", { name: "Edit message" }).waitFor();
   await page.getByRole("button", { name: "Toggle row" }).click();
   await page.getByRole("textbox", { name: "Outside editor" }).focus();
@@ -145,7 +140,7 @@ void test("the edit action follows the prompt, not the empty transcript row", as
   const touch = await fixture.newPage(t, { viewport: { width: 400, height: 400 }, hasTouch: true });
   await touch.goto(url);
   const touchEdit = touch.getByRole("button", { name: "Edit message" });
-  assert.equal(await touchEdit.evaluate((button) => getComputedStyle(button).opacity), "1");
-  await touchEdit.tap();
+  assert.equal(await touchEdit.evaluate((button) => getComputedStyle(button).opacity), "0");
+  await touch.getByText("Example prompt").tap();
   await touch.getByRole("textbox", { name: "Edit message" }).waitFor();
 });

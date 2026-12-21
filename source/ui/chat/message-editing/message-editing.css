@@ -2,24 +2,22 @@
   position: relative;
 }
 
+/* Keep a native keyboard action without wrapping selectable text and links in a button. */
 .message-edit-action {
   position: absolute;
-  top: 100%;
-  right: 4px;
-  padding: 2px 5px;
+  top: 0;
+  right: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
   border: 0;
-  background: var(--surface-popover);
-  color: var(--text-secondary);
-  font-size: 11px;
   opacity: 0;
   pointer-events: none;
 }
 
-.editable-message:has(> .message-user:hover) > .message-edit-action,
-.editable-message:focus-within > .message-edit-action,
-.message-edit-action:hover {
-  opacity: 1;
-  pointer-events: auto;
+.editable-message:has(> .message-edit-action:focus-visible) > .message-user {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
 }
 
 .message-edit-action:disabled {
@@ -73,11 +71,4 @@
 
 .message-editor [role="status"]:empty {
   display: none;
-}
-
-@media (hover: none) {
-  .message-edit-action {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }

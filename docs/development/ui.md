@@ -256,13 +256,15 @@ anchored pages. Closing an idle chat from its tab permanently deletes its backen
 closing the browser does not. Components and effects stay with their feature; hooks are
 extracted for actual responsibilities, not a state framework.
 
-Click a user message, or focus its Edit message action, to edit inline. Enter/Save stops
-current work, awaits cleanup, replaces that message and the later conversation, then starts
-a response with the currently selected model/reasoning settings. Shift+Enter inserts a
-newline; Escape/Cancel leaves history untouched. There is no confirmation or undo. Links
-and text selection do not open editing. Opening an editor does not stop work or alter the
-normal composer draft. Images can be pasted into the edit draft or removed from it before Save;
-pending inputs are not edited through this feature.
+Click or tap a user message to edit inline. The native Edit message button remains available
+to keyboards and screen readers. Tab outlines the message; Enter or Space opens the editor.
+In the editor, Enter/Save stops current work, awaits cleanup, replaces that message and
+the later conversation, then starts a response with the currently selected model/reasoning
+settings. Shift+Enter inserts a newline; Escape/Cancel leaves history untouched.
+There is no confirmation or undo. Following a link or dragging to select text does not
+open the editor. Opening it does not stop work or alter the normal composer draft.
+Images can be pasted into the edit draft or removed from it before Save; pending inputs
+are not edited through this feature.
 
 `MessageEditing` owns inline drafts and exact Save journals through workspace persistence,
 independently of mounted/virtualized rows. A missing acknowledgement stays uncertain; receipt

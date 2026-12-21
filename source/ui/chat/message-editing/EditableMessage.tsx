@@ -112,11 +112,10 @@ export function EditableMessage({
             ref={button}
             class="message-edit-action"
             type="button"
+            aria-label="Edit message"
             disabled={!context.canEdit || Boolean(context.draft)}
             onClick={begin}
-          >
-            Edit message
-          </button>
+          />
         </>
       )}
     </div>

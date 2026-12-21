@@ -160,8 +160,6 @@ export function ModelPreferencesSettings({
         providerLabel: labelFor(saved.connectionId),
         inputPrice: null,
         outputPrice: null,
-        priceSource: null,
-        priceCapturedAt: null,
         supportsImages: false,
       },
     ];

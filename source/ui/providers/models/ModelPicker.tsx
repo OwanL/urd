@@ -619,7 +619,7 @@ export function ModelPicker({
                 aria-disabled={!canChangeVisibility}
                 aria-description={contextModelSelected ? "Selected model" : undefined}
                 onClick={() => {
-                  if (!canChangeVisibility || !preferences) return;
+                  if (!canChangeVisibility) return;
                   closeContext(true);
                   setSaveFailed(false);
                   void preferences

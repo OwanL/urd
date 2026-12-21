@@ -15,8 +15,6 @@ const models: ModelPickerOption[] = [
     inputPrice: 1,
     outputPrice: 5,
     cachePrice: 0.1,
-    priceSource: "Fixture rates",
-    priceCapturedAt: "2026-11-28T00:00:00Z",
     supportsImages: true,
   },
   {
@@ -27,8 +25,6 @@ const models: ModelPickerOption[] = [
     providerLabel: "Provider One",
     inputPrice: 0.8,
     outputPrice: 4,
-    priceSource: "Fixture rates",
-    priceCapturedAt: "2026-11-28T00:00:00Z",
     supportsImages: true,
   },
   {
@@ -39,8 +35,6 @@ const models: ModelPickerOption[] = [
     providerLabel: "Provider Two",
     inputPrice: null,
     outputPrice: null,
-    priceSource: null,
-    priceCapturedAt: null,
     supportsImages: false,
   },
   {
@@ -51,8 +45,6 @@ const models: ModelPickerOption[] = [
     providerLabel: "Provider Two",
     inputPrice: 3,
     outputPrice: 12,
-    priceSource: "Fixture rates",
-    priceCapturedAt: "2026-11-28T00:00:00Z",
     supportsImages: false,
   },
 ];
@@ -69,8 +61,6 @@ if (params.has("model-history")) {
       providerLabel: "OpenAI",
       inputPrice: 1,
       outputPrice: 5,
-      priceSource: "Fixture rates",
-      priceCapturedAt: "2026-11-28T00:00:00Z",
       supportsImages: true,
       releaseDate: "2026-10-01",
     },
@@ -82,8 +72,6 @@ if (params.has("model-history")) {
       providerLabel: "OpenAI",
       inputPrice: 1,
       outputPrice: 5,
-      priceSource: "Fixture rates",
-      priceCapturedAt: "2026-11-28T00:00:00Z",
       supportsImages: true,
       releaseDate: "2026-11-01",
     },
@@ -100,8 +88,6 @@ if (params.has("many-models")) {
       providerLabel: "Provider Three",
       inputPrice: 1,
       outputPrice: 2,
-      priceSource: "Fixture rates",
-      priceCapturedAt: "2026-11-28T00:00:00Z",
       supportsImages: false,
     })),
   );

@@ -14,8 +14,6 @@ const first: ModelOption = {
   providerLabel: "Provider",
   inputPrice: null,
   outputPrice: null,
-  priceSource: null,
-  priceCapturedAt: null,
   supportsImages: false,
   selection: { ...selection, modelId: "first", reasoningEffort: "high" },
 };
@@ -27,8 +25,6 @@ const second: ModelOption = {
   providerLabel: "Provider",
   inputPrice: null,
   outputPrice: null,
-  priceSource: null,
-  priceCapturedAt: null,
   supportsImages: true,
   selection: { ...selection, modelId: "second", supportsImages: true, reasoningEffort: "high" },
 };

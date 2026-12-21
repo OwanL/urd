@@ -40,8 +40,6 @@ const models = ["gpt-6-astra", "A longer model name for narrow composer layouts"
   providerLabel: "Fixture",
   inputPrice: null,
   outputPrice: null,
-  priceSource: null,
-  priceCapturedAt: null,
   supportsImages: false,
 }));
 models.push({

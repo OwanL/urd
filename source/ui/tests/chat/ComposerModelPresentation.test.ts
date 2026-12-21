@@ -37,8 +37,6 @@ function modelOption(
     providerLabel: "Fixture provider",
     inputPrice: null,
     outputPrice: null,
-    priceSource: null,
-    priceCapturedAt: null,
     supportsImages: selected.supportsImages,
     selection: selected,
     ...(reasoningEfforts === undefined ? {} : { reasoningEfforts }),

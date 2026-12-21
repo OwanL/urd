@@ -89,9 +89,9 @@ void test("catalog reference pricing remains nullable in picker options", async 
   assert.equal(option?.inputPrice, 1.25);
   assert.equal(option?.outputPrice, null);
   assert.equal(option?.cachePrice, 0.125);
+  assert.equal(options?.[1]?.inputPrice, null);
+  assert.equal(options?.[1]?.outputPrice, null);
   assert.equal(options?.[1]?.cachePrice, null);
-  assert.equal(option?.priceSource, "Reference rates");
-  assert.equal(option?.priceCapturedAt, "2026-11-28T00:00:00Z");
 });
 
 void test("reference capture stamp requires exact unanimous successful catalog reads", async () => {

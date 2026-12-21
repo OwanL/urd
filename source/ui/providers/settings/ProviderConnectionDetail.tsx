@@ -34,7 +34,7 @@ export function ProviderConnectionDetail({
   const hasCredentials = !!credential?.hasCredentials;
   const missingPlanAccess = credential?.planAccessGranted === false;
   const connected =
-    !unavailable && hasCredentials && !credential?.requiresSignIn && !missingPlanAccess;
+    !unavailable && hasCredentials && !credential.requiresSignIn && !missingPlanAccess;
   const showDisconnect = hasCredentials || !!credential?.isDisconnecting;
   const copilot = connection.route === "gitHubCopilot";
   const oauth = copilot || connection.route === "chatGpt";

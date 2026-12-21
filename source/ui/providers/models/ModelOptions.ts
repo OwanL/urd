@@ -20,8 +20,6 @@ export interface ModelPickerOption {
   inputPrice: number | null;
   outputPrice: number | null;
   cachePrice?: number | null;
-  priceSource: string | null;
-  priceCapturedAt: string | null;
   supportsImages: boolean | null;
   releaseDate?: string | null;
 }
@@ -140,8 +138,6 @@ function mapModels(
       inputPrice: model.price?.inputPerMillion ?? null,
       outputPrice: model.price?.outputPerMillion ?? null,
       cachePrice: model.price?.cachedInputPerMillion ?? null,
-      priceSource: model.price?.source ?? null,
-      priceCapturedAt: model.price?.capturedAt ?? null,
       supportsImages,
       releaseDate: model.releaseDate ?? null,
       selection: {

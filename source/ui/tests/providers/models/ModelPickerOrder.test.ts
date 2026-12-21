@@ -40,8 +40,6 @@ function model(
     providerLabel: "Provider",
     inputPrice: 0,
     outputPrice: 1,
-    priceSource: null,
-    priceCapturedAt: null,
     supportsImages: false,
     releaseDate,
     ...overrides,

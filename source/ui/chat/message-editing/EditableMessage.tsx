@@ -146,7 +146,7 @@ export function InlineMessageEditor({
           context.selection?.supportsImages === false
         ? imageModelError
         : null;
-  const canSave = Boolean(
+  const canSend = Boolean(
     context.canEdit &&
     editing &&
     (draft.text.trim() || images.length) &&
@@ -171,8 +171,8 @@ export function InlineMessageEditor({
     input.current.focus({ preventScroll: true });
     input.current.setSelectionRange(input.current.value.length, input.current.value.length);
   }, [editing]);
-  const save = () => {
-    if (!canSave || context.uploads.pending()) return;
+  const send = () => {
+    if (!canSend || context.uploads.pending()) return;
     const element = editor.current;
     const panel = element?.closest<HTMLElement>("[data-chat-session]");
     void context.controller.save(context.sessionId, context.selection).then(() => {
@@ -227,7 +227,8 @@ export function InlineMessageEditor({
           if (isComposing(event)) return;
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
-            save();
+            // Holding Enter to open the editor must not also send the message.
+            if (!event.repeat) send();
           }
         }}
       />
@@ -235,15 +236,15 @@ export function InlineMessageEditor({
         <button type="button" disabled={Boolean(draft.submission)} onClick={onCancel}>
           Cancel
         </button>
-        <button type="button" disabled={!canSave} onClick={save}>
-          Save
+        <button type="button" aria-label="Send edited message" disabled={!canSend} onClick={send}>
+          Send
         </button>
       </div>
       <div role="status">
         {draft.status === "loading" && draft.error === null
           ? "Loading message…"
           : draft.status === "saving"
-            ? "Stopping work and saving…"
+            ? "Stopping work and sending…"
             : null}
         {(draft.error || textError) && <span>{draft.error || textError}</span>}
       </div>

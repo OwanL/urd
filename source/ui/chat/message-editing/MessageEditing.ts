@@ -16,7 +16,9 @@ import { submissionTextError } from "../../sessions/inputs/UserMessageSubmission
 import { isUserImage } from "../ChatState.ts";
 import { maxUserImages } from "../user-images/ImagePaste.ts";
 
-// Owns inline drafts and the exact Save journal independently of transcript row lifetimes.
+const journalError = "Could not send the edit because the request could not be saved locally.";
+
+// Owns inline drafts and their submission journals independently of transcript row lifetimes.
 export class MessageEditing {
   private readonly requests = new Set<string>();
   private readonly reads = new Map<string, AbortController>();
@@ -224,7 +226,7 @@ export class MessageEditing {
         ...previous,
         messageEdit: {
           ...edit,
-          error: "Save was not dispatched because its journal could not be saved.",
+          error: journalError,
         },
       }));
       return;
@@ -245,7 +247,7 @@ export class MessageEditing {
           messageEdit: { ...edit, status: "saving", error: null },
         }))
       )
-        throw new Error("Save was not dispatched because its journal could not be saved.");
+        throw new Error(journalError);
       if (!retry)
         this.access.updateChat(id, (chat) =>
           chat.messageEdit
@@ -258,7 +260,7 @@ export class MessageEditing {
       const receipt = retry
         ? await this.client.editMessage(id, original)
         : await this.client.getMessageEditReceipt(id, original.operationId);
-      if (receipt === null) throw new Error("No receipt found. Save remains uncertain.");
+      if (receipt === null) throw new Error("No receipt found. The edit is still unconfirmed.");
       this.applyReceipt(id, original, receipt);
     } catch (cause) {
       const rejected = cause instanceof RequestError && [400, 404, 409].includes(cause.status);
@@ -309,7 +311,7 @@ export class MessageEditing {
       receipt.historyRevision !== original.message.historyRevision + 1 ||
       !receipt.executionId
     )
-      throw new Error("Edit receipt does not match the original Save.");
+      throw new Error("Edit receipt does not match the original request.");
     this.access.updateChat(id, (chat) =>
       chat.messageEdit?.submission?.operationId === original.operationId
         ? {

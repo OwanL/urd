@@ -20,7 +20,7 @@ Selecting a subagent title opens its conversation; breadcrumbs return to the par
 
 A compaction marker opens the supplied summary; earlier entries remain readable. Pending questions can be answered from their choices or with custom text without clearing the composer draft. The original question and answer remain inspectable in the transcript. Pending input appears separately until it is placed in history. Retry, stop and failure remove provisional output without treating draft arguments as durable tool calls.
 
-Click or tap your message to edit it. With a keyboard, Tab until the message is outlined, then press Enter or Space. Enter/Save replaces the message and later history and starts the response; Shift+Enter adds a line and Escape/Cancel leaves the history alone. Following a link, dragging to select text or opening an image does not start an edit. An uncertain save can be checked or retried with the original operation. There is no undo for a committed edit.
+Click or tap your message to edit it. With a keyboard, Tab until the message is outlined, then press Enter or Space. Press Enter again or choose **Send** to replace the message and all later history and start a new reply. Shift+Enter adds a line. Escape or **Cancel** leaves the history alone. Following a link, dragging to select text or opening an image does not start an edit. If the result is uncertain, you can check the receipt or retry the original edit. There is no undo for a committed edit.
 
 ## Images
 

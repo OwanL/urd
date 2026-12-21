@@ -5,7 +5,7 @@ import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("EditableMessageFixture");
 
-void test("a failed edit read replaces loading with the error and keeps Save disabled", async (t) => {
+void test("a failed edit read replaces loading with the error and keeps Send disabled", async (t) => {
   const page = await fixture.newPage(t);
   const release = deferred<void>();
   await page.route("**/api/sessions/chat/content?*", async (route) => {
@@ -24,16 +24,16 @@ void test("a failed edit read replaces loading with the error and keeps Save dis
   assert.doesNotMatch(await status.innerText(), /Loading/);
   const draft = page.getByRole("textbox", { name: "Edit message" });
   assert.equal(await draft.isEditable(), false);
-  assert.equal(await page.getByRole("button", { name: "Save" }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Send edited message" }).isDisabled(), true);
 });
 
-void test("composition keys leave a valid edit open until Enter saves it once", async (t) => {
+void test("a valid edit ignores composition and held Enter until a fresh press sends it", async (t) => {
   const page = await fixture.newPage(t);
   page.setDefaultTimeout(5_000);
-  const saves: string[] = [];
+  const submissions: string[] = [];
   await page.route("**/api/sessions/chat/message-edits", (route) => {
     const { text, operationId } = route.request().postDataJSON();
-    saves.push(text);
+    submissions.push(text);
     return route.fulfill({
       json: { sessionId: "chat", operationId, historyRevision: 2, executionId: "next" },
     });
@@ -42,12 +42,14 @@ void test("composition keys leave a valid edit open until Enter saves it once", 
   await page.getByRole("button", { name: "Edit message" }).press("Enter");
   const draft = page.getByRole("textbox", { name: "Edit message" });
   await draft.fill("雪");
-  assert.equal(await page.getByRole("button", { name: "Save" }).isEnabled(), true);
+  const send = page.getByRole("button", { name: "Send edited message" });
+  assert.equal(await send.innerText(), "Send");
+  assert.ok(await send.isEnabled());
   const checkKeys = async (marker: KeyboardEventInit) => {
     for (const key of ["Enter", "Escape"]) {
       await draft.dispatchEvent("keydown", { key, ...marker });
       assert.ok(await draft.isVisible(), `${key} must not close the editor`);
-      assert.ok(await draft.isEditable(), `${key} must not start saving`);
+      assert.ok(await draft.isEditable(), `${key} must not send the edit`);
     }
   };
   await draft.dispatchEvent("compositionstart");
@@ -55,12 +57,20 @@ void test("composition keys leave a valid edit open until Enter saves it once", 
   await draft.dispatchEvent("compositionend");
   await checkKeys({ isComposing: true });
   await checkKeys({ keyCode: 229 });
+  await draft.dispatchEvent("keydown", { key: "Enter", repeat: true });
+  assert.ok(await draft.isEditable(), "holding Enter to open an editor must not send the edit");
   assert.equal(await draft.inputValue(), "雪");
   await draft.press("Shift+Enter");
   assert.equal(await draft.inputValue(), "雪\n");
   await draft.press("Enter");
   await draft.waitFor({ state: "detached" });
-  assert.deepEqual(saves, ["雪\n"]);
+  assert.deepEqual(submissions, ["雪\n"]);
+
+  await page.getByText("Example prompt").click();
+  await draft.fill("Replacement");
+  await send.click();
+  await draft.waitFor({ state: "detached" });
+  assert.deepEqual(submissions, ["雪\n", "Replacement"]);
 });
 
 void test("the prompt opens editing without a floating action on mouse, touch or keyboard", async (t) => {

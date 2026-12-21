@@ -218,13 +218,13 @@ export function ChatStatusDisplay({
       )}
       {editStatus && (
         <span>
-          {editStatus.status === "saving" ? "Saving edit… " : "Save uncertain. "}
+          {editStatus.status === "saving" ? "Sending edit… " : "Edit status unknown. "}
           {editStatus.status === "uncertain" && (
             <>
               {editStatus.error && <span class="inline-error">{editStatus.error} </span>}
               <button onClick={onCheckEdit}>Check receipt</button>
               <button disabled={!canPersist} onClick={onRetryEdit}>
-                Retry save
+                Retry edit
               </button>
             </>
           )}

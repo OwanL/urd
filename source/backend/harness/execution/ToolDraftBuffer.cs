@@ -9,6 +9,7 @@ namespace Urd.Core.Execution;
 internal sealed class ToolDraftBuffer(Guid executionId, Guid requestId, Lock gate,
     Action<ToolDraftUpdate, Func<ToolDraftUpdate>?> publish, Action? observeDraft = null) : IDisposable {
   internal const string PropertyName = "urd.tool_draft_buffer";
+  // Live previews share a bounded transcript frame budget. Further calls still validate and run.
   internal const int CallLimit = 16;
   // Oversized provider metadata is not retained by this display-only buffer.
   internal const int IdentityLimit = 1024;

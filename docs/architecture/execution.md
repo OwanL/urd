@@ -215,9 +215,11 @@ rejected result, replay a recorded result through the pruner or retry an uncerta
   never rewrite arbitrary output text, file contents or the recorded outcome. Save and replay
   the result as delivered, without applying aliases again. See the
   [file-tool acceptance case](../development/error-handling-plan.md#file-tool-aliases).
-- **Batches:** authorize up to 16 calls from one successful response, start in emitted order and run
-  in parallel. Save each result independently and return direct results in call order. Sibling
-  failures do not cancel the batch. Express dependencies as separate replies or a chained Bash
+- **Batches:** authorize up to 32 calls from one successful response. Reject an oversized batch or
+  duplicate call ID before dispatching any of its calls. Start in emitted order and run in
+  parallel. Live previews remain limited to 16 drafts per response, independently of dispatch.
+  Save each result independently and return direct results in call order. Sibling failures do
+  not cancel the batch. Express dependencies as separate replies or a chained Bash
   command; no general batch/meta tool. Inspection is lazy, using the
   [transcript read model](../features/transcript.md).
 - **Background:** the harness adds/strips `background: true` for tools that expose the generic

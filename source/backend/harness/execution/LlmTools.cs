@@ -4,7 +4,9 @@ using Urd.Core.Tools;
 namespace Urd.Core.Execution;
 
 // One complete LLM tool call, frozen before the authorized batch is saved.
-internal sealed record LlmToolCall(string CallId, string Name, JsonElement Arguments);
+internal sealed record LlmToolCall(string CallId, string Name, JsonElement Arguments) {
+  internal const int MaxPerResponse = 32;
+}
 
 // A completed invocation or error result, not a claim that a command's intended effect succeeded.
 internal sealed record LlmToolResult(

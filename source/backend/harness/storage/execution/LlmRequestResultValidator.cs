@@ -11,8 +11,8 @@ internal static class LlmRequestResultValidator {
     if (!Enum.IsDefined(completion.Outcome))
       throw new ArgumentOutOfRangeException(nameof(completion));
 
-    if (completion.ToolCalls is { Count: > 16 })
-      throw new ArgumentException("A response may authorize at most 16 tool calls.", nameof(completion));
+    if (completion.ToolCalls is { Count: > LlmToolCall.MaxPerResponse })
+      throw new ArgumentException($"A response may authorize at most {LlmToolCall.MaxPerResponse} tool calls.", nameof(completion));
 
     var calls = (completion.ToolCalls ?? []).Select(call => {
       string arguments = StorageText.JsonText(call.Arguments, requireObject: true);
@@ -21,7 +21,7 @@ internal static class LlmRequestResultValidator {
     if (calls.Any(call => string.IsNullOrWhiteSpace(call.CallId) || string.IsNullOrWhiteSpace(call.Name))
         || calls.Select(call => call.CallId).Distinct(StringComparer.Ordinal).Count() != calls.Length
         || (calls.Length != 0 && completion.Outcome != ExecutionOutcome.Completed))
-      throw new ArgumentException("Only a completed response may authorize up to 16 distinct, named tool calls.", nameof(completion));
+      throw new ArgumentException("Only a completed response may authorize distinct, named tool calls.", nameof(completion));
 
     string? providerResponseJson = null;
     if (completion.ProviderResponse is { } response) {

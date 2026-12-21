@@ -656,11 +656,15 @@ public sealed class ToolExecutionTests {
     Assert.True(reader.IsDBNull(1));
   }
 
-  [Fact]
-  public async Task PartialToolBatchNeverInvokesTools() {
+  [Theory]
+  [InlineData(1, "without a supported finish reason")]
+  [InlineData(2, "duplicate tool call ID")]
+  [InlineData(33, "at most 32 tool calls")]
+  public async Task RejectedToolBatchNeverInvokesTools(int count, string reason) {
     int effects = 0;
-    AIFunction effect = AIFunctionFactory.Create(() => ++effects, name: "effect");
-    var client = new ScriptedChatClient(PartialCall);
+    AIFunction effect = AIFunctionFactory.Create(() => Interlocked.Increment(ref effects), name: "effect");
+    int requests = 0;
+    var client = new ScriptedChatClient(token => ++requests == 1 ? InvalidBatch(token) : Complete(token));
     await using var fixture = new ExecutionFixture(client, tools: [effect]);
     Guid executionId = await fixture.StartExecutionAsync("go");
 
@@ -668,12 +672,17 @@ public sealed class ToolExecutionTests {
     Assert.Equal(0, effects);
     Assert.Equal(1, client.Calls);
     Assert.Empty(StoredTools.Read(fixture.Database));
+    Assert.Contains(reason, Assert.Single(StoredExecutions.ReadRequests(fixture.Database)).Error, StringComparison.Ordinal);
 
-    static async IAsyncEnumerable<ChatResponseUpdate> PartialCall(
-        [EnumeratorCancellation] CancellationToken token) {
+    async IAsyncEnumerable<ChatResponseUpdate> InvalidBatch([EnumeratorCancellation] CancellationToken token) {
       await Task.CompletedTask;
-      token.ThrowIfCancellationRequested();
-      yield return new() { Contents = [new FunctionCallContent("call", "effect", null)] };
+      for (int i = 0; i < count; i++) {
+        token.ThrowIfCancellationRequested();
+        string id = count == 2 ? "duplicate" : $"call-{i}";
+        yield return new() { Contents = [new FunctionCallContent(id, "effect", null)] };
+      }
+      if (count > 1)
+        yield return new() { FinishReason = ChatFinishReason.ToolCalls };
     }
   }
 }

@@ -7,7 +7,6 @@ namespace Urd.Core.Execution;
 // Keeps visible text separate from completed calls and opaque provider continuation state.
 internal sealed class LlmResponseAccumulator(LlmResponseWriter writer, LlmResponseWriter? reasoningWriter,
     Func<Task> retractPartialResponseAsync) {
-  private const int ToolCallLimit = 16;
   private readonly List<LlmToolCall> calls = [];
   private readonly HashSet<string> callIds = new(StringComparer.Ordinal);
   private ChatFinishReason? finishReason;
@@ -100,8 +99,10 @@ internal sealed class LlmResponseAccumulator(LlmResponseWriter writer, LlmRespon
   private async Task AddCallAsync(FunctionCallContent call) {
     if (string.IsNullOrWhiteSpace(call.CallId))
       throw new InvalidDataException("The response contained a tool call without an ID.");
-    if (calls.Count == ToolCallLimit || !callIds.Add(call.CallId))
-      throw new InvalidDataException("The response contained too many tool calls or duplicate call IDs.");
+    if (calls.Count == LlmToolCall.MaxPerResponse)
+      throw new InvalidDataException($"A response may authorize at most {LlmToolCall.MaxPerResponse} tool calls.");
+    if (!callIds.Add(call.CallId))
+      throw new InvalidDataException("The response contained a duplicate tool call ID.");
 
     await writer.RecordToolCallAsync(call.CallId, string.IsNullOrWhiteSpace(call.Name) ? null : call.Name);
     if (call.InformationalOnly || call.Exception is not null || string.IsNullOrWhiteSpace(call.Name))

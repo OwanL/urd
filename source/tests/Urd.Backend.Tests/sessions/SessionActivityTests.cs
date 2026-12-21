@@ -76,8 +76,8 @@ public sealed class SessionActivityTests {
 
   [Fact]
   public async Task ActivityBoundsLargeBatchesAndDoesNotRewriteCancellationIdentities() {
-    const int batches = 5;
-    const int callsPerBatch = 16;
+    const int batches = 3;
+    const int callsPerBatch = 32;
     string oversizedCallId = new('x', 1025);
     var finish = Signal();
     var waiting = Signal();

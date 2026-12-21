@@ -409,6 +409,74 @@ public sealed class ProviderSessionExecutionTests {
     }
   }
 
+  [Theory]
+  [InlineData("retraction")]
+  [InlineData("retry")]
+  [InlineData("pause")]
+  public async Task SilentRetryAfterProviderRetractionStillWakesForSavedWork(string readyAt) {
+    using var database = new TemporaryDatabase();
+    using var identity = new FakeOpenAIIdentity();
+    using var store = TestProfileSecrets.Open(database.Path);
+    string partial = ProviderModelStreams.Responses(terminal: null, text: "discard", itemDone: false);
+    using var first = new ScriptedOpenAIHandler(partial) { HoldAtEnd = true };
+    using var retry = new ScriptedOpenAIHandler(readyAt == "pause" ? partial : "") { HoldAtEnd = true };
+    using var transport = new ChatGptLoopTransport(identity, first, retry);
+    var clock = new ManualProviderClock();
+    using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
+        readClock: clock);
+    ProviderConnection connection = await SignInChatGptAsync(manager, identity);
+    using var stop = new CancellationTokenSource();
+    var ready = Signal();
+    var paused = Signal();
+    var resume = Signal();
+    int retractions = 0;
+    var activity = new SessionActivityPhase("Preparing");
+    var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
+    var options = selection.CreateChatOptions();
+    (options.AdditionalProperties ??= new())[UsageContext.PropertyName] = new UsageContext(null, null, "conversation") {
+      ObserveProviderWait = activity.SetProviderWait,
+      WaitForResume = (_, _, token) => {
+        paused.SetResult();
+        return resume.Task.WaitAsync(token);
+      }
+    };
+    var read = LlmResponseRunner.RunAsync(manager.GetModel(selection), [new(ChatRole.User, "go")],
+        options, Guid.NewGuid(), _ => Task.CompletedTask, (_, _) => Task.CompletedTask,
+        RetractAsync, stop.Token, activity: activity, backgroundReady: ready.Task);
+    try {
+      await first.ReachedEnd.Task.WaitAsync(TestTimeout);
+      clock.Advance(TimeSpan.FromSeconds(45));
+      if (readyAt != "retraction") {
+        await retry.ReachedEnd.Task.WaitAsync(TestTimeout);
+        if (readyAt == "pause") {
+          clock.Advance(TimeSpan.FromSeconds(45));
+          await paused.Task.WaitAsync(TestTimeout);
+          Assert.False(activity.WaitingForResponse);
+        }
+        ready.SetResult();
+        resume.SetResult();
+      }
+      var response = await read.WaitAsync(TestTimeout);
+      Assert.IsType<LlmResponseRunner.BackgroundResultReadyException>(response.Failure);
+      Assert.False(response.OutputObserved);
+      Assert.Equal(readyAt == "pause" ? 2 : 1, retractions);
+      Assert.Equal(readyAt == "retraction" ? 1 : 2, transport.Requests.Count);
+      Assert.Equal(1, first.StreamDisposals);
+      Assert.Equal(readyAt == "retraction" ? 0 : 1, retry.StreamDisposals);
+    } finally {
+      await stop.CancelAsync();
+      await read.WaitAsync(TestTimeout);
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+
+    Task RetractAsync() {
+      retractions++;
+      if (readyAt == "retraction")
+        ready.SetResult();
+      return Task.CompletedTask;
+    }
+  }
+
   [Fact]
   public async Task ChatGptErrorFollowedByFailedResponseRetractsAndRetriesTheSameRequest() {
     using var database = new TemporaryDatabase();

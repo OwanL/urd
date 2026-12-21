@@ -33,6 +33,8 @@ internal static class LlmResponseRunner {
     var response = new LlmResponseAccumulator(writer, reasoningWriter, retractPartialResponseAsync);
     options.AdditionalProperties ??= new();
     options.AdditionalProperties[ProviderRequests.RetractPartialResponseProperty] = true;
+    if (backgroundReady is not null)
+      options.AdditionalProperties[ProviderRequests.NotifyAttemptStartProperty] = true;
     (Exception? failure, bool outputObserved) = await StreamAsync(
         model, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, timing, activity, subagentActivity,
         backgroundReady, cancellation);
@@ -67,21 +69,28 @@ internal static class LlmResponseRunner {
       updates = model.StreamAsync(messages, options, requestStop.Token)
           .GetAsyncEnumerator(requestStop.Token);
 
-      // Only race the first read. Once any response is observed, even a draft,
-      // the original stream owns this turn. Always join cleanup before a refresh.
+      // Only race the first read of each attempt. Even a draft owns the turn
+      // until its response has been successfully retracted.
+      bool firstRead = true;
       while (true) {
         pendingRead = updates.MoveNextAsync().AsTask();
-        if (backgroundReady is not null && !pendingRead.IsCompleted &&
+        if (firstRead && backgroundReady is not null && !pendingRead.IsCompleted &&
             await Task.WhenAny(pendingRead, backgroundReady) == backgroundReady &&
             backgroundReady.IsCompletedSuccessfully && activity?.WaitingForResponse == true &&
             !cancellation.IsCancellationRequested && !pendingRead.IsCompleted)
           throw new BackgroundResultReadyException();
-        backgroundReady = null;
         if (!await WaitForUpdateAndFlushAsync(writer, reasoningWriter, pendingRead, contextEstimate, cancellation))
           break;
         pendingRead = null;
         cancellation.ThrowIfCancellationRequested();
         ChatResponseUpdate update = updates.Current;
+        firstRead = ProviderRequests.IsAttemptStart(update);
+        if (firstRead) {
+          // The grace period may have elapsed while the provider was paused or waiting to retry.
+          if (backgroundReady?.IsCompletedSuccessfully == true && activity?.WaitingForResponse == true)
+            throw new BackgroundResultReadyException();
+          continue;
+        }
         if (ProviderRequests.IsResponseRetraction(update)) {
           // Retract the discarded attempt before beginning the replacement response wait.
           SetModelPhase(null);

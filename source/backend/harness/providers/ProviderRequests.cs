@@ -17,9 +17,11 @@ internal sealed class ProviderRequests(
     UsageStorage usage, ModelPriceCatalog? prices, TimeProvider retryClock, Action<ProviderDiagnostic>? diagnose,
     Action onHealthAttention) {
   internal const string RetractPartialResponseProperty = "urd.retract_partial_response";
+  internal const string NotifyAttemptStartProperty = "urd.notify_attempt_start";
   internal const string BackgroundResultProperty = "urd.background_result";
   internal const string RateLimitStatusProperty = "urd.rate_limit_retry_status";
   private static readonly ChatResponseUpdate responseRetraction = new();
+  private static readonly ChatResponseUpdate attemptStart = new();
   private readonly List<ProviderRequest> requests = [];
   private readonly ConcurrentDictionary<Guid, ProviderHealth> healthByConnection = new();
 
@@ -30,6 +32,7 @@ internal sealed class ProviderRequests(
       healthByConnection.TryGetValue(connectionId, out ProviderHealth? health) && health.IsDown();
 
   internal static bool IsResponseRetraction(ChatResponseUpdate update) => ReferenceEquals(update, responseRetraction);
+  internal static bool IsAttemptStart(ChatResponseUpdate update) => ReferenceEquals(update, attemptStart);
 
   internal async Task<T> RunRequestAsync<T>(Guid connectionId,
       Func<ProviderState, CancellationToken, Task<T>> operation, CancellationToken cancellationToken,
@@ -100,6 +103,7 @@ internal sealed class ProviderRequests(
           && input.Any(message => message.Contents.Any(ContainsImage)) ? modelId : null;
       bool canRetract = prepared.AdditionalProperties?.Remove(RetractPartialResponseProperty, out object? retract) == true
           && retract is true;
+      bool notifyAttemptStart = prepared.AdditionalProperties?.Remove(NotifyAttemptStartProperty) == true;
       ProviderOperationException? previousFailure = null;
       long? fallbackCredentialVersion = null;
       bool immediateFallback = false;
@@ -135,6 +139,10 @@ internal sealed class ProviderRequests(
         ProviderOperationException? rejected;
         bool observed = false;
         bool hasNativeProgress = transport.Connection.Api == LlmApi.AnthropicMessages;
+        // Retraction can lead to a pause or failure, not just a retry. Only let the
+        // consumer refresh silent input after admission and before sending it.
+        if (notifyAttemptStart)
+          yield return attemptStart;
         attemptNumber++;
         immediateFallback = false;
         await using (var stream = ObserveInference(transport, input, wireOptions, context, attempt, reportSocketLoss)

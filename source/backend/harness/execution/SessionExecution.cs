@@ -411,9 +411,8 @@ internal sealed partial class SessionExecution : IDisposable {
     if (savedResult is not null)
       options.AdditionalProperties[ProviderRequests.BackgroundResultProperty] = savedResult;
     bool waitingOnTools = HasPendingTools || savedResult is not null;
-    LlmResponseRunner.Result response = await ReadResponseAsync(savedResult?.Unwrap());
-    if (response.Failure is LlmResponseRunner.BackgroundResultReadyException ready)
-      throw ready;
+    Task? backgroundReady = savedResult?.Unwrap();
+    LlmResponseRunner.Result response = await ReadResponseAsync();
     bool stopping = waitingOnTools && IsStopping;
     OutputRecovery? replacement = null;
     if (response.Failure is ProviderOperationException { HitOutputLimit: true } limit) {
@@ -436,6 +435,7 @@ internal sealed partial class SessionExecution : IDisposable {
             await estimate.ResetOutputAsync();
           offeredTools = [];
           options.Tools = null;
+          // Only silent waits can refresh this replacement. A second overflow cannot be retracted.
           options.AdditionalProperties.Remove(ProviderRequests.BackgroundResultProperty);
           stage = Replacement.ReadThrew;
           response = await ReadResponseAsync();
@@ -444,6 +444,10 @@ internal sealed partial class SessionExecution : IDisposable {
           throw;
         }
       }
+    }
+    if (response.Failure is LlmResponseRunner.BackgroundResultReadyException ready) {
+      replacement?.ReportReplacement(session, Replacement.RefreshRequested);
+      throw ready;
     }
     LlmRequestResult result;
     try {
@@ -470,14 +474,14 @@ internal sealed partial class SessionExecution : IDisposable {
       ResponseWarning = result.Outcome == ExecutionOutcome.Completed ? response.ResponseWarning : null
     }, offeredTools, stamp, replacement, drafts);
 
-    Task<LlmResponseRunner.Result> ReadResponseAsync(Task? refresh = null) {
+    Task<LlmResponseRunner.Result> ReadResponseAsync() {
       subagentActivity?.BeginResponse();
       return LlmResponseRunner.RunAsync(model, messages, options, request.RequestId, SaveChunkAsync,
           (callId, name) => RecordToolCallAsync(request.RequestId, callId, name, drafts),
           () => RequireSavedAsync(recorder.RetractResponseAsync(request.RequestId, drafts),
               static failure => new OutputSaveException(failure)),
           stop.Token, contextEstimate: estimate, timing: WorkingTime, activity: Activity, subagentActivity: subagentActivity,
-          backgroundReady: refresh);
+          backgroundReady: backgroundReady);
     }
   }
 

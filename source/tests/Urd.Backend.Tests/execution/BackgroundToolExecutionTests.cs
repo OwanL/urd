@@ -48,8 +48,10 @@ public sealed class BackgroundToolExecutionTests {
     Assert.Equal("visible", string.Concat(output));
   }
 
-  [Fact]
-  public async Task SilentChatGptRequestClosesBeforeDeliveringLateResultExactlyOnce() {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task SilentChatGptRequestClosesBeforeDeliveringLateResultExactlyOnce(bool afterOutputLimit) {
     var entered = Signal();
     var closed = Signal();
     int calls = 0;
@@ -59,20 +61,34 @@ public sealed class BackgroundToolExecutionTests {
     });
     var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) switch {
       1 => ToolBatch(token, Background("late")),
-      2 => Silent(token),
-      3 when closed.Task.IsCompleted => Complete(token),
+      2 when afterOutputLimit => Oversized(),
+      2 or 3 when !closed.Task.IsCompleted => Silent(token),
+      3 or 4 when closed.Task.IsCompleted => Complete(token),
       _ => throw new InvalidOperationException("Unexpected or concurrent replacement.")
     });
-    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    using var database = new TemporaryDatabase();
+    using var store = TestStore.Open(database);
+    using var wrapped = new PrepassTolerantChatClient(client);
+    List<OutputRecovery> observations = [];
+    await using var manager = new SessionManager(store, _ => wrapped, [tool], Path.GetDirectoryName(database.Path)!) {
+      ReportOutputRecovery = observations.Add
+    };
+    var session = await manager.CreatePrimaryAsync();
     var selection = TestLlmSelection.Create(TestLlmSelection.Default.Connection with { Route = ProviderRoute.ChatGpt });
-    var receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "start", selection));
-    var result = await fixture.Session.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value)
-        .WaitAsync(TimeSpan.FromSeconds(50));
+    var receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "start", selection));
+    var result = await session.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value).WaitAsync(TimeSpan.FromSeconds(50));
     Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
-    Assert.Equal(3, calls);
-    Assert.Single(StoredTools.Read(fixture.Database));
+    Assert.Equal(afterOutputLimit ? 4 : 3, calls);
+    if (afterOutputLimit) {
+      Assert.Null(client.Options[2]!.Tools);
+      Assert.Collection(observations, decision => Assert.Equal(Retraction.Retracted, decision.Retraction),
+          outcome => Assert.Equal(Replacement.RefreshRequested, outcome.Replacement));
+    } else {
+      Assert.Empty(observations);
+    }
+    Assert.Single(StoredTools.Read(database));
     Assert.Single(client.LastRequest, message => message.Text.Contains("late result", StringComparison.Ordinal));
-    Assert.Single((await fixture.Session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0))).Entries,
+    Assert.Single((await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0))).Entries,
         entry => entry.Entry.Kind == TranscriptEntryKind.ToolCompletion);
 
     async IAsyncEnumerable<ChatResponseUpdate> Silent([EnumeratorCancellation] CancellationToken token) {
@@ -528,15 +544,15 @@ public sealed class BackgroundToolExecutionTests {
       release.TrySetResult();
       return Complete(token);
     }
+  }
 
-    static async IAsyncEnumerable<ChatResponseUpdate> Oversized() {
-      yield return Text("discard me");
-      await Task.Yield();
-      throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse) {
-        OutputLimit = new("output-item-done", "reasoning", 1, 4096,
-            LlmProviderContext.MaximumOutputBytes + 100, LlmProviderContext.MaximumOutputBytes)
-      };
-    }
+  private static async IAsyncEnumerable<ChatResponseUpdate> Oversized() {
+    yield return Text("discard me");
+    await Task.Yield();
+    throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse) {
+      OutputLimit = new("output-item-done", "reasoning", 1, 4096,
+          LlmProviderContext.MaximumOutputBytes + 100, LlmProviderContext.MaximumOutputBytes)
+    };
   }
 
   private static FunctionCallContent Background(string callId) =>

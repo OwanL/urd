@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: reading a busy conversation.** Keep [A · separate cards](parallel-cards.png) or use [B · grouped rows](parallel-grouped.png) to keep the prompt and pending question in view? See [both at 390px](parallel-narrow.png). Preview only.
+**Resume here: no open design decision.** Keep [separate agent cards](parallel-cards.png). Look for a concrete problem with reading or interacting across a whole conversation before bringing another proposal. Don’t work through the remaining surfaces control by control.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -103,13 +103,15 @@ The owner chose A. The lighter weight is intentional: model selection matters mo
 
 The owner chose A. Keep the smaller, cache-only tooltip rather than adding context totals and a percentage. Time, cost and the inline context count stay as they are. No production change was needed.
 
-## 6 · Reading a busy conversation · 22 December 2026 · preview only
+## 6 · Reading a busy conversation · 22 December 2026 · agreed, keep separate cards
 
 [Claude Code’s Agent view](https://code.claude.com/docs/en/agent-view#monitor-sessions-with-agent-view) pairs each session’s name, latest activity and age in a row. It separates work from requests for input. Urd’s agents share a conversation: preserve chronology instead of sorting by state. [Only the primary agent can ask the user](../../../source/ui/tests/sessions/AgentCommunication.integration.ts#L625-L655). In this example the Share dialog agent is asking the API agent about timestamps. The person only needs to choose a default expiry.
 
 At the bottom of the same 924 × 626 workspace, [A](parallel-cards.png) uses 316px for four cards, pushing the prompt above the viewport. [B](parallel-grouped.png) uses 174px including outer gaps. The request, all four tasks, progress update and question fit together. Activity has less room for long text. At [390px](parallel-narrow.png) B keeps activity on a second line (258px total). At 335px two sample titles still truncate. Both keep the title link, inspection control and metrics. See the [earlier row study](../subagent-rows/README.md).
 
-Used the real workspace in the [style lab](../style-lab.md) with simulated activity and a fixed clock. Checked one, four and eight agents at selected widths from 335px to 1180px in Chromium. At 390px and 924px, checked cost and context details, opening a child by keyboard and returning, draft retention and a simulated answer. No live streaming, folded work or physical touch tests yet. No production changes.
+Used the real workspace in the [style lab](../style-lab.md) with simulated activity and a fixed clock. Checked one, four and eight agents at selected widths from 335px to 1180px in Chromium. At 390px and 924px, checked cost and context details, opening a child by keyboard and returning, draft retention and a simulated answer. No live streaming, folded work or physical touch tests in this comparison.
+
+The owner chose A. Keep a separate card for each agent. B’s more compact layout was a preview only. No production changes.
 
 ## Cases
 
@@ -122,7 +124,7 @@ Used the real workspace in the [style lab](../style-lab.md) with simulated activ
 | **3b · Other surfaces** | [Current and slightly lighter](conversation-colours.png). **Agreed: keep the current colours.** Already shipped. | Keep the composer distinct from the page. Reserve colour for meaning. |
 | **4 · Composer** | **Agreed and shipped in source:** [D · closer](composer-closer.png) for draft and control spacing. **Agreed: keep [A](composer-effort.png)** so effort stays secondary to the model. **Agreed: keep [A’s cache-only tooltip](composer-context.png).** **Send/Stop: keep current.** The owner was happy with it. No alternatives previewed or changes made. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | **Agreed: keep current.** No production changes. | The owner is happy with the existing tabs. |
-| **6 · Subagents** | [Cards](parallel-cards.png) and [grouped rows](parallel-grouped.png) previewed, not agreed. | Can you read the request, progress and pending question together? Keep activity inspectable, preserve reading position and distinguish work from questions for the user. |
+| **6 · Subagents** | **Agreed: keep [A · separate cards](parallel-cards.png).** [Grouped rows](parallel-grouped.png) were previewed only. | Can you read the request, progress and pending question together? Keep activity inspectable, preserve reading position and distinguish work from questions for the user. |
 | **7 · Secondary surfaces** | Revisit only if a picker, popover or setting gets in the way of a real task. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |
 | **8 · Identity, optional** | Compare one restrained accent or signature detail against neutral. | Does it help recognition without competing with questions or warnings? Keeping neutral is valid. |
 

@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: 4 · Composer.** Start with the spacing around draft text. Show the current composer and a spacing alternative with the same draft in context. Keep the colours and controls unchanged.
+**Resume here: 4 · Composer · Draft spacing.** [Current and raised text](composer-spacing.png). Should the draft sit 4px higher to leave more room above the controls? Preview only. Wait for the owner’s decision.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -65,6 +65,12 @@ The owner chose A. The current page separates the composer from the conversation
 
 Switched between the two palettes in the [style lab](../style-lab.md) at 335px, 390px, 772px and 1200px in Chromium. The layout, scroll position, inline edit and composer draft stayed intact. Checked keyboard focus, Send hover and disabled Send on desktop. Pending, warning and failure states were not exercised in this comparison.
 
+## 4 · Composer · 22 December 2026
+
+1. **Draft spacing · preview only.** [Same two-line draft](composer-spacing.png). B moves 4px of padding from above the text to below it. The draft sits closer to the top edge but further from the controls. The composer height and button positions stay fixed. Checked empty, short, multiline and scrolling drafts at 335px, 390px, 456px and 1200px, plus the height cap in a short window.
+
+   With B’s padding alone, the first line box could briefly start 2px above the border while growing. The interactive preview limits [the top edge’s travel](../../../source/ui/chat/composer/useComposerSizing.ts) to 8px instead of 12px without attachments. The first line then starts 2px inside the composer, as in A. With attachments, travel stays at 4px.
+
 ## Cases
 
 | Case | What to try | What to judge |
@@ -74,7 +80,7 @@ Switched between the two palettes in the [style lab](../style-lab.md) at 335px, 
 | **2 · Reading width** | Previewed full width, a 920px shared column and a 720px prose limit. **Agreed: keep full width.** Already shipped. | Keep the usable width of the browser or sidebar. No new width limit or setting. |
 | **3a · User messages** | Previewed the original grey, charcoal and a softer grey. **Agreed and shipped in source: `#989898`** with `#171717` text. | Keep dark text on light grey to distinguish the speakers. |
 | **3b · Other surfaces** | [Current and slightly lighter](conversation-colours.png). **Agreed: keep the current colours.** Already shipped. | Keep the composer distinct from the page. Reserve colour for meaning. |
-| **4 · Composer** | Refine input insets, model/effort alignment, accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
+| **4 · Composer** | [Draft spacing · preview only](composer-spacing.png). Still to review: model/effort alignment, accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | Quiet inactive tabs. Align title, status and close controls. Distinguish focus from selection. | Switch away while work runs. A question should bring the tab back without stealing focus. Check pins, drag, overflow and completion. Leave close/delete and snooze behaviour alone. |
 | **6 · Subagents** | Compare tighter cards with a grouped list. Pair task and latest activity; align model, elapsed time and cost. See the [earlier row study](../subagent-rows/README.md). | Try one, four and many agents. Find the blocked one, inspect a child, return and reopen folded work. Keep unavailable figures honest. |
 | **7 · Secondary surfaces** | Apply the agreed rules to one picker and its popover first. Then review settings one section at a time. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |

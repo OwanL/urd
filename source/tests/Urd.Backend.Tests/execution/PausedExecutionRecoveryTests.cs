@@ -293,7 +293,12 @@ public sealed class PausedExecutionRecoveryTests {
       Assert.Equal(ExecutionOutcome.Completed, (await tree.FinishAsync()).Outcome);
       StoredTool child = Assert.Single(StoredTools.Read(tree.Database), tool => tool.CallId == "first-child");
       Assert.Equal(ExecutionOutcome.Cancelled, child.Outcome);
-      Assert.Single(tree.Client.LastRequest, message => message.Text.Contains("The subagent task was cancelled.", StringComparison.Ordinal));
+      var receipt = Assert.Single(tree.Client.LastRequest.SelectMany(message => message.Contents)
+          .OfType<FunctionResultContent>(), result => result.CallId == "first-child");
+      Assert.Equal("Started subagent#1", receipt.Result);
+      var completion = Assert.Single(tree.Client.LastRequest,
+          message => message.Text.Contains("The subagent task was cancelled.", StringComparison.Ordinal));
+      Assert.StartsWith("subagent#1 cancelled:\n", completion.Text, StringComparison.Ordinal);
       Assert.Single(StoredExecutions.Read(tree.Database), run => run.Outcome == ExecutionOutcome.Cancelled);
     }, twoChildren: true, firstChildBackground: true, cancelPendingOnResume: true,
         recoveredReport: token => Paused(streaming, finishSibling, token));

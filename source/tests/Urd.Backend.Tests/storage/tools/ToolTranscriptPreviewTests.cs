@@ -40,7 +40,7 @@ public sealed class ToolTranscriptPreviewTests {
   public void CompletionCanTruncateWithinItsHeaderWithoutReadingTheResult() {
     using var reader = new CanaryReader(string.Empty);
     var codec = new ToolResultCodec(new ToolImageStore(Path.GetTempPath()));
-    Assert.Equal("Results", codec.ReadModelCompletionText("id", "tool", ExecutionOutcome.Failed,
+    Assert.Equal("tool#1 ", codec.ReadModelCompletionText(new("tool", 1), ExecutionOutcome.Failed,
         reader, 7, supportsImages: true, out bool truncated));
     Assert.True(truncated);
     Assert.Equal(0, reader.Consumed);
@@ -94,7 +94,7 @@ public sealed class ToolTranscriptPreviewTests {
     string separator = text.Length == 0 ? "" : "\n";
     string images = supportsImages ? separator + "[image: image/png]\n[image: image/jpeg]"
         : "\n[Images omitted because the current model does not support images.]";
-    string expected = (returned ? "Results from background fake call, ID: id (cancelled)\n" : "") + text + images;
+    string expected = (returned ? "fake#1 cancelled:\n" : "") + text + images;
 
     Assert.Equal(expected, Read(null, out bool fullTruncated));
     Assert.False(fullTruncated);
@@ -107,7 +107,7 @@ public sealed class ToolTranscriptPreviewTests {
     string Read(int? limit, out bool truncated) {
       using var reader = new StringReader(value);
       return returned
-          ? codec.ReadModelCompletionText("id", "fake", ExecutionOutcome.Cancelled, reader, limit, supportsImages,
+          ? codec.ReadModelCompletionText(new("fake", 1), ExecutionOutcome.Cancelled, reader, limit, supportsImages,
               out truncated)
           : codec.ReadModelResultText(reader, limit, supportsImages, out truncated);
     }

@@ -93,15 +93,15 @@ public sealed class AgentWaitCycleTests {
 
     IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
       if (HasText(request, AlphaTask)) {
-        if (!HasResult(request, "alpha-ask") && !HasBackgroundResult(request, "alpha-ask"))
+        if (!HasResult(request, "alpha-ask") && !HasBackgroundResult(request, "ask_agent#1"))
           return ToolBatch(token, Ask("alpha-ask", Beta, AlphaQuestion, wake: foreground));
         if (HasText(request, BetaQuestion) && !HasResult(request, "alpha-answer")) {
-          if (scenario == "park closes cycle" && !HasBackgroundResult(request, "alpha-ask"))
+          if (scenario == "park closes cycle" && !HasBackgroundResult(request, "ask_agent#1"))
             return Complete(token);
           return ToolBatch(token, Answer("alpha-answer"));
         }
         if (!foreground && !parkFirst && (!wakeBeforeAsk || HasText(request, steer))
-            && !HasBackgroundResult(request, "alpha-ask"))
+            && !HasBackgroundResult(request, "ask_agent#1"))
           return Paused(alphaEntered, releaseAlpha, token);
       } else if (HasText(request, BetaTask) || HasText(request, AlphaQuestion)) {
         if (!HasResult(request, "beta-ask"))
@@ -195,7 +195,7 @@ public sealed class AgentWaitCycleTests {
 
     IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
       if (HasAssignment(request, childTask)) {
-        if (HasResult(request, "child-ask") || HasBackgroundResult(request, "child-ask"))
+        if (HasResult(request, "child-ask") || HasBackgroundResult(request, "ask_agent#1"))
           return Complete(token);
         return WaitThenAskAsync(token);
       }
@@ -208,7 +208,7 @@ public sealed class AgentWaitCycleTests {
         if (answer && !HasResult(request, "child-answer"))
           return ToolBatch(token, Answer("child-answer"));
       }
-      if (!parkFirst && !HasText(request, BetaQuestion) && !HasBackgroundResult(request, "child"))
+      if (!parkFirst && !HasText(request, BetaQuestion) && !HasBackgroundResult(request, "subagent#1"))
         return Paused(alphaEntered, releaseAlpha, token);
       return Complete(token);
     }
@@ -258,11 +258,10 @@ public sealed class AgentWaitCycleTests {
 
   private static bool HasResult(ScriptedRequest request, string callId) => Results(request).Any(result => result.CallId == callId);
   private static bool HasAnyResult(ScriptedRequest request) => Results(request).Any();
-  private static bool HasBackgroundResult(ScriptedRequest request, string callId) => request.Messages.Any(message =>
-      message.Text.StartsWith("Results from background ", StringComparison.Ordinal)
-      && (message.Text.Contains($" call, ID: {callId}\n", StringComparison.Ordinal)
-          || message.Text.Contains($" call, ID: {callId} (failed)\n", StringComparison.Ordinal)
-          || message.Text.Contains($" call, ID: {callId} (cancelled)\n", StringComparison.Ordinal)));
+  private static bool HasBackgroundResult(ScriptedRequest request, string label) => request.Messages.Any(message =>
+      message.Text.StartsWith($"{label} completed:\n", StringComparison.Ordinal)
+      || message.Text.StartsWith($"{label} failed:\n", StringComparison.Ordinal)
+      || message.Text.StartsWith($"{label} cancelled:\n", StringComparison.Ordinal));
 
   private static async Task<Guid> WaitForRunAsync(PrimarySession session, Guid afterRun) {
     using var timeout = new CancellationTokenSource(TestTimeout);

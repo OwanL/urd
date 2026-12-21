@@ -176,9 +176,13 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
 
   internal Task JoinImageImportsAsync() => imageImports.JoinAsync();
 
-  internal Task<bool> TryStartToolAsync(Guid requestId, string callId, bool runInBackground = false) =>
-    RecordChangeAsync(() => store.Tools.TryStart(Identity, requestId, callId, runInBackground),
+  internal async Task<(bool Started, long? BackgroundNumber)> TryStartToolAsync(
+      Guid requestId, string callId, bool runInBackground) {
+    long? number = null;
+    bool started = await RecordChangeAsync(() => store.Tools.TryStart(Identity, requestId, callId, runInBackground, out number),
         afterSave: session.PublishRowFactsDirty);
+    return (started, number);
+  }
 
   internal Task<bool> CompleteToolAsync(Guid requestId, LlmToolResult result, bool background = false) =>
     RecordChangeAsync(() => store.Tools.Complete(Identity, requestId, result), allowStopping: true,

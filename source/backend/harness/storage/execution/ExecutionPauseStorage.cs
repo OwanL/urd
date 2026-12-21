@@ -172,13 +172,14 @@ internal sealed class ExecutionPauseStorage(Database database) {
 
   internal IReadOnlyList<RecoveredDelegation> ReadDelegations(ExecutionIdentity identity) => database.Read(transaction =>
       database.Query(transaction, $"""
-        SELECT tool.request_id, tool.call_id, tool.background, tool.arguments_json, child.session_id,
+        SELECT tool.request_id, tool.call_id, b.background_number, tool.arguments_json, child.session_id,
             r.run_id, r.outcome, r.error
         FROM execution_runs parent {ChildEdges}
+        LEFT JOIN execution_background_calls b ON b.request_id = tool.request_id AND b.call_id = tool.call_id
         WHERE parent.run_id = $run AND parent.session_id = $session AND parent.history_revision = $revision
           AND (r.outcome IS NOT NULL OR r.stopping = 0)
         ORDER BY tool.request_id, tool.call_index;
-        """, row => new RecoveredDelegation(row.Guid("request_id"), row.String("call_id"), row.Bool("background"),
+        """, row => new RecoveredDelegation(row.Guid("request_id"), row.String("call_id"), row.NullableLong("background_number"),
           row.String("arguments_json"), row.Guid("session_id"), row.Guid("run_id"),
           row.NullableInt("outcome") is { } outcome
             ? new SessionExecutionResult(row.Guid("run_id"), (ExecutionOutcome)outcome, row.NullableString("error")) : null),
@@ -200,5 +201,7 @@ internal readonly record struct InterruptControl(Guid Id, Guid? PendingResumeOpe
 
 internal sealed record RecoveredExecution(Guid Id, LlmSelection Selection, ManualCompactionRequest? Compaction);
 
-internal sealed record RecoveredDelegation(Guid RequestId, string CallId, bool Background, string Arguments,
-    Guid ChildId, Guid ExecutionId, SessionExecutionResult? Settlement);
+internal sealed record RecoveredDelegation(Guid RequestId, string CallId, long? BackgroundNumber, string Arguments,
+    Guid ChildId, Guid ExecutionId, SessionExecutionResult? Settlement) {
+  internal bool Background => BackgroundNumber.HasValue;
+}

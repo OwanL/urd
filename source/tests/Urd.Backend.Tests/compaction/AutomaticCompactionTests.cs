@@ -361,7 +361,7 @@ public sealed class AutomaticCompactionTests {
               && client.Options[item.index]?.Tools is { Count: > 0 })
           .Select(item => RequestText(item.request)).First();
       string[] afterSecondCompaction = client.Requests.Skip(summaryRequestIndices[1] + 1).Select(RequestText).ToArray();
-      string completionHeader = $"Results from background {stored.Name} call, ID: {stored.CallId}\n";
+      string completionHeader = $"{stored.Name}#1 completed:\n";
       AssertBackgroundCallIncluded(firstModelRequest, stored);
       Assert.Equal(2, afterSecondCompaction.Length);
       Assert.All(afterSecondCompaction, request => AssertBackgroundCallIncluded(request, stored));
@@ -571,11 +571,9 @@ public sealed class AutomaticCompactionTests {
     Assert.Equal(1, normalized.Split(header, StringSplitOptions.None).Length - 1);
     int appendixStart = normalized.IndexOf(header, StringComparison.Ordinal) + header.Length;
     string appendix = normalized[appendixStart..];
-    string metadataLine = appendix.Split('\n').First(line => line.StartsWith('{'));
-    using JsonDocument metadata = JsonDocument.Parse(metadataLine);
-    Assert.Equal(call.RequestId.ToString(), metadata.RootElement.GetProperty("request_id").GetString());
-    Assert.Equal(call.CallId, metadata.RootElement.GetProperty("call_id").GetString());
-    Assert.Equal(call.Name, metadata.RootElement.GetProperty("name").GetString());
+    Assert.StartsWith($"\n{call.Name}#1\n", appendix);
+    Assert.DoesNotContain(call.RequestId.ToString(), appendix, StringComparison.Ordinal);
+    Assert.DoesNotContain(call.CallId, appendix, StringComparison.Ordinal);
     string arguments = call.ArgumentsJson.Replace("\r\n", "\n", StringComparison.Ordinal);
     Assert.Equal(1, normalized.Split(arguments, StringSplitOptions.None).Length - 1);
   }

@@ -9,6 +9,7 @@ namespace Urd.Backend.Tests.Storage;
 // replay its upgrade; the independent frozen schema-36 fixture verifies the baseline itself.
 internal static class ReconstructedSchema {
   private static readonly (int Source, string Sql)[] ReverseAdditions = [
+    (75, "DROP TABLE execution_background_calls; ALTER TABLE sessions DROP COLUMN last_background_number;"),
     (74, "ALTER TABLE execution_pauses DROP COLUMN stream_timeout;"),
     (72, "ALTER TABLE profile_key_binding DROP COLUMN backend;"),
     (71, """

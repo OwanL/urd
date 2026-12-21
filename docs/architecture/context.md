@@ -215,8 +215,8 @@ a tool.
   8,192 tokens or a quarter of the known window (whichever is smaller, subject to the minimum
   budget). ChatGPT cannot accept the output-cap parameter; local completion/size (32,768 characters)
   and context-reduction checks still apply. Where usage is missing, text estimate is heuristic.
-  Rebuild the background appendix from storage using full arguments, tool name and request/call
-  identity for running calls, undelivered completions and calls with completions in retained
+  Rebuild the background appendix from storage using each session-local label (e.g. `bash#2`)
+  and full arguments for running calls, undelivered completions and calls with completions in retained
   history. It counts toward estimated context, not generated-summary output. Re-present the current
   agent question.
 - **Commit:** save summary and metadata-only transcript marker together under the current history

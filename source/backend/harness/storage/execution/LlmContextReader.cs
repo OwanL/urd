@@ -8,6 +8,7 @@ using Urd.Core.Context;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
 using Urd.Core.Sessions;
+using Urd.Core.Tools;
 
 namespace Urd.Core.Storage;
 
@@ -62,48 +63,51 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
               d.original_text_utf8 AS text_utf8, NULL AS call_id,
               CASE WHEN i.provenance = {(int)InputProvenance.AgentQuestion} THEN (SELECT t.title
                   FROM session_prepass_title t WHERE t.session_id = i.sender_session_id) END AS name, NULL AS json,
-              NULL AS background, i.sender_session_id AS origin_request_id, NULL AS outcome, i.provenance AS input_provenance,
+              NULL AS background_number, NULL AS outcome, i.provenance AS input_provenance,
               CASE WHEN i.provenance = {(int)InputProvenance.AgentQuestion} THEN i.input_id END AS question_id,
               d.image_ids_json AS image_ids_json
           FROM requests q JOIN execution_inputs i ON i.request_id = q.request_id
           JOIN input_decisions d ON d.session_id = i.session_id AND d.input_id = i.input_id
           UNION ALL
           SELECT q.run_ordinal, q.request_index, q.request_id, {(int)ContextRowKind.Text}, o.chunk_index, o.text_utf8,
-              NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+              NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
           FROM requests q JOIN execution_output o ON o.request_id = q.request_id
           WHERE q.include_response = 1 AND q.omit_assistant = 0
               AND NOT EXISTS (SELECT 1 FROM execution_provider_context c WHERE c.request_id = q.request_id)
           UNION ALL
           SELECT q.run_ordinal, q.request_index, q.request_id, {(int)ContextRowKind.ToolCall}, t.call_index, NULL,
-              t.call_id, t.name, t.arguments_json, NULL, NULL, NULL, NULL, NULL, NULL
+              t.call_id, t.name, t.arguments_json, NULL, NULL, NULL, NULL, NULL
           FROM requests q JOIN execution_tools t ON t.request_id = q.request_id
           WHERE q.include_response = 1 AND q.omit_assistant = 0
               AND NOT EXISTS (SELECT 1 FROM execution_provider_context c WHERE c.request_id = q.request_id)
           UNION ALL
           SELECT q.run_ordinal, q.request_index, q.request_id, {(int)ContextRowKind.ToolResult}, t.call_index, NULL,
-              t.call_id, t.name, t.result_json, t.background, t.request_id, t.outcome, NULL, NULL, NULL
+              t.call_id, t.name, CASE WHEN b.background_number IS NULL THEN t.result_json END,
+              b.background_number, t.outcome, NULL, NULL, NULL
           FROM requests q JOIN execution_tools t ON t.request_id = q.request_id
-          WHERE q.include_response = 1 AND (t.result_json IS NOT NULL OR (t.background = 1 AND t.started = 1))
+          LEFT JOIN execution_background_calls b ON b.request_id = t.request_id AND b.call_id = t.call_id
+          WHERE q.include_response = 1 AND (b.background_number IS NOT NULL OR t.result_json IS NOT NULL)
           UNION ALL
           SELECT q.run_ordinal, q.request_index, q.request_id, {(int)ContextRowKind.ProviderResponse}, 0, NULL, NULL, NULL,
-              c.response_json, NULL, NULL, NULL, NULL, NULL, NULL
+              c.response_json, NULL, NULL, NULL, NULL, NULL
           FROM requests q JOIN execution_provider_context c ON c.request_id = q.request_id
           WHERE q.include_response = 1
           UNION ALL
           SELECT q.run_ordinal, q.request_index, q.request_id, {(int)ContextRowKind.ToolCompletion}, c.ordinal, NULL,
-              t.call_id, t.name, t.result_json, NULL, c.request_id, t.outcome, NULL, NULL, NULL
+              t.call_id, t.name, t.result_json, b.background_number, t.outcome, NULL, NULL, NULL
           FROM requests q JOIN execution_tool_completions c ON c.claimed_request_id = q.request_id
           JOIN execution_tools t ON t.request_id = c.request_id AND t.call_id = c.call_id
+          JOIN execution_background_calls b ON b.request_id = t.request_id AND b.call_id = t.call_id
           WHERE c.session_id = $session AND c.history_revision = $revision
-      ) SELECT c.request_id, c.kind, c.text_utf8, c.call_id, c.name, c.json, c.background,
-          c.origin_request_id, c.outcome, c.input_provenance, c.question_id, c.run_ordinal, c.request_index,
+      ) SELECT c.request_id, c.kind, c.text_utf8, c.call_id, c.name, c.json, c.background_number,
+          c.outcome, c.input_provenance, c.question_id, c.run_ordinal, c.request_index,
           q.usage_json, q.compaction_id, q.omit_assistant, c.image_ids_json
       FROM contents c JOIN requests q ON q.request_id = c.request_id
       ORDER BY c.run_ordinal, c.request_index, c.kind, c.content_index;
       """, reader => new ContextRow(reader.Guid("request_id"), (ContextRowKind)reader.Int("kind"),
           reader.IsDBNull(reader.GetOrdinal("text_utf8")) ? null : (byte[])reader.GetValue(reader.GetOrdinal("text_utf8")),
           reader.NullableString("call_id"), reader.NullableString("name"), reader.NullableString("json"),
-          reader.NullableInt("background") == 1, reader.NullableGuid("origin_request_id"),
+          reader.NullableLong("background_number"),
           (ExecutionOutcome?)reader.NullableInt("outcome"), (InputProvenance?)reader.NullableInt("input_provenance"),
           reader.NullableGuid("question_id"), reader.Long("run_ordinal"), reader.Int("request_index"),
           reader.NullableString("usage_json"), reader.NullableGuid("compaction_id"), reader.Bool("omit_assistant"),
@@ -173,7 +177,8 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
 
       switch (row.Kind) {
         case ContextRowKind.ToolCompletion:
-          messages.Add(new(ChatRole.User, toolResults.ReadModelCompletion(row.CallId!, row.Name!, row.Outcome!.Value, row.Json!)));
+          messages.Add(new(ChatRole.User, toolResults.ReadModelCompletion(
+              new(row.Name!, row.BackgroundNumber!.Value), row.Outcome!.Value, row.Json!)));
           break;
         case ContextRowKind.User:
           // A presented question is agent-authored data labelled with its sender, never human input.
@@ -195,7 +200,7 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
           calls.Add(new FunctionCallContent(row.CallId!, row.Name!, arguments));
           break;
         case ContextRowKind.ToolResult:
-          object result = row.Background ? ToolResultCodec.BackgroundStarted(row.OriginRequestId!.Value, row.CallId!)
+          object result = row.BackgroundNumber is long number ? new BackgroundCall(row.Name!, number).Started
               : toolResults.ReadModelResult(row.Json!);
           results.Add(new FunctionResultContent(row.CallId!, result));
           break;
@@ -302,7 +307,7 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
 
   // One owned context row, including the request metadata needed when its group ends.
   private sealed record ContextRow(Guid RequestId, ContextRowKind Kind, byte[]? TextUtf8, string? CallId,
-      string? Name, string? Json, bool Background, Guid? OriginRequestId, ExecutionOutcome? Outcome,
+      string? Name, string? Json, long? BackgroundNumber, ExecutionOutcome? Outcome,
       InputProvenance? InputProvenance, Guid? QuestionId, long RunOrdinal, int RequestIndex, string? UsageJson,
       Guid? CompactionId, bool OmitAssistant, string? ImageIdsJson) {
     internal IReadOnlyList<Guid>? ImageIds { get; init; }

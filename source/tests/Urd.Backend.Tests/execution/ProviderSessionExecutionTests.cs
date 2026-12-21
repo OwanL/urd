@@ -1054,7 +1054,7 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Null(wake["previous_response_id"]);
       Assert.Contains(wake["input"]!.AsArray(), item => (string?)item!["type"] == "function_call" &&
           (string?)item["call_id"] == "call_fixture");
-      Assert.Contains("Results from background lookup call, ID: call_fixture", wake["input"]!.ToJsonString(), StringComparison.Ordinal);
+      Assert.Contains("lookup#1 completed:\\n", wake["input"]!.ToJsonString(), StringComparison.Ordinal);
       Assert.Contains(ToolOutputText, wake["input"]!.ToJsonString(), StringComparison.Ordinal);
     } finally {
       releaseTool.TrySetResult();
@@ -1406,7 +1406,7 @@ public sealed class ProviderSessionExecutionTests {
       JsonElement result = Assert.Single(input, item => HasType(item, "function_call_output"));
       Assert.Equal("call_fixture", result.GetProperty("call_id").GetString());
       if (background) {
-        Assert.Contains("Background tool started", ContentText(result.GetProperty("output")), StringComparison.Ordinal);
+        Assert.Equal("Started lookup#1", ContentText(result.GetProperty("output")));
         Assert.DoesNotContain(ToolOutputText, result.GetRawText(), StringComparison.Ordinal);
         AssertCompletion(input[5], supportsImages, imageBytes);
       } else {
@@ -1434,7 +1434,7 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Equal("call_fixture", result.GetProperty("tool_call_id").GetString());
       string resultText = result.GetProperty("content").GetString()!;
       if (background) {
-        Assert.Contains("Background tool started", resultText, StringComparison.Ordinal);
+        Assert.Equal("Started lookup#1", resultText);
         Assert.DoesNotContain(ToolOutputText, resultText, StringComparison.Ordinal);
         AssertCompletion(messages[3], supportsImages, imageBytes);
         if (followup)
@@ -1481,7 +1481,7 @@ public sealed class ProviderSessionExecutionTests {
     Assert.Equal("user", message.GetProperty("role").GetString());
     JsonElement content = message.GetProperty("content");
     string text = ContentText(content);
-    Assert.StartsWith("Results from background lookup call, ID: call_fixture\n", text, StringComparison.Ordinal);
+    Assert.StartsWith("lookup#1 completed:\n", text, StringComparison.Ordinal);
     Assert.Contains(ToolOutputText, text, StringComparison.Ordinal);
     if (supportsImages) {
       Assert.DoesNotContain(ImageOmissionLabel, text, StringComparison.Ordinal);

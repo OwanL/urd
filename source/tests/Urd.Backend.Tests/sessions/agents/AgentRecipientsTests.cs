@@ -61,6 +61,7 @@ public sealed class AgentRecipientsTests {
     AgentQuestionResult result = await ask;
     Assert.Null(result.Error);
     Assert.Equal(answerText, result.Answer);
+    Assert.False(Assert.Single(StoredTools.Read(fixture.Database), call => call.Name == "answer_agent").Background);
     Assert.Empty(fixture.Manager.Questions.Queued(childId));
     Assert.False(await fixture.Manager.IsSubagentLiveAsync(childId).WaitAsync(TestTimeout));
 
@@ -72,7 +73,7 @@ public sealed class AgentRecipientsTests {
           return Interlocked.Increment(ref conversations) switch {
             1 => ToolBatch(token, new FunctionCallContent("run", "echo")),
             2 => ToolBatch(token, new FunctionCallContent("answer", "answer_agent",
-                new Dictionary<string, object?> { ["answer"] = answerText })),
+                new Dictionary<string, object?> { ["answer"] = answerText, ["background"] = true })),
             _ => TextUpdates(["final report"], token)
           };
         case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):

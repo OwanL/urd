@@ -166,7 +166,7 @@ public sealed class ToolExecutionTests {
     Assert.Contains(background ? "ordinary tool failure" : "ordinary tool result", sibling.ResultJson!, StringComparison.Ordinal);
     if (background) {
       ChatMessage completion = Assert.Single(client.Requests.SelectMany(messages => messages), message =>
-          message.Text.StartsWith("Results from background read call, ID: target (cancelled)\n", StringComparison.Ordinal));
+          message.Text.StartsWith("read#1 cancelled:\n", StringComparison.Ordinal));
       Assert.Equal(ChatRole.User, completion.Role);
       Assert.Contains(stoppedText, completion.Text, StringComparison.Ordinal);
     } else {

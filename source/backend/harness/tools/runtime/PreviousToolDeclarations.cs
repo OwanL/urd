@@ -15,6 +15,15 @@ internal static class PreviousToolDeclarations {
     Do not poll for results. If there is no other work to do, end your reply without a final summary; Urd resumes you when a result arrives.
     """, ToolSchema.Parse(NoArguments));
 
+  private static readonly AIFunctionDeclaration listWithStartTimes = AgentToolDeclaration.WithBackground("list_pending_calls", """
+    List pending background tool calls in this session, including their identities, start times and cancellation-request status.
+    Use only when knowing what is pending affects your next action and you cannot tell from the calls and results already in context.
+    Do not poll for results. If there is no other work to do, end your reply without a final summary; Urd resumes you when a result arrives.
+    """, ToolSchema.Parse(NoArguments));
+
+  private static readonly AIFunctionDeclaration directListWithStartTimes = AgentToolDeclaration.WithBackground(
+      "list_pending_calls", listWithStartTimes.Description, ToolSchema.Parse(NoArguments), ignored: true);
+
   private static readonly AIFunctionDeclaration cancel = AgentToolDeclaration.WithBackground("cancel_pending_calls", """
     Request cancellation of all pending tool calls except this call.
     This acknowledges requests, not completed cleanup or rollback; calls may already have had partial effects.
@@ -66,6 +75,9 @@ internal static class PreviousToolDeclarations {
     if (tool is BashTool)
       return BashTool.HasPreviousSchema(saved.JsonSchema);
     if (For(tool) is { } previous && AgentToolDeclaration.Matches(previous, saved))
+      return true;
+    if (tool is ListPendingCallsTool && (AgentToolDeclaration.Matches(listWithStartTimes, saved)
+        || AgentToolDeclaration.Matches(directListWithStartTimes, saved)))
       return true;
 
     // Reconstruct the original surface with scheduling enabled. Nothing except the

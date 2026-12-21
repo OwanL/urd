@@ -56,6 +56,24 @@ public sealed class ToolCatalogTests {
   }
 
   [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public void RestoresPendingListWithStartTimesOnlyForKnownSchemas(bool ignored) {
+    var list = new ListPendingCallsTool(new PendingToolCalls());
+    var catalog = new ToolCatalog([list]);
+    var previous = AgentToolDeclaration.WithBackground(list.Name, """
+      List pending background tool calls in this session, including their identities, start times and cancellation-request status.
+      Use only when knowing what is pending affects your next action and you cannot tell from the calls and results already in context.
+      Do not poll for results. If there is no other work to do, end your reply without a final summary; Urd resumes you when a result arrives.
+      """, list.ParametersSchema, ignored);
+    var restored = Assert.Single(catalog.Restore([previous], ModelFamily.OpenAI));
+    Assert.True(AgentToolDeclaration.Matches(list, restored));
+    Assert.Contains("elapsed seconds", restored.Description, StringComparison.Ordinal);
+    var unknown = AIFunctionFactory.CreateDeclaration(list.Name, previous.Description, ToolSchema.Parse("{}"));
+    Assert.Same(unknown, Assert.Single(catalog.Restore([unknown], ModelFamily.OpenAI)));
+  }
+
+  [Theory]
   [InlineData(ModelFamily.OpenAI)]
   [InlineData(ModelFamily.Anthropic)]
   [InlineData(ModelFamily.Google)]

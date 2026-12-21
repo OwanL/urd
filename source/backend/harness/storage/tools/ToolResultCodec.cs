@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
-using Urd.Core.Context;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
 using Urd.Core.Tools;
@@ -35,22 +34,17 @@ internal sealed class ToolResultCodec(ToolImageStore images) {
       TextReader reader, int? characterLimit, bool supportsImages, out bool truncated) =>
       ReadProjectedText(reader, characterLimit, supportsImages, string.Empty, out truncated);
 
-  internal static string BackgroundStarted(Guid requestId, string callId) =>
-      "Background tool started: " + JsonSerializer.Serialize(new { request_id = requestId, call_id = callId })
-      + ". " + SharedAgentGuidance.BackgroundWait;
-
-  internal List<AIContent> ReadModelCompletion(
-      string callId, string name, ExecutionOutcome outcome, string resultJson) {
+  internal List<AIContent> ReadModelCompletion(BackgroundCall call, ExecutionOutcome outcome, string resultJson) {
     ModelToolResult result = ProjectModelResult(resultJson, loadImages: true);
-    var contents = new List<AIContent> { new TextContent(CompletionHeader(callId, name, outcome)) };
+    var contents = new List<AIContent> { new TextContent(call.CompletionHeader(outcome)) };
     contents.Add(new TextContent(result.TextWithoutImages));
     contents.AddRange(result.Images);
     return contents;
   }
 
-  internal string ReadModelCompletionText(string callId, string name, ExecutionOutcome outcome,
+  internal string ReadModelCompletionText(BackgroundCall call, ExecutionOutcome outcome,
       TextReader reader, int? characterLimit, bool supportsImages, out bool truncated) =>
-      ReadProjectedText(reader, characterLimit, supportsImages, CompletionHeader(callId, name, outcome), out truncated);
+      ReadProjectedText(reader, characterLimit, supportsImages, call.CompletionHeader(outcome), out truncated);
 
   private string ReadProjectedText(
       TextReader reader, int? characterLimit, bool supportsImages, string prefix, out bool truncated) {
@@ -90,19 +84,6 @@ internal sealed class ToolResultCodec(ToolImageStore images) {
       throw new InvalidDataException("Stored tool output has an invalid shape. Recreate the local database.");
     return saved;
   }
-
-  internal static string CompletionHeader(string callId, string name, ExecutionOutcome outcome) {
-    string status = outcome switch {
-      ExecutionOutcome.Completed => string.Empty,
-      ExecutionOutcome.Failed => " (failed)",
-      ExecutionOutcome.Cancelled => " (cancelled)",
-      _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, null)
-    };
-    return $"Results from background {HeaderField(name)} call, ID: {HeaderField(callId)}{status}\n";
-  }
-
-  private static string HeaderField(string value) => value.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')
-      ? JsonEncodedText.Encode(value).ToString() : value;
 
   private static string AppendImagePlaceholder(string text, ToolImageReference image) {
     string placeholder = ImagePlaceholder(image);

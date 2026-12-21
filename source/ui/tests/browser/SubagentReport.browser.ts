@@ -8,6 +8,7 @@ const childUrl = "**/api/sessions/parent/subagents/by-call/request/call";
 const reportUrl = "**/api/sessions/parent/tool-calls/request/call?**";
 const activity = "Checking the final result";
 const report = "The completed report is ready.";
+const receipt = "subagent#2 completed:\n";
 
 function childDetails() {
   return {
@@ -56,7 +57,7 @@ void test("completed report loads on its first read and retains activity until r
   await page.route(reportUrl, async (route) => {
     reads++;
     await pending.promise;
-    await route.fulfill({ json: completedReport(report) });
+    await route.fulfill({ json: completedReport(`${receipt}${report}`) });
   });
 
   const request = page.waitForRequest(reportUrl);
@@ -104,7 +105,7 @@ void test("a failed report read replaces activity with an accessible, styled Ret
     reads++;
     return reads === 1
       ? route.fulfill({ status: 500 })
-      : route.fulfill({ json: completedReport(report) });
+      : route.fulfill({ json: completedReport(`${receipt}${report}`) });
   });
 
   await page.goto(url);

@@ -98,7 +98,7 @@ function Report({
           return;
         }
         const report = {
-          text: subagentReportText(result.output ?? "", returned, callId),
+          text: subagentReportText(result.output ?? "", returned),
           truncated: result.outputTruncated ?? result.truncated,
           markdown: result.outputMarkdown,
         };

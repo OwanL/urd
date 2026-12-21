@@ -493,7 +493,7 @@ void test.describe("agent communication integration", { concurrency: 5 }, () => 
       const continuation = messages(f.first.calls.at(-1)!.request).map(text).join("\n");
       assert.match(
         continuation,
-        /Results from background ask_user call, ID: call-cancel-question \(cancelled\)\s+The user stopped this tool call after it ran for /,
+        /ask_user#1 cancelled:\s+The user stopped this tool call after it ran for /,
       );
     },
   );

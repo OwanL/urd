@@ -18,7 +18,7 @@ public sealed class ToolCallDisplayRoutesTests {
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
     string endpoint = $"/api/sessions/{sessionId}/tool-calls/{requestId}/{Uri.EscapeDataString(callId)}";
-    string fullOutput = $"Results from background read call, ID: {callId}\n" + new string('x', outputLength);
+    string fullOutput = "read#1 completed:\n" + new string('x', outputLength);
 
     using (HttpResponseMessage preview = await RequestAsync(server.Client, HttpMethod.Get,
         endpoint + "?expectedHistoryRevision=0&returned=true&full=false")) {
@@ -49,7 +49,7 @@ public sealed class ToolCallDisplayRoutesTests {
         endpoint + "?expectedHistoryRevision=0&returned=false&full=false")) {
       Assert.Equal(HttpStatusCode.OK, started.StatusCode);
       using JsonDocument body = JsonDocument.Parse(await started.Content.ReadAsStringAsync());
-      Assert.Equal(ToolResultCodec.BackgroundStarted(requestId, callId), body.RootElement.GetProperty("output").GetString());
+      Assert.Equal("Started read#1", body.RootElement.GetProperty("output").GetString());
       Assert.True(body.RootElement.GetProperty("projectionFinal").GetBoolean());
       Assert.False(body.RootElement.GetProperty("truncated").GetBoolean());
     }
@@ -97,8 +97,8 @@ public sealed class ToolCallDisplayRoutesTests {
         WHERE request_id = '{requestId:D}' AND call_id = {Sql(callId)};
         DELETE FROM execution_messages WHERE message_id = '{completionEntryId:D}';
         """);
-    string placeholder = ToolResultCodec.BackgroundStarted(requestId, callId);
-    string completionHeader = $"Results from background {toolName} call, ID: {callId}\n";
+    string placeholder = $"Started {toolName}#1";
+    string completionHeader = $"{toolName}#1 completed:\n";
 
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
@@ -150,7 +150,7 @@ public sealed class ToolCallDisplayRoutesTests {
       Assert.Equal(HttpStatusCode.OK, response.StatusCode);
       using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
       JsonElement transcript = body.RootElement;
-      Assert.Equal($"Results from background {name} call, ID: {callId}\n{report}", transcript.GetProperty("output").GetString());
+      Assert.Equal($"{name}#1 completed:\n{report}", transcript.GetProperty("output").GetString());
       JsonElement markdown = Assert.Single(transcript.GetProperty("outputMarkdown").EnumerateArray());
       Assert.Equal("markdown", markdown.GetProperty("kind").GetString());
       Assert.Contains(markdown.GetProperty("contexts").EnumerateArray(), context => context.GetProperty("kind").GetString() == "strong");
@@ -302,6 +302,7 @@ public sealed class ToolCallDisplayRoutesTests {
            started, background, outcome, result_json, started_at, ended_at)
       VALUES ('{runId:D}', '{requestId:D}', 0, '{callId}', {Sql(toolName)}, {Sql(arguments)}, {Sql(excerpt)},
           1, 1, 0, {Sql(result)}, '2026-11-12T00:00:00+00:00', '2026-11-12T00:00:01+00:00');
+      INSERT INTO execution_background_calls (request_id, call_id, background_number) VALUES ('{requestId:D}', '{callId}', 1);
       INSERT INTO execution_messages (session_id, history_revision, run_id, role, message_id, request_id, call_id, tool_name)
       VALUES ('{sessionId:D}', 0, '{runId:D}', 2, '{startEntryId:D}', '{requestId:D}', '{callId}', {Sql(toolName)}),
           ('{sessionId:D}', 0, '{runId:D}', 3, '{completionEntryId:D}', '{requestId:D}', '{callId}', {Sql(toolName)});

@@ -25,21 +25,20 @@ internal sealed class CompactionStorage(Database database, ToolResultCodec toolR
   // before summarizing so a racing completion cannot remove its input.
   internal IReadOnlyList<BackgroundToolCallInput> ReadBackgroundToolCalls(Guid sessionId, long revision,
       HistoryMessageLocation firstRetained) => database.Read(transaction => database.Query(transaction, """
-        SELECT t.request_id, t.call_id, t.name, t.arguments_json
+        SELECT t.name, b.background_number, t.arguments_json
         FROM execution_tools t
-        JOIN execution_requests q ON q.request_id = t.request_id
         JOIN execution_runs r ON r.run_id = t.run_id
+        JOIN execution_background_calls b ON b.request_id = t.request_id AND b.call_id = t.call_id
         LEFT JOIN execution_tool_completions c ON c.request_id = t.request_id AND c.call_id = t.call_id
         LEFT JOIN execution_requests recipient ON recipient.request_id = c.claimed_request_id
         LEFT JOIN execution_runs recipient_run ON recipient_run.run_id = recipient.run_id
         WHERE r.session_id = $session AND r.history_revision = $revision
-            AND t.background = 1 AND t.started = 1
             AND (c.claimed_request_id IS NULL OR recipient.outcome IS NULL OR recipient.attempt = 1
                 OR recipient_run.ordinal > $cutRun
                 OR (recipient_run.ordinal = $cutRun AND recipient.request_index > $cutRequest))
-        ORDER BY r.ordinal, q.request_index, t.call_index;
-        """, row => new BackgroundToolCallInput(row.Guid("request_id"), row.String("call_id"),
-          row.String("name"), row.String("arguments_json")),
+        ORDER BY b.background_number;
+        """, row => new BackgroundToolCallInput(new(row.String("name"), row.Long("background_number")),
+          row.String("arguments_json")),
           ("$session", sessionId), ("$revision", revision),
           ("$cutRun", firstRetained.ExecutionOrdinal), ("$cutRequest", firstRetained.RequestIndexInExecution)));
 

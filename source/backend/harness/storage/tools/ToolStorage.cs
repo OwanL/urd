@@ -25,7 +25,7 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
       throw new HistoryRevisionConflictException(expectedHistoryRevision, revision);
 
     using SqliteCommand read = database.Command(transaction, """
-      SELECT t.rowid AS tool_row_id, t.background, t.started, t.result_json IS NOT NULL AS has_result, t.outcome, t.name,
+      SELECT t.rowid AS tool_row_id, b.background_number, t.started, t.result_json IS NOT NULL AS has_result, t.outcome, t.name,
           EXISTS (SELECT 1 FROM execution_tool_completions c
               WHERE c.session_id = r.session_id AND c.history_revision = r.history_revision
                   AND c.request_id = t.request_id AND c.call_id = t.call_id AND c.published = 1) AS returned_published,
@@ -62,6 +62,7 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
                                   AND receiving_compaction.first_kept_message_index = 0))))) AS completion_selection_json
       FROM execution_tools t JOIN execution_runs r ON r.run_id = t.run_id
       JOIN execution_requests q ON q.request_id = t.request_id AND q.run_id = t.run_id
+      LEFT JOIN execution_background_calls b ON b.request_id = t.request_id AND b.call_id = t.call_id
       WHERE r.session_id = $session AND r.history_revision = $revision
           AND t.request_id = $request AND t.call_id = $call;
       """, ("$session", sessionId), ("$revision", expectedHistoryRevision),
@@ -75,7 +76,7 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
     using var inputBlob = new SqliteBlob(transaction.Connection!, "execution_tools", "arguments_json", rowId, readOnly: true);
     using var inputReader = new StreamReader(inputBlob);
     string input = ToolTranscriptPreview.ReadText(inputReader, characterLimit, out bool inputTruncated);
-    bool background = reader.Bool("background");
+    long? backgroundNumber = reader.NullableLong("background_number");
     bool started = reader.Bool("started");
     bool hasResult = reader.Bool("has_result");
     ExecutionOutcome? outcome = (ExecutionOutcome?)reader.NullableInt("outcome");
@@ -87,17 +88,17 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
     bool outputTruncated = false;
     bool projectionFinal = false;
     int? markdownOffset = null;
-    if (!returned && background && started) {
+    if (!returned && backgroundNumber is long number) {
       projectionFinal = true;
-      using var startedReader = new StringReader(ToolResultCodec.BackgroundStarted(requestId, callId));
+      using var startedReader = new StringReader(new BackgroundCall(name, number).Started);
       output = ToolTranscriptPreview.ReadText(startedReader, characterLimit, out outputTruncated);
-    } else if (hasResult && (!returned || (background && canInspectCompletion && outcome is not null))) {
+    } else if (hasResult && (!returned || (backgroundNumber is not null && canInspectCompletion && outcome is not null))) {
       using var resultBlob = new SqliteBlob(transaction.Connection!, "execution_tools", "result_json", rowId, readOnly: true);
       using var resultReader = new StreamReader(resultBlob);
       // Until a receiver is saved, image placeholders can still become the model's omission notice.
       projectionFinal = reader.NullableString(returned ? "completion_selection_json" : "result_selection_json") is not null;
       output = returned
-          ? results.ReadModelCompletionText(callId, name, outcome!.Value, resultReader, characterLimit,
+          ? results.ReadModelCompletionText(new(name, backgroundNumber!.Value), outcome!.Value, resultReader, characterLimit,
               ReadReceivingModelSupportsImages(reader, "completion_selection_json"), out outputTruncated)
           : results.ReadModelResultText(resultReader, characterLimit,
               ReadReceivingModelSupportsImages(reader, "result_selection_json"), out outputTruncated);
@@ -106,7 +107,7 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
         if (!returned)
           markdownOffset = 0;
         else {
-          string header = ToolResultCodec.CompletionHeader(callId, name, outcome!.Value);
+          string header = new BackgroundCall(name, backgroundNumber!.Value).CompletionHeader(outcome!.Value);
           if (output.StartsWith(header, StringComparison.Ordinal))
             markdownOffset = header.Length;
         }
@@ -125,7 +126,11 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
   }
 
   internal bool TryStart(ExecutionIdentity execution, Guid requestId, string callId, bool background = false) =>
-      database.Write(transaction => database.Execute(transaction, $"""
+      TryStart(execution, requestId, callId, background, out _);
+
+  internal bool TryStart(ExecutionIdentity execution, Guid requestId, string callId, bool background, out long? backgroundNumber) {
+    var start = database.Write<(bool Started, long? Number)>(transaction => {
+      bool started = database.Execute(transaction, $"""
         UPDATE execution_tools SET started = 1, started_at = $started, background = $background
         WHERE request_id = $request AND run_id = $run AND call_id = $call
             AND started = 0 AND outcome IS NULL AND result_json IS NULL
@@ -136,11 +141,25 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
                     AND r.session_id = $session AND {ExecutionSql.CurrentRunCondition}
                     AND NOT EXISTS (SELECT 1 FROM execution_requests later
                         WHERE later.run_id = $run AND later.request_index > q.request_index));
-        """,
-          ExecutionSql.Parameters(execution, ("$request", requestId),
-          ("$call", callId), ("$started", StorageText.UtcTimestamp()),
-          ("$background", background ? 1 : 0),
-          ("$completed", (int)ExecutionOutcome.Completed))) == 1);
+        """, ExecutionSql.Parameters(execution, ("$request", requestId), ("$call", callId),
+          ("$started", StorageText.UtcTimestamp()), ("$background", background ? 1 : 0),
+          ("$completed", (int)ExecutionOutcome.Completed))) == 1;
+      if (!started || !background)
+        return (started, null);
+
+      // History edits can delete the call, but never rewind the session counter.
+      long number = database.Scalar<long>(transaction, """
+        UPDATE sessions SET last_background_number = last_background_number + 1
+        WHERE session_id = $session RETURNING last_background_number;
+        """, ("$session", execution.SessionId));
+      database.Execute(transaction, """
+        INSERT INTO execution_background_calls (request_id, call_id, background_number) VALUES ($request, $call, $number);
+        """, ("$request", requestId), ("$call", callId), ("$number", number));
+      return (true, number);
+    });
+    backgroundNumber = start.Number;
+    return start.Started;
+  }
 
   internal bool Complete(ExecutionIdentity execution, Guid requestId, LlmToolResult result) {
     if (!Enum.IsDefined(result.Outcome))

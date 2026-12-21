@@ -1,5 +1,5 @@
 using System.Text;
-using System.Text.Json;
+using Urd.Core.Tools;
 
 namespace Urd.Core.Compaction;
 
@@ -16,15 +16,15 @@ internal sealed record HistoryCompactionPlan(
       return summary;
     var text = new StringBuilder(summary);
     text.Append("\n\n[BACKGROUND TOOL CALLS: inputs retained for result association; not new calls.]\n");
-    foreach (BackgroundToolCallInput call in BackgroundToolCalls) {
-      text.AppendLine(JsonSerializer.Serialize(new { request_id = call.RequestId, call_id = call.CallId, name = call.Name }));
-      text.AppendLine(call.ArgumentsJson);
+    foreach (BackgroundToolCallInput input in BackgroundToolCalls) {
+      text.AppendLine(input.Call.Id);
+      text.AppendLine(input.ArgumentsJson);
     }
     return text.ToString();
   }
 }
 
-internal sealed record BackgroundToolCallInput(Guid RequestId, string CallId, string Name, string ArgumentsJson);
+internal sealed record BackgroundToolCallInput(BackgroundCall Call, string ArgumentsJson);
 
 // A generated summary is not durable until storage accepts the plan's history boundary.
 internal sealed record GeneratedCompactionSummary(string Summary, long EstimatedContextTokensAfter);

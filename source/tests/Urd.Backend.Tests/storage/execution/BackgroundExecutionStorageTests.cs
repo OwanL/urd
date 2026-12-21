@@ -53,7 +53,7 @@ public sealed class BackgroundExecutionStorageTests {
     Assert.Equal(256, position.Weight);
     Assert.Equal("part done", next.Messages[^3].Text);
     Assert.True(IsCompletion(next.Messages[^2]));
-    Assert.Equal($"Results from background fake call, ID: {JsonEncodedText.Encode(callId)}\n",
+    Assert.Equal("fake#1 completed:\n",
         next.Messages[^2].Contents.OfType<TextContent>().First().Text);
     Assert.Equal("steering", next.Messages[^1].Text);
     Assert.DoesNotContain(Read(database, session, execution, streaming.RequestId), IsCompletion);
@@ -63,6 +63,95 @@ public sealed class BackgroundExecutionStorageTests {
     Assert.Equal(completion.Entry, history.Entries[^2].Entry);
     Assert.Equal(TranscriptEntryKind.User, history.Entries[^1].Entry.Kind);
     Assert.Single(Completions(store, session));
+  }
+
+  [Fact]
+  public void BackgroundNumbersFollowSuccessfulStartsNotCallOrCompletionOrder() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    var (session, execution, origin) = Start(store);
+    var identity = new ExecutionIdentity(session, execution, 0);
+    JsonElement arguments = JsonSerializer.SerializeToElement(new { background = true });
+    Assert.True(store.LlmResponses.Append(identity, new(origin, Guid.NewGuid(), 0, "", true)));
+    Assert.True(store.LlmResponses.CompleteRequest(identity, new(origin, ExecutionOutcome.Completed, ToolCalls: [
+      new("first", "bash", arguments), new("direct", "read", JsonSerializer.SerializeToElement(new { })),
+      new("last", "subagent", arguments)
+    ])));
+    Assert.True(store.Tools.TryStart(identity, origin, "last", background: true));
+    Assert.False(store.Tools.TryStart(identity, origin, "last", background: true));
+    Assert.True(store.Tools.TryStart(identity, origin, "direct"));
+    Assert.True(store.Tools.TryStart(identity, origin, "first", background: true));
+    Assert.True(store.Tools.Complete(identity, origin, Result("first", "A")));
+    Assert.True(store.Tools.Complete(identity, origin, Result("direct", "B")));
+    Assert.True(store.Tools.Complete(identity, origin, Result("last", "C")));
+
+    LlmRequest next = store.SessionExecutions.CreateNextRequest(identity)!;
+    var results = next.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>();
+    Assert.Equal([("first", "Started bash#2"), ("direct", "B"), ("last", "Started subagent#1")],
+        results.Select(result => (result.CallId, Assert.IsType<string>(result.Result))));
+    Assert.Equal(["bash#2 completed:\nA", "subagent#1 completed:\nC"],
+        next.Messages.Where(message => message.Role == ChatRole.User).Skip(1).Select(message => message.Text));
+  }
+
+  [Fact]
+  public void Schema75BackfillsEachSessionAndRollsBackTogetherBeforeRetry() {
+    using var database = new TemporaryDatabase();
+    var sessions = new List<(ExecutionIdentity Identity, Guid Request)>();
+    using (UrdStore store = TestStore.Open(database)) {
+      for (int i = 0; i < 2; i++) {
+        var (session, execution, request) = Start(store);
+        var identity = new ExecutionIdentity(session, execution, 0);
+        sessions.Add((identity, request));
+        CompleteReply(store, identity, request, "one", "foreground", "two", "new");
+        Assert.True(store.Tools.TryStart(identity, request, "one", background: true));
+        Assert.True(store.Tools.TryStart(identity, request, "foreground"));
+        Assert.True(store.Tools.TryStart(identity, request, "two", background: true));
+        Assert.True(store.Tools.Complete(identity, request, Result("two", "saved")));
+      }
+    }
+    database.RecreateSchema(75, """
+      CREATE TRIGGER reject_number BEFORE UPDATE OF last_background_number ON sessions
+      BEGIN SELECT RAISE(ABORT, 'reject number'); END;
+      """);
+    database.AssertMigrationFails(75, "reject number");
+    database.Execute("DROP TRIGGER reject_number;");
+    using (UrdStore upgraded = database.OpenCurrent()) {
+      foreach (var (identity, request) in sessions) {
+        Assert.Equal("saved", upgraded.Tools.ReadOutput(identity.SessionId, request, "two")!.Text);
+        Assert.True(upgraded.Tools.TryStart(identity, request, "new", background: true));
+      }
+    }
+    using UrdStore reopened = database.OpenCurrent();
+    foreach (var (identity, request) in sessions) {
+      string? Receipt(string call) => reopened.Tools.ReadTranscript(identity.SessionId, 0, request, call, false)!.Value.Transcript.Output;
+      Assert.Equal("Started fake#1", Receipt("one"));
+      Assert.Null(Receipt("foreground"));
+      Assert.Equal("Started fake#2", Receipt("two"));
+      Assert.Equal("Started fake#3", Receipt("new"));
+    }
+  }
+
+  [Fact]
+  public void EditingAwayTheLastCallDoesNotReuseItsNumber() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    var (session, execution, request) = Start(store);
+    var original = new ExecutionIdentity(session, execution, 0);
+    CompleteReply(store, original, request, "removed");
+    Assert.True(store.Tools.TryStart(original, request, "removed", background: true));
+    Assert.True(store.Tools.Complete(original, request, Result("removed", "discarded")));
+    store.SessionExecutions.RequestStop(session, execution, ownsExecution: true);
+    Assert.NotNull(store.SessionExecutions.TryFinish(session, execution, ExecutionOutcome.Cancelled));
+    Guid input = Assert.Single(StoredExecutions.Read(database)).SubmissionId;
+    MessageEditReceipt edit = store.MessageEdits.Replace(session, new(Guid.NewGuid(),
+        new(execution, input, MessageRole.User, 0), "replacement", TestLlmSelection.Default));
+    Assert.Equal(0L, database.Scalar("SELECT count(*) FROM execution_background_calls;")); // raw-sql: the deleted tool must not leave an orphaned label.
+    var replacement = new ExecutionIdentity(session, edit.ExecutionId, 1);
+    Guid next = store.SessionExecutions.CreateNextRequest(replacement)!.RequestId;
+    Assert.True(store.SessionExecutions.StartRequest(replacement, next));
+    CompleteReply(store, replacement, next, "new");
+    Assert.True(store.Tools.TryStart(replacement, next, "new", background: true));
+    Assert.Equal("Started fake#2", store.Tools.ReadTranscript(session, 1, next, "new", false)!.Value.Transcript.Output);
   }
 
   [Fact]
@@ -164,26 +253,25 @@ public sealed class BackgroundExecutionStorageTests {
     Assert.True(store.Tools.TryStart(other, otherOrigin, "unrelated", background: true));
 
     HistoryMessageLocation beforeCompletion = delivered.Context!.Messages.First(entry => entry.Message.Role == ChatRole.Assistant).Location;
-    Assert.Equal(new[] { "running", "delivered", "awaiting" },
-        store.Compactions.ReadBackgroundToolCalls(session, 0, beforeCompletion).Select(call => call.CallId));
+    Assert.Equal(["fake#1", "fake#2", "fake#3"],
+        store.Compactions.ReadBackgroundToolCalls(session, 0, beforeCompletion).Select(input => input.Call.Id));
     HistoryMessageLocation deliveredCut = delivered.Context.Messages[^1].Location;
-    Assert.Equal(new[] { "running", "awaiting" },
-        store.Compactions.ReadBackgroundToolCalls(session, 0, deliveredCut).Select(call => call.CallId));
+    Assert.Equal(["fake#1", "fake#3"],
+        store.Compactions.ReadBackgroundToolCalls(session, 0, deliveredCut).Select(input => input.Call.Id));
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "next", TestLlmSelection.Default), true, execution, execution);
     LlmRequest unsent = store.SessionExecutions.CreateNextRequest(identity)!;
     HistoryMessageLocation unsentCut = unsent.Context!.Messages[^1].Location;
     IReadOnlyList<BackgroundToolCallInput> inputs = store.Compactions.ReadBackgroundToolCalls(session, 0, unsentCut);
-    Assert.Equal(new[] { "running", "awaiting" }, inputs.Select(call => call.CallId));
-    Assert.All(inputs, call => Assert.Equal(origin, call.RequestId));
+    Assert.Equal(["fake#1", "fake#3"], inputs.Select(input => input.Call.Id));
     Assert.True(store.SessionExecutions.StartRequest(identity, unsent.RequestId));
     CompleteReply(store, identity, unsent.RequestId);
-    Assert.Equal("running", Assert.Single(store.Compactions.ReadBackgroundToolCalls(session, 0, unsentCut)).CallId);
+    Assert.Equal("fake#1", Assert.Single(store.Compactions.ReadBackgroundToolCalls(session, 0, unsentCut)).Call.Id);
     store.UserMessages.Submit(session, 0,
         new(Guid.NewGuid(), 0, "later", TestLlmSelection.Default), true, execution, execution);
     LlmRequest later = store.SessionExecutions.CreateNextRequest(identity)!;
-    Assert.Equal("running", Assert.Single(store.Compactions.ReadBackgroundToolCalls(
-        session, 0, later.Context!.Messages[^1].Location)).CallId);
+    Assert.Equal("fake#1", Assert.Single(store.Compactions.ReadBackgroundToolCalls(
+        session, 0, later.Context!.Messages[^1].Location)).Call.Id);
   }
 
   [Fact]
@@ -310,14 +398,14 @@ public sealed class BackgroundExecutionStorageTests {
     ChatMessage saved = Assert.Single(next.Messages.Where(IsCompletion),
         message => message.Text.EndsWith("actual saved result", StringComparison.Ordinal));
     Assert.Same(saved, next.Messages.First(IsCompletion)); // Saved completion predates the recovery event, despite call order.
-    Assert.Equal("Results from background fake call, ID: saved\n",
+    Assert.Equal("fake#2 completed:\n",
         saved.Contents.OfType<TextContent>().First().Text);
     Assert.Equal("continue deliberately", next.Messages[^1].Text);
     Assert.Equal(identities, Completions(reopened, session).Select(entry => entry.Entry));
   }
 
   private static bool IsCompletion(ChatMessage message) =>
-      message.Role == ChatRole.User && message.Text.StartsWith("Results from background ", StringComparison.Ordinal);
+      message.Role == ChatRole.User && message.Text.StartsWith("fake#", StringComparison.Ordinal);
 
   private static TranscriptEntryDescriptor[] Completions(UrdStore store, Guid session) =>
       store.History.Read(session, new(TranscriptHistoryMode.Latest, 0)).Entries

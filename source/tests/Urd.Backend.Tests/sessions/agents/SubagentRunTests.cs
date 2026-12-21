@@ -534,14 +534,14 @@ public sealed class SubagentRunTests {
       Assert.False(settlement.IsCompleted);
       FunctionResultContent placeholder = Assert.Single(client.Requests.SelectMany(messages => messages)
           .SelectMany(message => message.Contents).OfType<FunctionResultContent>(), result => result.CallId == "background-child");
-      Assert.StartsWith("Background tool started:", Assert.IsType<string>(placeholder.Result));
+      Assert.Equal("Started subagent#1", Assert.IsType<string>(placeholder.Result));
       childRelease.TrySetResult();
       Assert.Equal(ExecutionOutcome.Completed, (await settlement.WaitAsync(TestTimeout)).Outcome);
       await AssertOwnedChild(fixture, parent.Id, child.Id, "background-child");
       Assert.Equal(ExecutionOutcome.Completed, Assert.Single(StoredTools.Read(fixture.Database),
           call => call.CallId == "background-child").Outcome);
       Assert.Contains(client.Requests.SelectMany(messages => messages), message =>
-          message.Text.StartsWith("Results from background subagent call, ID: background-child\n", StringComparison.Ordinal)
+          message.Text.StartsWith("subagent#1 completed:\n", StringComparison.Ordinal)
           && message.Text.Contains(ChildReport, StringComparison.Ordinal));
     } finally {
       childRelease.TrySetResult();
@@ -556,7 +556,7 @@ public sealed class SubagentRunTests {
         return Complete(token);
       }
       if (request.Messages.Any(message => message.Text.StartsWith(
-          "Results from background subagent call, ID: background-child\n", StringComparison.Ordinal)))
+          "subagent#1 completed:\n", StringComparison.Ordinal)))
         return Complete(token);
       return ToolBatch(token, Delegate("background-child", AssignmentTask, background: true, includeUserInput: null));
     }

@@ -5,16 +5,15 @@ import {
   subagentReportText,
 } from "../../../../chat/transcript/tool-calls/SubagentReportText.ts";
 
-void test("removes only the matching returned background header", () => {
-  for (const status of ["", " (failed)", " (cancelled)"]) {
-    const output = `Results from background subagent call, ID: call-1${status}\nfirst\nsecond\n`;
-    assert.equal(subagentReportText(output, true, "call-1"), "first\nsecond\n");
-    assert.equal(subagentReportText(output, false, "call-1"), output);
-    assert.equal(subagentReportText(output, true, "call-2"), output);
+void test("removes only the first receipt from a returned subagent report", () => {
+  const body = "subagent#2 completed:\nThis is report content.\n";
+  for (const status of ["completed", "failed", "cancelled"]) {
+    const output = `subagent#12 ${status}:\n${body}`;
+    assert.equal(subagentReportText(output, true), body);
+    assert.equal(subagentReportText(output, false), output);
   }
-  const partial = "Results from background subagent call, ID: call-1";
-  assert.equal(subagentReportText(partial, true, "call-1"), partial);
-  assert.equal(subagentReportText("plain error\n", true, "call-1"), "plain error\n");
+  for (const output of ["subagent#2 completed:", "ask_agent#2 completed:\nbody", "plain error\n"])
+    assert.equal(subagentReportText(output, true), output);
 });
 
 void test("limits previews without changing short reports", () => {

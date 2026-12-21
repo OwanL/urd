@@ -175,7 +175,7 @@ public sealed class HistoryCompactorTests {
       Entry(2, 0, true, ChatRole.User, "current")
     ], previous);
     HistoryCompactionPlan plan = HistoryCompactor.CreatePlan(context, TestLlmSelection.Default, emptyStartingContext, CompactionReason.Manual)!;
-    plan = plan with { BackgroundToolCalls = [new(Guid.NewGuid(), "call", "search", "{\"query\":\"x\"}")] };
+    plan = plan with { BackgroundToolCalls = [new(new("search", 1), "{\"query\":\"x\"}")] };
     using var client = CreateClient("Goal: keep context.\nFiles read: src/old.cs");
 
     GeneratedCompactionSummary result = await HistoryCompactor.GenerateSummaryAsync(new(TestLlmSelection.Default, client), plan, default);

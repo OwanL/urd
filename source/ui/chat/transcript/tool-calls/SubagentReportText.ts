@@ -1,16 +1,7 @@
-// Only remove the transport header when it identifies this exact background call.
-export function subagentReportText(output: string, returned: boolean, callId: string): string {
+// Only a returned background result has a receipt. Foreground text is the report itself.
+export function subagentReportText(output: string, returned: boolean): string {
   if (!returned) return output;
-  // ToolResultCodec encodes control characters in header fields as JSON text.
-  const id = /[\x00-\x1f\x7f\u2028\u2029]/u.test(callId)
-    ? JSON.stringify(callId).slice(1, -1)
-    : callId;
-  const prefix = `Results from background subagent call, ID: ${id}`;
-  for (const suffix of ["\n", " (failed)\n", " (cancelled)\n"]) {
-    const header = prefix + suffix;
-    if (output.startsWith(header)) return output.slice(header.length);
-  }
-  return output;
+  return output.replace(/^subagent#[1-9]\d* (?:completed|failed|cancelled):\n/u, "");
 }
 
 export function subagentReportPreview(text: string, limit: number): string {

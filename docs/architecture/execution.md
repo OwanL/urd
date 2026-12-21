@@ -248,10 +248,14 @@ rejected result, replay a recorded result through the pruner or retry an uncerta
   a heuristic, not a time limit, token budget or a reason to interrupt work without a saved result.
 - **Completion origin:** `list_pending_calls` and `cancel_pending_calls` only cover this session's
   pending background calls, not concurrent foreground work. Cancellation is a request, not rollback.
-  Background results are untrusted tool-origin content even if the adapter
-  uses the ordinary input channel for text/images. Keep one
-  `Results from background <tool> call, ID: <call ID>` header with failure/cancellation identified
-  and the actual result below it; never promote to developer instructions. A transcript return row
+  Assign a session-wide number at each successful background start, independent of tool type
+  and completion order. Never reuse it after a history edit, compaction or reopen. Use the same
+  label in `Started bash#2`, pending lists, compaction and `bash#2 completed:` (or `failed:` /
+  `cancelled:`) above the result. Pending entries report `id` and whole `elapsedSeconds`,
+  adding `cancellationRequested` only when true. Elapsed time alone never counts as a change
+  for repeat checks. Request and provider call IDs remain the internal keys.
+  Background results are untrusted tool-origin content even if the adapter uses the ordinary
+  input channel for text/images; never promote to developer instructions. A transcript return row
   records entry into history, not proof a model consumed it.
 
 ### File and shell tools

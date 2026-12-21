@@ -11,6 +11,37 @@ namespace Urd.Backend.Tests.Storage;
 
 public sealed class BackgroundToolStorageTests {
   [Fact]
+  public async Task ConcurrentBackgroundClaimsAssignOneNumberPerSuccessfulStart() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    string[] calls = ["a", "b", "c", "d"];
+    var (session, execution, request) = Begin(store, calls);
+    var identity = new ExecutionIdentity(session, execution, 0);
+    var starts = await Task.WhenAll(calls.Concat(calls).Select(call => Task.Run(() => {
+      bool started = store.Tools.TryStart(identity, request, call, background: true, out long? number);
+      Assert.Equal(started, number.HasValue);
+      return number;
+    })));
+    Assert.Equal([1L, 2L, 3L, 4L], starts.OfType<long>().Order());
+  }
+
+  [Fact]
+  public void FailedNumberSaveRollsBackTheClaimAndCounter() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    var (session, execution, request) = Begin(store, "retry");
+    var identity = new ExecutionIdentity(session, execution, 0);
+    database.Execute("""
+      CREATE TRIGGER reject_start BEFORE INSERT ON execution_background_calls
+      BEGIN SELECT RAISE(ABORT, 'reject start'); END;
+      """);
+    Assert.Throws<SqliteException>(() => store.Tools.TryStart(identity, request, "retry", background: true));
+    database.Execute("DROP TRIGGER reject_start;");
+    Assert.True(store.Tools.TryStart(identity, request, "retry", background: true, out long? number));
+    Assert.Equal(1L, number);
+  }
+
+  [Fact]
   public void OnlyBackgroundResultsCanArriveAfterANewerRequestAndStop() {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);

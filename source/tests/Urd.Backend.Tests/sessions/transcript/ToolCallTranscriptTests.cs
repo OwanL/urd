@@ -24,13 +24,11 @@ public sealed class ToolCallTranscriptTests {
 
     ToolCallTranscript background = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
         0, calls.ReturnedRequest, "returned", returned: false));
-    Assert.Equal("Background tool started: {\"request_id\":\"" + calls.ReturnedRequest.ToString("D")
-        + "\",\"call_id\":\"returned\"}. When only background work remains, end this turn with one short sentence naming what you're waiting for. "
-        + "Don't call another tool or give a final report. Urd resumes you when a result arrives.", background.Output);
+    Assert.Equal("Started work#1", background.Output);
 
     ToolCallTranscript returned = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
         0, calls.ReturnedRequest, "returned", returned: true));
-    Assert.Equal("Results from background work call, ID: returned\nreturned result", returned.Output);
+    Assert.Equal("work#1 completed:\nreturned result", returned.Output);
 
     ToolCallTranscript running = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
         0, calls.RunningRequest, "running", returned: false));
@@ -118,18 +116,18 @@ public sealed class ToolCallTranscriptTests {
     var client = new ScriptedChatClient(token => Complete(token));
     await using var fixture = new ExecutionFixture(client);
     const string callId = "returned\nΩ";
-    const string report = "**Report**\n\nResults from background subagent call, ID: another\n\n`done`";
+    const string report = "**Report**\n\nsubagent#9 completed:\n\n`done`";
     TranscriptCalls calls = SeedToolCalls(fixture.Database, fixture.Session.Id, returnedOutcome: outcome,
         returnedToolName: "subagent", returnedCallId: callId, returnedReport: report);
 
     var transcript = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
         0, calls.ReturnedRequest, callId, returned: true));
-    Assert.StartsWith("Results from background subagent call, ID: returned\\n\\u03A9", transcript.Output);
+    Assert.StartsWith($"subagent#1 {outcome.ToString().ToLowerInvariant()}:\n", transcript.Output);
     Assert.EndsWith("\n" + report, transcript.Output);
     Assert.NotNull(transcript.OutputMarkdown);
     string rendered = string.Concat(transcript.OutputMarkdown.SelectMany(block => block.Text).Select(piece => piece.Text));
     Assert.StartsWith("Report", rendered);
-    Assert.Contains("Results from background subagent call, ID: another", rendered);
+    Assert.Contains("subagent#9 completed:", rendered);
     Assert.EndsWith("done", rendered);
 
     var partial = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
@@ -280,7 +278,7 @@ public sealed class ToolCallTranscriptTests {
     ToolCallTranscript transcript = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
         0, calls.ReturnedRequest, "returned", returned: true));
 
-    Assert.Equal("Results from background work call, ID: returned\n" + expectedResult, transcript.Output);
+    Assert.Equal("work#1 completed:\n" + expectedResult, transcript.Output);
   }
 
   [Theory]
@@ -294,7 +292,7 @@ public sealed class ToolCallTranscriptTests {
     ToolCallTranscript transcript = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
         0, calls.ReturnedRequest, "returned", returned: true));
 
-    Assert.Equal($"Results from background work call, ID: returned ({status})\nreturned result", transcript.Output);
+    Assert.Equal($"work#1 {status}:\nreturned result", transcript.Output);
   }
 
   [Theory]
@@ -380,6 +378,7 @@ public sealed class ToolCallTranscriptTests {
           ('{run:D}', '{runningRequest:D}', 0, 'running', 'work', '{runningArguments}', 1, 0, NULL, NULL),
           ('{run:D}', '{returnedRequest:D}', 0, '{returnedCallId}', '{returnedToolName}', '{returnedArguments}', 1, 1, {(int)returnedOutcome}, '{returnedResult}'),
           ('{run:D}', '{unicodeRequest:D}', 0, 'unicode', 'read', '{unicodeArguments}', 1, 0, 0, '{unicodeResult}');
+      INSERT INTO execution_background_calls (request_id, call_id, background_number) VALUES ('{returnedRequest:D}', '{returnedCallId}', 1);
       INSERT INTO execution_tool_completions
           (completion_id, session_id, history_revision, request_id, call_id, created_at, claimed_request_id, published)
       VALUES ('{completion:D}', '{session:D}', 0, '{returnedRequest:D}', '{returnedCallId}', '2026-11-12T00:00:00+00:00', '{unicodeRequest:D}', 1);

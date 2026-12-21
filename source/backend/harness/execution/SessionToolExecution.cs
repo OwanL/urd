@@ -74,7 +74,8 @@ internal sealed class SessionToolExecution {
         if (IsStopping)
           break;
         bool runInBackground = RunsInBackground(call);
-        if (!await recorder.TryStartToolAsync(requestId, call.CallId, runInBackground)) {
+        var start = await recorder.TryStartToolAsync(requestId, call.CallId, runInBackground);
+        if (!start.Started) {
           if (IsStopping)
             break;
           throw new InvalidOperationException("The tool call could not be started.");
@@ -85,8 +86,8 @@ internal sealed class SessionToolExecution {
         RunTool run = (activity, reportProgress) => ToolInvoker.InvokeAsync(requestId, call, tools,
             offeredDefinitions, session.WorkingDirectory, supportsImages, runInBackground, recorder.IsInterrupted,
             activity.Token, contextStamp, CreateHarnessContext, reportProgress, activity, session.ReportToolRejection);
-        if (runInBackground)
-          StartBackgroundTool(requestId, call, run);
+        if (start.BackgroundNumber is long number)
+          StartBackgroundTool(requestId, call, number, run);
         else
           foregroundTasks.Add(RunTrackedToolAsync(requestId, call, background: false, run, stopToken));
       }
@@ -118,8 +119,8 @@ internal sealed class SessionToolExecution {
         ModelBucket bucket = ModelSelector.ParseBucket(ToolArguments.RequireString(arguments.RootElement, "bucket"));
         var call = new LlmToolCall(delegation.CallId, SubagentTool.ToolName, arguments.RootElement);
         RunTool run = (activity, _) => RejoinAsync(delegation, bucket, activity);
-        if (delegation.Background)
-          StartBackgroundTool(delegation.RequestId, call, run);
+        if (delegation.BackgroundNumber is long number)
+          StartBackgroundTool(delegation.RequestId, call, number, run);
         else
           foreground.Add(RunTrackedToolAsync(delegation.RequestId, call, background: false, run, stopToken));
       }
@@ -148,13 +149,13 @@ internal sealed class SessionToolExecution {
     return new(call.CallId, report.Cancelled ? ExecutionOutcome.Cancelled : outcome, await ToolOutputLimit.ApplyAsync(output));
   }
 
-  private void StartBackgroundTool(Guid requestId, LlmToolCall call, RunTool run) {
+  private void StartBackgroundTool(Guid requestId, LlmToolCall call, long number, RunTool run) {
     // The registry owns background cancellation and joins the invocation's cleanup and save.
     var cancellation = new CancellationTokenSource();
     var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     timing.StartBackground(requestId, call.CallId, ReadToolKind(call.Name));
     try {
-      pendingToolCalls.Add(ExecutionId, requestId, call, completion.Task, cancellation,
+      pendingToolCalls.Add(ExecutionId, requestId, call, number, completion.Task, cancellation,
           recorder.RecheckReadinessAsync);
     } catch {
       timing.FinishBackground(requestId, call.CallId);

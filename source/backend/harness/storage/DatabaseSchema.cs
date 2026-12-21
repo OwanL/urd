@@ -4,10 +4,37 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 public static class DatabaseSchema {
-  public const int CurrentVersion = 75;
+  public const int CurrentVersion = 76;
   private const int SchemaVersion = CurrentVersion;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
+
+  // Keep the large payloads at the end of execution_tools, including on upgrades.
+  private const string BackgroundCallsSchema = """
+      ALTER TABLE sessions ADD COLUMN last_background_number INTEGER NOT NULL DEFAULT 0 CHECK (last_background_number >= 0);
+      CREATE TABLE execution_background_calls (
+          request_id TEXT NOT NULL,
+          call_id TEXT NOT NULL,
+          background_number INTEGER NOT NULL CHECK (background_number > 0),
+          PRIMARY KEY (request_id, call_id),
+          FOREIGN KEY (request_id, call_id) REFERENCES execution_tools(request_id, call_id) ON DELETE CASCADE
+      ) STRICT, WITHOUT ROWID;
+      """;
+
+  // Reconstruct legacy starts in dispatch order, independent of completion order and wall-clock changes.
+  private const string BackfillBackgroundNumbers = """
+      INSERT INTO execution_background_calls (request_id, call_id, background_number)
+      SELECT t.request_id, t.call_id, row_number() OVER (
+          PARTITION BY r.session_id ORDER BY r.ordinal, q.request_index, t.call_index)
+      FROM execution_tools t JOIN execution_requests q ON q.request_id = t.request_id
+      JOIN execution_runs r ON r.run_id = t.run_id
+      WHERE t.background = 1 AND t.started = 1;
+      UPDATE sessions SET last_background_number = counts.last_number FROM (
+          SELECT r.session_id, max(b.background_number) AS last_number
+          FROM execution_background_calls b JOIN execution_requests q ON q.request_id = b.request_id
+          JOIN execution_runs r ON r.run_id = q.run_id GROUP BY r.session_id
+      ) counts WHERE sessions.session_id = counts.session_id;
+      """;
 
   private const string SessionPreparationsSchema = """
       CREATE TABLE session_preparations (
@@ -438,7 +465,8 @@ public static class DatabaseSchema {
     [71] = [SessionOperationStorage.Schema],
     [72] = [ProfileKeyBackendColumn],
     [73] = [TranscriptFoldPositions.ReindexQuestions],
-    [74] = [PauseStreamTimeoutColumn]
+    [74] = [PauseStreamTimeoutColumn],
+    [75] = [BackgroundCallsSchema, BackfillBackgroundNumbers]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -772,6 +800,7 @@ public static class DatabaseSchema {
           UNIQUE (request_id, call_index),
           UNIQUE (run_id, call_id)
       ) STRICT;
+      {{BackgroundCallsSchema}}
       CREATE INDEX execution_tools_subagent_started
           ON execution_tools(call_id, run_id)
           WHERE name = 'subagent' AND started = 1;

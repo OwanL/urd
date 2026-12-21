@@ -3,12 +3,13 @@ using Urd.Core.Execution;
 namespace Urd.Core.Tools;
 
 // Add owns completion (including result save) and cancellation before invocation starts.
-internal sealed class PendingToolCalls {
+internal sealed class PendingToolCalls(TimeProvider? timeProvider = null) {
+  internal TimeProvider Clock { get; } = timeProvider ?? TimeProvider.System;
   private readonly object stateLock = new();
   private readonly Dictionary<(Guid RequestId, string CallId), Entry> calls = [];
   private readonly Dictionary<Guid, Execution> executions = [];
 
-  public void Add(Guid executionId, Guid requestId, LlmToolCall call,
+  public void Add(Guid executionId, Guid requestId, LlmToolCall call, long number,
       Task completion, CancellationTokenSource cancellation, Func<Exception, Task>? onFailure = null) {
     ArgumentNullException.ThrowIfNull(call);
     ArgumentNullException.ThrowIfNull(completion);
@@ -24,7 +25,8 @@ internal sealed class PendingToolCalls {
       }
       if (execution.Join is not null)
         throw new InvalidOperationException("Cannot add a tool call after execution join begins.");
-      entry = new Entry(executionId, new PendingToolCall(requestId, call.CallId, call.Name, DateTimeOffset.UtcNow, false), cancellation, onFailure);
+      var pending = new PendingToolCall(requestId, call.CallId, new(call.Name, number), Clock.GetTimestamp(), false);
+      entry = new Entry(executionId, pending, cancellation, onFailure);
       calls.Add((requestId, call.CallId), entry);
       execution.Entries.Add(entry);
     }
@@ -34,7 +36,8 @@ internal sealed class PendingToolCalls {
   public IReadOnlyList<PendingToolCall> List() {
     lock (stateLock)
       return calls.Values.Where(entry => !entry.Ended)
-        .Select(entry => entry.Call with { CancellationRequested = entry.CancellationRequested }).ToArray();
+        .Select(entry => entry.Call with { CancellationRequested = entry.CancellationRequested })
+        .OrderBy(call => call.Background.Number).ToArray();
   }
 
   internal BackgroundToolActivity? ReadActivity(Guid executionId) {
@@ -212,4 +215,6 @@ internal sealed class PendingToolCalls {
 }
 
 internal sealed record PendingToolCall(
-  Guid RequestId, string CallId, string Name, DateTimeOffset StartedAt, bool CancellationRequested);
+  Guid RequestId, string CallId, BackgroundCall Background, long StartedAt, bool CancellationRequested) {
+  internal string Name => Background.Name;
+}

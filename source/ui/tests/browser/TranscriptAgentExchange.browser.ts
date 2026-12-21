@@ -46,7 +46,7 @@ void test("newer transcript work preserves the old agent exchange being read", a
           await route.fulfill({
             json: {
               input: JSON.stringify({ recipient: "Reviewer", prompt, wake: !background }),
-              output: background ? "Background tool started" : answer,
+              output: background ? "Started ask_agent#1" : answer,
               truncated: false,
               projectionFinal: true,
               inputTokens: null,

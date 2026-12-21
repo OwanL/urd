@@ -335,14 +335,13 @@ public sealed class BackgroundToolExecutionTests {
       Assert.Equal(frozen, inFlight.Select(message => message.Text));
       string placeholder = Assert.IsType<string>(Assert.Single(client.Requests[1].SelectMany(message => message.Contents)
           .OfType<FunctionResultContent>()).Result);
-      Assert.StartsWith("Background tool started:", placeholder);
-      Assert.Contains("one short sentence naming what you're waiting for", placeholder, StringComparison.Ordinal);
+      Assert.Equal("Started work#1", placeholder);
       Assert.Equal(placeholder, Assert.IsType<string>(Assert.Single(client.LastRequest.SelectMany(message => message.Contents)
           .OfType<FunctionResultContent>()).Result));
       ChatMessage completion = Assert.Single(client.LastRequest,
-          message => message.Text.StartsWith("Results from background work call, ID: background\n", StringComparison.Ordinal));
+          message => message.Text.StartsWith("work#1 completed:\n", StringComparison.Ordinal));
       Assert.Equal(ChatRole.User, completion.Role);
-      Assert.Equal("Results from background work call, ID: background\n",
+      Assert.Equal("work#1 completed:\n",
           completion.Contents.OfType<TextContent>().First().Text);
       Assert.Contains("background result", completion.Text, StringComparison.Ordinal);
       Assert.Single((await fixture.Session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0))).Entries,

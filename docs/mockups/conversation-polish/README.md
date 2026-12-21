@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: no open design decision.** Keep scrolling back after a question. Saving a few scrolls isn’t enough to justify another action and state to manage. Continue only for a concrete problem with reading or interacting across a conversation. Don’t work through individual controls.
+**Resume here: [comparing values in a reply](#comparing-values-in-a-reply).** Should ordinary tables in replies fit columns to their contents, even if the table sometimes needs sideways scrolling? [A and B at 390px](table-comparison.png) · [B at 335px](table-scroll.png). Preview only. Don’t revisit individual controls or settled decisions.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -127,6 +127,16 @@ Checked question arrival, answering, draft retention and return in Chromium at 3
 
 The owner rejected B. Readers can scroll back when they want to. A separate return action and saved position add too much complexity for too little benefit. No production changes.
 
+## Comparing values in a reply
+
+**22 December 2026 · preview only.** At 390px, Urd breaks `56,728` into `56,7` and `28`, and `58ms` into `58m` and `s`. The [table can already scroll](../../../source/ui/markdown-rendering/markdown-renderer.css#L119-L141), but [equal column widths](../../../source/ui/chat/transcript/TranscriptMarkdown.tsx#L171-L185) and mid-word wrapping squeeze every column into view instead.
+
+[T3 Code](https://github.com/pingdotgg/t3code/blob/083e47ff9779a861a0c8797768a338b654ed6f34/apps/web/src/index.css#L2196-L2241) lets ordinary words set a minimum width and limits long unbroken content. Borrow that sizing, not its smaller type or border changes. Keep [sideways scrolling inside the table](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html#tabular-data-and-grid-based-ui). Urd [splits long tables into separate blocks](../../../source/backend/transcript-projection/TranscriptMarkdownSlicer.cs#L69-L82). Keep equal columns across those blocks so rows still align.
+
+[A · Current and B · Fit columns to content](table-comparison.png). B also reduces side padding in narrow windows. At 390px all six columns fit, with the same 15px text. The table takes 152px instead of 245px. In [a three-column reply](table-notes.png) more room for notes brings the question back into view at the bottom of the chat. [At 335px](table-scroll.png), the six-column example needs 48px of horizontal travel in desktop Chromium. Scrolling to Errors moves the job names out of view. A faded edge indicates more content where supported.
+
+Tested temporary CSS on the production UI with [scripted local replies](../../../source/ui/tests/browser/TranscriptHost.ts). Checked six examples at seven widths from 320px to 1200px in Chromium, including a long filename, a 45-row split table, draft retention, keyboard scrolling and no sideways overflow in the surrounding chat. Simulated touch at 335px reached the last column and returned without moving the chat. At 390px it fit without scrolling. No live streaming or physical phone checks in this preview.
+
 ## Cases
 
 | Case | What to try | What to judge |
@@ -140,6 +150,7 @@ The owner rejected B. Readers can scroll back when they want to. A separate retu
 | **5 · Tabs** | **Agreed: keep current.** No production changes. | The owner is happy with the existing tabs. |
 | **6 · Subagents** | **Agreed: keep [A · separate cards](parallel-cards.png).** [Grouped rows](parallel-grouped.png) were previewed only. | Can you read the request, progress and pending question together? Keep activity inspectable, preserve reading position and distinguish work from questions for the user. |
 | **Reading after an interruption** | **Agreed: keep [A · current](reading-return.png).** Back to reading was a preview only. | Readers can scroll back after answering. |
+| **Comparing values in replies** | [A · Current and B · Fit columns to content](table-comparison.png). **Preview only.** | Can you read a number at a glance? Is that worth [scrolling a wide table sideways](table-scroll.png)? |
 | **7 · Secondary surfaces** | Revisit only if a picker, popover or setting gets in the way of a real task. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |
 | **8 · Identity, optional** | Compare one restrained accent or signature detail against neutral. | Does it help recognition without competing with questions or warnings? Keeping neutral is valid. |
 

@@ -36,7 +36,7 @@ async function settleLayout(page: Page) {
 }
 
 void test(
-  "user images warm ahead, survive short reversals and panel suspension",
+  "live images preload, pin and reuse cached bytes until viewport deactivation",
   { timeout: 15000 },
   async (t) => {
     let imageRequests = 0;
@@ -53,7 +53,7 @@ void test(
 
     const bottomDistance = await positionPrompt(page, "bottom", 220);
     assert.ok(Math.abs(bottomDistance - 220) < 1, `bottom distance: ${bottomDistance}`);
-    const image = page.getByRole("img", { name: "Attached image" });
+    const image = page.getByAltText("Attached image");
     await image.waitFor({ state: "attached", timeout: 3000 });
     const originalImage = await image.getAttribute("src");
     assert.equal(imageRequests, 1);
@@ -64,27 +64,6 @@ void test(
     assert.equal(await image.getAttribute("src"), originalImage);
 
     await positionPrompt(page, "top", -80);
-    assert.equal(await image.getAttribute("src"), originalImage);
-    assert.equal(imageRequests, 1);
-
-    const port = page.locator("[data-scrollport]");
-    const savedTop = await port.evaluate((node) => node.scrollTop);
-    await page.getByRole("button", { name: "Hide transcript" }).click();
-    await page.locator("[data-scrollport]").waitFor({ state: "hidden" });
-    await settleLayout(page);
-    // The enclosing tab can regain its layout box before the transcript resumes.
-    // Its temporary scroll origin must not evict rows at the saved position.
-    await port.evaluate((node: HTMLElement) => {
-      node.hidden = false;
-      node.scrollTop = 0;
-    });
-    await settleLayout(page);
-    await page.getByRole("button", { name: "Show transcript" }).evaluate((button, top) => {
-      document.querySelector<HTMLElement>("[data-scrollport]")!.scrollTop = top;
-      (button as HTMLButtonElement).click();
-    }, savedTop);
-    await page.locator("[data-scrollport]").waitFor({ state: "visible" });
-    await settleLayout(page);
     assert.equal(await image.getAttribute("src"), originalImage);
     assert.equal(imageRequests, 1);
 
@@ -102,6 +81,94 @@ void test(
 
     assert.ok(Math.abs((await positionPrompt(page, "top", 40)) - 40) < 1);
     await image.waitFor({ state: "attached", timeout: 3000 });
+    assert.equal(imageRequests, 1);
+
+    await page.getByRole("button", { name: "Hide transcript" }).click();
+    await image.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Show transcript" }).click();
+    await positionPrompt(page, "top", -80);
+    await image.waitFor({ state: "attached" });
     assert.equal(imageRequests, 2);
+  },
+);
+
+void test("draft previews load only while visible and unpaused", { timeout: 15000 }, async (t) => {
+  const page = await browser.newPage(t);
+  let requests = 0;
+  await page.route("**/api/sessions/session/user-images/*", (route) => {
+    requests++;
+    return route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>',
+    });
+  });
+  await page.goto(await browser.url("?draft"));
+  await positionPrompt(page, "bottom", 40);
+  await settleLayout(page);
+  assert.equal(requests, 0);
+  await positionPrompt(page, "bottom", -150);
+  const images = page.locator("img");
+  await images.nth(2).waitFor();
+  const url = await images.first().getAttribute("src");
+  await page.getByRole("button").click();
+  await images.first().waitFor({ state: "detached" });
+  assert.equal(
+    await page.evaluate(
+      (src) =>
+        fetch(src!).then(
+          () => true,
+          () => false,
+        ),
+      url,
+    ),
+    false,
+  );
+  await page.getByRole("button").click();
+  await images.nth(2).waitFor();
+  await positionPrompt(page, "bottom", 40);
+  await images.first().waitFor({ state: "detached" });
+  assert.equal(requests, 6);
+});
+
+void test(
+  "cancelled drafts hold slots until fetch and decode settle and discard stale results",
+  { timeout: 15000 },
+  async (t) => {
+    const page = await browser.newPage(t);
+    await page.addInitScript(() => {
+      const signals: AbortSignal[] = [];
+      const decodes: (() => void)[] = [];
+      const fetch = window.fetch;
+      window.fetch = (url, options) => {
+        if (!String(url).includes("/user-images/")) return fetch(url, options);
+        signals.push(options!.signal!);
+        const response = new Response(new Blob(["image"], { type: "image/png" }));
+        if (signals.length === 1)
+          return new Promise<Response>((resolve) => {
+            Object.assign(window, { finishFetch: () => resolve(response) });
+          });
+        return Promise.resolve(response);
+      };
+      HTMLImageElement.prototype.decode = () =>
+        new Promise<void>((resolve) => decodes.push(resolve));
+      Object.assign(window, { signals, decodes });
+    });
+    await page.goto(await browser.url("?draft"));
+    await positionPrompt(page, "bottom", -150);
+    await page.waitForFunction("window.decodes.length >= 1");
+    await page.getByRole("button").click();
+    await page.waitForFunction("window.signals.every(signal => signal.aborted)");
+    await page.getByRole("button").click();
+    await settleLayout(page);
+    assert.equal(await page.evaluate("window.signals.length"), 2);
+    await page.evaluate("window.decodes.shift()()");
+    await page.waitForFunction("window.signals.length >= 3");
+    await settleLayout(page);
+    assert.equal(await page.evaluate("window.signals.length"), 3);
+    await page.evaluate("window.finishFetch()");
+    await page.waitForFunction("window.signals.length >= 4");
+    await settleLayout(page);
+    assert.equal(await page.evaluate("window.decodes.length"), 2);
+    assert.equal(await page.locator("img, [role=status]").count(), 0);
   },
 );

@@ -1,77 +1,58 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { UserImage } from "../../sessions/transcript/Messages.ts";
-import { TranscriptResourceBudget } from "../TranscriptResourceBudget.ts";
-import {
-  hasTranscriptPin,
-  observeTranscriptWarmth,
-  refreshTranscriptWarmth,
-  Warmth,
-  type WarmthPriority,
-} from "../TranscriptWarmth.ts";
 import { decodeImage } from "./decodeImage.ts";
 import { userImageUrl } from "./UserImageClient.ts";
 import { readStoredUserImage } from "./readStoredUserImage.ts";
 import "./stored-user-image.css";
 
-// Decoded RGBA cost is an admission estimate, not the browser's actual memory use.
-const userImages = new TranscriptResourceBudget({
-  retained: 8,
-  concurrent: 2,
-  estimatedBytes: 48 * 1024 * 1024,
-});
+// All drafts share two slots, independent of live transcript images. Aborting
+// a job does not free its slot until the fetch or decode actually settles.
+const waiting = new Set<() => Promise<void>>();
+let pending = 0;
+
+function drain() {
+  for (const load of waiting) {
+    if (pending >= 2) break;
+    waiting.delete(load);
+    pending++;
+    void load().finally(() => {
+      pending--;
+      drain();
+    });
+  }
+}
 
 export function StoredUserImage({
   sessionId,
   image,
-  root = null,
-  paused = false,
+  paused,
 }: {
   sessionId: string;
   image: UserImage;
-  root?: HTMLElement | null;
-  paused?: boolean;
+  paused: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const update = useRef(() => {});
-  const latestPaused = useRef(paused);
-  latestPaused.current = paused;
+  const [visible, setVisible] = useState(false);
   const [source, setSource] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const { imageId, width, height } = image;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = host.current;
     if (!element) return;
-    let priority: WarmthPriority = Warmth.outside;
-    let distance = Infinity;
-    let stopped = false;
-    let sourceUrl: string | null = null;
-    let controller: AbortController | null = null;
-    let loading: Promise<void> | null = null;
-    let decoded = false;
-    const pinned = () => Boolean(root && decoded && hasTranscriptPin(element));
-    const resource = userImages.watch({
-      start: () => {
-        controller = new AbortController();
-        loading = load(controller.signal);
-        return loading;
-      },
-      stop: async () => {
-        controller?.abort();
-        if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-        sourceUrl = null;
-        decoded = false;
-        if (!stopped) {
-          setSource(null);
-          setFailed(false);
-        }
-        await loading;
-        loading = null;
-      },
-      estimate: width * height * 4,
-      pinned,
+    const observer = new IntersectionObserver((entries) => {
+      setVisible(Boolean(entries.at(-1)?.isIntersecting));
     });
-    async function load(signal: AbortSignal) {
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!visible || paused) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let sourceUrl: string | null = null;
+    async function load() {
       try {
         const blob = await readStoredUserImage(
           new URL(userImageUrl(sessionId, imageId), window.location.origin),
@@ -81,7 +62,6 @@ export function StoredUserImage({
         sourceUrl = URL.createObjectURL(blob);
         await decodeImage(sourceUrl);
         signal.throwIfAborted();
-        decoded = true;
         setSource(sourceUrl);
       } catch {
         if (sourceUrl) URL.revokeObjectURL(sourceUrl);
@@ -89,37 +69,17 @@ export function StoredUserImage({
         if (!signal.aborted) setFailed(true);
       }
     }
-    function refresh() {
-      if (pinned()) resource.update(Warmth.pinned);
-      else if (latestPaused.current)
-        resource.update(root && decoded ? Warmth.paused : Warmth.outside, distance);
-      else resource.update(priority, distance);
-    }
-    function setPriority(next: WarmthPriority, gap: number) {
-      if (root && latestPaused.current) return;
-      priority = next;
-      distance = gap;
-      refresh();
-    }
-    update.current = refresh;
-    const unobserve = root
-      ? observeTranscriptWarmth(root, element, setPriority)
-      : observeVisibleImage(element, setPriority);
-    if (root) element.ownerDocument.addEventListener("selectionchange", refresh);
+    waiting.add(load);
+    drain();
     return () => {
-      stopped = true;
-      update.current = () => {};
-      unobserve();
-      if (root) element.ownerDocument.removeEventListener("selectionchange", refresh);
-      resource.dispose();
+      waiting.delete(load);
+      controller.abort();
+      if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+      sourceUrl = null;
       setSource(null);
       setFailed(false);
     };
-  }, [root, sessionId, imageId, width, height]);
-  useEffect(() => {
-    if (!paused) refreshTranscriptWarmth(root, host.current);
-    update.current();
-  }, [paused, root]);
+  }, [visible, paused, sessionId, imageId]);
 
   return (
     <div
@@ -131,20 +91,9 @@ export function StoredUserImage({
       }}
     >
       {source && !failed ? (
-        <img src={source} alt="Attached image" onError={() => setFailed(true)} />
+        <img key={source} src={source} alt="Attached image" onError={() => setFailed(true)} />
       ) : null}
       {failed ? <span role="status">Image unavailable</span> : null}
     </div>
   );
-}
-
-function observeVisibleImage(
-  element: HTMLElement,
-  changed: (priority: WarmthPriority, distance: number) => void,
-) {
-  const observer = new IntersectionObserver(([entry]) =>
-    changed(entry?.isIntersecting ? Warmth.visible : Warmth.outside, 0),
-  );
-  observer.observe(element);
-  return () => observer.disconnect();
 }

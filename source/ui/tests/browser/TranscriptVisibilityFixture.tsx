@@ -1,35 +1,59 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
+import { TranscriptImage } from "../../chat/transcript/TranscriptImage.tsx";
+import { ViewportActivity } from "../../chat/transcript/ViewportActivity.ts";
 import { StoredUserImage } from "../../chat/user-images/StoredUserImage.tsx";
 
+const viewport = new ViewportActivity();
+const draft = location.search === "?draft";
+
 function Fixture() {
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [paused, setPaused] = useState(false);
   return (
     <>
-      <button onClick={() => setPaused(!paused)}>
+      <button
+        onClick={() => {
+          if (!draft) viewport.setRoot(paused ? viewport.node : null);
+          setPaused(!paused);
+        }}
+      >
         {paused ? "Show transcript" : "Hide transcript"}
       </button>
       <div
-        hidden={paused}
-        ref={setRoot}
+        hidden={!draft && paused}
+        ref={attach}
         data-scrollport
         style={{ height: "300px", overflow: "auto", overflowAnchor: "none" }}
       >
         <div style={{ height: "950px" }} />
         <div data-prompt>
           Example user prompt
-          <StoredUserImage
-            sessionId="session"
-            image={{ imageId: "image", width: 24, height: 24 }}
-            root={root}
-            paused={paused}
-          />
+          {draft ? (
+            ["a", "b", "c"].map((imageId) => (
+              <StoredUserImage
+                key={imageId}
+                sessionId="session"
+                image={{ imageId, width: 24, height: 24 }}
+                paused={paused}
+              />
+            ))
+          ) : (
+            <TranscriptImage
+              sessionId="session"
+              source={{ kind: "user", imageId: "image", width: 24, height: 24 }}
+              viewport={viewport}
+            />
+          )}
         </div>
         <div style={{ height: "850px" }} />
       </div>
     </>
   );
+}
+
+function attach(node: HTMLDivElement | null) {
+  viewport.attach(node);
+  if (!draft) viewport.setRoot(node);
 }
 
 render(<Fixture />, document.body);

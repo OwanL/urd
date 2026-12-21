@@ -1,5 +1,4 @@
 import type { TranscriptRegion } from "./TranscriptGeometry.ts";
-import { createTranscriptRegionObservers } from "./TranscriptRegionObserver.ts";
 
 type Priority = TranscriptRegion;
 export type ImageActionState = "pending" | "busy" | "pinned" | null;
@@ -336,11 +335,4 @@ function exifOrientation(jpeg: DataView, start: number, end: number) {
       return jpeg.getUint16(entry + 8, little);
     return;
   }
-}
-
-type Listener = (priority: Priority, distance: number) => void;
-const imageObservers = createTranscriptRegionObservers();
-
-export function observeImage(root: HTMLElement, target: HTMLElement, listener: Listener) {
-  return imageObservers.observe(root, target, listener);
 }

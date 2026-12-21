@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  observeTranscriptWarmth,
-  refreshTranscriptWarmth,
-  Warmth,
-} from "../../../chat/TranscriptWarmth.ts";
-import { observeImage } from "../../../chat/transcript/TranscriptImageLoading.ts";
+import { observeImage } from "../../../chat/transcript/TranscriptRegionObserver.ts";
 import {
   transcriptRetentionMargin,
   transcriptTargetGeometry,
@@ -40,7 +35,7 @@ function geometry(
   return transcriptTargetGeometry(viewport, targetAt(edge, distance), direction);
 }
 
-void test("transcript and image distance bands agree at symmetric and directional leads", () => {
+void test("image distance bands use symmetric and directional leads", () => {
   assert.equal(transcriptRetentionMargin, 448);
   for (const edge of ["before", "after"] as const) {
     const againstTravel = edge === "after" ? "backward" : "forward";
@@ -79,10 +74,10 @@ void test("the visible area starts inside the scrollport border and includes tou
   const viewport = transcriptViewportGeometry(root(), viewportHeight);
   assert.deepEqual(viewport, { top: viewportTop, bottom: viewportBottom });
   const visible = transcriptTargetGeometry(viewport, targetAt("after", 0), null);
-  assert.deepEqual(visible, { distance: 0, height: 10, region: "visible" });
+  assert.deepEqual(visible, { distance: 0, region: "visible" });
 });
 
-void test("image remounts retain their own direction while warmth keeps scrolling", () => {
+void test("image observers preserve direction while hidden and reset it on remount", () => {
   const originals = [
     "HTMLElement",
     "IntersectionObserver",
@@ -204,13 +199,7 @@ void test("image remounts retain their own direction while warmth keeps scrollin
   try {
     const root = new GeometryElement({ top: 0, bottom: 100, height: 100 });
     const target = new GeometryElement({ top: 300, bottom: 310, height: 10 });
-    const warmth: number[] = [];
     const images: string[] = [];
-    const stopWarmth = observeTranscriptWarmth(
-      root as unknown as HTMLElement,
-      target as unknown as HTMLElement,
-      (priority) => warmth.push(priority),
-    );
     let stopImage = observeImage(
       root as unknown as HTMLElement,
       target as unknown as HTMLElement,
@@ -219,7 +208,7 @@ void test("image remounts retain their own direction while warmth keeps scrollin
     const stopFirstImage = stopImage;
     const firstImageIntersection = IntersectionObserverStub.instances.at(-1)!;
     const firstImageResize = ResizeObserverStub.instances.at(-1)!;
-    assert.equal(root.listeners.size, 2);
+    assert.equal(root.listeners.size, 1);
     const flushFrames = () => {
       while (frames.size) {
         const pending = [...frames.values()];
@@ -237,10 +226,8 @@ void test("image remounts retain their own direction while warmth keeps scrollin
     root.scrollTop = 10;
     root.emitScroll();
     flushFrames();
-    assert.equal(warmth.at(-1), Warmth.warm);
     assert.equal(images.at(-1), "near");
 
-    const warmthCount = warmth.length;
     const imageCount = images.length;
     root.clientHeight = 0;
     root.scrollTop = 90;
@@ -249,20 +236,17 @@ void test("image remounts retain their own direction while warmth keeps scrollin
     root.scrollTop = 10;
     root.emitScroll();
     flushFrames();
-    assert.equal(warmth.length, warmthCount);
     assert.equal(images.length, imageCount);
     root.clientHeight = 100;
     root.emitScroll();
     flushFrames();
-    assert.equal(warmth.at(-1), Warmth.warm);
     assert.equal(images.at(-1), "near");
-    assert.ok(warmth.length > warmthCount);
     assert.ok(images.length > imageCount);
 
     stopImage();
     assert.equal(firstImageIntersection.disconnected, true);
     assert.equal(firstImageResize.disconnected, true);
-    assert.equal(root.listeners.size, 1);
+    assert.equal(root.listeners.size, 0);
     stopImage = observeImage(
       root as unknown as HTMLElement,
       target as unknown as HTMLElement,
@@ -283,25 +267,22 @@ void test("image remounts retain their own direction while warmth keeps scrollin
       "a stale cleanup must not discard the remounted image registry",
     );
     stopOtherImage();
-    assert.equal(root.listeners.size, 2);
+    assert.equal(root.listeners.size, 1);
     notifyIntersections(true);
     root.emitScroll();
     flushFrames();
-    assert.equal(warmth.at(-1), Warmth.warm);
     assert.equal(images.at(-1), "retained");
 
     target.rect = { top: 548, bottom: 558, height: 10 };
     notifyIntersections(false);
     root.emitScroll();
     flushFrames();
-    assert.equal(warmth.at(-1), Warmth.outside);
     assert.equal(images.at(-1), "outside");
 
     target.rect = { top: 547, bottom: 557, height: 10 };
     notifyIntersections(true);
     root.emitScroll();
     flushFrames();
-    assert.equal(warmth.at(-1), Warmth.retained);
     assert.equal(images.at(-1), "retained");
 
     target.rect = { top: 548, bottom: 558, height: 10 };
@@ -315,34 +296,18 @@ void test("image remounts retain their own direction while warmth keeps scrollin
     notifyIntersections(true);
     root.emitScroll();
     flushFrames();
-    assert.equal(warmth.at(-1), Warmth.retained);
     assert.equal(images.at(-1), "retained");
 
     target.rect = { top: 548, bottom: 558, height: 10 };
     notifyIntersections(false);
     root.emitScroll();
     flushFrames();
-    assert.equal(warmth.at(-1), Warmth.outside);
-    root.clientHeight = 0;
-    root.emitScroll();
-    flushFrames();
-    target.rect = { top: 150, bottom: 160, height: 10 };
-    const warmthCountBeforeRefresh = warmth.length;
-    refreshTranscriptWarmth(root as unknown as HTMLElement, target as unknown as HTMLElement);
-    flushFrames();
-    assert.equal(warmth.length, warmthCountBeforeRefresh);
-    root.clientHeight = 100;
-    root.emitScroll();
-    flushFrames();
-    assert.equal(warmth.at(-1), Warmth.warm);
+    assert.equal(images.at(-1), "outside");
 
     root.emitScroll();
-    assert.equal(frames.size, 2);
-    stopImage();
     assert.equal(frames.size, 1);
+    stopImage();
     assert.equal(remountedImageIntersection.disconnected, true);
-    assert.equal(root.listeners.size, 1);
-    stopWarmth();
     assert.equal(frames.size, 0);
     assert.equal(root.listeners.size, 0);
     const afterTeardown = IntersectionObserverStub.instances.length;

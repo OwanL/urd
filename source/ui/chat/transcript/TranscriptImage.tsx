@@ -3,11 +3,11 @@ import { useViewport, type ViewportActivity } from "./ViewportActivity.ts";
 import {
   imageQueue,
   jpegSwapsAxes,
-  observeImage,
   readTranscriptImage,
   type ImageActionState,
   type ImageFailure,
 } from "./TranscriptImageLoading.ts";
+import { observeImage } from "./TranscriptRegionObserver.ts";
 import { decodeImage } from "../user-images/decodeImage.ts";
 import { userImageUrl } from "../user-images/UserImageClient.ts";
 import "../user-images/stored-user-image.css";

@@ -17,7 +17,7 @@ export function transcriptTargetGeometry(
   viewport: { top: number; bottom: number },
   target: HTMLElement,
   direction: TranscriptScrollDirection | null,
-): { distance: number; height: number; region: TranscriptRegion } {
+): { distance: number; region: TranscriptRegion } {
   const rect = target.getBoundingClientRect();
   const distance = Math.max(viewport.top - rect.bottom, rect.top - viewport.bottom, 0);
   const side = rect.top >= viewport.bottom ? "forward" : "backward";
@@ -31,5 +31,5 @@ export function transcriptTargetGeometry(
           ? "near"
           : "retained";
 
-  return { distance, height: rect.height, region };
+  return { distance, region };
 }

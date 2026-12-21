@@ -7,34 +7,16 @@ import {
 } from "./TranscriptGeometry.ts";
 import { visibleTranscriptArea } from "./TranscriptVisibleArea.ts";
 
-type Observer = (
-  region: TranscriptRegion,
-  distance: number,
-  direction: TranscriptScrollDirection | null,
-  height: number,
-) => void;
+type Observer = (region: TranscriptRegion, distance: number) => void;
+const viewports = new WeakMap<HTMLElement, TranscriptRegionObserver>();
 
-// Each feature gets its own scroll and mount history.
-export function createTranscriptRegionObservers() {
-  const viewports = new WeakMap<HTMLElement, TranscriptRegionObserver>();
-
-  function observe(root: HTMLElement, target: HTMLElement, observer: Observer) {
-    let viewport = viewports.get(root);
-    if (!viewport) {
-      const created = new TranscriptRegionObserver(root, () => {
-        if (viewports.get(root) === created) viewports.delete(root);
-      });
-      viewport = created;
-      viewports.set(root, created);
-    }
-    return viewport.observe(target, observer);
+export function observeImage(root: HTMLElement, target: HTMLElement, observer: Observer) {
+  let viewport = viewports.get(root);
+  if (!viewport) {
+    viewport = new TranscriptRegionObserver(root);
+    viewports.set(root, viewport);
   }
-
-  function remeasure(root: HTMLElement | null | undefined, target: HTMLElement | null) {
-    if (root && target) viewports.get(root)?.remeasure(target);
-  }
-
-  return { observe, remeasure };
+  return viewport.observe(target, observer);
 }
 
 // Measure rows in the retention envelope once per frame; intersection changes bound the set.
@@ -45,15 +27,13 @@ class TranscriptRegionObserver {
   private readonly nearby = new Map<HTMLElement, boolean>();
   private readonly intersection: IntersectionObserver;
   private readonly resize: ResizeObserver;
-  private readonly removeFromRegistry: () => void;
   private top: number;
   private direction: TranscriptScrollDirection | null = null;
   private frame = 0;
   private disposed = false;
 
-  constructor(root: HTMLElement, removeFromRegistry: () => void) {
+  constructor(root: HTMLElement) {
     this.root = root;
-    this.removeFromRegistry = removeFromRegistry;
     this.area = visibleTranscriptArea(root);
     this.top = root.scrollTop;
     this.intersection = new IntersectionObserver(
@@ -90,14 +70,8 @@ class TranscriptRegionObserver {
       this.intersection.disconnect();
       this.resize.disconnect();
       this.root.removeEventListener("scroll", this.schedule);
-      this.removeFromRegistry();
+      if (viewports.get(this.root) === this) viewports.delete(this.root);
     };
-  }
-
-  remeasure(target: HTMLElement) {
-    if (!this.targets.has(target)) return;
-    if (!this.nearby.has(target)) this.nearby.set(target, false);
-    this.schedule();
   }
 
   private schedule = () => {
@@ -118,13 +92,9 @@ class TranscriptRegionObserver {
     if (!this.nearby.size) return;
     const viewport = transcriptViewportGeometry(this.root, viewportHeight);
     for (const [target, intersects] of this.nearby) {
-      const { distance, height, region } = transcriptTargetGeometry(
-        viewport,
-        target,
-        this.direction,
-      );
+      const { distance, region } = transcriptTargetGeometry(viewport, target, this.direction);
       if (region === "outside" && !intersects) this.nearby.delete(target);
-      this.targets.get(target)?.(region, distance, this.direction, height);
+      this.targets.get(target)?.(region, distance);
     }
   }
 }

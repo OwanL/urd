@@ -186,25 +186,22 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
         : await host.OpenAsync(owner, cancellation).ConfigureAwait(false);
     BrowserInteraction interaction = BrowserInteraction.For(page.Page);
     host.Touch(owner, page.Id);
-    if (interaction.PendingDialog is not null)
-      return await ResultAsync(owner, [], cancellation).ConfigureAwait(false);
     if (await RunPagedCommandAsync(interaction, () => page.Page.GotoAsync(url), cancellation)
             .ConfigureAwait(false) == PageCommandResult.Dialog)
-      return await ResultAsync(owner, [], cancellation).ConfigureAwait(false);
-    host.Touch(owner, page.Id);
-    string note = newTab ? $"Opened {url} in a new page." : $"Navigated to {url}.";
-    return await ResultAsync(owner, [note], cancellation, full: true).ConfigureAwait(false);
+      return await ResultAsync(owner, [], cancellation, target: page).ConfigureAwait(false);
+    string note = newTab ? "Opened a new page." : "Navigated.";
+    if (url != page.Page.Url)
+      note = newTab ? $"Requested {url} in a new page." : $"Requested {url}.";
+    return await ResultAsync(owner, [note], cancellation, full: true, target: page).ConfigureAwait(false);
   }
 
   private async Task<ToolOutput> BackAsync(Guid owner, CancellationToken cancellation) {
     (BrowserPage<IPage> page, BrowserInteraction interaction) = Current(owner);
     host.Touch(owner, page.Id);
-    if (interaction.PendingDialog is not null)
-      return await ResultAsync(owner, [], cancellation).ConfigureAwait(false);
     if (await RunPagedCommandAsync(interaction, () => page.Page.GoBackAsync(), cancellation)
             .ConfigureAwait(false) == PageCommandResult.Dialog)
-      return await ResultAsync(owner, [], cancellation).ConfigureAwait(false);
-    return await ResultAsync(owner, ["Navigated back."], cancellation, full: true).ConfigureAwait(false);
+      return await ResultAsync(owner, [], cancellation, target: page).ConfigureAwait(false);
+    return await ResultAsync(owner, ["Navigated back."], cancellation, full: true, target: page).ConfigureAwait(false);
   }
 
   private async Task<ToolOutput> TabsAsync(Guid owner, JsonElement arguments, CancellationToken cancellation) {
@@ -237,7 +234,7 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
           $"{(tab.Id == activeId ? ">" : "-")} {tab.Id} {tab.Page.Url}"));
     }
     bool withSnapshot = select is not null || close is not null;
-    return await ResultAsync(owner, notes, [], withSnapshot, cancellation).ConfigureAwait(false);
+    return await ResultAsync(owner, notes, [], withSnapshot, cancellation, keepMetadata: true).ConfigureAwait(false);
   }
 
   private async Task<ToolOutput> ScreenshotAsync(Guid owner, CancellationToken cancellation) {

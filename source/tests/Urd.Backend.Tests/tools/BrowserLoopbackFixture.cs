@@ -74,7 +74,7 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime, IClassFixture<Bro
       </body></html>
       """);
     Site.Add("/grow", """
-      <!doctype html><html><body>
+      <!doctype html><html><head><link rel="icon" href="data:,"></head><body>
       <p>parked: this information stays visible across edits, and must not be repeated in the update.</p>
       <p>The document also has a second unchanged paragraph to make a partial result worthwhile.</p>
       <p>This third bit of stationary content remains visible after the temporary button goes away.</p>

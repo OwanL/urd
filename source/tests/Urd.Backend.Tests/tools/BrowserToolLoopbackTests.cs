@@ -10,6 +10,9 @@ public sealed class BrowserToolLoopbackTests(BrowserTestHost browser) : BrowserL
   public async Task ActionResultRepeatsOnlyWhatChangedOnThePage() {
     ToolOutput navigated = await NavigateAsync("/grow");
     Assert.Contains("parked", navigated.Text);
+    string url = Site.Url("/grow");
+    Assert.Equal(1, navigated.Text.AsSpan().Count(url));
+    Assert.Equal(1, navigated.Text.AsSpan().Count("HTTP status: 200"));
 
     ToolOutput swapped = await ClickAsync(navigated, "Swap");
     Assert.Contains("swapped", swapped.Text);
@@ -17,10 +20,15 @@ public sealed class BrowserToolLoopbackTests(BrowserTestHost browser) : BrowserL
     Assert.Contains(RefFor(navigated.Text, "Temporary"), swapped.Text);
     // The diff must not replay content the last seen snapshot already showed.
     Assert.DoesNotContain("parked", swapped.Text);
+    Assert.DoesNotContain("Console error:", swapped.Text);
+    Assert.DoesNotContain(url, swapped.Text);
+    Assert.DoesNotContain("HTTP status:", swapped.Text);
 
     ToolOutput snapshot = await CallAsync("snapshot");
     Assert.Contains("parked", snapshot.Text);
     Assert.Contains("swapped", snapshot.Text);
+    Assert.Contains(url, snapshot.Text);
+    Assert.Contains("HTTP status: 200", snapshot.Text);
   }
 
   [Fact]
@@ -31,6 +39,9 @@ public sealed class BrowserToolLoopbackTests(BrowserTestHost browser) : BrowserL
     CallId = "second";
     ToolOutput unchanged = await CallAsync("wait", ("ms", 10));
     Assert.Contains("Page unchanged since browser call first.", unchanged.Text);
+    Assert.DoesNotContain("Console error:", unchanged.Text);
+    Assert.DoesNotContain(Site.Url("/grow"), unchanged.Text);
+    Assert.DoesNotContain("HTTP status:", unchanged.Text);
 
     CallId = "third";
     await Page.EvaluateAsync("() => document.getElementById('out').textContent = 'changed'");
@@ -40,6 +51,8 @@ public sealed class BrowserToolLoopbackTests(BrowserTestHost browser) : BrowserL
     ContextStamp = "compacted";
     ToolOutput reset = await CallAsync("wait", ("ms", 10));
     Assert.Contains("parked", reset.Text);
+    Assert.Contains(Site.Url("/grow"), reset.Text);
+    Assert.Contains("HTTP status: 200", reset.Text);
     Assert.DoesNotContain("since browser call", reset.Text);
     ContextStamp = null;
     await CallAsync("wait", ("ms", 10));
@@ -87,6 +100,8 @@ public sealed class BrowserToolLoopbackTests(BrowserTestHost browser) : BrowserL
     ToolOutput changed = await ClickAsync(navigated, "Change most");
     Assert.Contains("Updated row 6", changed.Text);
     Assert.Contains("Stable row 7", changed.Text);
+    Assert.Contains(Site.Url("/many-change"), changed.Text);
+    Assert.Contains("HTTP status: 200", changed.Text);
     Assert.DoesNotContain("Changed since browser call ", changed.Text);
   }
 
@@ -94,6 +109,8 @@ public sealed class BrowserToolLoopbackTests(BrowserTestHost browser) : BrowserL
   public async Task NavigatingToTheSameUrlReturnsTheFullSnapshotForTheNewDocument() {
     ToolOutput first = await NavigateAsync("/reload");
     ToolOutput reloaded = await ClickAsync(first, "Reload");
+    Assert.Contains(Site.Url("/reload"), reloaded.Text);
+    Assert.Contains("HTTP status: 200", reloaded.Text);
     Assert.Contains("Venus", reloaded.Text);
     Assert.Contains("Earth", reloaded.Text);
     Assert.Contains("Mars", reloaded.Text);
@@ -157,6 +174,8 @@ public sealed class BrowserToolLoopbackTests(BrowserTestHost browser) : BrowserL
       """);
     ToolOutput navigated = await NavigateAsync("/scoped");
     ToolOutput scoped = await CallAsync("snapshot", ("ref", RefFor(navigated.Text, "Controls")));
+    Assert.Contains(Page.Url, scoped.Text);
+    Assert.Contains("HTTP status: 200", scoped.Text);
     Assert.Contains("pending", scoped.Text);
     Assert.DoesNotContain("Outside context", scoped.Text);
 

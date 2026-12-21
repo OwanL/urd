@@ -8,7 +8,8 @@ namespace Urd.Core.Tools;
 // even if the shared output cap spills the result. Scoped and otherwise unstable captures are
 // views only; they never replace the baseline.
 internal sealed class BrowserSnapshots {
-  private sealed record Baseline(string Url, int Document, string Text, string CallId);
+  internal readonly record struct PageHeader(string Url, int Document, int? Status, string Text, string? Brief);
+  private sealed record Baseline(string Url, int Document, int? Status, string Text, string CallId);
   private sealed record Capture(long Generation, string CallId, bool Independent);
 
   private readonly Lock gate = new();
@@ -44,7 +45,7 @@ internal sealed class BrowserSnapshots {
     capture.Value = null;
   }
 
-  internal async Task<string> DescribeAsync(IPage page, BrowserInteraction interaction, string header,
+  internal async Task<string> DescribeAsync(IPage page, BrowserInteraction interaction, PageHeader header,
       bool full, string? @ref, CancellationToken cancellation) {
     if (@ref is not null) {
       cancellation.ThrowIfCancellationRequested();
@@ -52,11 +53,9 @@ internal sealed class BrowserSnapshots {
           .ConfigureAwait(false);
       cancellation.ThrowIfCancellationRequested();
       // A scoped subtree shares the full view's spill treatment; it never becomes a baseline.
-      return await FullView(header, subtree, cancellation).ConfigureAwait(false);
+      return await FullView(header.Text, subtree, cancellation).ConfigureAwait(false);
     }
 
-    string url = page.Url;
-    int document = interaction.Document;
     cancellation.ThrowIfCancellationRequested();
     string snapshot = await page.AriaSnapshotAsync(new() { Mode = AriaSnapshotMode.Ai })
         .ConfigureAwait(false);
@@ -65,31 +64,33 @@ internal sealed class BrowserSnapshots {
     lock (gate) {
       Capture? current = capture.Value;
       bool stable = current is not null && !current.Independent && current.Generation == generation
-          && document == interaction.Document && url == page.Url;
+          && header.Document == interaction.Document && header.Url == page.Url;
       if (stable) {
-        if (!full && pages.TryGetValue(page, out Baseline? before) && before.Url == url
-            && before.Document == document)
-          view = ChooseView(header, snapshot, SnapshotTree.Changes(before.Text, snapshot), before.CallId);
+        if (!full && pages.TryGetValue(page, out Baseline? before) && before.Url == header.Url
+            && before.Document == header.Document)
+          view = ChooseView(header, snapshot, SnapshotTree.Changes(before.Text, snapshot), before);
         // A stable capture is the next baseline even when its view spills; an unstable capture
         // must never become one, so diffs are never read against an unordered or torn view.
-        pages.AddOrUpdate(page, new Baseline(url, document, snapshot, current!.CallId));
+        pages.AddOrUpdate(page, new Baseline(header.Url, header.Document, header.Status, snapshot, current!.CallId));
       }
     }
     if (view is not null)
       return view;
-    return await FullView(header, snapshot, cancellation).ConfigureAwait(false);
+    return await FullView(header.Text, snapshot, cancellation).ConfigureAwait(false);
   }
 
-  private static string? ChooseView(string header, string snapshot, string? changes, string callId) {
+  private static string? ChooseView(PageHeader header, string snapshot, string? changes, Baseline before) {
+    string diffHeader = before.Status == header.Status ? header.Brief ?? header.Text : header.Text;
+    string prefix = diffHeader.Length == 0 ? "" : diffHeader + "\n";
     if (changes is null)
-      return $"{header}\nPage unchanged since browser call {callId}.";
+      return $"{prefix}Page unchanged since browser call {before.CallId}.";
     if (ReferenceEquals(changes, snapshot))
       return null;
 
     const string previousAction = "Changed since the previous action:\n";
     string body = changes.StartsWith(previousAction, StringComparison.Ordinal)
         ? changes[previousAction.Length..] : changes;
-    string diff = $"{header}\nChanged since browser call {callId}:\n{body}";
+    string diff = $"{prefix}Changed since browser call {before.CallId}:\n{body}";
     bool compact = Encoding.UTF8.GetByteCount(changes) < Encoding.UTF8.GetByteCount(snapshot) / 2;
     bool diffFits = ToolOutputLimit.Fits(diff);
     if (compact && diffFits)
@@ -97,7 +98,7 @@ internal sealed class BrowserSnapshots {
 
     // A compact diff wins outright; otherwise prefer a complete inline view to spilling, or the
     // diff while it is substantially smaller even when both views exceed the shared cap.
-    return (compact || diffFits) && !ToolOutputLimit.Fits($"{header}\n{snapshot}") ? diff : null;
+    return (compact || diffFits) && !ToolOutputLimit.Fits($"{header.Text}\n{snapshot}") ? diff : null;
   }
 
   // Views stay inline while the whole capture fits the shared cap, whether full-page or scoped

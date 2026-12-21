@@ -176,6 +176,8 @@ stamp, overlapping calls, background calls and sibling calls fence the baseline.
 or no reliable diff, return the full view. Prefer whichever view fits inline if only one fits; otherwise use the full view when the
 structured diff is at least half its size. A `tabs` listing returns page IDs and URLs without a
 page view; selecting a page returns its normal diff, unchanged notice or full view.
+`navigate` and `back` report the page they navigated, even if another call selects a different
+page before navigation finishes. Returning the result does not switch tabs.
 
 When an input action starts a main-frame document navigation, the tool waits for that document
 (not the old one) to reach `DOMContentLoaded` before taking the page view. The wait is capped at
@@ -227,9 +229,12 @@ one may continue after the agent answers it, so check the page before repeating 
 New page interactions attempted while the dialog is open are rejected, not queued. Retry them
 only if still needed.
 
-Page views show the main document's HTTP status when known. A rendered 404 is still a
-usable page. The status belongs to the document, not the URL: a reload can change it, while
-moving to a fragment in the same document does not.
+Navigation reports the final URL once, retaining a distinct requested URL after a redirect.
+Full and scoped views show the URL and the main document's HTTP status when known.
+Same-page diffs and unchanged notices omit both when the same successful status was already
+reported for that baseline. Tab selections, errors and non-success statuses retain them.
+A rendered 404 is still a usable page. The status belongs to the document, not the URL:
+a reload can change it, while moving to a fragment in the same document does not.
 
 Results also list new console errors and distinguish failed navigations from failures of
 other requests. A failed image does not mean the page failed to load. Deduplication uses

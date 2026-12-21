@@ -1,12 +1,37 @@
 using System.Text.RegularExpressions;
 using Urd.Core.Tools;
 using Xunit;
+using static Urd.Backend.Tests.Support.TestAsync;
 
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Pages))]
 public sealed class BrowserToolTabsLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
+  [Fact]
+  public async Task NavigationDescribesItsOwnPageWhenAnotherTabOpensBeforeItFinishes() {
+    var first = await OpenPageAsync();
+    var entered = Signal();
+    var release = Signal();
+    string url = Site.Url("/grow");
+    await first.Page.RouteAsync(url, async route => {
+      entered.TrySetResult();
+      await release.Task.WaitAsync(StepTimeout);
+      await route.ContinueAsync();
+    });
+    Task<ToolOutput> navigation = NavigateAsync("/grow");
+    try {
+      await entered.Task.WaitAsync(StepTimeout);
+      await NavigateAsync("/click", newTab: true);
+    } finally {
+      release.TrySetResult();
+    }
+    ToolOutput result = await navigation;
+    Assert.Contains($"{url}\nurd:browser/{first.Id}", result.Text, StringComparison.Ordinal);
+    Assert.Contains("parked:", result.Text, StringComparison.Ordinal);
+    Assert.Equal(Site.Url("/click"), Page.Url);
+  }
+
   [Fact]
   public async Task TabsTreatsEmptyAndOmittedIdsAsListRequests() {
     string url = Site.Url("/click");
@@ -47,6 +72,8 @@ public sealed class BrowserToolTabsLoopbackTests(BrowserTestHost browser) : Brow
     ToolOutput selected = await CallAsync("tabs", ("select", firstId));
     Assert.Contains("Changed since browser call ", selected.Text);
     Assert.Contains("changed while unselected", selected.Text);
+    Assert.Contains("HTTP status: 200", selected.Text);
+    Assert.Contains(firstUrl, selected.Text);
     Assert.DoesNotContain("parked:", selected.Text);
     Assert.DoesNotContain("urd:browser/", selected.Text);
 

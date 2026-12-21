@@ -34,7 +34,8 @@ public sealed class BrowserCaptureCancellationTests {
     await using BrowserInteraction interaction = BrowserInteraction.For(page);
     BrowserSnapshots snapshots = new();
     using CancellationTokenSource cancellation = new();
-    Task<string> capture = snapshots.DescribeAsync(page, interaction, "page", false, null, cancellation.Token);
+    var header = new BrowserSnapshots.PageHeader(page.Url, interaction.Document, null, "page", null);
+    Task<string> capture = snapshots.DescribeAsync(page, interaction, header, false, null, cancellation.Token);
     await held.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
     await cancellation.CancelAsync();
     try {

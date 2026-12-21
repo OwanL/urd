@@ -8,6 +8,26 @@ namespace Urd.Backend.Tests.Tools;
 [Collection(nameof(BrowserTestDriver.Pages))]
 public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
   [Fact]
+  public async Task RedirectAndHistoryChangesIdentifyTheDestinationEvenWhenTheTreeIsUnchanged() {
+    await NavigateAsync("/click");
+    string requested = Site.Url("/redirect");
+    string destination = Site.Url("/grow");
+    await Page.RouteAsync(requested, route => route.FulfillAsync(new() {
+      Status = 302, Headers = new Dictionary<string, string> { ["Location"] = destination }
+    }));
+    ToolOutput redirected = await NavigateAsync("/redirect");
+    Assert.Contains($"Requested {requested}", redirected.Text);
+    Assert.Contains(destination, redirected.Text);
+    Assert.Contains("HTTP status: 200", redirected.Text);
+
+    await EvaluateAsync("history.pushState(null, '', '/changed')");
+    ToolOutput changed = await CallAsync("wait", ("ms", 10));
+    Assert.Contains(Site.Url("/changed"), changed.Text);
+    Assert.Contains("HTTP status: 200", changed.Text);
+    Assert.DoesNotContain("since browser call", changed.Text);
+  }
+
+  [Fact]
   public async Task StatusFollowsTheCommittedDocumentAcrossRedirectHistoryAndReload() {
     Site.Add("/start", "<a href='/redirect'>Continue</a>");
     ToolOutput start = await NavigateAsync("/start");
@@ -19,6 +39,10 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser)
     Assert.Contains(Site.Url("/destination"), arrival.Text);
     Assert.False(arrival.IsError);
     Assert.Contains("HTTP status: 404", arrival.Text);
+    ToolOutput unchanged = await CallAsync("wait", ("ms", 10));
+    Assert.Contains("Page unchanged since browser call", unchanged.Text);
+    Assert.Contains(Site.Url("/destination"), unchanged.Text);
+    Assert.Contains("HTTP status: 404", unchanged.Text);
     await EvaluateAsync("history.pushState(null, '', '/new-path')");
     Assert.Contains("HTTP status: 404", (await CallAsync("snapshot")).Text);
 
@@ -36,7 +60,9 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser)
     string image = Site.Url("/image");
     await Page.RouteAsync(image, route => route.AbortAsync("aborted"));
     await Page.EvaluateAsync("() => new Promise(resolve => { const i = new Image(); i.onerror = () => resolve(); i.src = '/image'; })");
-    ToolOutput result = await CallAsync("snapshot");
+    ToolOutput result = await CallAsync("wait", ("ms", 10));
+    Assert.Contains("Page unchanged since browser call", result.Text);
+    Assert.Contains(Site.Url("/click"), result.Text);
     Assert.Contains("HTTP status: 200", result.Text);
     Assert.False(result.IsError);
     Assert.Contains($"Resource (image) aborted: GET {image} - net::ERR_ABORTED", result.Text);
@@ -183,9 +209,9 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser)
         .WaitAsync(TimeSpan.FromSeconds(5));
     Assert.DoesNotContain("Navigation did not reach", result.Text);
     Assert.DoesNotContain("Main navigation request failed", result.Text);
-    Assert.Contains("HTTP status: 200", result.Text);
     if (!result.Text.Contains("Saved download", StringComparison.Ordinal))
       await WaitForSnapshotTextAsync("Saved download");
+    Assert.Contains("HTTP status: 200", (await CallAsync("snapshot")).Text);
 
     // The download navigation never commits, so the same-document history must survive it.
     await EvaluateAsync("history.pushState(null, '', '#mark')");

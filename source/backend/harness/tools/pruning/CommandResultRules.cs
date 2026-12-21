@@ -9,15 +9,29 @@ internal static class CommandResultRules {
   private static readonly Regex pathy = new(@"[/\\]|\.[A-Za-z0-9]{1,8}$", RegexOptions.None, regexTimeout);
 
   internal static string GroupMatches(string toolName, JsonElement arguments, string text) {
-    if (toolName == "grep") return GrepGroup(text) ?? text;
-    if (toolName != "bash" || arguments.ValueKind != JsonValueKind.Object
-        || !arguments.TryGetProperty("command", out JsonElement value) || value.ValueKind != JsonValueKind.String)
-      return text;
-    string? command = value.GetString();
-    return command is not null && IsGrep(command) ? GrepGroup(text) ?? text : text;
+    bool search = toolName == "grep" || toolName == "bash" && IsGrep(arguments);
+    return search ? GrepGroup(text) ?? text : text;
   }
 
-  private static bool IsGrep(string command) {
+  internal static ToolOutput GroupSpilledMatches(JsonElement arguments, ToolOutput output) {
+    if (output.Spill is not { Tail: true, PreviewEnd: int end } spill || !IsGrep(arguments))
+      return output;
+
+    // A bounded tail has no spare lines for headings. Keep each group's first match intact.
+    int start = spill.PreviewStart;
+    string? grouped = GrepGroup(output.Text[start..end], keepLineCount: true);
+    if (grouped is null)
+      return output;
+    return output with {
+      Text = string.Concat(output.Text.AsSpan(0, start), grouped, output.Text.AsSpan(end)),
+      Spill = spill with { PreviewEnd = start + grouped.Length }
+    };
+  }
+
+  private static bool IsGrep(JsonElement arguments) {
+    if (arguments.ValueKind != JsonValueKind.Object || !arguments.TryGetProperty("command", out JsonElement value)
+        || value.ValueKind != JsonValueKind.String || value.GetString() is not string command)
+      return false;
     var segments = new List<List<string>> { new() };
     var word = new System.Text.StringBuilder();
     char quote = '\0';
@@ -49,12 +63,15 @@ internal static class CommandResultRules {
     return segments.Skip(1).All(segment => segment.Count > 0 && (segment[0] is "head" or "sort"));
   }
 
-  private static string? GrepGroup(string text) {
-    bool trailing = text.EndsWith('\n');
+  private static string? GrepGroup(string text, bool keepLineCount = false) {
     string newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-    if (trailing && !text.EndsWith(newline, StringComparison.Ordinal)) return null;
-    string body = trailing ? text[..^newline.Length] : text;
-    string[] lines = body.Split(newline);
+    int end = text.Length;
+    if (text.EndsWith(newline, StringComparison.Ordinal))
+      end -= newline.Length;
+    // Bash's line window omits the terminal LF, leaving the CR in a CRLF preview.
+    else if (keepLineCount && newline == "\r\n" && text.EndsWith('\r'))
+      end--;
+    string[] lines = text[..end].Split(newline);
     var output = new List<string>();
     string? current = null;
     foreach (string line in lines) {
@@ -64,10 +81,13 @@ internal static class CommandResultRules {
       // A second delimiter could instead belong to the path, so the record has no unique parse.
       if (Regex.IsMatch(line[(match.Groups[3].Index - 1)..], @":\d+:", RegexOptions.None, regexTimeout)) return null;
       string path = match.Groups[1].Value;
-      if (path != current) { output.Add(path); current = path; }
-      output.Add($"  {match.Groups[2].Value}:{match.Groups[3].Value}");
+      bool first = path != current;
+      current = path;
+      if (first && !keepLineCount)
+        output.Add(path);
+      output.Add(first && keepLineCount ? line : $"  {line.AsSpan(match.Groups[2].Index)}");
     }
-    string rewritten = string.Join(newline, output) + (trailing ? newline : "");
+    string rewritten = string.Join(newline, output) + text[end..];
     return rewritten.Length < text.Length ? rewritten : null;
   }
 }

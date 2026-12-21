@@ -80,7 +80,7 @@ internal static class ToolInvoker {
     // Spill before pruning so the saved text is complete, including errors and mixed image results.
     // A spill failure is a recording fault, not a second tool error that hides the original result.
     ToolOutput limited = await ToolOutputLimit.ApplyAsync(output);
-    if (ReferenceEquals(limited, output) && !ownerStopping)
+    if (!ownerStopping)
       limited = ToolResultPruner.Prune(call.Name, call.Arguments, limited);
     return new(call.CallId, outcome, limited);
   }

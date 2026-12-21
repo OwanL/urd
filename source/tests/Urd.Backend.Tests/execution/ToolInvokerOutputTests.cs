@@ -54,11 +54,37 @@ public sealed class ToolInvokerOutputTests {
     }
   }
 
+  [Theory]
+  [InlineData("rg -n needle .", "a/b.cs", 3000, "\n")]
+  [InlineData("rg -n needle .", "a/b.cs", 3000, "\r\n")]
+  [InlineData("grep -rn needle src", "src/long-directory-name/subfolder/Example.cs", 1500, "\n")]
+  public async Task GroupsOnlyTheVisibleMatchesOfASpilledSearch(string command, string path, int count, string newline) {
+    string raw = string.Concat(Enumerable.Range(1, count).Select(i => $"{path}:{i}:needle{newline}"));
+    using var bash = new BashOutput();
+    bash.Append(Encoding.UTF8.GetBytes(raw));
+    bash.Finish();
+    ToolOutput output = bash.Result(100, 0, false, 120, "bash");
+    string spill = Assert.IsType<ToolOutputSpill>(output.Spill).Path;
+    try {
+      ToolOutput result = (await InvokeAsync(output, command)).Output;
+      Assert.True(ToolOutputLimit.Fits(result.Text));
+      Assert.Contains(spill, result.Text, StringComparison.Ordinal);
+      Assert.Equal(raw, await File.ReadAllTextAsync(spill));
+      Assert.Equal(output.Details, result.Details);
+      Assert.Single(result.Text.Split('\n'), line => line.StartsWith(path + ":", StringComparison.Ordinal));
+      Assert.Contains($"{newline}  {count}:needle", result.Text, StringComparison.Ordinal);
+      string expanded = result.Text.Replace(newline + "  ", $"{newline}{path}:", StringComparison.Ordinal);
+      Assert.Equal((await ToolOutputLimit.ApplyAsync(output)).Text, expanded);
+    } finally {
+      File.Delete(spill);
+    }
+  }
+
   private static string Lines(int count) => string.Join('\n', Enumerable.Range(0, count).Select(index => $"line {index:D4}"));
 
-  private static async Task<LlmToolResult> InvokeAsync(ToolOutput output) {
-    var tool = new TestAgentTool("test_output", (_, _, _) => Task.FromResult(output));
-    var call = new LlmToolCall("call", tool.Name, JsonSerializer.SerializeToElement(new { }));
+  private static async Task<LlmToolResult> InvokeAsync(ToolOutput output, string? command = null) {
+    var tool = new TestAgentTool(command is null ? "test_output" : "bash", (_, _, _) => Task.FromResult(output));
+    var call = new LlmToolCall("call", tool.Name, JsonSerializer.SerializeToElement(new { command }));
     return Assert.IsType<LlmToolResult>(await ToolInvoker.InvokeAsync(Guid.NewGuid(), call, [tool], [AgentToolDeclaration.Create(tool)],
         Path.GetTempPath(), supportsImages: true, background: false, static () => false, CancellationToken.None));
   }

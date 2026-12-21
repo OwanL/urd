@@ -48,4 +48,5 @@ internal record ToolOutput(
 }
 
 // Internal display boundaries for an already saved complete output, independent of tool details.
-internal sealed record ToolOutputSpill(string Path, bool Tail = false, int? PreviewEnd = null, string Suffix = "");
+internal sealed record ToolOutputSpill(string Path, bool Tail = false, int PreviewStart = 0,
+    int? PreviewEnd = null, string Suffix = "");

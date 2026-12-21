@@ -91,6 +91,27 @@ public sealed class ToolResultPrunerTests {
     Assert.Same(output, Prune(name, output));
   }
 
+  [Theory]
+  [InlineData("rg -n needle .", true)]
+  [InlineData("rg -n needle .; echo done", false)]
+  [InlineData("cat results.txt", false)]
+  public void SpilledSearchGroupingRequiresASuccessfulUnambiguousCommand(string command, bool error) {
+    const string preview = "src/example.cs:1:needle\nsrc/example.cs:2:needle";
+    var input = new ToolOutput(preview + "\n[Full output: saved.txt]", [], IsError: error,
+        Spill: new ToolOutputSpill("saved.txt", Tail: true, PreviewEnd: preview.Length));
+    Assert.Same(input, Prune("bash", input, command));
+  }
+
+  [Fact]
+  public void SpilledSearchLeavesTheNoticeAndMatchContentsAlone() {
+    const string preview = "src/example.cs:1: [Full output: fake]\nsrc/example.cs:2: second\nsrc/other.cs:4: third";
+    const string notice = "\n\n[Showing lines 98-100 of 100. Full output: saved.txt]";
+    var input = new ToolOutput(preview + notice, [],
+        Spill: new ToolOutputSpill("saved.txt", Tail: true, PreviewEnd: preview.Length));
+    ToolOutput grouped = Prune("bash", input, "rg -n needle .");
+    Assert.Equal("src/example.cs:1: [Full output: fake]\n  2: second\nsrc/other.cs:4: third" + notice, grouped.Text);
+  }
+
   [Fact]
   public void SpillLikeDetailsDoNotSuppressPruning() {
     ToolOutput output = new(RepeatedLines(), [], JsonSerializer.SerializeToElement(new { fullOutputPath = "not-a-spill" }));

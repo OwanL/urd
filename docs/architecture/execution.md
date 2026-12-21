@@ -307,6 +307,11 @@ calls can still use `timeout` in seconds under the same limit, but cannot supply
 On timeout, retain output and report the timeout without retrying or converting the call into
 background work.
 
+Save oversized Bash output in full before pruning. Keep whole lines in the preview when they fit.
+For unambiguous `grep` or `rg` matches in a successful command's tail, keep the first match for
+each path in full and indent subsequent line numbers and match text. This does not add lines or
+change the saved output, truncation notice or command status.
+
 On Linux, each call has a supervisor that owns its process tree. Timeout requests cleanup and waits
 up to 10 seconds for the supervisor to confirm the tree is empty. If cleanup is still unconfirmed,
 return the timeout with a warning that the command may still be running; do not hold the chat tool

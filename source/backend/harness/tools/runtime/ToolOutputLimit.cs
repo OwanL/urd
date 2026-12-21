@@ -37,7 +37,11 @@ internal static class ToolOutputLimit {
     string selected = spill?.Tail == true
       ? preview[TailStart(preview, previewBytes, previewLines)..]
       : preview[..PrefixLength(preview, previewBytes, previewLines)];
-    return output with { Text = notice + selected + suffix, Spill = new ToolOutputSpill(path) };
+    // Keep explicit bounds for shell previews: neither notice nor command output is a reliable delimiter.
+    var saved = spill is { Tail: true }
+        ? spill with { PreviewStart = notice.Length, PreviewEnd = notice.Length + selected.Length, Suffix = suffix }
+        : new ToolOutputSpill(path);
+    return output with { Text = notice + selected + suffix, Spill = saved };
   }
 
   internal static bool Fits(string text) =>
@@ -77,6 +81,13 @@ internal static class ToolOutputLimit {
       bytes += nextBytes;
       lines = nextLines;
       index -= width;
+    }
+    // The notice can displace part of the first line (including the start of a path).
+    // Keep a partial tail only when even the final line cannot fit on its own.
+    if (index > 0 && text[index - 1] != '\n') {
+      int newline = text.IndexOf('\n', index);
+      if (newline >= 0 && newline < text.Length - 1)
+        return newline + 1;
     }
     return index;
   }

@@ -8,11 +8,13 @@ internal static class ToolResultPruner {
   internal static ToolOutput Prune(string name, JsonElement arguments, ToolOutput output) {
     // Browser diffs and paged reads depend on the preceding text being delivered verbatim.
     if (output.IsError || output.Images.Count != 0
-        || name is "browser" or "web_read" or "read" or "Read" or "read_file" or "ask_user"
-        || output.Spill is not null)
+        || name is "browser" or "web_read" or "read" or "Read" or "read_file" or "ask_user")
       return output;
 
     try {
+      if (output.Spill is not null)
+        return name == "bash" ? CommandResultRules.GroupSpilledMatches(arguments, output) : output;
+
       string normalized = TextResultRules.Normalize(output.Text);
       string reduced = CommandResultRules.GroupMatches(name, arguments, normalized);
       if (reduced == normalized) reduced = TextResultRules.CollapseDuplicates(normalized);

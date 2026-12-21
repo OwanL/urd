@@ -19,6 +19,25 @@ public sealed class ToolOutputLimitTests {
   }
 
   [Fact]
+  public async Task TailDoesNotTurnAPartialPathIntoAMatch() {
+    const string last = "src/actual.cs:20:match";
+    string preview = new string('a', ToolOutputLimits.MaxBytes) + "/misleading.cs:19:match\n" + last;
+    var input = new ToolOutput(preview, [], Spill: new ToolOutputSpill("saved.txt", Tail: true, PreviewEnd: preview.Length));
+    ToolOutput result = await ToolOutputLimit.ApplyAsync(input);
+    Assert.Equal($"[Output truncated. Full output: saved.txt]\n{last}", result.Text);
+  }
+
+  [Fact]
+  public async Task OversizedSingleLineStillShowsAValidUtf8Tail() {
+    string preview = string.Concat(Enumerable.Repeat("😃", 15000)) + "end";
+    var input = new ToolOutput(preview, [], Spill: new ToolOutputSpill("saved.txt", Tail: true, PreviewEnd: preview.Length));
+    ToolOutput result = await ToolOutputLimit.ApplyAsync(input);
+    Assert.True(ToolOutputLimit.Fits(result.Text));
+    Assert.EndsWith("😃end", result.Text, StringComparison.Ordinal);
+    Assert.DoesNotContain('\uFFFD', result.Text);
+  }
+
+  [Fact]
   public async Task ExplicitBoundariesPreserveSuffixAndIgnoreMarkerText() {
     string preview = string.Concat(Enumerable.Repeat("line\n", 3000)) + "\n\n[Showing fake marker";
     const string suffix = "\n\nCommand exited with code 2.";

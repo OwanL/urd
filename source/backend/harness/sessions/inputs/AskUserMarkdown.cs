@@ -8,9 +8,10 @@ namespace Urd.Core.Sessions;
 public sealed record AskUserMarkdown(IReadOnlyList<TranscriptMarkdownBlock>? Question,
     IReadOnlyList<TranscriptMarkdownBlock>? Context, IReadOnlyList<IReadOnlyList<TranscriptMarkdownBlock>?> Choices) {
   internal static AskUserMarkdown Create(string question, string? context, IReadOnlyList<string> choices,
-      Guid sourceId, CancellationToken cancellation) => new(
+      Guid sourceId, CancellationToken cancellation, bool localContextImages = false) => new(
       TranscriptMarkdownPreview.Format(question, sourceId, cancellation: cancellation),
-      context is null ? null : TranscriptMarkdownPreview.Format(context, sourceId, cancellation: cancellation),
+      context is null ? null : TranscriptMarkdownPreview.Format(context, sourceId,
+          localImages: localContextImages, cancellation: cancellation),
       choices.Select(choice => TranscriptMarkdownPreview.Format(choice, sourceId, cancellation: cancellation)).ToArray());
 
   internal static AskUserMarkdown? FromInput(string input, Guid sourceId, CancellationToken cancellation) {

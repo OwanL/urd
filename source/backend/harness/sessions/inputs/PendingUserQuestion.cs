@@ -7,5 +7,8 @@ public sealed record PendingUserQuestion(Guid Id, Guid AskingSessionId, string Q
     IReadOnlyList<string> Answers, string? SourceTitle, bool Background) {
   public IReadOnlyList<TranscriptMarkdownBlock>? QuestionMarkdown { get; init; }
   public IReadOnlyList<TranscriptMarkdownBlock>? ContextMarkdown { get; init; }
+  public IReadOnlyList<PendingUserQuestionImage> ContextImages { get; init; } = [];
   public IReadOnlyList<IReadOnlyList<TranscriptMarkdownBlock>?> AnswersMarkdown { get; init; } = [];
 }
+
+public sealed record PendingUserQuestionImage(string Key, int ByteLength, int Width, int Height);

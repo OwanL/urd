@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -147,6 +147,7 @@ async function setup(t: TestContext) {
     firstConnection,
     secondConnection,
     origin: server.origin,
+    directory,
     client,
     questions,
     answer,
@@ -322,9 +323,14 @@ void test.describe("agent communication integration", { concurrency: 5 }, () => 
     async (t) => {
       const f = await setup(t);
       const answer = '{\r\n  "answer": "Custom 東京 🧭"\r\n}';
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=",
+        "base64",
+      );
+      await writeFile(join(f.directory, "preview.png"), png);
       const args = {
         question: "Which option?",
-        context: "Context café",
+        context: "Context café\n\n![preview](preview.png)",
         choices: ["Choose café", "Other"],
       };
       f.first.enqueue({
@@ -335,16 +341,33 @@ void test.describe("agent communication integration", { concurrency: 5 }, () => 
       const id = await f.create();
       const execution = await f.submit(id, f.firstConnection, "Ask me.");
       const question = await f.pending(id);
+      const key = question.contextImages?.[0]?.key;
+      assert.ok(key);
+      const image = (session: string, questionId: string) =>
+        fetch(
+          new URL(
+            `/api/sessions/${session}/user-questions/${questionId}/markdown-images/${key}`,
+            f.origin,
+          ),
+          { headers: { "X-Urd-Client": "browser" }, signal: f.signal },
+        );
       assertQuestion(question, {
         id: question.id,
         askingSessionId: id,
         question: args.question,
         context: args.context,
         answers: args.choices,
+        contextImages: [{ key, byteLength: png.length, width: 1, height: 1 }],
         sourceTitle: null,
         background: false,
       });
       assert.ok(question.id);
+      const response = await image(id, question.id);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("Cache-Control"), "no-store");
+      assert.equal(response.headers.get("Content-Type"), "image/png");
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+      assert.equal((await image(id, randomUUID())).status, 404);
       let hasPendingUserQuestion: boolean | undefined;
       const events = new SessionEvents(f.origin, {
         connected() {},
@@ -366,6 +389,7 @@ void test.describe("agent communication integration", { concurrency: 5 }, () => 
       await rejectsStatus(f.answer(id, question.id, 42), 400);
       assert.equal((await f.questions(id)).length, 1);
       assert.deepEqual(await f.answer(id, question.id, answer), { answer });
+      assert.equal((await image(id, question.id)).status, 404);
       await f.poll(
         () => Promise.resolve(hasPendingUserQuestion),
         (pending) => pending === false,
@@ -381,13 +405,16 @@ void test.describe("agent communication integration", { concurrency: 5 }, () => 
         toolCall: {
           id: "call-stop-user",
           name: "ask_user",
-          arguments: { question: "Stop?", choices: [] },
+          arguments: { question: "Stop?", context: args.context, choices: [] },
         },
       });
       const stoppedId = await f.create();
       const stoppedExecution = await f.submit(stoppedId, f.firstConnection, "Ask and wait.");
       const stoppedQuestion = await f.pending(stoppedId);
+      assert.equal(stoppedQuestion.contextImages?.[0]?.key, key);
+      assert.equal((await image(id, stoppedQuestion.id)).status, 404);
       await f.client.stopExecution(stoppedId, stoppedExecution, "interrupt");
+      assert.equal((await image(stoppedId, stoppedQuestion.id)).status, 404);
       await f.poll(
         () => f.questions(stoppedId),
         (items) => items.length === 0,
@@ -418,6 +445,7 @@ void test.describe("agent communication integration", { concurrency: 5 }, () => 
         question: args.question,
         context: null,
         answers: [],
+        contextImages: [],
         sourceTitle: null,
         background: true,
       });

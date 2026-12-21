@@ -28,6 +28,8 @@ Pasted attachments support preview and editing before Send. The transcript reser
 
 Assistant Markdown can show local PNG, JPEG, WebP and GIF images, including animations. Relative paths use the session working directory. Urd keeps a copy during capture; reopening does not reread the original file. This applies to Markdown image nodes in assistant text, not paths in code, user text or tool output. Missing images keep an alt-text fallback. External URLs are not fetched automatically.
 
+A pending question can show local images in its context, but not in the title or choices. Use files in the session working directory or an absolute path to a file in the system temporary directory. Urd keeps these images in memory only until you answer or stop the run. Reopening the tool call shows the original text, not the image.
+
 See [transcript architecture](../architecture/transcript.md) for the delivery, cache and watch behavior.
 
 Reload browser tabs after upgrading from an older client.

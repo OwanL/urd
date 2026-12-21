@@ -22,6 +22,13 @@ type ImageSource =
       readonly height: number;
     }
   | {
+      readonly kind: "question";
+      readonly questionId: string;
+      readonly key: string;
+      readonly width: number;
+      readonly height: number;
+    }
+  | {
       readonly kind: "managed";
       readonly key: string;
       readonly entry: TranscriptEntryRef;
@@ -46,6 +53,7 @@ export function TranscriptImage({ sessionId, source, ...props }: Props) {
       key={JSON.stringify([path, width, height])}
       path={path}
       userImage={source.kind === "user"}
+      cacheImage={source.kind !== "question"}
       width={width}
       height={height}
       {...props}
@@ -56,6 +64,7 @@ export function TranscriptImage({ sessionId, source, ...props }: Props) {
 function ImageResource({
   path,
   userImage,
+  cacheImage,
   width,
   height,
   alt = "Attached image",
@@ -64,6 +73,7 @@ function ImageResource({
 }: Omit<Props, "sessionId" | "source"> & {
   path: string | null;
   userImage: boolean;
+  cacheImage: boolean;
   width: number | null;
   height: number | null;
 }) {
@@ -93,7 +103,7 @@ function ImageResource({
     if (!element || !root || root !== viewport.root || !validSize || !path) return;
     const address = new URL(path, window.location.origin);
     const ownerDocument = element.ownerDocument;
-    const blobs = viewport.imageBlobs;
+    const blobs = cacheImage ? viewport.imageBlobs : undefined;
     let priority: "outside" | "retained" | "near" | "visible" = "outside";
     let distance = Infinity;
     let stopped = false;
@@ -206,7 +216,7 @@ function ImageResource({
       setVisible(false);
       setActionState(null);
     };
-  }, [viewport, root, path, userImage, width, height, validSize]);
+  }, [viewport, root, path, userImage, cacheImage, width, height, validSize]);
 
   // A managed image with its own Markdown link cannot contain another interactive control.
   const canRequest = userImage || canOpen;
@@ -279,6 +289,10 @@ function ImageResource({
 
 function imagePath(sessionId: string, source: ImageSource): string | null {
   if (source.kind === "user") return userImageUrl(sessionId, source.imageId);
+  if (source.kind === "question") {
+    if (!source.questionId || !isMarkdownImageKey(source.key)) return null;
+    return `/api/sessions/${encodeURIComponent(sessionId)}/user-questions/${encodeURIComponent(source.questionId)}/markdown-images/${source.key}`;
+  }
   const { executionId, entryId, historyRevision, kind } = source.entry;
   if (
     !isMarkdownImageKey(source.key) ||

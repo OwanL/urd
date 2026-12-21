@@ -4,6 +4,7 @@ import { Icon } from "../../controls/Icon.tsx";
 import { RequestError } from "../../http/RequestError.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
+import type { ViewportActivity } from "../transcript/ViewportActivity.ts";
 import { QuestionPrompt } from "./QuestionPrompt.tsx";
 import "./user-questions.css";
 
@@ -39,10 +40,12 @@ export function UserQuestions({
   connected,
   notice,
   panelRef,
+  viewport,
   hidden,
   trayRef,
   onQuestionAvailability,
 }: UserQuestionsProps & {
+  viewport?: ViewportActivity | undefined;
   hidden?: boolean;
   trayRef?: RefObject<HTMLDivElement | null>;
 }) {
@@ -187,6 +190,7 @@ export function UserQuestions({
               <QuestionPrompt
                 key={question.id}
                 question={question}
+                viewport={viewport}
                 draft={draft}
                 disabled={!connected || sending}
                 onDraft={(text) => {

@@ -6,6 +6,8 @@ import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
 import type { TranscriptMarkdown } from "../../sessions/transcript/TranscriptProtocol.ts";
 
 const fixture = viteBrowserFixture("UserQuestionsFixture", { mobileViewport: true });
+const questionImageKey = "a".repeat(64);
+
 const short: UserQuestion = {
   id: "short",
   askingSessionId: "fixture",
@@ -15,6 +17,28 @@ const short: UserQuestion = {
   sourceTitle: null,
   background: false,
 };
+function imageMarkdown(key: string, alt: string): TranscriptMarkdown[] {
+  const source = { start: 0, end: alt.length + 4 };
+  return [
+    {
+      id: "question-image",
+      representationVersion: 9,
+      identity: { entryId: "question-image", messageId: "question-image", entryOrder: 0 },
+      order: 0,
+      kind: "markdown",
+      source,
+      contentStamp: "question-image",
+      geometry: { textUtf8Bytes: source.end, lineBreaks: 0 },
+      contexts: [
+        { kind: "paragraph", sourceStart: 0 },
+        { kind: "image", sourceStart: 0, parent: 1, textStart: 0 },
+      ],
+      text: [{ context: 2, kind: "text", text: alt, source }],
+      values: [{ context: 2, kind: "imageKey", text: key, source }],
+    },
+  ];
+}
+
 function formatted(bold: string, code: string): TranscriptMarkdown[] {
   const source = { start: 0, end: 100 };
   return [
@@ -98,6 +122,57 @@ void describe("user questions", { concurrency: true }, () => {
       assert.equal(await element.locator("strong").textContent(), bold);
       assert.equal(await element.locator("code").textContent(), code);
     }
+  });
+
+  void test("pending context images use the managed route and uncaptured images stay unavailable", async (t) => {
+    const page = await openFixture(t, {
+      viewport: { width: 390, height: 540 },
+      isMobile: true,
+      hasTouch: true,
+      reducedMotion: "reduce",
+    });
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const paths: string[] = [];
+    await page.route("**/user-questions/**/markdown-images/**", async (route) => {
+      paths.push(new URL(route.request().url()).pathname);
+      await route.fulfill({ contentType: "image/png", body: png });
+    });
+    await show(page, [
+      {
+        ...short,
+        id: "with-image",
+        context: "![screenshot](question.png)",
+        contextMarkdown: imageMarkdown(questionImageKey, "screenshot"),
+        contextImages: [{ key: questionImageKey, byteLength: png.length, width: 1, height: 1 }],
+      },
+    ]);
+
+    const image = page.getByRole("img", { name: "screenshot" });
+    await image.waitFor();
+    const link = page.getByRole("link", { name: "Open image: screenshot" });
+    await link.waitFor();
+    await link.focus();
+    assert.ok(await link.evaluate((element) => element === document.activeElement));
+    assert.equal(await link.getAttribute("target"), "_blank");
+    assert.deepEqual(paths, [
+      `/api/sessions/fixture/user-questions/with-image/markdown-images/${questionImageKey}`,
+    ]);
+
+    await show(page, [
+      {
+        ...short,
+        id: "uncaptured-image",
+        context: "![missing](missing.png)",
+        contextMarkdown: imageMarkdown(questionImageKey, "missing"),
+        contextImages: [],
+      },
+    ]);
+    await page.getByText("missing (image unavailable)", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("img").count(), 0);
+    assert.equal(paths.length, 1, "an uncaptured image must not cause a request");
   });
 
   void test("answered question inspection renders Markdown while raw input remains verbatim", async (t) => {

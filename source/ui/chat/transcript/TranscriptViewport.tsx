@@ -1392,6 +1392,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                 <UserQuestions
                   key={props.questions.sessionId}
                   {...props.questions}
+                  viewport={committed?.viewport}
                   trayRef={questionTray}
                   onQuestionAvailability={updateQuestionAvailability}
                   hidden={!!committed && !coversTail(committed)}

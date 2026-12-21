@@ -2,10 +2,12 @@ import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
 import { useTextComposition } from "../useTextComposition.ts";
+import type { ViewportActivity } from "../transcript/ViewportActivity.ts";
 import { QuestionMarkdown } from "./QuestionMarkdown.tsx";
 
 interface QuestionPromptProps {
   question: UserQuestion;
+  viewport: ViewportActivity | undefined;
   draft: string;
   disabled: boolean;
   onDraft: (text: string) => void;
@@ -14,6 +16,7 @@ interface QuestionPromptProps {
 
 export function QuestionPrompt({
   question,
+  viewport,
   draft,
   disabled,
   onDraft,
@@ -63,7 +66,13 @@ export function QuestionPrompt({
           </div>
           {context && (
             <div class="user-question-context">
-              <QuestionMarkdown pending text={context} blocks={question.contextMarkdown} />
+              <QuestionMarkdown
+                pending
+                text={context}
+                blocks={question.contextMarkdown}
+                contextQuestion={question}
+                viewport={viewport}
+              />
             </div>
           )}
         </div>

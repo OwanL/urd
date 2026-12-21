@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: no open design decision.** Keep [separate agent cards](parallel-cards.png). Look for a concrete problem with reading or interacting across a whole conversation before bringing another proposal. Don’t work through the remaining surfaces control by control.
+**Resume here: preview only.** When you jump to a pending question, should you be able to [return to the passage you left](reading-trip.png) in one step? [A · current and B · with return](reading-return.png). No production changes or owner decision yet.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -113,6 +113,18 @@ Used the real workspace in the [style lab](../style-lab.md) with simulated activ
 
 The owner chose A. Keep a separate card for each agent. B’s more compact layout was a preview only. No production changes.
 
+## Returning after a question · 22 December 2026 · preview only
+
+While you’re checking which old links must stay open, Urd asks how long **new** ones should last. [The question arriving](../../../source/ui/tests/browser/UserQuestions.browser.ts#L357-L379) doesn’t move the conversation. Following the **?** on [Jump to latest](../../../source/ui/chat/transcript/TranscriptViewport.tsx#L1216-L1229) [replaces the saved reading position](../../../source/ui/sessions/transcript/TranscriptSync.ts#L312-L319). Answering preserves the draft, but finding the passage again means scrolling back through history.
+
+Telegram Desktop [remembers the origin of a message jump](https://github.com/telegramdesktop/tdesktop/blob/84e9aba253d77a0db5bef6a09279dc71c17ae337/Telegram/SourceFiles/history/view/history_view_corner_buttons.cpp#L726-L739) and can [use the down arrow to return](https://github.com/telegramdesktop/tdesktop/blob/84e9aba253d77a0db5bef6a09279dc71c17ae337/Telegram/SourceFiles/history/view/history_view_corner_buttons.cpp#L307-L313). In Urd the trip is the other way around. Keep the arrow’s meaning. Borrow one return point, explicitly labelled like [Back after Go to Definition](https://code.visualstudio.com/docs/getstarted/tips-and-tricks#_go-to-definition), not a history stack.
+
+[A · Current and B · With return](reading-return.png) · [Reading, answering and returning in B](reading-trip.png). Only a jump with the **?** badge offers **Back to reading**. It stays available before and after answering. Return restores the passage; dismissing stays at the latest reply. Nothing automatically moves you back. At 390px B takes 34px more space while the question is open. It doesn’t cover text or move the composer.
+
+In two runs with the unmodified viewport at 390 × 710px, it took four Page Ups after answering to bring the earlier prompt back into view. That’s specific to this 16-turn [style lab](../style-lab.md) chat, not a benchmark. B used the [source position and pixel offset](../../../source/ui/chat/transcript/SourceGeometry.ts#L77-L119) to restore the passage to within 1px at unchanged widths, even after the row left the DOM.
+
+Checked question arrival, answering, draft retention and return in Chromium at 335px, 390px, 924px and 1280px. Also checked keyboard access, simulated touch, dismissal, a plain jump, a mid-paragraph return, a custom answer draft and returning after a resize. The fixture used synthetic questions and supplied the full history. Live streaming, remote reads, replaced history and physical phones weren’t tested.
+
 ## Cases
 
 | Case | What to try | What to judge |
@@ -125,6 +137,7 @@ The owner chose A. Keep a separate card for each agent. B’s more compact layou
 | **4 · Composer** | **Agreed and shipped in source:** [D · closer](composer-closer.png) for draft and control spacing. **Agreed: keep [A](composer-effort.png)** so effort stays secondary to the model. **Agreed: keep [A’s cache-only tooltip](composer-context.png).** **Send/Stop: keep current.** The owner was happy with it. No alternatives previewed or changes made. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | **Agreed: keep current.** No production changes. | The owner is happy with the existing tabs. |
 | **6 · Subagents** | **Agreed: keep [A · separate cards](parallel-cards.png).** [Grouped rows](parallel-grouped.png) were previewed only. | Can you read the request, progress and pending question together? Keep activity inspectable, preserve reading position and distinguish work from questions for the user. |
+| **Reading after an interruption** | [A · Current and B · With return](reading-return.png). **Preview only.** | Can you answer a question and get back to the passage you left without losing a draft? |
 | **7 · Secondary surfaces** | Revisit only if a picker, popover or setting gets in the way of a real task. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |
 | **8 · Identity, optional** | Compare one restrained accent or signature detail against neutral. | Does it help recognition without competing with questions or warnings? Keeping neutral is valid. |
 

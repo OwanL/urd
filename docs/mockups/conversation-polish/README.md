@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: 3a · User messages.** Keep Inter, the 15px reading scale and the current full width. Compare the light grey user message with charcoal in the [style lab](../style-lab.md). Keep the page and controls unchanged. Stop for the owner's decision.
+**Resume here: 3a · User messages.** The owner prefers the current light grey to charcoal and asked how other black chat themes handle sent messages. Keep the current treatment. If asked to move on, continue with 3b in the [style lab](../style-lab.md).
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -39,6 +39,10 @@ Separate follow-up: at 390px with a coarse pointer, **Edit message** can cover t
 
 The owner chose to keep full width. Long lines are possible in a wide browser, but a fixed limit offered little benefit on phones or in a resizable sidebar. No layout change was needed.
 
+## 3a · User messages · 22 December 2026
+
+[Current and charcoal](user-messages.png). The two 476px workspaces differ only in the user message fill and text. Charcoal (`#242424`) is almost the same shade as the active tab (`#262626`), and the text matches the reply. Light grey with dark text makes it easier to scan for a previous question. The owner preferred the existing treatment. No app change.
+
 ## Cases
 
 | Case | What to try | What to judge |
@@ -46,7 +50,7 @@ The owner chose to keep full width. Long lines are possible in a wide browser, b
 | **1a · Typeface** | Previewed system UI, Inter and Geist Sans. **Agreed and shipped in source: Inter** for UI and prose, including tool details. | Consistent letter widths and weights across platforms. No changes to size, spacing or code fonts. |
 | **1b · Type scale** | Previewed 13px, 14px and 15px. **Agreed and shipped in source: 15px/1.55** for conversation prose and desktop drafts, 17px semibold H2, 13px monospace code. | Tab titles and composer model 13px; reasoning and session metrics 12px. No root-size or hit-target change. |
 | **2 · Reading width** | Previewed full width, a 920px shared column and a 720px prose limit. **Agreed: keep full width.** Already shipped. | Keep the usable width of the browser or sidebar. No new width limit or setting. |
-| **3a · User messages** | Compare the `#a8a8a8` prompt with charcoal `#242424`. | Can you spot your messages quickly without them outshining the answers? Check the inline editor too. |
+| **3a · User messages** | Previewed light grey and charcoal. **Preferred: current light grey** (`#a8a8a8` with `#171717` text). | Preserve the distinction between the two speakers. Charcoal was a preview only. |
 | **3b · Other surfaces** | Try page `#0b0b0b`, controls `#141414`, text `#e5e5e5`, secondary `#a3a3a3`. | Check focus, hover, disabled, pending, warning and failure states. Reserve colour for meaning. |
 | **4 · Composer** | Refine input insets, model/effort alignment, accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | Quiet inactive tabs. Align title, status and close controls. Distinguish focus from selection. | Switch away while work runs. A question should bring the tab back without stealing focus. Check pins, drag, overflow and completion. Leave close/delete and snooze behaviour alone. |

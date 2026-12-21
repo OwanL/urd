@@ -37,6 +37,57 @@
   border-bottom-right-radius: 0;
   padding-bottom: 0;
 }
+.message-assistant .transcript-markdown :is(th, td) {
+  padding-inline: clamp(4px, 4cqi - 10px, 0.8em);
+}
+
+/* Separate blocks of a long table need the same fixed column widths. */
+.message-assistant table[data-continues-before="false"][data-continues-after="false"] {
+  table-layout: auto;
+}
+.message-assistant table[data-continues-before="false"][data-continues-after="false"] :is(th, td) {
+  overflow-wrap: break-word;
+  max-width: min(24rem, 65cqi);
+}
+
+/* Overlay the edge that has more columns without taking space from the table. */
+@supports (container-type: scroll-state) {
+  @media (forced-colors: none) {
+    .message-assistant .markdown-renderer-table {
+      container-type: scroll-state;
+      display: grid;
+      grid-template-columns: 1fr;
+    }
+    .message-assistant .markdown-renderer-table > table {
+      grid-area: 1 / 1;
+    }
+    .message-assistant .markdown-renderer-table::before,
+    .message-assistant .markdown-renderer-table::after {
+      grid-area: 1 / 1;
+      position: sticky;
+      z-index: 1;
+      pointer-events: none;
+      width: 1.25em;
+    }
+    @container scroll-state(scrollable: left) {
+      .message-assistant .markdown-renderer-table::before {
+        content: "";
+        justify-self: start;
+        left: 0;
+        background: linear-gradient(to left, transparent, var(--surface-page));
+      }
+    }
+    @container scroll-state(scrollable: right) {
+      .message-assistant .markdown-renderer-table::after {
+        content: "";
+        justify-self: end;
+        right: 0;
+        background: linear-gradient(to right, transparent, var(--surface-page));
+      }
+    }
+  }
+}
+
 .transcript-markdown .transcript-markdown-image-alt {
   position: absolute;
   width: 1px;

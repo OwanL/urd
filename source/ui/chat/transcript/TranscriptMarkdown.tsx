@@ -168,21 +168,14 @@ function renderTranscriptMarkdown({
         return <div {...attributes}>{content()}</div>;
       case "html":
         return <div {...attributes}>{content()}</div>;
-      case "table": {
-        const columns = Math.max(1, c.detail ?? 1);
+      case "table":
         return (
           <div className="markdown-renderer-table" tabIndex={0} role="region" aria-label="Table">
             <table {...attributes}>
-              <colgroup>
-                {Array.from({ length: columns }, (_, i) => (
-                  <col key={i} style={{ width: `${100 / columns}%` }} />
-                ))}
-              </colgroup>
               <tbody>{content()}</tbody>
             </table>
           </div>
         );
-      }
       case "row": {
         const table = c.parent ? context(c.parent) : undefined;
         const columns = Math.max(1, table?.detail ?? 1);

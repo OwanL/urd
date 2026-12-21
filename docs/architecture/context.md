@@ -209,8 +209,12 @@ a tool.
   20,000 tokens and half that trigger; prefer whole turns, then safe assistant continuations. Keep
   an oversized latest turn if necessary, never split a call/result pair, and do not cut if no safe
   boundary exists.
-- **Summary:** include goal, constraints, progress, decisions, next steps, critical context and
-  cumulative files read/modified, using the previous summary where present. Omit native
+- **Summary:** describe the task and standing constraints at the cut, decisions and reversals with
+  their reasons and verification limits, and what remains open. Merge any previous summary with the
+  newly removed history, retiring resolved blockers and superseded details. Keep references needed
+  to resume rather than cumulative file lists. Distinguish human answers (including `ask_user`)
+  from agent and tool messages even when they share the user role. Match background results by
+  session-local label; a missing reply does not establish that a call is still running. Omit native
   payloads/reasoning, bound tool text and distinguish quoted data from instructions. Cap output at
   8,192 tokens or a quarter of the known window (whichever is smaller, subject to the minimum
   budget). ChatGPT cannot accept the output-cap parameter; local completion/size (32,768 characters)

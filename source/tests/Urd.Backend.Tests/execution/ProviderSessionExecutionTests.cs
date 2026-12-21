@@ -1119,7 +1119,7 @@ public sealed class ProviderSessionExecutionTests {
       ScriptedOpenAIRequest summaryRequest = Assert.Single(summaryHandler.Requests);
       Assert.Empty(summaryRequest.SessionIds!);
       Assert.DoesNotContain("max_output_tokens", summaryRequest.Body, StringComparison.Ordinal);
-      Assert.Contains("Summarize the removed conversation history", summaryRequest.Body, StringComparison.Ordinal);
+      Assert.Contains("[REMOVED HISTORY]", summaryRequest.Body, StringComparison.Ordinal);
       JsonObject compacted;
       if (handshakeFails) {
         Assert.Empty(freshSocket.Requests);

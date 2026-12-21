@@ -22,10 +22,6 @@ public sealed class ModelSelector {
         : await ResolveAsync(choice.Bucket!.Value, preferences, cancellationToken);
   }
 
-  public async Task<LlmSelection> ResolveAsync(
-      string bucket, UserPreferences preferences, CancellationToken cancellationToken = default) =>
-      await ResolveAsync(ParseBucket(bucket), preferences, cancellationToken);
-
   public Task<LlmSelection> ResolveAsync(
       ModelBucket bucket, UserPreferences preferences, CancellationToken cancellationToken = default) =>
       ResolveBucketAsync(bucket, preferences, null, false, cancellationToken);

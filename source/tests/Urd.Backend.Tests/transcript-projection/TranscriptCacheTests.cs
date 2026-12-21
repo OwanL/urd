@@ -108,7 +108,6 @@ public sealed class TranscriptCacheTests : IDisposable {
     // A successful runner with a missing ordinal cannot certify the manifest.
     publication.Add(block, [1]);
     Assert.False(publication.Complete());
-    Assert.True(publication.Failed);
     Assert.Null(cache.TotalLayoutBlocks(token));
     Assert.True(cache.AbandonMessage(token));
     var next = cache.BeginMessage(cache.Open(source))!;

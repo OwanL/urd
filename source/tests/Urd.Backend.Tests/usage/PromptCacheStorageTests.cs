@@ -25,7 +25,7 @@ public sealed class PromptCacheStorageTests {
       store.Usage.Begin(Request(session, lastTurn, index, new(50, 1, 0)));
 
     Assert.Equal(20, store.Usage.Read(session, null, null).Recent.Count);
-    PromptCacheSummary summary = store.Usage.ReadPromptCache(session);
+    PromptCacheSummary summary = store.ReadPromptCache(session);
     Assert.Equal(new PromptCacheTotals(10_000, 8_000, 21, 21), summary.LastTurn);
     Assert.Equal(new PromptCacheTotals(10_100, 8_020, 22, 22), summary.Session);
   }
@@ -58,7 +58,7 @@ public sealed class PromptCacheStorageTests {
     });
     store.Usage.Begin(Request(session, turn, 13, new(900, 2, 800)) with { HasMeasuredCacheInput = false });
 
-    PromptCacheSummary summary = store.Usage.ReadPromptCache(session);
+    PromptCacheSummary summary = store.ReadPromptCache(session);
     Assert.Equal(new PromptCacheTotals(700, 400, 2, 10), summary.LastTurn);
     Assert.Equal(summary.LastTurn, summary.Session);
   }
@@ -93,7 +93,7 @@ public sealed class PromptCacheStorageTests {
     store.Usage.Begin(Request(session, active, 5, new(500, 2, 300)));
     store.Usage.Begin(Request(session, active, 6, new(900, 2, 800)) with { FinishedAt = null });
 
-    PromptCacheSummary summary = store.Usage.ReadPromptCache(session);
+    PromptCacheSummary summary = store.ReadPromptCache(session);
     Assert.Equal(new PromptCacheTotals(200, 80, 1, 1), summary.LastTurn);
     Assert.Equal(new PromptCacheTotals(1_500, 700, 5, 5), summary.Session);
   }
@@ -104,7 +104,7 @@ public sealed class PromptCacheStorageTests {
     using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid first = StartTurn(store, session);
-    Assert.Equal(new PromptCacheSummary(null, new(0, 0, 0, 0)), store.Usage.ReadPromptCache(session));
+    Assert.Equal(new PromptCacheSummary(null, new(0, 0, 0, 0)), store.ReadPromptCache(session));
 
     store.Usage.Begin(Request(session, first, 0, new(100, 2, 80)));
     FinishTurn(store, session, first);
@@ -112,7 +112,7 @@ public sealed class PromptCacheStorageTests {
     store.Usage.Begin(Request(session, last, 1, new(100, 2, null)));
     FinishTurn(store, session, last);
 
-    PromptCacheSummary summary = store.Usage.ReadPromptCache(session);
+    PromptCacheSummary summary = store.ReadPromptCache(session);
     Assert.Equal(new PromptCacheTotals(0, 0, 0, 1), summary.LastTurn);
     Assert.Equal(new PromptCacheTotals(100, 80, 1, 2), summary.Session);
   }

@@ -11,8 +11,6 @@ internal sealed class TranscriptCachePublication(TranscriptCache cache, Transcri
   private int count;
   private bool failed;
 
-  internal bool Failed => failed;
-
   internal void Add(TranscriptMarkdownBlock block, byte[] body) {
     // Hold the last pack until we know whether it can commit with the manifest.
     if (failed || (worstCaseCompressedBytes >= PackTarget && !Flush()))

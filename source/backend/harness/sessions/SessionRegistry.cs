@@ -204,14 +204,6 @@ internal sealed class SessionRegistry {
     sessions.Remove(id);
   }
 
-  internal async Task UntrackChildAsync(Guid id) {
-    SubagentSession? child;
-    using (await sessionsLock.AcquireAsync())
-      child = FindChild(id);
-    if (child is not null)
-      await UntrackChildAsync(child);
-  }
-
   internal async Task UntrackChildAsync(SubagentSession child, bool retainForShutdown = false) {
     PrimarySession? primary;
     using (await sessionsLock.AcquireAsync()) {

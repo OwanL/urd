@@ -40,7 +40,7 @@ public sealed class BrowserViewerOwnersTests {
     SessionRecord missing = child with { Id = Guid.NewGuid() };
     await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("Must not run."));
 
-    await TrackAsync(manager, store, child);
+    SubagentSession childHandle = await TrackAsync(manager, store, child);
     await TrackAsync(manager, store, nested);
     // These live handles deliberately disagree with storage to test the authorization boundary.
     await TrackAsync(manager, store, throughInactive with { ParentSessionId = primary });
@@ -56,7 +56,7 @@ public sealed class BrowserViewerOwnersTests {
     Assert.DoesNotContain(missing.Id, owners);
     Assert.Equal(new[] { other }, await manager.BrowserViewerOwnersAsync(other));
 
-    await manager.Registry.UntrackChildAsync(child.Id);
+    await manager.Registry.UntrackChildAsync(childHandle);
     owners = (await manager.BrowserViewerOwnersAsync(primary))!;
     Assert.DoesNotContain(child.Id, owners);
     Assert.DoesNotContain(nested.Id, owners);
@@ -78,10 +78,10 @@ public sealed class BrowserViewerOwnersTests {
     Assert.Equal(new[] { primary }, await manager.BrowserViewerOwnersAsync(primary).WaitAsync(TestTimeout));
   }
 
-  private static Task<bool> TrackAsync(SessionManager manager, UrdStore store, SessionRecord record) =>
+  private static Task<SubagentSession> TrackAsync(SessionManager manager, UrdStore store, SessionRecord record) =>
       manager.Registry.RunOpenAsync(() => {
-        manager.Registry.TrackChild(new SubagentSession(record, store, _ => throw new InvalidOperationException("Must not run.")),
-            parentExecutionId: Guid.Empty);
-        return true;
+        var child = new SubagentSession(record, store, _ => throw new InvalidOperationException("Must not run."));
+        manager.Registry.TrackChild(child, parentExecutionId: Guid.Empty);
+        return child;
       });
 }

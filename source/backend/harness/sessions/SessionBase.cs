@@ -293,10 +293,6 @@ public abstract partial class SessionBase {
     };
   }
 
-  public Task<PrepassDetails?> ReadPrepassDetailsAsync(Guid boundaryId, string category,
-      long historyRevision, int candidateOffset = 0, int resultOffset = 0, CancellationToken cancellation = default) =>
-      Transcript.ReadPrepassDetailsAsync(boundaryId, category, historyRevision, candidateOffset, resultOffset, cancellation);
-
   public async Task<string?> TryChangeWorkingDirectoryAsync(string path) {
     string normalized = PreferenceManager.NormalizeWorkingDirectory(path);
     using (await sessionLock.AcquireAsync()) {

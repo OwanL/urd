@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: 4 · Composer · Send/Stop.** Inspect the references before comparing the primary action. Keep [D’s spacing](composer-closer.png), [A’s model and effort hierarchy](composer-effort.png) and [A’s cache-only tooltip](composer-context.png).
+**Resume here: 5 · Tabs · Inactive tabs.** Inspect the references before comparing how inactive tabs stand out against the selected tab. Keep tab behaviour unchanged.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -112,7 +112,7 @@ The owner chose A. Keep the smaller, cache-only tooltip rather than adding conte
 | **2 · Reading width** | Previewed full width, a 920px shared column and a 720px prose limit. **Agreed: keep full width.** Already shipped. | Keep the usable width of the browser or sidebar. No new width limit or setting. |
 | **3a · User messages** | Previewed the original grey, charcoal and a softer grey. **Agreed and shipped in source: `#989898`** with `#171717` text. | Keep dark text on light grey to distinguish the speakers. |
 | **3b · Other surfaces** | [Current and slightly lighter](conversation-colours.png). **Agreed: keep the current colours.** Already shipped. | Keep the composer distinct from the page. Reserve colour for meaning. |
-| **4 · Composer** | **Agreed and shipped in source:** [D · closer](composer-closer.png) for draft and control spacing. **Agreed: keep [A](composer-effort.png)** so effort stays secondary to the model. **Agreed: keep [A’s cache-only tooltip](composer-context.png).** Send/Stop still to review. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
+| **4 · Composer** | **Agreed and shipped in source:** [D · closer](composer-closer.png) for draft and control spacing. **Agreed: keep [A](composer-effort.png)** so effort stays secondary to the model. **Agreed: keep [A’s cache-only tooltip](composer-context.png).** **Send/Stop: keep current.** The owner was happy with it. No alternatives previewed or changes made. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | Quiet inactive tabs. Align title, status and close controls. Distinguish focus from selection. | Switch away while work runs. A question should bring the tab back without stealing focus. Check pins, drag, overflow and completion. Leave close/delete and snooze behaviour alone. |
 | **6 · Subagents** | Compare tighter cards with a grouped list. Pair task and latest activity; align model, elapsed time and cost. See the [earlier row study](../subagent-rows/README.md). | Try one, four and many agents. Find the blocked one, inspect a child, return and reopen folded work. Keep unavailable figures honest. |
 | **7 · Secondary surfaces** | Apply the agreed rules to one picker and its popover first. Then review settings one section at a time. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |

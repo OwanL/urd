@@ -26,7 +26,6 @@ void test("metric pushes are scoped to the latest background candidates and live
   });
   const events = new SessionEvents(new URL("https://server.example"), {
     connected() {},
-    change() {},
     status() {},
     metrics(_session, value) {
       if (value.usage) costs.push(value.usage.totals.costUsd);

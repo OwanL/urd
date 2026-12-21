@@ -9,9 +9,7 @@ void test("parses chunked SSE events and sends the browser registration", async 
   const connected: string[] = [];
   const streamIds: string[] = [];
   const features: unknown[] = [];
-  const changes: Array<[string, string]> = [];
   const statuses: Array<[string, string, string | null, boolean]> = [];
-  const created: string[] = [];
   let membershipChanges = 0;
   let healthAlerts = 0;
   let profileConfigurationChanges = 0;
@@ -60,18 +58,12 @@ void test("parses chunked SSE events and sends the browser registration", async 
       connected.push(boot);
       streamIds.push(streamId);
     },
-    change(session, notice) {
-      changes.push([session, notice]);
-      throw new Error("consumer failed");
-    },
     status(session, status, title, hasPendingUserQuestion) {
       statuses.push([session, status, title, hasPendingUserQuestion]);
     },
-    created(session) {
-      created.push(session);
-    },
     providerHealthAttention() {
       healthAlerts++;
+      throw new Error("consumer failed");
     },
     profileConfigurationChanged() {
       profileConfigurationChanges++;
@@ -92,7 +84,6 @@ void test("parses chunked SSE events and sends the browser registration", async 
   await waitFor(
     () =>
       connected.length === 1 &&
-      created.length === 1 &&
       membershipChanges === 1 &&
       profileConfigurationChanges === 1 &&
       calls.some((call) => call.options?.method === "POST"),
@@ -103,14 +94,12 @@ void test("parses chunked SSE events and sends the browser registration", async 
   assert.equal(profileConfigurationChanges, 1);
   assert.deepEqual(connected, ["boot-a"]);
   assert.deepEqual(streamIds, ["stream-a"]);
-  assert.deepEqual(changes, [["s1", "1:boot-a:3:1"]]);
   assert.deepEqual(statuses, [
     ["s1", "running", null, false],
     ["s2", "waiting", "Saved 雪", true],
     ["s2", "waiting", "Saved 雪", false],
   ]);
-  assert.deepEqual(created, ["session-雪"]);
-  assert.ok(errors.some((message) => message === "consumer failed"));
+  assert.deepEqual(errors, ["consumer failed"]);
 
   const get = calls.find((call) => call.url.pathname === "/api/events");
   assert.ok(get);
@@ -262,107 +251,5 @@ void test("distinguishes per-session browser notices from host-wide provisioning
   assert.deepEqual(provisioning, [
     ["downloading", "Downloading Chromium."],
     ["ready", null],
-  ]);
-});
-
-void test("keeps structural and question watermarks when text extents coalesce", async (t) => {
-  const seen: unknown[] = [];
-  const { events, emit } = sessionEventStream(t, {
-    change: (_session, _notice, details) => seen.push(details),
-  });
-  events.update(["s"], ["s"]);
-  events.start();
-  function send(event: string, data: object) {
-    emit(event, { session: "s", boot: "b", ...data });
-  }
-  const tail = {
-    executionId: "run",
-    entryId: "text",
-    historyRevision: 4,
-    throughSegment: 8,
-    weight: 500,
-  };
-  send("change", {
-    version: 2,
-    structureVersion: 2,
-    questionsVersion: 2,
-    transcriptRemovalVersion: 0,
-  });
-  send("change", {
-    version: 7,
-    structureVersion: 2,
-    snapshotVersion: 5,
-    questionsVersion: 2,
-    transcriptRemovalVersion: 0,
-    tailExtent: tail,
-  });
-  send("status", { version: 7, status: "running", hasPendingUserQuestion: true });
-  await waitFor(() => seen.length === 1);
-  send("change", {
-    version: 8,
-    transcriptRemovalVersion: 7,
-    structureVersion: 7,
-    questionsVersion: 2,
-    tailExtent: { ...tail, weight: 520 },
-  });
-  // A malformed delta must fall back to an ordinary invalidation.
-  send("change", {
-    version: 9,
-    transcriptRemovalVersion: 8,
-    structureVersion: 2,
-    questionsVersion: 2,
-    tailExtent: { ...tail, weight: -1 },
-  });
-  send("change", {
-    version: 10,
-    structureVersion: 7,
-    snapshotVersion: 6,
-    questionsVersion: 2,
-    transcriptRemovalVersion: 8,
-  });
-  send("change", {
-    version: 11,
-    structureVersion: 7,
-    snapshotVersion: 12,
-    questionsVersion: 2,
-    transcriptRemovalVersion: 8,
-  });
-  await waitFor(() => seen.length === 5);
-  assert.deepEqual(seen, [
-    {
-      structureNotice: "1:b:2:1",
-      snapshotNotice: "1:b:5:1",
-      questionsNotice: "1:b:2:1",
-      transcriptRemoval: { boot: "b", version: 0 },
-      tailExtent: tail,
-    },
-    {
-      structureNotice: "1:b:7:1",
-      snapshotNotice: "1:b:7:1",
-      questionsNotice: "1:b:2:1",
-      transcriptRemoval: { boot: "b", version: 7 },
-      tailExtent: { ...tail, weight: 520 },
-    },
-    {
-      structureNotice: "1:b:9:1",
-      snapshotNotice: "1:b:9:1",
-      questionsNotice: "1:b:9:1",
-      transcriptRemoval: { boot: "b", version: 8 },
-      tailExtent: null,
-    },
-    {
-      structureNotice: "1:b:7:1",
-      snapshotNotice: "1:b:10:1",
-      questionsNotice: "1:b:2:1",
-      transcriptRemoval: { boot: "b", version: 8 },
-      tailExtent: null,
-    },
-    {
-      structureNotice: "1:b:7:1",
-      snapshotNotice: "1:b:11:1",
-      questionsNotice: "1:b:2:1",
-      transcriptRemoval: { boot: "b", version: 8 },
-      tailExtent: null,
-    },
   ]);
 });

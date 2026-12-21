@@ -10,7 +10,7 @@ void test("reconnects after EOF and resyncs both unchanged and restarted boot ve
   let currentStreamId: string | null = null;
   const streamIds: string[] = [];
   const boots: string[] = [];
-  const notices: string[] = [];
+  const questionNotices: Array<string | undefined> = [];
 
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     assert.ok(input instanceof URL);
@@ -20,8 +20,7 @@ void test("reconnects after EOF and resyncs both unchanged and restarted boot ve
     const version = getCount < 3 ? 9 : 0;
     const frames = [
       `event: connected\ndata: {"stream":"stream-c-${getCount}","boot":"${boot}"}\n\n`,
-      `event: status\ndata: {"session":"s","boot":"${boot}","version":${version},"status":"running"}\n\n`,
-      `event: change\ndata: {"session":"s","boot":"${boot}","version":${version}}\n\n`,
+      `event: status\ndata: {"session":"s","boot":"${boot}","version":${version},"status":"running","questionsVersion":${version}}\n\n`,
     ];
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -38,11 +37,9 @@ void test("reconnects after EOF and resyncs both unchanged and restarted boot ve
       streamIds.push(streamId);
       currentStreamId = streamId;
     },
-    change(_session, notice) {
-      notices.push(notice);
+    status(_session, _status, _title, _pending, questionsNotice) {
+      questionNotices.push(questionsNotice);
     },
-    status() {},
-    created() {},
     disconnected() {
       disconnected++;
       currentStreamId = null;
@@ -60,9 +57,7 @@ void test("reconnects after EOF and resyncs both unchanged and restarted boot ve
   assert.deepEqual(boots, ["boot-c", "boot-c", "restarted-boot"]);
   assert.deepEqual(streamIds, ["stream-c-1", "stream-c-2", "stream-c-3"]);
   assert.equal(currentStreamId, "stream-c-3");
-  assert.equal(notices[0], "1:boot-c:9:1");
-  assert.equal(notices[1], "2:boot-c:9:2");
-  assert.equal(notices[2], "3:restarted-boot:0:3");
+  assert.deepEqual(questionNotices, ["boot-c:9", "boot-c:9", "restarted-boot:0"]);
   assert.equal(getCount, 3);
   assert.equal(disconnected, 2);
 
@@ -107,9 +102,7 @@ for (const failure of ["network", "HTTP", "stalled headers", "missing handshake"
       connected() {
         connected++;
       },
-      change() {},
       status() {},
-      created() {},
       disconnected() {},
       error(message) {
         errors.push(message);
@@ -144,7 +137,7 @@ void test("a stalled registration reconnects with the latest watch despite strea
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
   const registrations: string[][] = [];
-  const changes: string[] = [];
+  const statuses: string[] = [];
   const errors: string[] = [];
   let disconnected = 0;
   t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
@@ -175,11 +168,9 @@ void test("a stalled registration reconnects with the latest watch despite strea
   });
   const events = new SessionEvents(new URL("https://server.example"), {
     connected() {},
-    change(session) {
-      changes.push(session);
+    status(session) {
+      statuses.push(session);
     },
-    status() {},
-    created() {},
     disconnected() {
       disconnected++;
     },
@@ -206,12 +197,11 @@ void test("a stalled registration reconnects with the latest watch despite strea
   assert.deepEqual(registrations, [["a"], ["b"]]);
   streams[1]!.enqueue(
     encoder.encode(
-      'event: status\ndata: {"session":"b","boot":"boot","version":1,"status":"idle"}\n\n' +
-        'event: change\ndata: {"session":"b","boot":"boot","version":1}\n\n',
+      'event: status\ndata: {"session":"b","boot":"boot","version":1,"status":"idle"}\n\n',
     ),
   );
   await flush();
-  assert.deepEqual(changes, ["b"]);
+  assert.deepEqual(statuses, ["b"]);
 });
 
 void test("heartbeat resets the watchdog and stop cancels its retry", async (t) => {
@@ -238,9 +228,7 @@ void test("heartbeat resets the watchdog and stop cancels its retry", async (t) 
 
   const events = new SessionEvents(new URL("https://server.example"), {
     connected() {},
-    change() {},
     status() {},
-    created() {},
     disconnected() {
       disconnected++;
     },

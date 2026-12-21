@@ -42,9 +42,7 @@ void test("stop aborts the stream and its independent registration request", asy
 
   const events = new SessionEvents(new URL("https://server.example"), {
     connected() {},
-    change() {},
     status() {},
-    created() {},
     disconnected() {},
   });
   t.after(() => events.stop());
@@ -89,9 +87,7 @@ void test("a pending old registration cannot block registration after restart", 
 
   const events = new SessionEvents(new URL("https://server.example"), {
     connected() {},
-    change() {},
     status() {},
-    created() {},
     disconnected() {},
   });
   t.after(() => events.stop());

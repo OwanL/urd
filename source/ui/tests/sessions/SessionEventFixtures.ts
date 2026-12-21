@@ -4,8 +4,8 @@ import { SessionEvents, type SessionEventCallbacks } from "../../sessions/Sessio
 
 export const encoder = new TextEncoder();
 
-export async function waitFor(predicate: () => boolean, timeout = 2_000): Promise<void> {
-  const deadline = Date.now() + timeout;
+export async function waitFor(predicate: () => boolean): Promise<void> {
+  const deadline = Date.now() + 2_000;
   while (!predicate()) {
     if (Date.now() >= deadline) throw new Error("Timed out waiting for session event activity.");
     await new Promise((resolve) => setTimeout(resolve, 5));

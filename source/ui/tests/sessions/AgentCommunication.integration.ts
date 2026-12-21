@@ -371,11 +371,9 @@ void test.describe("agent communication integration", { concurrency: 5 }, () => 
       let hasPendingUserQuestion: boolean | undefined;
       const events = new SessionEvents(f.origin, {
         connected() {},
-        change() {},
         status(session, _status, _title, pending) {
           if (session === id) hasPendingUserQuestion = pending;
         },
-        created() {},
         disconnected() {},
       });
       t.after(() => events.stop());

@@ -3,7 +3,6 @@ import { SessionEventTimers, StreamTimeoutError } from "./SessionEventTimers.ts"
 import { postSessionEventRegistration } from "./SessionEventRegistration.ts";
 import { EventStreamParser, type SessionEventMessage } from "./EventStreamParser.ts";
 import { markTranscript, measureTranscriptTiming } from "./transcript/TranscriptTiming.ts";
-import type { TranscriptTailExtent } from "./transcript/Messages.ts";
 import { isSessionMetricsValue, type SessionMetricsValue } from "./SessionMetrics.ts";
 import { isBusySessionStatus } from "./SessionStatus.ts";
 import { isTranscriptEvent, isTranscriptFrame } from "./transcript/TranscriptProtocol.ts";
@@ -14,18 +13,6 @@ export type { ToolDraft } from "./ToolDraft.ts";
 
 export type AttentionKind = "question" | "completion";
 
-export interface SessionChangeDetails {
-  readonly structureNotice: string;
-  readonly snapshotNotice: string;
-  readonly questionsNotice: string;
-  readonly transcriptRemoval: { readonly boot: string; readonly version: number } | null;
-  readonly tailExtent: TranscriptTailExtent | null;
-}
-
-interface ChangeNotice extends SessionChangeDetails {
-  readonly notice: string;
-}
-
 interface StreamCapabilities {
   readonly rowSplices: boolean;
   readonly providerHealthHints: boolean;
@@ -34,7 +21,6 @@ interface StreamCapabilities {
 export interface SessionEventCallbacks {
   connected(boot: string, streamId: string, capabilities: StreamCapabilities): void;
   registered?(streamId: string, open: readonly string[]): void;
-  change?(session: string, notice: string, details: SessionChangeDetails): void;
   status(
     session: string,
     status: string,
@@ -42,7 +28,6 @@ export interface SessionEventCallbacks {
     hasPendingUserQuestion: boolean,
     questionsNotice?: string,
   ): void;
-  created?(session: string): void;
   sessionsChanged?(): void;
   attention?(kind: AttentionKind): void;
   browser?(session: string): void;
@@ -63,15 +48,11 @@ export interface SessionEventCallbacks {
 export type BrowserProvisioningStage = "downloading" | "ready" | "failed";
 const provisioningStages = new Set<BrowserProvisioningStage>(["downloading", "ready", "failed"]);
 
-interface RegistrationHandshake {
+interface StreamRegistration {
   readonly generation: number;
   readonly streamId: string;
-  readonly number: number;
   readonly watched: Set<string>;
   readonly metrics: Set<string>;
-  readonly statuses: Set<string>;
-  readonly pendingChanges: Map<string, ChangeNotice>;
-  acknowledged: boolean;
 }
 
 const handshakeTimeout = 15_000;
@@ -93,13 +74,10 @@ export class SessionEvents {
   private connected = false;
   private boot: string | null = null;
   private readonly metricsEligible = new Set<string>();
-  private connectionNumber = 0;
-  private registrationNumber = 0;
   private desiredOpen: string[] = [];
   private desiredWatched: string[] = [];
   private desiredMetrics: string[] = [];
-  private registration: RegistrationHandshake | null = null;
-  private desiredRevision = 0;
+  private registration: StreamRegistration | null = null;
   private updatePending = false;
   private updateWorker: symbol | null = null;
 
@@ -160,7 +138,6 @@ export class SessionEvents {
     this.desiredMetrics = nextMetrics;
     for (const session of this.metricsEligible)
       if (!nextMetrics.includes(session)) this.metricsEligible.delete(session);
-    this.desiredRevision++;
     if (this.running && this.streamId !== null) {
       this.updatePending = true;
       void this.sendUpdates(this.generation);
@@ -276,7 +253,6 @@ export class SessionEvents {
       this.streamId = event.stream;
       this.boot = event.boot;
       this.connected = true;
-      this.connectionNumber++;
       this.registration = null;
       this.updatePending = true;
       const capabilities = {
@@ -370,11 +346,6 @@ export class SessionEvents {
 
     if (typeof event.session !== "string" || !event.session) return;
 
-    if (message.event === "session-created") {
-      this.call(() => this.callbacks.created?.(event.session as string));
-      return;
-    }
-
     // Browser page metadata for one session changed; viewers re-read the page list.
     if (message.event === "browser") {
       this.call(() => this.callbacks.browser?.(event.session as string));
@@ -420,65 +391,8 @@ export class SessionEvents {
       return;
     }
 
-    if (message.event === "change") {
-      const registration = this.registration;
-      if (
-        registration === null ||
-        registration.generation !== generation ||
-        registration.streamId !== this.streamId ||
-        !registration.watched.has(event.session) ||
-        !this.desiredWatched.includes(event.session)
-      )
-        return;
-      const formatNotice = (version: number) =>
-        `${this.connectionNumber}:${event.boot}:${version}:${registration.number}`;
-      const notice = formatNotice(event.version);
-      const {
-        structureVersion,
-        snapshotVersion,
-        questionsVersion,
-        transcriptRemovalVersion,
-        tailExtent,
-      } = event;
-      const trusted =
-        isWatermark(structureVersion, event.version) &&
-        isWatermark(questionsVersion, structureVersion) &&
-        (tailExtent == null || isTailExtent(tailExtent));
-      const change: ChangeNotice = {
-        notice,
-        structureNotice: trusted ? formatNotice(structureVersion) : notice,
-        snapshotNotice:
-          trusted && snapshotVersion === undefined
-            ? formatNotice(structureVersion)
-            : trusted &&
-                isWatermark(snapshotVersion, event.version) &&
-                snapshotVersion >= structureVersion
-              ? formatNotice(snapshotVersion)
-              : notice,
-        questionsNotice: trusted ? formatNotice(questionsVersion) : notice,
-        transcriptRemoval: isWatermark(transcriptRemovalVersion, event.version)
-          ? { boot: event.boot, version: transcriptRemovalVersion }
-          : null,
-        tailExtent: trusted ? (tailExtent ?? null) : null,
-      };
-      if (!registration.acknowledged || !registration.statuses.has(event.session)) {
-        registration.pendingChanges.set(event.session, change);
-        return;
-      }
-      this.deliverChange(event.session, change);
-      return;
-    }
-
     if (message.event === "status" && typeof event.status === "string") {
       const registration = this.registration;
-      if (
-        registration !== null &&
-        registration.generation === generation &&
-        registration.streamId === this.streamId &&
-        registration.watched.has(event.session) &&
-        this.desiredWatched.includes(event.session)
-      )
-        registration.statuses.add(event.session);
       if (!this.desiredOpen.includes(event.session)) return;
       if (
         event.boot === this.boot &&
@@ -501,7 +415,6 @@ export class SessionEvents {
             : undefined,
         ),
       );
-      if (registration !== null) this.releasePendingChange(registration, event.session);
     }
   }
 
@@ -514,23 +427,17 @@ export class SessionEvents {
       while (this.updatePending && this.isCurrent(generation) && this.streamId !== null) {
         this.updatePending = false;
         const streamId: string = this.streamId;
-        const revision = this.desiredRevision;
         const open = [...this.desiredOpen];
         const watched = [...this.desiredWatched];
         const metrics = [...this.desiredMetrics];
         const controller = new AbortController();
         this.updateController = controller;
-        const registration: RegistrationHandshake = {
+        this.registration = {
           generation,
           streamId,
-          number: ++this.registrationNumber,
           watched: new Set(watched),
           metrics: new Set(metrics),
-          statuses: new Set(),
-          pendingChanges: new Map(),
-          acknowledged: false,
         };
-        this.registration = registration;
         const timeout = setTimeout(
           () => controller.abort(new Error("Session event registration timed out.")),
           handshakeTimeout,
@@ -557,9 +464,7 @@ export class SessionEvents {
         }
 
         if (!this.isCurrent(generation) || this.streamId !== streamId) return;
-        this.acknowledgeRegistration(registration, generation);
         this.call(() => this.callbacks.registered?.(streamId, open));
-        if (revision !== this.desiredRevision) this.updatePending = true;
       }
     } finally {
       if (this.updateWorker === worker) this.updateWorker = null;
@@ -571,37 +476,6 @@ export class SessionEvents {
       )
         void this.sendUpdates(this.generation);
     }
-  }
-
-  private acknowledgeRegistration(registration: RegistrationHandshake, generation: number): void {
-    if (!this.isCurrent(generation) || this.registration !== registration) return;
-    registration.acknowledged = true;
-    for (const session of [...registration.pendingChanges.keys()]) {
-      if (!this.isCurrent(generation) || this.registration !== registration) break;
-      this.releasePendingChange(registration, session);
-    }
-  }
-
-  private releasePendingChange(registration: RegistrationHandshake, session: string): void {
-    if (
-      !this.isCurrent(registration.generation) ||
-      this.registration !== registration ||
-      this.streamId !== registration.streamId ||
-      !registration.acknowledged ||
-      !registration.statuses.has(session) ||
-      !registration.watched.has(session) ||
-      !this.desiredWatched.includes(session)
-    )
-      return;
-
-    const change = registration.pendingChanges.get(session);
-    if (change === undefined) return;
-    registration.pendingChanges.delete(session);
-    this.deliverChange(session, change);
-  }
-
-  private deliverChange(session: string, { notice, ...details }: ChangeNotice): void {
-    this.call(() => this.callbacks.change?.(session, notice, details));
   }
 
   private disconnectStream(): void {
@@ -656,26 +530,6 @@ export class SessionEvents {
       // Consumer callbacks must not interrupt transport parsing or cleanup.
     }
   }
-}
-
-function isWatermark(value: unknown, version: number): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= version;
-}
-
-function isTailExtent(value: unknown): value is TranscriptTailExtent {
-  if (typeof value !== "object" || value === null) return false;
-  const extent = value as Record<string, unknown>;
-  return (
-    typeof extent.executionId === "string" &&
-    !!extent.executionId &&
-    typeof extent.entryId === "string" &&
-    !!extent.entryId &&
-    isWatermark(extent.historyRevision, Number.MAX_SAFE_INTEGER) &&
-    isWatermark(extent.throughSegment, Number.MAX_SAFE_INTEGER) &&
-    extent.throughSegment > 0 &&
-    isWatermark(extent.weight, Number.MAX_SAFE_INTEGER) &&
-    extent.weight > 0
-  );
 }
 
 function sameSet(left: readonly string[], right: readonly string[]): boolean {

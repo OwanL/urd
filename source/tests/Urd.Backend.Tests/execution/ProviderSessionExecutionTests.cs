@@ -149,7 +149,7 @@ public sealed class ProviderSessionExecutionTests {
       await reopened.OpenAsync(api, new ToolCatalog([lookup]), sessionId, connectionId);
       Assert.Equal(sessionId, reopened.Session.Id);
       await AssertPublicTextAsync(reopened.Session, "hello", "done");
-      await reopened.SendAsync("followup", supportsImages: false);
+      await reopened.SendAsync("followup");
 
       Assert.Equal(3, providerCalls);
       Assert.Equal(1, effects);
@@ -1738,9 +1738,8 @@ public sealed class ProviderSessionExecutionTests {
     internal PrimarySession Session => session!;
     internal ProviderConnection Connection { get; private set; } = null!;
 
-    internal Task OpenAsync(LlmApi api, IReadOnlyList<AIFunction> tools,
-        Guid? sessionId = null, Guid? connectionId = null) =>
-        OpenAsync(api, TestAgentTool.CreateToolCatalog(tools), sessionId, connectionId);
+    internal Task OpenAsync(LlmApi api, IReadOnlyList<AIFunction> tools) =>
+        OpenAsync(api, TestAgentTool.CreateToolCatalog(tools));
 
     internal async Task OpenAsync(LlmApi api, ToolCatalog tools,
         Guid? sessionId = null, Guid? connectionId = null, bool copilot = false) {
@@ -1767,9 +1766,9 @@ public sealed class ProviderSessionExecutionTests {
     internal ToolOutput? ReadOutput(Guid requestId, string callId) =>
         store.Tools.ReadOutput(Session.Id, requestId, callId);
 
-    internal async Task SendAsync(string text, ExecutionOutcome outcome = ExecutionOutcome.Completed,
-        bool supportsImages = false) {
-      var selection = new LlmSelection(Connection, "fixture-model", null, ModelFamily.Other, supportsImages, ModelApi: modelApi);
+    internal async Task SendAsync(string text, ExecutionOutcome outcome = ExecutionOutcome.Completed) {
+      var selection = new LlmSelection(Connection, "fixture-model", null, ModelFamily.Other,
+          SupportsImages: false, ModelApi: modelApi);
       UserMessageReceipt receipt = await Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, text, selection));
       Assert.Equal(MessageAcceptance.Accepted, receipt.Acceptance);
       Guid executionId = Assert.IsType<Guid>(receipt.ExecutionId);

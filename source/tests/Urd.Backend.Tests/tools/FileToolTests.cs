@@ -290,9 +290,9 @@ public sealed class FileToolTests : IDisposable {
   }
 
   private Task<ToolOutput> Run(AgentTool tool, object arguments,
-      bool acceptsImages = true, string? workingDirectory = null, CancellationToken cancellation = default) =>
+      string? workingDirectory = null, CancellationToken cancellation = default) =>
     tool.RunAsync(JsonSerializer.SerializeToElement(arguments),
-      new ToolContext(workingDirectory ?? directory, Guid.NewGuid(), "file-test", acceptsImages, _ => { }), cancellation);
+      new ToolContext(workingDirectory ?? directory, Guid.NewGuid(), "file-test", ModelAcceptsImages: true, _ => { }), cancellation);
 
   public void Dispose() => Directory.Delete(directory, recursive: true);
 }

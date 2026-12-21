@@ -4,8 +4,8 @@ namespace Urd.Backend.Tests.Support;
 
 // Builds minimal valid PDF bytes for deterministic text-layer extraction tests.
 internal static class WebReadTestPdf {
-  public static byte[] WithTextLayer(string textOperation = "BT /F1 12 Tf 72 720 Td (Hello web read) Tj ET") =>
-    Build(textOperation);
+  public static byte[] WithTextLayer() =>
+    Build("BT /F1 12 Tf 72 720 Td (Hello web read) Tj ET");
 
   public static byte[] WithoutTextLayer() => Build("");
 

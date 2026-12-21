@@ -36,7 +36,7 @@ public sealed class WindowsCommandSetupTests {
 
     File.WriteAllText(fixture.Launcher, "new launcher bytes");
     string nextTarget = fixture.CreateTarget("next", "next server");
-    fixture.Install(store, stableDirectory, nextTarget, automatic: true);
+    fixture.Install(store, stableDirectory, automatic: true, target: nextTarget);
     Assert.Equal(Encoding.UTF8.GetBytes(nextTarget + "\n"), File.ReadAllBytes(Path.Combine(stableDirectory, ".urd-target")));
 
     Assert.Equal("launcher bytes", File.ReadAllText(Path.Combine(stableDirectory, "urd.exe")));
@@ -44,7 +44,7 @@ public sealed class WindowsCommandSetupTests {
     Assert.True(WindowsCommandSetup.IsRegistered(stableDirectory, store));
     fixture.Install(store, stableDirectory, automatic: true);
     string manualTarget = fixture.CreateTarget("manual", "manual server");
-    fixture.Install(store, stableDirectory, manualTarget, automatic: false);
+    fixture.Install(store, stableDirectory, automatic: false, target: manualTarget);
     Assert.Equal(Encoding.UTF8.GetBytes(fixture.Target + "\n"), File.ReadAllBytes(Path.Combine(stableDirectory, ".urd-target")));
   }
 
@@ -221,11 +221,8 @@ public sealed class WindowsCommandSetupTests {
       return target;
     }
 
-    internal void Install(MemoryStore store, string directory, bool automatic) =>
-        Install(store, directory, Target, automatic);
-
-    internal void Install(MemoryStore store, string directory, string target, bool automatic) =>
-        WindowsCommandSetup.Update(store, directory, target, Launcher, "", remove: false, automatic);
+    internal void Install(MemoryStore store, string directory, bool automatic, string? target = null) =>
+        WindowsCommandSetup.Update(store, directory, target ?? Target, Launcher, "", remove: false, automatic);
 
     public void Dispose() => Directory.Delete(Root, recursive: true);
   }

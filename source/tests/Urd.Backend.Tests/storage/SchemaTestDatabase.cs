@@ -22,9 +22,9 @@ internal static class SchemaTestDatabase {
     return id;
   }
 
-  internal static ExecutionIdentity SeedPrompt(this TemporaryDatabase database, Guid? input = null, bool startRequest = false) {
+  internal static ExecutionIdentity SeedPrompt(this TemporaryDatabase database, bool startRequest = false) {
     using UrdStore store = TestStore.Open(database);
-    ExecutionIdentity execution = store.SubmitPrompt(input: input);
+    ExecutionIdentity execution = store.SubmitPrompt();
     if (startRequest)
       store.StartFirstRequest(execution);
     return execution;

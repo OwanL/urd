@@ -296,14 +296,14 @@ public sealed class HistoryCompactorTests {
     return new HistoryMessage(new(Guid.NewGuid(), run, 0, index), startsTurn, message);
   }
 
-  private static ScriptedChatClient CreateClient(string summary, ChatFinishReason? finishReason = null,
-      bool includeToolCall = false) => new(_ => throw new NotSupportedException(), _ => {
+  private static ScriptedChatClient CreateClient(string summary, bool includeToolCall = false) =>
+      new(_ => throw new NotSupportedException(), _ => {
     var text = new TextContent(summary) { RawRepresentation = new object() };
     ChatMessage response = includeToolCall
         ? new ChatMessage(ChatRole.Assistant, [text,
             new FunctionCallContent("summary-call", "lookup", new Dictionary<string, object?>())])
         : new ChatMessage(ChatRole.Assistant, [text]);
-    return Task.FromResult(new ChatResponse(response) { FinishReason = finishReason ?? ChatFinishReason.Stop });
+    return Task.FromResult(new ChatResponse(response) { FinishReason = ChatFinishReason.Stop });
   });
 
   private static async Task<ChatResponse> WaitForCancellation(CancellationToken cancellationToken) {

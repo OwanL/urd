@@ -189,16 +189,16 @@ public sealed class TranscriptMarkdownFormatterTests {
   static string Oracle(string source) =>
     string.Concat(MarkdownParser.Parse(source).Pieces.Select(piece => piece.Text));
 
-  static void AssertSourceMaps(string source, TranscriptMarkdownBlock[] blocks, int offset = 0) {
+  static void AssertSourceMaps(string source, TranscriptMarkdownBlock[] blocks) {
     var utf8 = Encoding.UTF8.GetBytes(source);
     var strict = new UTF8Encoding(false, true);
     foreach (var block in blocks) {
-      Assert.InRange(block.Source.Start, offset, offset + utf8.Length);
-      Assert.InRange(block.Source.End, block.Source.Start, offset + utf8.Length);
+      Assert.InRange(block.Source.Start, 0, utf8.Length);
+      Assert.InRange(block.Source.End, block.Source.Start, utf8.Length);
       foreach (var piece in block.Text) {
         Assert.InRange(piece.Source.Start, block.Source.Start, block.Source.End);
         Assert.InRange(piece.Source.End, piece.Source.Start, block.Source.End);
-        var original = strict.GetString(utf8, piece.Source.Start - offset, piece.Source.End - piece.Source.Start);
+        var original = strict.GetString(utf8, piece.Source.Start, piece.Source.End - piece.Source.Start);
         if (piece.Mapping == MarkdownSourceMapping.Exact) Assert.Equal(original, piece.Text);
       }
     }

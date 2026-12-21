@@ -6,21 +6,20 @@ namespace Urd.Backend.Tests.Support;
 internal static class OpenAIStreams {
   internal static string Event(string type, object data) => $"event: {type}\ndata: {JsonSerializer.Serialize(data)}\n\n";
 
-  internal static string ResponseStream(string? terminal = "response.completed", string text = "hello", object? usage = null,
-      string? status = null) {
+  internal static string ResponseStream(string? terminal = "response.completed") {
     object Envelope(string state) => new {
       id = "resp_fixture", @object = "response", created_at = 1700000000, model = "fixture-model", status = state,
-      store = false, output = Array.Empty<object>(), usage,
+      store = false, output = Array.Empty<object>(), usage = (object?)null,
       error = state == "failed" ? new { code = "server_error", message = "synthetic-private" } : null,
       incomplete_details = state == "incomplete" ? new { reason = "max_output_tokens" } : null
     };
     string stream = Event("response.created", new { type = "response.created", sequence_number = 0, response = Envelope("in_progress") }) +
         Event("response.output_text.delta", new {
-          type = "response.output_text.delta", sequence_number = 1, item_id = "msg_fixture", output_index = 0, content_index = 0, delta = text
+          type = "response.output_text.delta", sequence_number = 1, item_id = "msg_fixture", output_index = 0, content_index = 0, delta = "hello"
         });
     if (terminal is null) return stream;
     if (terminal == "error") return stream + Event("error", new { type = "error", sequence_number = 2, code = "server_error", message = "synthetic-private" });
-    return stream + Event(terminal, new { type = terminal, sequence_number = 2, response = Envelope(status ?? terminal.Split('.')[1]) });
+    return stream + Event(terminal, new { type = terminal, sequence_number = 2, response = Envelope(terminal.Split('.')[1]) });
   }
 
   internal static string FailedResponse(int sequence, string id = "resp_fixture", int totalTokens = 13,

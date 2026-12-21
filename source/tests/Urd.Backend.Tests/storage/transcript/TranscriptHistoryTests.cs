@@ -143,7 +143,7 @@ public sealed class TranscriptHistoryTests {
     Assert.False(user.Text.FinalOutputCommitted);
 
     TranscriptEntryDescriptor firstText = page.Entries[1];
-    AssertTextFacts(firstText, fixture.FirstExecution, fixture.FirstText, 0, 1, closed: true, final: false);
+    AssertTextFacts(firstText, fixture.FirstExecution, fixture.FirstText, 0, 1, final: false);
     TranscriptEntryDescriptor firstTool = page.Entries[2];
     Assert.Equal("call-a", firstTool.Tool!.CallId);
     Assert.Equal("first-tool", firstTool.Tool.Name);
@@ -153,7 +153,7 @@ public sealed class TranscriptHistoryTests {
     Assert.True(firstTool.Tool.IsClosed);
     Assert.Equal(new DateTimeOffset(2026, 11, 9, 12, 0, 0, TimeSpan.Zero), firstTool.Tool.StartedAt);
     Assert.Equal(new DateTimeOffset(2026, 11, 9, 12, 0, 1, TimeSpan.Zero), firstTool.Tool.EndedAt);
-    AssertTextFacts(page.Entries[3], fixture.FirstExecution, fixture.SecondText, 2, 3, closed: true, final: true);
+    AssertTextFacts(page.Entries[3], fixture.FirstExecution, fixture.SecondText, 2, 3, final: true);
 
     TranscriptToolFacts toolOnly = page.Entries[5].Tool!;
     Assert.Equal(fixture.ToolOnlyRequest, toolOnly.RequestId);
@@ -414,12 +414,12 @@ public sealed class TranscriptHistoryTests {
   }
 
   private static void AssertTextFacts(TranscriptEntryDescriptor descriptor, Guid execution, Guid entry,
-      long from, long through, bool closed, bool final) {
+      long from, long through, bool final) {
     TranscriptTextFacts facts = descriptor.Text!;
     var message = new MessageRef(execution, entry, MessageRole.Assistant, descriptor.Entry.HistoryRevision);
     Assert.Equal(new MessageContentCursor(message, from, 0), facts.From);
     Assert.Equal(new MessageContentCursor(message, through, 0), facts.AvailableThrough);
-    Assert.Equal(closed, facts.IsClosed);
+    Assert.True(facts.IsClosed);
     Assert.Equal(final, facts.FinalOutputCommitted);
   }
 

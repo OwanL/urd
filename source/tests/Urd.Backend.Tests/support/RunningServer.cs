@@ -11,7 +11,7 @@ namespace Urd.Backend.Tests.Support;
 
 // Owns a real Kestrel run, including startup failure and its shutdown barrier.
 internal sealed class RunningServer : IAsyncDisposable {
-  private readonly CancellationTokenSource stopping;
+  private readonly CancellationTokenSource stopping = new();
   private readonly TaskCompletionSource<Uri> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private readonly Task run;
   private bool completionObserved, disposed;
@@ -19,8 +19,7 @@ internal sealed class RunningServer : IAsyncDisposable {
   internal RunningServer(ServerOptions options, Action<Uri>? onReady = null,
       Func<IChatClient>? createClient = null, Func<UrdStore, Func<Uri>, ProviderManager>? createProviders = null,
       IDataProtector? mcpCredentialProtector = null, IProfileSecretProtector? testProfileProtector = null,
-      IProfileKeyVault? keyVault = null, CancellationToken cancellationToken = default) {
-    stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+      IProfileKeyVault? keyVault = null) {
     Client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TestTimeout };
     Func<IChatClient>? clientFactory = createProviders is not null && createClient is null ? null :
         () => PrepassTolerantChatClient.WrapIfNeeded(createClient?.Invoke() ?? new FakeChatClient());
@@ -51,7 +50,6 @@ internal sealed class RunningServer : IAsyncDisposable {
 
   internal LanHosting? LanHosting { get; private set; }
   internal HttpClient Client { get; }
-  internal bool IsReady => ready.Task.IsCompletedSuccessfully;
 
   internal async Task<Uri> WaitForReadyAsync() {
     Task first = await Task.WhenAny(ready.Task, run).WaitAsync(TestTimeout, CancellationToken.None);

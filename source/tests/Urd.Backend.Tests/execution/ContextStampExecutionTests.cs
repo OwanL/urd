@@ -162,8 +162,8 @@ public sealed class ContextStampExecutionTests {
   private static FunctionCallContent Probe(StampCaptureTool tool) => new(tool.Name, tool.Name, null);
 
   private static async IAsyncEnumerable<ChatResponseUpdate> FailedAfterText(
-      [EnumeratorCancellation] CancellationToken cancellation, string text = "partial failure tail") {
-    yield return Text(text);
+      [EnumeratorCancellation] CancellationToken cancellation) {
+    yield return Text("partial failure tail");
     await Task.Yield();
     cancellation.ThrowIfCancellationRequested();
     throw new ProviderOperationException(ProviderFailure.ProviderUnavailable);

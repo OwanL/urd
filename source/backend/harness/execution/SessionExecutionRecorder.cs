@@ -184,7 +184,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
     return (started, number);
   }
 
-  internal Task<bool> CompleteToolAsync(Guid requestId, LlmToolResult result, bool background = false) =>
+  internal Task<bool> CompleteToolAsync(Guid requestId, LlmToolResult result, bool background) =>
     RecordChangeAsync(() => store.Tools.Complete(Identity, requestId, result), allowStopping: true,
         afterSave: () => {
           if (background)
@@ -228,22 +228,21 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   internal Task<bool> RecordTitleOutcomeAsync(string state, string? error) =>
       RecordChangeAsync(() => store.Prepass.RecordTitleOutcome(Identity, state, error), allowStopping: true);
 
-  internal async Task<bool> RecordPrepassPreviewAsync(string purpose, string? output = null, string? reasoning = null) {
+  internal async Task RecordPrepassPreviewAsync(string purpose, string? output = null, string? reasoning = null) {
     using var _ = await sessionLock.AcquireAsync();
     if (!CanRecord())
-      return false;
+      return;
 
     char? pendingOutput = ReadPending(purpose, "output");
     char? pendingReasoning = ReadPending(purpose, "reasoning");
     PrepassPreviewWrite recorded = session.WriteToStore(() => store.Prepass.RecordPreview(
         Identity, purpose, output, reasoning, pendingOutput, pendingReasoning));
     if (!recorded.Accepted)
-      return false;
+      return;
 
     SavePending(purpose, "output", recorded.PendingOutput);
     SavePending(purpose, "reasoning", recorded.PendingReasoning);
     session.PublishChange();
-    return true;
   }
 
   internal Task ReportAuxiliaryFailureAsync(Exception failure) => RecheckReadinessAsync(failure);

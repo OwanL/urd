@@ -28,10 +28,9 @@ internal sealed class SessionLoop(SessionExecutionRecorder parent,
     Attempt attempt;
     try {
       attempt = await exchange;
-      bool accepted = main is not null
-          ? await main.SaveResponseAsync(attempt)
-          : await RequireAcceptedAsync(auxiliary!.Recorder.CompleteRequestAsync(attempt.Result), auxiliary.Cancellation);
-      if (!accepted)
+      if (main is null)
+        await RequireAcceptedAsync(auxiliary!.Recorder.CompleteRequestAsync(attempt.Result), auxiliary.Cancellation);
+      else if (!await main.SaveResponseAsync(attempt))
         return ExecutionOutcome.Cancelled;
       if (attempt.Result.Outcome != ExecutionOutcome.Completed)
         return attempt.Result.Outcome;
@@ -223,7 +222,7 @@ internal sealed class SessionLoop(SessionExecutionRecorder parent,
   }
 
   // A save exception, or a rejection while the run is not stopping, is a fatal auxiliary fault.
-  private static async Task<bool> RequireAcceptedAsync(Task<bool> save, CancellationToken cancellation) {
+  private static async Task RequireAcceptedAsync(Task<bool> save, CancellationToken cancellation) {
     bool saved;
     try {
       saved = await save;
@@ -233,7 +232,7 @@ internal sealed class SessionLoop(SessionExecutionRecorder parent,
       throw new AuxiliaryExecutionException("Saving auxiliary conversation progress failed.", failure);
     }
     if (saved)
-      return true;
+      return;
     cancellation.ThrowIfCancellationRequested();
     throw new AuxiliaryExecutionException("The auxiliary conversation no longer accepts its caller's recording.");
   }

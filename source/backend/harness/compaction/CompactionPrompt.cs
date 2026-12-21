@@ -83,8 +83,7 @@ internal static class CompactionPrompt {
     bool truncated = false;
     AppendResult(text, value, ref truncated);
     if (!truncated) return text.ToString();
-    int retained = MaxToolResultCharacters - Truncated.Length;
-    if (text.Length > retained) text.Length = retained;
+    text.Length = MaxToolResultCharacters - Truncated.Length;
     return text.Append(Truncated).ToString();
   }
 

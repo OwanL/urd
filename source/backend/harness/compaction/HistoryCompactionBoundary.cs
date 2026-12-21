@@ -7,16 +7,16 @@ internal static class HistoryCompactionBoundary {
   // intact and still make room by summarizing older history.
   internal static int? FindFirstRetainedMessageIndex(ModelHistory history, int retainedHistoryTokenLimit) =>
       FindBoundaryWithinTokenBudget(history.Messages, retainedHistoryTokenLimit,
-          minimumIndex: 1, previousBoundary: history.PreviousCompaction?.FirstRetainedMessageLocation)
+          history.PreviousCompaction?.FirstRetainedMessageLocation)
       ?? FindBoundaryPreservingLatestUserTurn(history);
 
   private static int? FindBoundaryWithinTokenBudget(IReadOnlyList<HistoryMessage> messages,
-      int retainedHistoryTokenLimit, int minimumIndex, HistoryMessageLocation? previousBoundary) {
+      int retainedHistoryTokenLimit, HistoryMessageLocation? previousBoundary) {
     int? oldestUserTurnIndexWithinBudget = null;
     int? oldestAssistantIndexWithinBudget = null;
     long retainedHistoryTokens = 0;
 
-    for (int messageIndex = messages.Count - 1; messageIndex >= minimumIndex; messageIndex--) {
+    for (int messageIndex = messages.Count - 1; messageIndex > 0; messageIndex--) {
       HistoryMessage message = messages[messageIndex];
       retainedHistoryTokens = ContextTokenBudget.AddSaturating(retainedHistoryTokens,
           ContextTokenBudget.EstimateMessage(message.Message));

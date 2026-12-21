@@ -104,6 +104,8 @@ internal static class Program {
           executable.Add(entry.Path);
       }
       executable.Add("app/Urd.Server");
+      if (rid == "linux-x64")
+        executable.Add("app/Urd.ShellSupervisor");
       executable.Add("app/agent-bin/urd");
       executable.Add("app/createdump");
       executable.Add($"app/fd/{rid}/fd");

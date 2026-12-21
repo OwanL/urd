@@ -35,7 +35,7 @@ internal sealed class LinuxChatProcesses(string executable, Func<ProcessStartInf
     lock (stateLock) {
       ObjectDisposedException.ThrowIf(shutdown is not null, this);
       calls.RemoveAll(call => call.IsReclaimed);
-      ProcessStartInfo info = startSupervisor?.Invoke() ?? CurrentHost();
+      ProcessStartInfo info = startSupervisor?.Invoke() ?? SupervisorStartInfo(AppContext.BaseDirectory);
       // A supervisor runs one small control loop. Don't allocate server GC heaps per host CPU.
       // Bash receives the caller's environment separately, not this runtime setting.
       info.Environment["DOTNET_PROCESSOR_COUNT"] = "1";
@@ -75,7 +75,12 @@ internal sealed class LinuxChatProcesses(string executable, Func<ProcessStartInf
     calls.Clear();
   }
 
-  private static ProcessStartInfo CurrentHost() {
+  internal static ProcessStartInfo SupervisorStartInfo(string appDirectory) {
+    // Never look up the supervisor in the chat directory or PATH. Select once, before sending the request.
+    string native = Path.Combine(appDirectory, "Urd.ShellSupervisor");
+    if (File.Exists(native))
+      return new ProcessStartInfo(native);
+
     string host = Environment.ProcessPath ?? throw new InvalidOperationException("Could not locate the Urd server executable.");
     var info = new ProcessStartInfo(host);
     if (Path.GetFileName(host) == "dotnet") {

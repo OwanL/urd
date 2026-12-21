@@ -20,6 +20,25 @@ public sealed class LinuxChatProcessesTests {
       """;
 
   [Fact]
+  public async Task ManagedFallbackIsOnlyForAnAbsentSupervisorNotAnUnconfirmedLaunch() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var app = new LinuxShellTestFolder();
+    using var workdir = new LinuxShellTestFolder();
+    ProcessStartInfo SelectSupervisor() => LinuxChatProcesses.SupervisorStartInfo(app.Path);
+    Assert.Equal(Environment.ProcessPath, SelectSupervisor().FileName);
+
+    // The helper sees a request and makes a change but exits before confirming the launch.
+    string native = Path.Combine(app.Path, "Urd.ShellSupervisor");
+    await File.WriteAllTextAsync(native, "#!/bin/bash\nhead -c 4 >/dev/null\necho attempt >> attempts\n");
+    File.SetUnixFileMode(native, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+    await using var chat = new LinuxChatProcesses(Bash, SelectSupervisor);
+    await using IShellProcess call = chat.StartBash("echo attempt >> attempts", workdir.Path, EnvironmentVariables(), _ => { });
+    await Assert.ThrowsAsync<IOException>(() => call.WaitForExitAsync().WaitAsync(Deadline));
+    Assert.Equal("attempt\n", await File.ReadAllTextAsync(Path.Combine(workdir.Path, "attempts")));
+  }
+
+  [Fact]
   public async Task EachChatSuppliesItsOwnSessionWithoutChangingTheSharedEnvironment() {
     if (!OperatingSystem.IsLinux())
       return;
@@ -406,6 +425,11 @@ public sealed class LinuxChatProcessesTests {
   private static LinuxChatProcesses NewChat() => new(Bash, SupervisorStartInfo);
 
   private static ProcessStartInfo SupervisorStartInfo() {
+    if (Environment.GetEnvironmentVariable("URD_TEST_LINUX_APP") is { } app) {
+      ProcessStartInfo supervisor = LinuxChatProcesses.SupervisorStartInfo(Path.GetFullPath(app));
+      Assert.Equal("Urd.ShellSupervisor", Path.GetFileName(supervisor.FileName));
+      return supervisor;
+    }
     string appHost = System.IO.Path.Combine(AppContext.BaseDirectory, "Urd.Server");
     if (File.Exists(appHost))
       return new ProcessStartInfo(appHost);

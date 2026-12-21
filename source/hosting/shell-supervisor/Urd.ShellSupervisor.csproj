@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <CppCompilerAndLinker>./zig-cc.sh</CppCompilerAndLinker>
+    <LinkerFlavor>lld</LinkerFlavor>
+    <!-- Strip at link time instead of requiring a system objcopy. -->
+    <StripSymbols>false</StripSymbols>
+    <DebugType>none</DebugType>
+    <CompressSymbols>false</CompressSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile exactly the same supervisor as the managed server without rooting Urd.Core. -->
+    <Compile Include="../../backend/harness/tools/shell/LinuxShellJson.cs" Link="LinuxShellJson.cs" />
+    <Compile Include="../../backend/harness/tools/shell/LinuxShellNative.cs" Link="LinuxShellNative.cs" />
+    <Compile Include="../../backend/harness/tools/shell/LinuxShellStrings.cs" Link="LinuxShellStrings.cs" />
+    <Compile Include="../../backend/harness/tools/shell/LinuxShellSupervisor.cs" Link="LinuxShellSupervisor.cs" />
+  </ItemGroup>
+</Project>

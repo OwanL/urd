@@ -25,6 +25,14 @@ A default-profile normal launch through `Start.exe`, `Start.sh` or source-root `
 - `urd build` creates a new runnable, immutable folder under `builds/<id>` on every platform. Windows builds include their own `Start.exe`; it is in `builds/<id>`, not a mutable `staged/` folder. Building does not activate the result or retarget `urd`.
 - `urd package` builds archives from a clean local commit, not from a previous build. No prior build or remote is required. See [package options](#build-a-maintainer-release-set).
 
+Linux x64 builds and packages made on Linux x64 include `app/Urd.ShellSupervisor`, a Native AOT
+executable for Bash calls. The build downloads a checksum-pinned Zig toolchain and extracts it
+with `tar` and `xz` into the user's Urd tools cache. No system compiler or administrator access
+is required. Neither Zig nor the .NET SDK is needed to run the package. Linux packages built on
+Windows or macOS use the managed supervisor instead; Native AOT requires a Linux build host.
+A failed native build on Linux stops packaging rather than silently shipping a slower build.
+Both supervisors require the `pidfd_open` and `pidfd_send_signal` functions from glibc 2.36 or newer.
+
 The Windows package bundles `app/vscode/urd.vsix` but does not install it into VS Code.
 
 ### Windows trial

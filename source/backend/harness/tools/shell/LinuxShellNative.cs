@@ -108,12 +108,17 @@ internal static class LinuxShellNative {
     }
   }
 
-  public static bool StopRequested(int milliseconds) {
-    var control = new PollDescriptor { Descriptor = 0, Events = PollInput };
+  public static bool StopRequested(int milliseconds, int shellDescriptor = -1) {
+    // A negative descriptor is ignored by poll. Keep the timed reap if the extra pidfd couldn't be opened.
+    var descriptors = new SupervisorPoll {
+      Control = new PollDescriptor { Descriptor = 0, Events = PollInput },
+      Shell = new PollDescriptor { Descriptor = shellDescriptor, Events = PollInput }
+    };
     while (true) {
-      int ready = poll(ref control, 1, milliseconds);
+      int ready = poll(ref descriptors, 2, milliseconds);
+      // Shell readiness only wakes the reaper. Only activity on the lifetime pipe requests a stop.
       if (ready >= 0)
-        return ready != 0; // EOF, pipe error, or unexpected data: stop admitting work.
+        return descriptors.Control.ReturnedEvents != 0;
       Check(Marshal.GetLastPInvokeError() != Interrupted, "Watch shell owner lifetime pipe");
     }
   }
@@ -137,9 +142,11 @@ internal static class LinuxShellNative {
     return true;
   }
 
-  private static SafeFileHandle OpenPid(int pid) {
-    int fd = pidfd_open(pid, 0);
-    return new SafeFileHandle(fd, ownsHandle: true);
+  private static SafeFileHandle OpenPid(int pid) => OpenPid(pid, out _);
+
+  public static SafeFileHandle OpenPid(int pid, out int descriptor) {
+    descriptor = pidfd_open(pid, 0);
+    return new SafeFileHandle(descriptor, ownsHandle: true);
   }
 
   private static void CheckSpawn(int error) {
@@ -150,6 +157,12 @@ internal static class LinuxShellNative {
   private static void Check(bool failed, string operation) {
     if (failed)
       throw new Win32Exception(Marshal.GetLastPInvokeError(), operation);
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct SupervisorPoll {
+    public PollDescriptor Control;
+    public PollDescriptor Shell;
   }
 
   [StructLayout(LayoutKind.Sequential)]
@@ -192,7 +205,7 @@ internal static class LinuxShellNative {
   [DllImport("libc", SetLastError = true)]
   private static extern int waitpid(int pid, out int status, int options);
   [DllImport("libc", SetLastError = true)]
-  private static extern int poll(ref PollDescriptor descriptor, nuint count, int timeout);
+  private static extern int poll(ref SupervisorPoll descriptors, nuint count, int timeout);
   [DllImport("libc", SetLastError = true)]
   private static extern int ioctl(SafePipeHandle descriptor, nuint request, out int result);
   [DllImport("libc", SetLastError = true)]

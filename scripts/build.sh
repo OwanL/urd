@@ -39,6 +39,9 @@ project=hosting/server/Urd.Server.csproj
 properties=("-p:RuntimeIdentifier=$rid" "-p:UrdPackageRuntime=$rid" -p:SelfContained=true)
 dotnet restore "$project" "${properties[@]}" --locked-mode --disable-parallel -m:1 -nodeReuse:false
 dotnet publish "$project" "${properties[@]}" -c Release -o "$copy/app" --no-restore --disable-build-servers -m:1 -p:UseSharedCompilation=false
+if [[ $rid == linux-x64 ]]; then
+  bash "$copy/scripts/publish-shell-supervisor.sh" "$copy/app"
+fi
 for file in "libhostfxr.$lib" "libe_sqlite3.$lib" "libSkiaSharp.$lib" Urd.Server.dll Urd.Server.runtimeconfig.json wwwroot/index.html .playwright/package/cli.js .playwright/package/browsers.json; do
   [[ -f "$copy/app/$file" ]] || { echo "Missing published file: $file" >&2; exit 1; }
 done

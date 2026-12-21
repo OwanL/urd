@@ -87,6 +87,7 @@ test('archives stream complete layout, preserve hidden baseline and control Unix
   file(join(layout, 'scripts/helper.sh'), '#!/bin/sh');
   file(join(layout, 'source/custom'), 'custom executable');
   file(join(layout, 'app/Urd.Server'));
+  file(join(layout, 'app/Urd.ShellSupervisor'));
   file(join(layout, 'app/agent-bin/urd'));
   file(join(layout, 'app/createdump'));
   file(join(layout, 'app/fd/linux-x64/fd'));
@@ -105,7 +106,7 @@ test('archives stream complete layout, preserve hidden baseline and control Unix
   assert.equal(result.status, 0, result.stderr);
   const entries = tarEntries(readFileSync(tgz)), prefix = 'Urd-linux-x64/';
   assert.ok(entries.has(prefix + '.git/index'));
-  for (const name of ['scripts/build.sh', 'source/custom', 'app/Urd.Server', 'app/agent-bin/urd', 'app/createdump', 'app/fd/linux-x64/fd', 'app/.playwright/node/linux-x64/node'])
+  for (const name of ['scripts/build.sh', 'source/custom', 'app/Urd.Server', 'app/Urd.ShellSupervisor', 'app/agent-bin/urd', 'app/createdump', 'app/fd/linux-x64/fd', 'app/.playwright/node/linux-x64/node'])
     assert.equal(entries.get(prefix + name).mode & 0o777, 0o755, name);
   assert.equal(entries.get(prefix + 'scripts/helper.sh').mode & 0o777, 0o644);
   assert.equal(entries.get(prefix + 'source/custom').content.toString(), 'custom executable');

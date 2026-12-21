@@ -321,13 +321,20 @@ For unambiguous `grep` or `rg` matches in a successful command's tail, keep the 
 each path in full and indent subsequent line numbers and match text. This does not add lines or
 change the saved output, truncation notice or command status.
 
-On Linux, each call has a supervisor that owns its process tree. Timeout requests cleanup and waits
-up to 10 seconds for the supervisor to confirm the tree is empty. If cleanup is still unconfirmed,
-return the timeout with a warning that the command may still be running; do not hold the chat tool
-call open waiting for process exit. The supervisor retains ownership and retries cleanup. Explicit
-Stop/cancellation also requests cleanup and joins output handling, but cancellation is not proof the
-process stopped. Chat shutdown is strict: it must confirm supervisor exit before reporting cleanup
-success, and can fail if that confirmation misses its deadline.
+On Linux, each call has a fresh supervisor that owns its process tree. Use the Native AOT
+`Urd.ShellSupervisor` beside the server when present, otherwise run the same supervisor through
+the managed host. Choose before launch and never replay a failed request: Bash may already have
+started. The supervisor polls the shell pidfd alongside the lifetime pipe to wake on exit; only
+`waitpid` establishes shell status and confirms when the tree is empty. The parent wakes on that
+status and drains a final output snapshot without waiting for descendants to close the pipe.
+
+Timeout requests cleanup and waits up to 10 seconds for the supervisor to confirm the tree is
+empty. If cleanup is still unconfirmed, return the timeout with a warning that the command may
+still be running; do not hold the chat tool call open waiting for process exit. The supervisor
+retains ownership and retries cleanup. Explicit Stop/cancellation also requests cleanup and joins
+output handling, but cancellation is not proof the process stopped. Chat shutdown is strict: it
+must confirm supervisor exit before reporting cleanup success, and can fail if that confirmation
+misses its deadline.
 
 On Windows, launch Git Bash with Urd's supplied environment and `bash -c`, never a login shell.
 Missing prerequisites must be clear; a persistent warm shell is deferred. Bound tool output and

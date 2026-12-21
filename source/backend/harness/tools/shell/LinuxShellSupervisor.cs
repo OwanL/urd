@@ -40,7 +40,7 @@ internal static class LinuxShellSupervisor {
         string message = failure is JsonException
             ? "Invalid Linux shell launch request."
             : failure.Message;
-        status.WriteLine(ErrorPrefix + JsonSerializer.Serialize(message));
+        status.WriteLine(ErrorPrefix + JsonSerializer.Serialize(message, LinuxShellJson.Default.String));
       } catch (IOException) {
         // The host may be gone. Cleanup still belongs to this supervisor.
       }
@@ -52,7 +52,7 @@ internal static class LinuxShellSupervisor {
   internal static byte[] SerializeRequest(LinuxShellRequest request) {
     using var frame = new MemoryStream();
     frame.Position = sizeof(int);
-    JsonSerializer.Serialize(frame, request);
+    JsonSerializer.Serialize(frame, request, LinuxShellJson.Default.LinuxShellRequest);
     int length = checked((int)frame.Length - sizeof(int));
     if (length > MaximumRequestBytes)
       throw new ArgumentException("Linux shell launch parameters are too large.");
@@ -74,10 +74,13 @@ internal static class LinuxShellSupervisor {
       throw new IOException("Invalid Linux shell launch request length.");
     byte[] payload = GC.AllocateUninitializedArray<byte>(length);
     input.ReadExactly(payload);
-    return JsonSerializer.Deserialize<LinuxShellRequest>(payload) ?? throw new IOException("Missing Linux shell launch parameters.");
+    return JsonSerializer.Deserialize(payload, LinuxShellJson.Default.LinuxShellRequest)
+        ?? throw new IOException("Missing Linux shell launch parameters.");
   }
 
   private static void Supervise(int shellPid, StreamWriter? status, bool stopping) {
+    int shellDescriptor = -1;
+    using var shell = shellPid == 0 ? null : LinuxShellNative.OpenPid(shellPid, out shellDescriptor);
     while (true) {
       if (!stopping)
         stopping = LinuxShellNative.StopRequested(0);
@@ -95,6 +98,7 @@ internal static class LinuxShellSupervisor {
           int exitCode = signal == 0 ? (waitStatus >> 8) & 0xFF : 128 + signal;
           status!.WriteLine(exitCode.ToString(CultureInfo.InvariantCulture));
           shellPid = 0;
+          shell?.Dispose(); // Descendants can keep this supervisor alive for the rest of the chat.
         }
       }
 
@@ -103,7 +107,9 @@ internal static class LinuxShellSupervisor {
       if (stopping)
         Thread.Sleep(10);
       else
-        stopping = LinuxShellNative.StopRequested(shellPid == 0 ? 250 : 10);
+        stopping = shellPid == 0
+            ? LinuxShellNative.StopRequested(250)
+            : LinuxShellNative.StopRequested(10, shellDescriptor);
     }
   }
 

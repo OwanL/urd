@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { buildTarget } from './package-target.mjs';
 
+const nativeLinux = process.platform === 'linux' && process.arch === 'x64';
 const platforms = {
   'win-x64': ['Urd.Server.exe', 'fd.exe', 'win32_x64/node.exe', 'hostfxr.dll', 'e_sqlite3.dll', 'libSkiaSharp.dll'],
   'linux-x64': ['Urd.Server', 'fd', 'linux-x64/node', 'libhostfxr.so', 'libe_sqlite3.so', 'libSkiaSharp.so'],
@@ -38,7 +39,10 @@ for (const [target, [server]] of Object.entries(platforms)) {
       const commands = [];
       const run = async (command, args, options) => {
         commands.push({ command, args, options });
-        if (args[0] === 'publish') {
+        if (command === 'bash') {
+          assert.deepEqual(args, [path.join(capture, 'scripts/publish-shell-supervisor.sh'), path.join(output, 'app')]);
+          await put(args[1], 'Urd.ShellSupervisor');
+        } else if (args[0] === 'publish') {
           await publish(target, args);
         } else if (args[1] === 'vsix') {
           assert.equal(args[2], path.join(capture, 'source/vscode'));
@@ -52,7 +56,8 @@ for (const [target, [server]] of Object.entries(platforms)) {
       else
         await assert.rejects(stat(path.join(output, 'app/vscode/urd.vsix')), { code: 'ENOENT' });
       assert.ok(commands.filter(c => c.args[0] === 'restore').every(c => c.args.includes('--locked-mode')));
-      assert.ok(commands.every(c => c.command === 'dotnet' && c.options.cwd === path.join(work, 'source')));
+      assert.ok(commands.every(c => ['dotnet', 'bash'].includes(c.command) && c.options.cwd === path.join(work, 'source')));
+      assert.equal(commands.filter(c => c.command === 'bash').length, target === 'linux-x64' && nativeLinux ? 1 : 0);
       assert.equal(commands.filter(c => c.args[0] === 'publish').length, target === 'win-x64' ? 2 : 1);
       if (target !== 'win-x64' && process.platform !== 'win32') {
         assert.ok((await stat(path.join(output, 'app', server))).mode & 0o111);
@@ -88,17 +93,19 @@ const localChecks = {
 };
 
 for (const [target, files] of Object.entries(localChecks)) {
-  for (const missing of files) {
+  const required = target === 'linux-x64' && nativeLinux ? [...files, 'Urd.ShellSupervisor'] : files;
+  for (const missing of required) {
     test(`rejects ${target} without ${missing}`, async () => {
       const root = await mkdtemp(path.join(os.tmpdir(), 'urd-target-'));
       try {
         const work = path.join(root, 'work');
         const output = path.join(root, 'output');
         await put(work, 'source/ui/dist/index.html');
-        const run = async (_command, args) => {
+        const run = async (command, args) => {
           if (args[0] === 'publish') await publish(target, args, missing);
+          if (command === 'bash' && missing !== 'Urd.ShellSupervisor') await put(args[1], 'Urd.ShellSupervisor');
         };
-        await assert.rejects(buildTarget({ target, work, output, run, archiveDll: 'archive.dll' }),
+        await assert.rejects(buildTarget({ target, work, output, capture: root, run, archiveDll: 'archive.dll' }),
           error => error.message === `Missing published file: ${path.join(output, 'app', missing)}`);
       } finally {
         await rm(root, { recursive: true, force: true });

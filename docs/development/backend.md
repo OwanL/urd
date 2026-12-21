@@ -152,6 +152,11 @@ or `WebPageVisitorLiveTests`. A cold cache downloads the pinned Chromium. The la
 also requires `URD_TEST_LIVE_WEB=1`; its rendering fixture serves HTML inside the
 browser and checks text produced by JavaScript, without contacting a public site.
 
+On Linux x64, run `LinuxChatProcessesTests` normally for the managed supervisor. To exercise
+that same suite against the native helper from `urd build`, set `URD_TEST_LINUX_APP` to the
+absolute path of the staged `app/` directory for that test command. The tests require the
+native executable when the override is set. They do not start a server or use its profile.
+
 Normal restore is locked and must not change the committed `packages.lock.json`
 files. A mismatch fails instead of silently upgrading. Restore needs public NuGet
 access or already cached packages; it does not require personal credentials.

@@ -49,6 +49,11 @@ export async function buildTarget({ target, capture, work, output, run, archiveD
   if (target === 'win-x64')
     await dotnet(['restore', launcher, ...properties, '-p:PublishSingleFile=true', ...restore]);
   await dotnet(['publish', server, ...properties, ...publish, '-o', app]);
+  // Native AOT can't cross-publish across operating systems. Other hosts retain the managed supervisor.
+  if (target === 'linux-x64' && process.platform === 'linux' && process.arch === 'x64') {
+    await run('bash', [path.join(capture, 'scripts/publish-shell-supervisor.sh'), app], { cwd: source });
+    await requireFile(app, 'Urd.ShellSupervisor');
+  }
   if (target === 'win-x64') {
     await dotnet(['publish', launcher, ...properties, '-p:PublishSingleFile=true', ...publish, '-o', launcherOutput]);
     await requireFile(launcherOutput, 'Start.exe');

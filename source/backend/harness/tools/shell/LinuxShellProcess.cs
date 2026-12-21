@@ -110,7 +110,7 @@ internal sealed class LinuxShellProcess : IShellProcess {
           if (LinuxShellNative.DrainOutput(outputPipe, buffer, receiveOutput))
             await Task.Yield();
           else if (!shellExit.IsCompleted)
-            await Task.Delay(10).ConfigureAwait(false);
+            await Task.WhenAny(shellExit, Task.Delay(10)).ConfigureAwait(false);
         }
 
         string? finalStatus = await shellExit.ConfigureAwait(false);
@@ -134,9 +134,12 @@ internal sealed class LinuxShellProcess : IShellProcess {
     }
   }
 
-  private static IOException ProtocolError(string? status, string fallback) => new(status?.StartsWith(
-      LinuxShellSupervisor.ErrorPrefix, StringComparison.Ordinal) == true
-      ? JsonSerializer.Deserialize<string>(status[LinuxShellSupervisor.ErrorPrefix.Length..]) ?? fallback : fallback);
+  private static IOException ProtocolError(string? status, string fallback) {
+    if (status?.StartsWith(LinuxShellSupervisor.ErrorPrefix, StringComparison.Ordinal) != true)
+      return new IOException(fallback);
+    string message = status[LinuxShellSupervisor.ErrorPrefix.Length..];
+    return new IOException(JsonSerializer.Deserialize(message, LinuxShellJson.Default.String) ?? fallback);
+  }
 
   private static async Task ConfirmOwnerExitAsync(Process process) {
     await process.WaitForExitAsync().ConfigureAwait(false);

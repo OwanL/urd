@@ -13,7 +13,6 @@ interface PopoverPosition {
   top: number;
   maxWidth: number;
   maxHeight: number;
-  anchorX?: number;
   diagonalSide?: "left" | "right";
 }
 
@@ -111,8 +110,5 @@ export function placePopover(
     top: Math.max(topEdge, Math.min(top, viewport.height - margin - height)),
     maxWidth,
     maxHeight,
-    ...(preferred === "diagonal"
-      ? { anchorX: (anchor.left + (anchor.right ?? anchor.left)) / 2 }
-      : {}),
   };
 }

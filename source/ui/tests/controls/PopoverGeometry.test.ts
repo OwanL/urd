@@ -88,8 +88,7 @@ void test("diagonal placement falls back to the usual above or below placement w
   const above = placePopover(wideAnchor, { width: 500, height: 120 }, viewport, "diagonal");
   assert.equal(above.placement, "above");
   assert.equal(above.left, 100);
-  assert.ok("anchorX" in above);
-  assert.equal(above.anchorX, 400);
+  assert.equal(above.diagonalSide, undefined);
   const below = placePopover(
     { left: 100, right: 300, top: 50, bottom: 80 },
     size,
@@ -98,7 +97,7 @@ void test("diagonal placement falls back to the usual above or below placement w
   );
   assert.equal(below.placement, "below");
   assert.equal(below.top, 86);
-  assert.equal(below.anchorX, 200);
+  assert.equal(below.diagonalSide, undefined);
   const offscreen = placePopover(
     { left: 100, right: 300, top: 900, bottom: 930 },
     size,

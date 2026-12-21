@@ -109,7 +109,7 @@ export function Popover({
       const cssMaxHeight = Number.parseFloat(style.maxHeight);
       const heightLimit = Number.isFinite(cssMaxHeight) ? cssMaxHeight : Number.POSITIVE_INFINITY;
       const bounds = element.getBoundingClientRect();
-      // Visible overflow is decoration (such as a connector), not surface height.
+      // A hover bridge can extend beyond the surface without adding to its height.
       const contentHeight =
         style.overflowY === "visible"
           ? bounds.height
@@ -118,9 +118,8 @@ export function Popover({
               element.scrollHeight + element.offsetHeight - element.clientHeight,
             );
       const height = Math.min(contentHeight, heightLimit);
-      const anchorBounds = control.getBoundingClientRect();
       const placed = placePopover(
-        anchorBounds,
+        control.getBoundingClientRect(),
         { width: bounds.width, height },
         viewport,
         placement,
@@ -133,14 +132,10 @@ export function Popover({
       element.style.bottom = useBottomEdge
         ? `${viewport.height - placed.top - Math.min(height, placed.maxHeight)}px`
         : "";
-      element.style.setProperty(
-        "--popover-anchor-x",
-        `${("anchorX" in placed ? placed.anchorX : (anchorBounds.left + anchorBounds.right) / 2) - placed.left}px`,
-      );
       element.style.maxHeight = `${Math.min(heightLimit, placed.maxHeight)}px`;
       if (scrollTop) element.scrollTop = scrollTop;
       element.dataset.placement = placed.placement;
-      element.dataset.diagonalSide = "diagonalSide" in placed ? placed.diagonalSide : "";
+      element.dataset.diagonalSide = placed.diagonalSide ?? "";
       element.style.visibility = "visible";
     };
     const schedule = () => {

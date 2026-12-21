@@ -84,7 +84,7 @@ export function useComposerSizing(input: RefObject<HTMLTextAreaElement | null>, 
       // catches up, within the padding above the first line (or attachment tray).
       const travel = field.previousElementSibling?.classList.contains("draft-image-previews")
         ? 4
-        : 12;
+        : 8;
       sizeMotion.set(
         field,
         field.animate([{ marginTop: `${Math.max(-travel, remaining)}px` }, { marginTop: "0px" }], {

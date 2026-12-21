@@ -344,6 +344,31 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     assert.equal(await focused(input), true);
   });
 
+  void test("the first line stays inside the composer as it grows", async (t) => {
+    const page = await composerSizing.newPage(t, { reducedMotion: "no-preference" });
+    await page.goto(await composerSizing.url());
+    const input = page.getByRole("textbox", { name: "Message" });
+    await input.fill("one");
+    await input.evaluate((field) => {
+      // Hold the top edge at the start of the resize, closest to the first line.
+      const animate = field.animate.bind(field);
+      field.animate = (keyframes, options) => {
+        const animation = animate(keyframes, options);
+        animation.pause();
+        animation.currentTime = 0;
+        return animation;
+      };
+    });
+    await input.press("Shift+Enter");
+    const inset = await input.evaluate((field) => {
+      const composer = field.closest("form")!;
+      const top =
+        field.getBoundingClientRect().top + parseFloat(getComputedStyle(field).paddingTop);
+      return top - composer.getBoundingClientRect().top;
+    });
+    assert.ok(inset > 1, `first line is ${inset}px from the outer edge`);
+  });
+
   void test("composer grows to a cap and keeps keyboard focus visible without reflow", async (t) => {
     const page = await composerSizing.newPage(t, {
       viewport: { width: 600, height: 600 },
@@ -370,6 +395,7 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     const toolbarTop = (await toolbar.boundingBox())!.y;
     await input.fill("one\ntwo\nthree\nfour\nfive");
     const cap = await height();
+    assert.equal(await input.evaluate((field) => field.scrollHeight <= field.clientHeight), true);
     await input.fill("A long wrapping paragraph. ".repeat(100));
     assert.equal(await height(), cap);
     assert.equal(

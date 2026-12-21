@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: 4 · Composer · Gaps around the controls.** [A · current, B · previous, D · closer](composer-closer.png). Does D keep the top spacing the owner liked in B while fixing both gaps around the controls? [Reference notes](#composer-references). Preview only. Wait for the owner’s decision.
+**Resume here: 4 · Composer · Model and effort alignment.** The owner chose [D · closer](composer-closer.png) for spacing. Keep those gaps. Check the references for model and effort controls before comparing alignment in the same conversation.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -68,7 +68,7 @@ Switched between the two palettes in the [style lab](../style-lab.md) at 335px, 
 
 ## 4 · Composer · 22 December 2026
 
-1. **Draft spacing · top inset preferred, not shipped.** [Same two-line draft](composer-spacing.png). B moves 4px of padding from above the text to below it. The draft sits closer to the top edge but further from the controls. The composer height and button positions stay fixed. Checked empty, short, multiline and scrolling drafts at 335px, 390px, 456px and 1200px, plus the height cap in a short window.
+1. **Draft spacing · first preview.** [Same two-line draft](composer-spacing.png). B moves 4px of padding from above the text to below it. The draft sits closer to the top edge but further from the controls. The composer height and button positions stay fixed. Checked empty, short, multiline and scrolling drafts at 335px, 390px, 456px and 1200px, plus the height cap in a short window.
 
    With B’s padding alone, the first line box could briefly start 2px above the border while growing. The interactive preview limits [the top edge’s travel](../../../source/ui/chat/composer/useComposerSizing.ts) to 8px instead of 12px without attachments. The first line then starts 2px inside the composer, as in A. With attachments, travel stays at 4px.
 
@@ -81,11 +81,11 @@ Switched between the two palettes in the [style lab](../style-lab.md) at 335px, 
 - [Zed’s agent panel](https://zed.dev/img/agentic/posters/follow-poster.webp) separates a draft from the controls. The [editor](https://github.com/zed-industries/zed/blob/424843ec7fd80495be12ed3d7daaa4f4dbc4dacf/crates/agent_ui/src/conversation_view/thread_view.rs#L1083-L1095) reserves [four lines by default](https://github.com/zed-industries/zed/blob/424843ec7fd80495be12ed3d7daaa4f4dbc4dacf/assets/settings/default.json#L1434-L1437). Most of the space under a one-line draft is writing room, not an appropriate gap for Urd’s growing field.
 - [ChatGPT on iPhone](https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/a9/cc/ed/a9ccedaa-b241-de9c-b7ab-f7c48f2a924b/3_iPhone.jpg/460x996bb-60.jpg) shows the empty field and actions on one row. It leaves room for reading, but doesn’t tell us how far a second row should sit below a draft.
 
-### Revised preview · no production change
+### Draft and control spacing · agreed and shipped in source
 
-[A · current, B · previous, D · closer](composer-closer.png). D keeps B’s top inset and brings the controls 6px closer to the draft, with 3px less padding below them. In this 390px capture there’s about 16px of visible space at each outer edge and 25px between the last line and the controls. This keeps the rows distinct without leaving what looks like an empty line between them. It’s a judgement about Urd, not a measurement copied from another app.
+The owner chose [D · closer](composer-closer.png) to keep B’s top inset and tighten both gaps. Compared with B, the controls sit 6px closer to the draft with 3px less padding below them. At 390px the example shrinks from 116px to 107px. There’s about 16px of visible space at each outer edge and 25px between the last line and the controls. The rows stay distinct without reserving an empty line. Button sizes, the outside margin and the five-line cap are unchanged.
 
-D keeps the composer’s 4px top padding, sets its bottom padding to 3px and uses `5px 4px 4px` on the textarea. Reduce the field minimum from 40px to 34px and the padding allowance in the five-line cap from 15px to 9px. Keep the quarter-window limit, B’s shorter resize motion and the existing button sizes. In the example the composer shrinks from 116px to 107px. Verified the preview in Chromium at 335px, 390px, 456px and 1200px with empty, short, multiline and scrolling drafts, the start of growth, a short window and a simulated image paste and removal. The gap below an image matches B’s 14px. The controls stay put as the draft grows.
+The implementation matched D pixel for pixel in Chromium at 335px, 390px, 456px and 1200px with empty, short, five-line and scrolling drafts and a simulated image paste and removal. The gap below an image matches B’s 14px. A browser test caught the first line starting 2px outside the border with the old resize motion. Limiting travel to 8px keeps it 2px inside. Checked keyboard focus, forced colours, reduced motion and the short-window height cap. UI checks, unit tests, the full browser suite and the production UI build passed.
 
 ## Cases
 
@@ -96,7 +96,7 @@ D keeps the composer’s 4px top padding, sets its bottom padding to 3px and use
 | **2 · Reading width** | Previewed full width, a 920px shared column and a 720px prose limit. **Agreed: keep full width.** Already shipped. | Keep the usable width of the browser or sidebar. No new width limit or setting. |
 | **3a · User messages** | Previewed the original grey, charcoal and a softer grey. **Agreed and shipped in source: `#989898`** with `#171717` text. | Keep dark text on light grey to distinguish the speakers. |
 | **3b · Other surfaces** | [Current and slightly lighter](conversation-colours.png). **Agreed: keep the current colours.** Already shipped. | Keep the composer distinct from the page. Reserve colour for meaning. |
-| **4 · Composer** | [Gaps around the controls · revised preview only](composer-closer.png). Still to review: model/effort alignment, accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
+| **4 · Composer** | **Agreed and shipped in source:** [D · closer](composer-closer.png) for draft and control spacing. Still to review: model/effort alignment, accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | Quiet inactive tabs. Align title, status and close controls. Distinguish focus from selection. | Switch away while work runs. A question should bring the tab back without stealing focus. Check pins, drag, overflow and completion. Leave close/delete and snooze behaviour alone. |
 | **6 · Subagents** | Compare tighter cards with a grouped list. Pair task and latest activity; align model, elapsed time and cost. See the [earlier row study](../subagent-rows/README.md). | Try one, four and many agents. Find the blocked one, inspect a child, return and reopen folded work. Keep unavailable figures honest. |
 | **7 · Secondary surfaces** | Apply the agreed rules to one picker and its popover first. Then review settings one section at a time. | Check keyboard access, hover travel into nested detail, touch dismissal and empty/error states. |

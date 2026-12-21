@@ -79,12 +79,6 @@ export const BlockContent = memo(function BlockContent({
     );
   if (block.kind === "workedFor") {
     if (!row.fold) return null;
-    const work = {
-      executionId: entry.executionId,
-      firstEntry: entry,
-      first: true,
-      workingMs: row.fold.workingMs,
-    };
     const open = openWork?.has(entry.executionId) ?? false;
     const preparationByBoundary = new Map<
       string,
@@ -99,10 +93,11 @@ export const BlockContent = memo(function BlockContent({
       <div class="transcript-block-content" data-live-height-content>
         {onToggleFold ? (
           <WorkDisclosure
-            work={work}
+            executionId={entry.executionId}
+            workingMs={row.fold.workingMs}
             open={open}
             placeholder={workPinned}
-            onToggle={(_, trigger) => {
+            onToggle={(trigger) => {
               const root = viewport.root;
               if (!root) return;
               const blockTop = trigger

@@ -125,34 +125,6 @@ export interface TranscriptPosition {
   readonly prefixWeight: number;
 }
 
-// Absolute facts for an append to the existing, open text tail.
-export interface TranscriptTailExtent {
-  readonly executionId: string;
-  readonly entryId: string;
-  readonly historyRevision: number;
-  readonly throughSegment: number;
-  readonly weight: number;
-}
-
-// A settled work interval. Its opener keeps the identity of the first native row.
-export interface TranscriptWork {
-  readonly executionId: string;
-  readonly firstEntry: TranscriptEntryRef;
-  readonly first: boolean;
-  readonly workingMs: number | null;
-}
-
-export interface NotSentInput {
-  readonly submissionId: string;
-  readonly executionId: string;
-  readonly preview: string;
-}
-
-export interface NotSentPage {
-  readonly inputs: readonly NotSentInput[];
-  readonly nextCursor: string | null;
-}
-
 // Who wrote a displayed message.
 export type MessageRole = "user" | "assistant";
 

@@ -64,7 +64,6 @@ type VisibleRow = {
   text: string;
   top: number;
   height: number;
-  titles: string[];
 };
 type FrameRecord = {
   positionVersion: string | null;
@@ -101,9 +100,6 @@ export async function recordTranscriptFrames(page: Page, options?: { recordMissi
                 text: row.innerText,
                 top: rect.top - bounds.top,
                 height: rect.height,
-                titles: Array.from(row.querySelectorAll<HTMLElement>(".subagent-title"), (title) =>
-                  title.innerText.trim(),
-                ),
               },
             ];
           }),

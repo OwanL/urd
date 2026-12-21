@@ -280,34 +280,39 @@ void test("Transcript watches supersede held posts and clear with increasing com
 });
 
 void test("only the current pending navigation owns the explicit scroll destination", () => {
-  const { sync, frame, watch, apply } = fixture();
+  const { sync, posted, frame, watch, apply } = fixture();
   const home = { kind: "fraction", fraction: 0 } as const;
   const tail = { kind: "tail" } as const;
   try {
     sync.select({ session: "chat", stream: "stream", registered: false });
     sync.seek("chat", home);
-    assert.equal(sync.pendingSeekTarget("chat"), home, "registration can still be pending");
+    assert.equal(posted.length, 0, "the seek waits for registration");
     sync.select({ session: "chat", stream: "stream" });
     const superseded = watch();
-    assert.equal(sync.pendingSeekTarget("chat"), home);
+    assert.deepEqual(superseded.target, home);
 
     sync.toggleFold("chat", row(1).entry.entry, 32);
-    assert.equal(sync.pendingSeekTarget("chat"), null, "fold replaces the navigation watch");
+    const fold = watch();
+    assert.ok(fold.command > superseded.command);
+    assert.equal(fold.target.kind, "anchor", "fold replaces the navigation watch");
     sync.receive("transcriptSnapshot", frame(1, superseded), 100);
     assert.equal(sync.read("chat").staging, null);
 
     sync.seek("chat", home);
+    assert.deepEqual(watch().target, home);
     sync.receive("transcriptSnapshot", frame(1), 100);
     apply("chat");
     const live = sync.read("chat").ready;
     assert.ok(live);
 
     sync.seek("chat", tail);
+    assert.deepEqual(watch().target, tail);
     sync.receive("transcriptSnapshot", frame(1), 100);
-    assert.equal(sync.pendingSeekTarget("chat"), tail, "receipt is not yet an applied position");
+    assert.equal(sync.read("chat").current, false, "receipt is not yet an applied position");
     const candidate = sync.read("chat").staging?.window;
     assert.ok(candidate);
     sync.seek("chat", home);
+    assert.deepEqual(watch().target, home);
     sync.apply("chat", candidate);
     assert.equal(sync.canApply("chat", candidate), false);
     assert.equal(
@@ -315,10 +320,9 @@ void test("only the current pending navigation owns the explicit scroll destinat
       live,
       "a superseded candidate leaves the live board intact",
     );
-    assert.equal(sync.pendingSeekTarget("chat"), home);
     sync.receive("transcriptSnapshot", frame(1), 100);
     apply("chat");
-    assert.equal(sync.pendingSeekTarget("chat"), null);
+    assert.equal(sync.read("chat").current, true);
   } finally {
     sync.select({ session: null, stream: null });
   }
@@ -1173,9 +1177,7 @@ void test("a reconnect retries the destination, not the intermediate coverage an
       beforeBlocks: 0,
     });
     assert.equal(watch().target, anchor);
-    assert.equal(sync.pendingSeekTarget("chat"), destination);
     sync.select({ session: "chat", stream: null });
-    assert.equal(sync.pendingSeekTarget("chat"), destination);
     sync.select({ session: "chat", stream: "new-stream" });
     assert.equal(watch().target, destination);
   } finally {
@@ -1210,7 +1212,6 @@ void test("an overlapping history watch survives scrolling but not an explicit s
     assert.equal(sync.read("chat").loadingAdjacent, null);
     sync.loadAdjacent("chat", displayed, moved, adjacentCoverage(20, "before")!);
     assert.equal(watch().target, destination);
-    assert.equal(sync.pendingSeekTarget("chat"), destination);
   } finally {
     sync.select({ session: null, stream: null });
   }

@@ -8,7 +8,6 @@ const row = (block: string, top: number, height: number) => ({
   text: block,
   top,
   height,
-  titles: [],
 });
 
 void test("stable frames account for clipping by a moving viewport without hiding shifts or pop-ins", () => {

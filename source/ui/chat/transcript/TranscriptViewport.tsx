@@ -1415,14 +1415,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         {interactive && pinnedWork?.row.fold && props.onToggleFold && (
           <div class="transcript-pinned-work">
             <WorkDisclosure
-              work={{
-                executionId: pinnedWork.row.entry.entry.executionId,
-                firstEntry: pinnedWork.row.entry.entry,
-                first: true,
-                workingMs: pinnedWork.row.fold.workingMs,
-              }}
+              executionId={pinnedWork.row.entry.entry.executionId}
+              workingMs={pinnedWork.row.fold.workingMs}
               open
-              onToggle={(_, trigger) => {
+              onToggle={(trigger) => {
                 if (props.beforeNavigate?.() === false) return;
                 workFocus.current = pinnedWork.row.entry.entry.executionId;
                 props.onToggleFold?.(

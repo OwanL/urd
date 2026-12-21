@@ -66,7 +66,8 @@ function parse(input: string | null): Record<string, unknown> | null {
     return null;
   }
 }
-function short(text: string, limit = 160): string {
+function short(text: string): string {
+  const limit = 160;
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 }
 function valueText(value: unknown): string {

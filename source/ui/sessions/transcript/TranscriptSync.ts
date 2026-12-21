@@ -309,13 +309,6 @@ export class TranscriptSync {
     forgetTranscriptPosition(session);
   }
 
-  pendingSeekTarget(session: string): TranscriptTarget | null {
-    if (session !== this.session) return null;
-    const target = this.pendingExplicitTarget();
-    // Adjacent history and disclosure watches keep a source anchor, not a scrollbar destination.
-    return target?.kind === "fraction" || target?.kind === "tail" ? target : null;
-  }
-
   seek(session: string, target: TranscriptTarget): void {
     if (session !== this.session) return;
     if (target.kind === "tail") this.setPosition(session, followLatest, false);

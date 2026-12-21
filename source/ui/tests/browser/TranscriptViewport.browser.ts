@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
-import { afterPaint } from "./TranscriptFrames.ts";
+import { afterPaint, assertStableRows, recordTranscriptFrames } from "./TranscriptFrames.ts";
 
 const fixture = viteBrowserFixture("TranscriptViewportFixture");
 
@@ -53,10 +53,13 @@ void test(
       )!;
       return { id: row.dataset.transcriptBlock!, top: row.getBoundingClientRect().top - top };
     });
+    const stopRecording = await recordTranscriptFrames(page, { recordMissing: true });
     await page.getByRole("button", { name: "Append" }).click();
     await page.waitForFunction(() =>
       document.querySelector('[data-transcript-position-version="301"]'),
     );
+    await afterPaint(page);
+    assertStableRows(await stopRecording(), 301);
     const anchoredRow = port.locator(`[data-transcript-block="${anchor.id}"]`);
     const top = await anchoredRow.evaluate((row) => {
       const viewport = row.closest<HTMLElement>("[data-transcript]")!;

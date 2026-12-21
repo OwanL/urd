@@ -1,34 +1,31 @@
 import { Icon } from "../../controls/Icon.tsx";
-import type { TranscriptWork } from "../../sessions/transcript/Messages.ts";
 import { workDisclosureLabel } from "./WorkDisclosurePresentation.ts";
 import "./work-disclosure.css";
 
 export function WorkDisclosure({
-  work,
+  executionId,
+  workingMs,
   open,
-  pending = false,
   placeholder = false,
   onToggle,
 }: {
-  work: TranscriptWork;
+  executionId: string;
+  workingMs: number | null;
   open: boolean;
-  pending?: boolean | undefined;
   placeholder?: boolean | undefined;
-  onToggle?: ((executionId: string, trigger: HTMLButtonElement) => void) | undefined;
+  onToggle: (trigger: HTMLButtonElement) => void;
 }) {
   return (
     <button
       class="work-disclosure"
       type="button"
       aria-expanded={open}
-      aria-busy={pending || undefined}
-      data-chevron-open={open !== pending ? "" : undefined}
-      data-work-trigger={placeholder ? undefined : work.executionId}
-      data-work-placeholder={placeholder ? work.executionId : undefined}
-      onClick={(event) => onToggle?.(work.executionId, event.currentTarget)}
+      data-work-trigger={placeholder ? undefined : executionId}
+      data-work-placeholder={placeholder ? executionId : undefined}
+      onClick={(event) => onToggle(event.currentTarget)}
     >
       <Icon name="chevron" />
-      <span>{workDisclosureLabel(work.workingMs)}</span>
+      <span>{workDisclosureLabel(workingMs)}</span>
     </button>
   );
 }

@@ -77,7 +77,7 @@ export function sourceStart(item: TranscriptItem): number {
   return item.block.markdown?.source.start ?? 0;
 }
 
-export function sourceEnd(item: TranscriptItem): number {
+function sourceEnd(item: TranscriptItem): number {
   return item.block.markdown?.source.end ?? 0;
 }
 

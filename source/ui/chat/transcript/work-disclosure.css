@@ -30,7 +30,7 @@
   transform: rotate(-90deg);
 }
 
-.work-disclosure[data-chevron-open] .icon {
+.work-disclosure[aria-expanded="true"] .icon {
   transform: none;
 }
 

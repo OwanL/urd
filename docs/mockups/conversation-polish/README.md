@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: 3a · User messages.** The owner prefers the current light grey to charcoal and asked how other black chat themes handle sent messages. Keep the current treatment. If asked to move on, continue with 3b in the [style lab](../style-lab.md).
+**Resume here: 3b · Other surfaces.** Compare the current page background with a slightly lighter one in the [style lab](../style-lab.md). Keep the softer light grey user messages, controls, text and layout unchanged. Stop for the owner's decision.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -41,7 +41,13 @@ The owner chose to keep full width. Long lines are possible in a wide browser, b
 
 ## 3a · User messages · 22 December 2026
 
-[Current and charcoal](user-messages.png). The two 476px workspaces differ only in the user message fill and text. Charcoal (`#242424`) is almost the same shade as the active tab (`#262626`), and the text matches the reply. Light grey with dark text makes it easier to scan for a previous question. The owner preferred the existing treatment. No app change.
+[Original grey and charcoal](user-messages.png). The owner preferred dark text on light grey. Charcoal (`#242424`) was close to the active tab (`#262626`) and used the same text colour as replies.
+
+[Original grey and softer grey](user-message-grey.png). The owner approved the softer option. We chose `#989898` over `#a8a8a8` to make long messages less prominent while keeping short questions easy to find. The `#171717` text has 6.2:1 contrast. The inline editor uses the existing dark focus colour for 6.4:1 contrast against the softer grey. A 2px gap separates the outline from the text and button borders.
+
+The transcript matched the softer preview pixel for pixel in Chromium at 390px, 456px and 840px. Checked keyboard focus, forced colours, cancelling an edit and retaining the composer draft. UI checks, unit tests, focused editor browser tests and the production UI build passed.
+
+The separate touch overlap noted in 1b can also obscure the first line of a reply at 390px. Reproduced with both the original and softer greys. Not changed here.
 
 ## Cases
 
@@ -50,7 +56,7 @@ The owner chose to keep full width. Long lines are possible in a wide browser, b
 | **1a · Typeface** | Previewed system UI, Inter and Geist Sans. **Agreed and shipped in source: Inter** for UI and prose, including tool details. | Consistent letter widths and weights across platforms. No changes to size, spacing or code fonts. |
 | **1b · Type scale** | Previewed 13px, 14px and 15px. **Agreed and shipped in source: 15px/1.55** for conversation prose and desktop drafts, 17px semibold H2, 13px monospace code. | Tab titles and composer model 13px; reasoning and session metrics 12px. No root-size or hit-target change. |
 | **2 · Reading width** | Previewed full width, a 920px shared column and a 720px prose limit. **Agreed: keep full width.** Already shipped. | Keep the usable width of the browser or sidebar. No new width limit or setting. |
-| **3a · User messages** | Previewed light grey and charcoal. **Preferred: current light grey** (`#a8a8a8` with `#171717` text). | Preserve the distinction between the two speakers. Charcoal was a preview only. |
+| **3a · User messages** | Previewed the original grey, charcoal and a softer grey. **Agreed and shipped in source: `#989898`** with `#171717` text. | Keep dark text on light grey to distinguish the speakers. |
 | **3b · Other surfaces** | Try page `#0b0b0b`, controls `#141414`, text `#e5e5e5`, secondary `#a3a3a3`. | Check focus, hover, disabled, pending, warning and failure states. Reserve colour for meaning. |
 | **4 · Composer** | Refine input insets, model/effort alignment, accounting and Send/Stop. | Can you find the next action with a multiline draft, attachments, busy input or narrow overflow? |
 | **5 · Tabs** | Quiet inactive tabs. Align title, status and close controls. Distinguish focus from selection. | Switch away while work runs. A question should bring the tab back without stealing focus. Check pins, drag, overflow and completion. Leave close/delete and snooze behaviour alone. |

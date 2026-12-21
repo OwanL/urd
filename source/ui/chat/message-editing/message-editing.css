@@ -61,6 +61,12 @@
   color: inherit;
 }
 
+.message-editor textarea:focus-visible,
+.message-editor-actions button:focus-visible {
+  outline-color: var(--focus-on-accent);
+  outline-offset: 2px;
+}
+
 .message-editor [role="status"] {
   font-size: 12px;
 }

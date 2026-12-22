@@ -6,13 +6,12 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "LiveWeb")]
-public sealed class WebPageVisitorLiveTests {
+public sealed class WebPageVisitorLiveTests(WebBrowserFixture fixture) : IClassFixture<WebBrowserFixture> {
   [Fact]
   public async Task ProxyFailureMarkersDistinguishProxyAndWebsiteResponsesThroughOutput() {
     if (Environment.GetEnvironmentVariable("URD_TEST_LIVE_WEB") != "1")
       return;
 
-    await using var browser = new WebBrowser(Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"));
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
     await Check(451, "destination", "proxy", "destination");
     await Check(451, null, "website", null);
@@ -21,7 +20,7 @@ public sealed class WebPageVisitorLiveTests {
 
     async Task Check(int status, string? marker, string source, string? reason) {
       const string url = "https://fixture.example/read";
-      WebPageVisit visit = await browser.WithPageAsync(async (page, cancellation) => {
+      WebPageVisit visit = await fixture.Browser.WithPageAsync(async (page, cancellation) => {
         var headers = new Dictionary<string, string> { ["content-type"] = "text/plain" };
         if (marker is not null)
           headers[WebBrowserProxyProtocol.FailureMarkerHeader] = marker;
@@ -44,10 +43,9 @@ public sealed class WebPageVisitorLiveTests {
     if (Environment.GetEnvironmentVariable("URD_TEST_LIVE_WEB") != "1")
       return;
 
-    await using var browser = new WebBrowser(Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"));
     const string url = "https://fixture.example/missing";
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-    WebPageVisit visit = await browser.WithPageAsync(async (page, cancellation) => {
+    WebPageVisit visit = await fixture.Browser.WithPageAsync(async (page, cancellation) => {
       await page.RouteAsync(url, route => route.FulfillAsync(new RouteFulfillOptions {
         Status = 404,
         ContentType = "text/html",
@@ -77,10 +75,9 @@ public sealed class WebPageVisitorLiveTests {
     if (Environment.GetEnvironmentVariable("URD_TEST_LIVE_WEB") != "1")
       return;
 
-    await using var browser = new WebBrowser(Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"));
     const string url = "https://fixture.example/page";
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-    WebPageVisit visit = await browser.WithPageAsync(async (page, cancellation) => {
+    WebPageVisit visit = await fixture.Browser.WithPageAsync(async (page, cancellation) => {
       await page.RouteAsync(url, route => route.FulfillAsync(new RouteFulfillOptions {
         ContentType = "text/html",
         Body = """

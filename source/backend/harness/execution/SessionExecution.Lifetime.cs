@@ -20,7 +20,7 @@ internal sealed partial class SessionExecution {
   // concurrent answer time to arrive before retiring an otherwise silent stream.
   internal void NotifyBackgroundResult() {
     if (backgroundResult is { Task.IsCompleted: false } signal)
-      signal.SetResult(Task.Delay(TimeSpan.FromSeconds(30), stop.Token));
+      signal.SetResult(Task.Delay(TimeSpan.FromSeconds(30), session.BackgroundResultClock, stop.Token));
   }
   private Exception? workFailure;
   private bool savingSettlement;

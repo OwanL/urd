@@ -67,17 +67,8 @@ public sealed class BackgroundToolExecutionTests {
       _ => throw new InvalidOperationException("Unexpected or concurrent replacement.")
     });
     using var database = new TemporaryDatabase();
-    using var store = TestStore.Open(database);
-    using var wrapped = new PrepassTolerantChatClient(client);
     List<OutputRecovery> observations = [];
-    await using var manager = new SessionManager(store, _ => wrapped, [tool], Path.GetDirectoryName(database.Path)!) {
-      ReportOutputRecovery = observations.Add
-    };
-    var session = await manager.CreatePrimaryAsync();
-    var selection = TestLlmSelection.Create(TestLlmSelection.Default.Connection with { Route = ProviderRoute.ChatGpt });
-    var receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "start", selection));
-    var result = await session.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value).WaitAsync(TimeSpan.FromSeconds(50));
-    Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
+    var transcript = await RunSilentRequestsAsync(database, client, tool, refreshes: 1, observations.Add);
     Assert.Equal(afterOutputLimit ? 4 : 3, calls);
     if (afterOutputLimit) {
       Assert.Null(client.Options[2]!.Tools);
@@ -88,8 +79,7 @@ public sealed class BackgroundToolExecutionTests {
     }
     Assert.Single(StoredTools.Read(database));
     Assert.Single(client.LastRequest, message => message.Text.Contains("late result", StringComparison.Ordinal));
-    Assert.Single((await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0))).Entries,
-        entry => entry.Entry.Kind == TranscriptEntryKind.ToolCompletion);
+    Assert.Single(transcript.Entries, entry => entry.Entry.Kind == TranscriptEntryKind.ToolCompletion);
 
     async IAsyncEnumerable<ChatResponseUpdate> Silent([EnumeratorCancellation] CancellationToken token) {
       entered.TrySetResult();
@@ -119,17 +109,12 @@ public sealed class BackgroundToolExecutionTests {
       4 when closed == 2 => Complete(token),
       _ => throw new InvalidOperationException("Unexpected or concurrent replacement.")
     });
-    await using var fixture = new ExecutionFixture(client, tools: [tool]);
-    var selection = TestLlmSelection.Create(TestLlmSelection.Default.Connection with { Route = ProviderRoute.ChatGpt });
-    var receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "start", selection));
-    var result = await fixture.Session.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value)
-        .WaitAsync(TimeSpan.FromSeconds(80));
-    Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
+    using var database = new TemporaryDatabase();
+    var transcript = await RunSilentRequestsAsync(database, client, tool, refreshes: 2);
     Assert.Equal(4, calls);
-    Assert.Equal(["first", "second"], StoredTools.Read(fixture.Database).Select(tool => tool.CallId));
+    Assert.Equal(["first", "second"], StoredTools.Read(database).Select(tool => tool.CallId));
     foreach (string id in new[] { "first", "second" })
       Assert.Single(client.LastRequest, message => message.Text.Contains($"result from {id}", StringComparison.Ordinal));
-    var transcript = await fixture.Session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0));
     Assert.Equal(2, transcript.Entries.Count(entry => entry.Entry.Kind == TranscriptEntryKind.ToolCompletion));
 
     async IAsyncEnumerable<ChatResponseUpdate> Silent(TaskCompletionSource entered,
@@ -634,6 +619,27 @@ public sealed class BackgroundToolExecutionTests {
       release.TrySetResult();
       return Complete(token);
     }
+  }
+
+  private static async Task<TranscriptHistoryPage> RunSilentRequestsAsync(TemporaryDatabase database,
+      ScriptedChatClient client, TestAgentTool tool, int refreshes, Action<OutputRecovery>? report = null) {
+    var clock = new ManualProviderClock();
+    using var store = TestStore.Open(database);
+    using var wrapped = new PrepassTolerantChatClient(client);
+    await using var manager = new SessionManager(store, _ => wrapped, [tool], Path.GetDirectoryName(database.Path)!) {
+      BackgroundResultClock = clock,
+      ReportOutputRecovery = report
+    };
+    var session = await manager.CreatePrimaryAsync();
+    var selection = TestLlmSelection.Create(TestLlmSelection.Default.Connection with { Route = ProviderRoute.ChatGpt });
+    var receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "start", selection));
+    for (int i = 0; i < refreshes; i++) {
+      TimeSpan grace = await clock.NextDelayAsync();
+      Assert.Equal(TimeSpan.FromSeconds(30), grace);
+      clock.Advance(grace);
+    }
+    await AssertExecutionOutcomeAsync(session, receipt.ExecutionId!.Value, ExecutionOutcome.Completed);
+    return await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0));
   }
 
   private static async IAsyncEnumerable<ChatResponseUpdate> Oversized() {

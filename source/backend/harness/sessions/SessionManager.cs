@@ -62,6 +62,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   internal Action<PromptDispatchFailure>? DispatchFailed { get; init; }
   internal Action<Guid, ToolArgumentRejection>? ReportToolRejection { get; init; }
   internal Action<OutputRecovery>? ReportOutputRecovery { get; init; }
+  internal TimeProvider BackgroundResultClock { get; init; } = TimeProvider.System;
 
   public event Action<Guid>? SessionCreated;
   // SessionClosed reports each deleted identity for per-session resource cleanup.

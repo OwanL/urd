@@ -491,6 +491,7 @@ public abstract partial class SessionBase {
 
   internal Action<Guid, ToolArgumentRejection>? ReportToolRejection => manager?.ReportToolRejection;
   internal Action<OutputRecovery>? ReportOutputRecovery => manager?.ReportOutputRecovery;
+  internal TimeProvider BackgroundResultClock => manager?.BackgroundResultClock ?? TimeProvider.System;
 
   internal void NotifyDiscovery() => manager?.NotifyPrimaryPromoted(Id);
 

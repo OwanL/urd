@@ -53,8 +53,10 @@ public sealed class SessionWorkingDirectoryTests {
   public async Task OverrideDrivesToolsAndStartingContextWithoutChangingTheDefault() {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);
-    string original = Path.GetTempPath();
-    string alternate = Path.GetDirectoryName(database.Path)!;
+    // Setting the default starts instruction discovery. Never index the shared temp tree.
+    string root = Path.GetDirectoryName(database.Path)!;
+    string original = Directory.CreateDirectory(Path.Combine(root, "default")).FullName;
+    string alternate = Directory.CreateDirectory(Path.Combine(root, "alternate")).FullName;
     string? toolDirectory = null;
     var tool = new TestAgentTool("location", (_, context, _) => {
       toolDirectory = context.WorkingDirectory;

@@ -14,9 +14,9 @@ internal static class PrimarySessionGuidance {
         - For engineering work, think like a sceptical senior engineer. Prefer the simplest design that meets the requirements and is easy to maintain.
         - Before committing to a consequential or hard-to-reverse approach, ask an independent reviewer subagent to check your approach and assumptions if delegation is available. If it isn’t, verify the key assumptions yourself before proceeding.
 
-      - When you need user input, use `ask_user` rather than ending your turn with a question. Use `background: true` if you can continue independent work while awaiting their answer.
+      - When you need user input, use `ask_user` rather than ending your turn with a question. Use `background: true` if you can continue independent work while awaiting their answer. Treat ending your turn as task completion, except when waiting for background results.
 
-      - Urd collapses tool activity under “Worked for…” by default. Make the final answer to the user self-contained: state the outcome, key findings and any action the user needs to take.
+      - Urd collapses intermediate output under “Worked for…” by default. Make each turn's final response stand on its own: state the outcome, key findings and any action the user needs to take. Never rely on the user having read intermediate updates.
         Use plain language and keep it brief. Omit details such as commit hashes and test counts unless they matter to the user.
 
       - When something is easier to see than to describe, show it. Use a screenshot for appearance, a chart or diagram for patterns and relationships, and a short animation when motion or timing matters.

@@ -43,6 +43,7 @@ async function navigate(page: Page, target: string) {
 }
 
 type Rect = { x: number; y: number; width: number; height: number };
+type Edge = "left" | "right" | "top" | "bottom";
 
 async function openViewer(width = 1200, height = 800): Promise<Page> {
   const page = await newPage({ viewport: { width, height } });
@@ -53,7 +54,7 @@ async function openViewer(width = 1200, height = 800): Promise<Page> {
 }
 
 for (const hasTouch of [false, true]) {
-  void test(`browser pages use a responsive dock (${hasTouch ? "touch" : "desktop"})`, async () => {
+  void test(`browser tabs can come and go without resizing the transcript (${hasTouch ? "touch" : "desktop"})`, async () => {
     const page = await newPage({
       hasTouch,
       viewport: { width: hasTouch ? 320 : 1200, height: 800 },
@@ -90,8 +91,7 @@ for (const hasTouch of [false, true]) {
     // The transparent corner outside the visible shoulders must still launch the viewer.
     await join.click({ position: { x: 1, y: 1 } });
     await page.getByRole("tab", { name: "Example" }).waitFor();
-    await assertDock(page, hasTouch);
-    await assertCanvasFits(page);
+    sameRect(await rect(page, ".transcript"), transcript);
     await page.evaluate(() => (location.hash = "no-pages"));
     await page.getByRole("tab", { name: "Example" }).waitFor({ state: "detached" });
     assert.equal(await page.locator(".browser-launcher").count(), 0);
@@ -158,75 +158,127 @@ async function mode(page: Page, value: string) {
   );
 }
 
-async function assertDock(page: Page, stacked: boolean) {
+async function drag(page: Page, selector: string, x: number, y: number) {
+  const box = await rect(page, selector);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 1 });
+  await page.mouse.up();
+}
+
+async function snap(page: Page, edge: Edge) {
+  const workspace = await rect(page, ".chat-view");
+  const x =
+    edge === "left"
+      ? workspace.x + 1
+      : edge === "right"
+        ? workspace.x + workspace.width - 1
+        : workspace.x + workspace.width / 2;
+  const y =
+    edge === "top"
+      ? workspace.y + 1
+      : edge === "bottom"
+        ? workspace.y + workspace.height - 1
+        : workspace.y + workspace.height / 2;
+  await drag(page, ".browser-viewer-grip", x, y);
+  await mode(page, edge);
+}
+
+async function assertSplit(page: Page, edge: Edge) {
   const workspace = await rect(page, ".chat-view");
   const panel = await rect(page, ".browser-viewer-panel");
   const chat = await rect(page, ".chat-pane");
-  assert.ok(chat.width > 0 && chat.height > 0, "chat remains usable");
-  assert.ok(panel.width > 0 && panel.height > 0, "browser remains usable");
+  assert.ok(chat.width > 0 && chat.height > 0, "chat remains visible");
   await assertChatContentsFit(page);
-  if (stacked) {
-    close(panel.x, workspace.x, "panel left");
-    close(panel.width, workspace.width, "panel width");
-    close(chat.x, workspace.x, "chat left");
-    close(chat.width, workspace.width, "chat width");
-    close(chat.y, workspace.y, "chat top");
-    close(panel.y, chat.y + chat.height, "browser follows chat");
-    close(panel.height + chat.height, workspace.height, "split height");
-  } else {
+  if (edge === "left" || edge === "right") {
     close(panel.y, workspace.y, "panel top");
     close(panel.height, workspace.height, "panel height");
     close(chat.y, workspace.y, "chat top");
     close(chat.height, workspace.height, "chat height");
-    close(chat.x, workspace.x, "chat left");
-    close(panel.x, chat.x + chat.width, "browser follows chat");
     close(panel.width + chat.width, workspace.width, "split width");
+    close(edge === "left" ? panel.x : chat.x, workspace.x, "split left");
+    close(
+      edge === "left" ? panel.x + panel.width : chat.x + chat.width,
+      edge === "left" ? chat.x : panel.x,
+      "split seam",
+    );
+  } else {
+    close(panel.x, workspace.x, "panel left");
+    close(panel.width, workspace.width, "panel width");
+    close(chat.x, workspace.x, "chat left");
+    close(chat.width, workspace.width, "chat width");
+    close(panel.height + chat.height, workspace.height, "split height");
+    close(edge === "top" ? panel.y : chat.y, workspace.y, "split top");
+    close(
+      edge === "top" ? panel.y + panel.height : chat.y + chat.height,
+      edge === "top" ? chat.y : panel.y,
+      "split seam",
+    );
   }
 }
 
-void test("viewer docks beside chat on desktop and below it on narrow screens", async () => {
-  const desktop = await openViewer();
-  await mode(desktop, "dock");
-  await assertDock(desktop, false);
-  await assertCanvasFits(desktop);
-
-  const mobile = await openViewer(360, 800);
-  await mode(mobile, "dock");
-  await assertDock(mobile, true);
-  await assertCanvasFits(mobile);
-
-  const landscape = await openViewer(640, 360);
-  await mode(landscape, "dock");
-  await assertDock(landscape, false);
-  await assertCanvasFits(landscape);
+void test("each edge forms a true chat split", async () => {
+  const page = await openViewer();
+  for (const edge of ["left", "right", "top", "bottom"] as const) {
+    await snap(page, edge);
+    await assertSplit(page, edge);
+  }
 });
 
-void test("maximize, restore and minimize preserve the dock and focus", async () => {
+void test("docked split resizes by pointer and keyboard and survives minimize", async () => {
   const page = await openViewer();
-  const docked = await rect(page, ".browser-viewer-panel");
-  await page.waitForFunction(
-    () => document.activeElement?.getAttribute("aria-label") === "Input for Example",
+  await snap(page, "left");
+  const before = await rect(page, ".browser-viewer-panel");
+  const divider = await rect(page, ".browser-divider");
+  await drag(
+    page,
+    ".browser-divider",
+    divider.x + divider.width / 2 + 100,
+    divider.y + divider.height / 2,
   );
+  const resized = await rect(page, ".browser-viewer-panel");
+  assert.ok(resized.width > before.width + 50, "pointer changes split");
+  await assertSplit(page, "left");
+  await page.getByRole("separator", { name: "Browser split" }).focus();
+  await page.keyboard.press("ArrowRight");
+  const keyboard = await rect(page, ".browser-viewer-panel");
+  assert.ok(keyboard.width > resized.width, "arrow changes split");
+  await assertSplit(page, "left");
+  await page.getByRole("button", { name: "Minimize viewer" }).click();
+  await page.locator(".browser-viewer-panel").waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Join browser" }).click();
+  await mode(page, "left");
+  sameRect(await rect(page, ".browser-viewer-panel"), keyboard);
+  await assertSplit(page, "left");
+});
 
+void test("frame fits in narrow docked, maximized and restored layouts", async () => {
+  const page = await openViewer(360, 800);
+  const floating = await rect(page, ".browser-viewer-panel");
+  await snap(page, "bottom");
+  await assertSplit(page, "bottom");
+  await assertCanvasFits(page);
   await page.getByRole("button", { name: "Maximize viewer" }).click();
   await mode(page, "maximized");
   sameRect(await rect(page, ".browser-viewer-panel"), await rect(page, ".chat-view"));
   await assertCanvasFits(page);
-
   await page.getByRole("button", { name: "Restore viewer" }).click();
-  await mode(page, "dock");
-  sameRect(await rect(page, ".browser-viewer-panel"), docked);
-  await assertDock(page, false);
-
-  await page.getByRole("button", { name: "Minimize viewer" }).click();
-  await page.locator(".browser-viewer-panel").waitFor({ state: "detached" });
-  await page.waitForFunction(() => document.activeElement?.classList.contains("browser-launcher"));
-  await page.getByRole("button", { name: "Join browser" }).click();
-  await mode(page, "dock");
-  sameRect(await rect(page, ".browser-viewer-panel"), docked);
-  await page.waitForFunction(
-    () => document.activeElement?.getAttribute("aria-label") === "Input for Example",
+  await mode(page, "floating");
+  const restored = await rect(page, ".browser-viewer-panel");
+  close(restored.width, floating.width, "restored floating width");
+  close(restored.height, floating.height, "restored floating height");
+  const workspace = await rect(page, ".chat-view");
+  assert.ok(
+    restored.x >= workspace.x && restored.y >= workspace.y,
+    "restored panel stays in workspace",
   );
+  assert.ok(
+    restored.x + restored.width <= workspace.x + workspace.width + 1 &&
+      restored.y + restored.height <= workspace.y + workspace.height + 1,
+    "restored panel fits workspace",
+  );
+  await assertCanvasFits(page);
+  await assertChatContentsFit(page);
 });
 
 void test("viewer controls keep their glyphs and accessible names", async () => {

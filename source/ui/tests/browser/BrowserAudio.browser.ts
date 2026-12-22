@@ -166,8 +166,7 @@ void test("audio starts on the viewer socket and decodes bounded 24 kHz playback
   await page.getByRole("button", { name: "Join browser" }).click();
   const toggle = page.getByRole("button", { name: "Enable browser audio" });
   assert.equal(await toggle.getAttribute("aria-pressed"), "false");
-  const volume = page.getByRole("slider", { name: "Browser audio volume" });
-  assert.equal(await volume.inputValue(), "80");
+  assert.equal(await page.getByRole("button", { name: "Browser audio volume" }).count(), 1);
   await toggle.click();
 
   const request = await currentRequest("first");
@@ -221,11 +220,13 @@ void test("audio starts on the viewer socket and decodes bounded 24 kHz playback
   assert.deepEqual(catchup.starts, [0.05, 0.09, 0.13, 0.05]);
   assert.equal(catchup.stops, 3);
 
-  await volume.evaluate((element: HTMLInputElement) => {
+  await page.getByRole("button", { name: "Browser audio volume" }).click();
+  const slider = page.getByRole("slider", { name: "Browser audio volume" });
+  await slider.evaluate((element: HTMLInputElement) => {
     element.value = "37";
     element.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  assert.equal(await volume.getAttribute("aria-valuetext"), "37%");
+  await page.getByText("37%", { exact: true }).waitFor();
   assert.equal(
     await page.evaluate(
       () => (window as unknown as AudioTestWindow).browserAudioContexts[0]!.gain!.value,

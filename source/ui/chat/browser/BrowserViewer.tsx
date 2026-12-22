@@ -17,7 +17,7 @@ import { OpenBrowserPage, type BrowserLinkRequest } from "./BrowserLink.tsx";
 import { BrowserPageView } from "./BrowserPageView.tsx";
 import { BrowserAudioControl } from "./BrowserAudioControl.tsx";
 import type { BrowserAudioControlModel } from "./BrowserAudioControl.tsx";
-import { BrowserPanel } from "./BrowserPanel.tsx";
+import { BrowserWindow } from "./BrowserWindow.tsx";
 import { SavedLogin } from "./SavedLogin.tsx";
 import "./browser-viewer.css";
 
@@ -44,7 +44,6 @@ export function BrowserViewer({
   const [savedLoginsAvailable, setSavedLoginsAvailable] = useState(false);
   const [readFailure, setReadFailure] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  const [maximized, setMaximized] = useState(false);
   const [fromQuestion, setFromQuestion] = useState(false);
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [audioState, setAudioState] = useState<BrowserAudioState>(initialAudioState);
@@ -77,7 +76,8 @@ export function BrowserViewer({
     pendingLink.current = null;
   }
 
-  // Keep a requested tab exact; never substitute the agent's currently active tab.
+  // A link can outlive its tab. Check a fresh list and carry the intent through any
+  // intervening page refresh, but never substitute the agent's currently active tab.
   useEffect(() => {
     if (!active) {
       finishLink();
@@ -213,10 +213,9 @@ export function BrowserViewer({
       <OpenBrowserPage.Provider value={openLink}>
         <div class="chat-pane">{children(launcher)}</div>
       </OpenBrowserPage.Provider>
-      <BrowserPanel
+      <BrowserWindow
         id={panelId}
         open={viewerOpen}
-        maximized={maximized}
         pages={pages}
         selected={selected}
         audioControl={audioControl ? <BrowserAudioControl control={audioControl} /> : null}
@@ -237,7 +236,6 @@ export function BrowserViewer({
           if (id !== selectedPageId) setSelectedPageId(id);
         }}
         onMinimize={minimize}
-        onToggleMaximize={() => setMaximized((current) => !current)}
       >
         {readFailure && (
           <p class="browser-viewer-notice" role="status">
@@ -253,7 +251,7 @@ export function BrowserViewer({
             audioController={audioManager}
           />
         )}
-      </BrowserPanel>
+      </BrowserWindow>
     </>
   );
 }

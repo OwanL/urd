@@ -50,9 +50,9 @@ messages, choices and tool output don't activate browser links. A closed page is
   tabs. It starts on the agent's active page, then the user selects independently. Only a
   page opened by the user's input takes over the view. The window never opens itself and
   closes when no pages remain.
-- The viewer shares space with the chat. Maximize it for a larger view, restore the split
-  or minimize it to the composer. On touch, tap to click and drag to scroll. Phone input
-  is best-effort; frames use one device pixel per CSS pixel.
+- Float, drag the header to dock, resize the divider, maximize or minimize to the composer.
+  Each chat remembers window mode, size and position. On touch, tap to click and drag to
+  scroll. Phone input is best-effort; frames use one device pixel per CSS pixel.
 - Drag to select text. Ctrl/Cmd+C copies plain text to the requesting device, with
   selectable text as a fallback. Ctrl/Cmd+V inserts that device's clipboard text into the
   focused field. No background clipboard sync. Mouse side buttons go back/forward where
@@ -60,14 +60,14 @@ messages, choices and tool output don't activate browser links. A closed page is
 - [Viewer streams](../../source/hosting/server/BrowserViewerStreams.cs) send JPEG frames to
   a canvas over a per-viewer WebSocket. Pointer, wheel and keyboard input return in order.
   Hiding the Urd tab disconnects it; returning requests a fresh frame.
-- Frames scale locally during resizing. After resize settles, the most recently resized
+- Frames scale locally during drags. After resize settles, the most recently resized
   viewer sets the page viewport, normally at least 1280 CSS pixels wide, bounded to
   240–3840 per dimension. Pointer coordinates map to the actual frame. With no viewers
   the page returns to 1280×800.
 
 ## Viewer audio
 
-Select the speaker in the viewer header to listen. The slider next to it adjusts volume.
+Select the speaker in the viewer header to listen, or the adjacent arrow to adjust volume.
 Sound follows the displayed tab. Hiding the Urd tab pauses audio without changing the
 listening choice. Minimizing the viewer or switching chats stops playback; reopening
 starts muted. Each viewer chooses independently. The site's own mute, volume and playback

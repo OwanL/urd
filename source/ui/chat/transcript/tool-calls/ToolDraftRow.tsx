@@ -7,22 +7,16 @@ export function ToolDraftRow({
   draftEntryId,
   preview,
   continueBatch,
-  immediateHeader,
 }: {
   children: ComponentChildren;
   draftEntryId: string;
   preview: DraftPreview | null;
   continueBatch: boolean;
-  immediateHeader: boolean;
 }) {
   return (
-    <div class="tool-call-motion" data-streaming-draft={draftEntryId}>
-      <div data-live-height-content style={{ display: "flow-root" }}>
-        <div class="tool-call-header" data-live-height-floor={immediateHeader ? "" : undefined}>
-          {children}
-        </div>
-        {preview && <ToolDraftPreview preview={preview} continueBatch={continueBatch} />}
-      </div>
+    <div data-streaming-draft={draftEntryId}>
+      {children}
+      {preview && <ToolDraftPreview preview={preview} continueBatch={continueBatch} />}
     </div>
   );
 }
@@ -56,11 +50,10 @@ function ToolDraftPreview({
     <div
       ref={panel}
       class="tool-row-draft-preview"
-      data-live-height-preview=""
       data-preview-style={preview.style}
       data-continue-batch={continueBatch}
     >
-      <div ref={content} class="tool-row-draft-preview-content" data-streaming-field="preview">
+      <div ref={content} class="tool-row-draft-preview-content">
         {preview.style === "edit"
           ? preview.parts.map(({ kind, text }, index) => (
               <span key={index} class={`tool-row-draft-${kind}`}>

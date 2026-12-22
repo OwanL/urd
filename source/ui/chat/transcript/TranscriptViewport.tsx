@@ -60,10 +60,9 @@ import { anchorPoint, captureReadingPoint } from "./SourceGeometry.ts";
 import { MeasuredTranscript } from "./MeasuredTranscript.ts";
 import { TranscriptRows } from "./TranscriptRows.tsx";
 import { LiveExecutionContext, ViewportActivity } from "./ViewportActivity.ts";
-import { TailSection, TranscriptTail } from "./TranscriptTail.tsx";
+import { TranscriptTail } from "./TranscriptTail.tsx";
 import { samePendingDrafts, tailDrafts } from "./TranscriptTailDrafts.ts";
 import { useLiveTranscriptMotion } from "./useLiveTranscriptMotion.ts";
-import { ToolHandoffBoundary } from "./ToolHandoffBoundary.tsx";
 import "./transcript.css";
 
 interface TranscriptViewportProps {
@@ -227,7 +226,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       ? appliedSurface.current
       : surface;
   // A promoted draft is no longer part of the appended tail in the new window.
-  // Keep the live host when possible so that keyed rows can animate the handoff.
   const tailDraftsChanged =
     stagedDrafts !== undefined &&
     stagedDrafts !== drafts &&
@@ -616,14 +614,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     interactive && followsLatest && !props.seekingLatest && committed && coversTail(committed)
       ? committed
       : null;
-  useLiveTranscriptMotion(
-    streamingSurface,
-    scroll,
-    appliedWindow,
-    props.streamingEpoch,
-    drafts,
-    editing?.draft?.target.entryId,
-  );
+  useLiveTranscriptMotion(streamingSurface, appliedWindow, props.streamingEpoch);
   const hasCandidate = staging !== null;
   const report = useCallback(
     (next: TranscriptPosition) => {
@@ -1275,50 +1266,42 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             paddingBottom: endsHistory ? undefined : 0,
           }}
         >
-          <ToolHandoffBoundary
-            viewport={surface.viewport}
-            drafts={tail?.pending.map(({ draft }) => draft.entryId) ?? []}
-            items={content.items}
-          >
-            <MessageEditingContext.Provider value={rowActive ? editing : pausedEditing}>
-              <LiveExecutionContext.Provider value={props.liveExecutionId ?? null}>
-                <TranscriptRows
-                  window={content.window}
-                  drafts={endsHistory ? surfaceDrafts : undefined}
-                  items={content.items}
-                  range={range}
-                  editTarget={editing?.draft?.target}
-                  client={client}
-                  sessionId={sessionId}
-                  viewport={surface.viewport}
-                  onToggleFold={props.onToggleFold && toggleInlineWork}
-                  pinnedWork={!pending ? pinnedWork?.row.entry.entry.executionId : undefined}
-                  batchContinuesFrom={tail?.continuesFrom}
-                  responseStatusContext={props.responseStatusContext}
-                />
-              </LiveExecutionContext.Provider>
-            </MessageEditingContext.Provider>
-            {endsHistory && (
-              <TranscriptTail
+          <MessageEditingContext.Provider value={rowActive ? editing : pausedEditing}>
+            <LiveExecutionContext.Provider value={props.liveExecutionId ?? null}>
+              <TranscriptRows
                 window={content.window}
-                pendingDrafts={tail?.pending}
-                renderPrepass={props.renderPrepass}
-                emptyState={props.emptyState}
-                viewport={surface.viewport}
-              />
-            )}
-            {endsHistory && rowActive && (
-              <RunActivityLine
-                phase={tail?.pending.length ? null : (props.activity ?? null)}
-                executionId={props.liveExecutionId}
+                drafts={endsHistory ? surfaceDrafts : undefined}
                 items={content.items}
-                start={range.start}
+                range={range}
+                editTarget={editing?.draft?.target}
+                client={client}
+                sessionId={sessionId}
+                viewport={surface.viewport}
+                onToggleFold={props.onToggleFold && toggleInlineWork}
+                pinnedWork={!pending ? pinnedWork?.row.entry.entry.executionId : undefined}
+                batchContinuesFrom={tail?.continuesFrom}
+                responseStatusContext={props.responseStatusContext}
               />
-            )}
-            {endsHistory && props.children && (
-              <TailSection name="status">{props.children}</TailSection>
-            )}
-          </ToolHandoffBoundary>
+            </LiveExecutionContext.Provider>
+          </MessageEditingContext.Provider>
+          {endsHistory && (
+            <TranscriptTail
+              window={content.window}
+              pendingDrafts={tail?.pending}
+              renderPrepass={props.renderPrepass}
+              emptyState={props.emptyState}
+              viewport={surface.viewport}
+            />
+          )}
+          {endsHistory && rowActive && (
+            <RunActivityLine
+              phase={tail?.pending.length ? null : (props.activity ?? null)}
+              executionId={props.liveExecutionId}
+              items={content.items}
+              start={range.start}
+            />
+          )}
+          {endsHistory && props.children && <div class="transcript-tail">{props.children}</div>}
         </div>
       </div>
     );

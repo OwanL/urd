@@ -201,11 +201,12 @@ void describe("user questions", { concurrency: true }, () => {
         choice: formatted("yes", "now"),
       },
     );
-    assert.equal(await page.locator(".tool-artifact-question strong").textContent(), "bold");
-    assert.equal(await page.locator(".tool-artifact-context code").textContent(), "config");
-    assert.equal(await page.locator(".tool-artifact-choice strong").textContent(), "yes");
+    const card = page.locator(".tool-inspection");
+    assert.equal(await card.locator(".tool-artifact-question strong").textContent(), "bold");
+    assert.equal(await card.locator(".tool-artifact-context code").textContent(), "config");
+    assert.equal(await card.locator(".tool-artifact-choice strong").textContent(), "yes");
     await page.getByRole("button", { name: "Raw" }).click();
-    assert.ok((await page.locator(".tool-inspection").textContent())?.includes("**bold**"));
+    assert.equal(await card.locator(".tool-inspection-raw pre").first().textContent(), input);
   });
 
   void test("choice Markdown remains noninteractive and submits its original value", async (t) => {

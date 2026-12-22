@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import type { Page } from "playwright";
 import { deferred } from "../support/Deferred.ts";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
@@ -27,13 +28,13 @@ function childDetails() {
       total: { usd: null, partial: false },
       hasDescendants: false,
     },
-    activity: { kind: "reasoning", text: activity },
+    activity: { kind: "text", text: activity },
   };
 }
 
 function completedReport(output: string | null) {
   return {
-    input: "{}",
+    input: '{"task":"Review changes"}',
     output,
     truncated: false,
     projectionFinal: true,
@@ -49,7 +50,14 @@ async function open(t: TestContext) {
   return { page, url: await fixture.url() };
 }
 
-void test("completed report loads on its first read and retains activity until resolved", async (t) => {
+async function inspect(page: Page, url: string) {
+  await page.goto(url);
+  await page.locator(".subagent-preview").getByText("Completed", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Inspect subagent call" }).press("Enter");
+  return page.getByRole("dialog", { name: "Tool call details" });
+}
+
+void test("inspection reads a completed background report once, not its start acknowledgement", async (t) => {
   const { page, url } = await open(t);
   const pending = deferred<void>();
   t.after(() => pending.resolve());
@@ -59,24 +67,24 @@ void test("completed report loads on its first read and retains activity until r
     await pending.promise;
     await route.fulfill({ json: completedReport(`${receipt}${report}`) });
   });
-
   const request = page.waitForRequest(reportUrl);
-  await page.goto(url);
-  const preview = page.locator(".subagent-preview");
-  await preview.getByText(activity, { exact: true }).waitFor();
+  const card = await inspect(page, url);
   const query = new URL((await request).url()).searchParams;
   assert.equal(query.get("returned"), "true");
   assert.equal(query.get("full"), "false");
-  assert.equal(reads, 1);
-  assert.equal(await preview.getByText(report, { exact: true }).count(), 0);
-
+  assert.equal(await card.getByText(report, { exact: false }).count(), 0);
   pending.resolve();
-  await preview.getByText(report, { exact: true }).waitFor();
-  assert.equal(await preview.getByText(activity, { exact: true }).count(), 0);
-  assert.equal(reads, 1, "the completed result is returned by the first transcript read");
+  await card.getByText(report, { exact: false }).waitFor();
+  assert.equal(await card.getByText(activity).count(), 0);
+  await card.getByRole("button", { name: "Raw" }).click();
+  assert.equal(
+    await card.locator(".tool-inspection-raw pre").last().textContent(),
+    `${receipt}${report}`,
+  );
+  assert.equal(reads, 1);
 });
 
-void test("missing report data keeps activity without timed retries", async (t) => {
+void test("missing report data labels last activity and never passes it off as raw output", async (t) => {
   const { page, url } = await open(t);
   await page.clock.install();
   let reads = 0;
@@ -84,21 +92,17 @@ void test("missing report data keeps activity without timed retries", async (t) 
     reads++;
     return route.fulfill({ json: completedReport(null) });
   });
-
-  const response = page.waitForResponse(reportUrl);
-  await page.goto(url);
-  const preview = page.locator(".subagent-preview");
-  await preview.getByText(activity, { exact: true }).waitFor();
-  await response;
+  const card = await inspect(page, url);
+  await card.getByText("Last known activity").waitFor();
+  await card.getByText(activity, { exact: true }).waitFor();
+  await card.getByRole("button", { name: "Raw" }).click();
+  assert.ok(!(await card.locator(".tool-inspection-raw").innerText()).includes(activity));
   await page.clock.runFor(6_000);
-
   assert.equal(reads, 1);
-  assert.equal(await preview.getByText(activity, { exact: true }).count(), 1);
-  assert.equal(await preview.getByRole("alert").count(), 0);
-  assert.equal(await preview.getByRole("button", { name: "Retry" }).count(), 0);
+  assert.equal(await card.getByRole("button", { name: "Retry" }).count(), 0);
 });
 
-void test("a failed report read replaces activity with an accessible, styled Retry", async (t) => {
+void test("a failed report read can be retried from the keyboard", async (t) => {
   const { page, url } = await open(t);
   let reads = 0;
   await page.route(reportUrl, (route) => {
@@ -107,28 +111,11 @@ void test("a failed report read replaces activity with an accessible, styled Ret
       ? route.fulfill({ status: 500 })
       : route.fulfill({ json: completedReport(`${receipt}${report}`) });
   });
-
-  await page.goto(url);
-  const preview = page.locator(".subagent-preview");
-  const error = preview.getByRole("alert");
-  await error.getByText("Could not load report.", { exact: true }).waitFor();
-  assert.equal(await preview.getByText(activity, { exact: true }).count(), 0);
-  const retry = page.getByRole("button", { name: "Retry", exact: true });
-  await retry.waitFor();
-  assert.ok((await retry.getAttribute("class"))?.includes("subagent-report-action"));
-  await retry.hover();
-  const hoveredStyle = await retry.evaluate((button) => {
-    const style = getComputedStyle(button);
-    return {
-      backgroundColor: style.backgroundColor,
-      textDecorationLine: style.textDecorationLine,
-    };
-  });
-  assert.notEqual(hoveredStyle.backgroundColor, "rgba(0, 0, 0, 0)");
-  assert.ok(hoveredStyle.textDecorationLine.includes("underline"));
-
+  const card = await inspect(page, url);
+  await card.getByText(/Could not load tool call/).waitFor();
+  const retry = card.getByRole("button", { name: "Retry", exact: true });
   await retry.press("Enter");
-  await preview.getByText(report, { exact: true }).waitFor();
-  assert.equal(await preview.getByRole("alert").count(), 0);
+  await card.getByText(report, { exact: false }).waitFor();
+  assert.equal(await retry.count(), 0);
   assert.equal(reads, 2);
 });

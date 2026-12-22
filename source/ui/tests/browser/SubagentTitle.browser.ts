@@ -167,6 +167,7 @@ void describe("subagent title", { concurrency: 2 }, () => {
       reports++;
       return route.fulfill({
         json: {
+          input: '{"task":"Review changes"}',
           output: "First line of the child report.\nSecond line of the child report.",
           truncated: false,
         },
@@ -195,12 +196,16 @@ void describe("subagent title", { concurrency: 2 }, () => {
     }
     assert.equal(reports, 0, "active calls do not fetch reports");
     await page.getByRole("button", { name: "Complete fixture" }).click();
-    await preview.getByText("First line of the child report.", { exact: false }).waitFor();
+    await preview.getByText("Completed", { exact: true }).waitFor();
     assert.equal(await surface.getAttribute("data-subagent-state"), "completed");
     assert.equal((await surface.boundingBox())!.height, height);
-    assert.ok(reports > 0, "visible settled call fetches report without interaction");
-    assert.equal(await page.locator(".subagent-report").count(), 0);
-    assert.equal(await preview.getAttribute("aria-expanded"), null);
+    assert.equal(reports, 0, "completion alone does not load a report");
+    await surface.getByRole("button", { name: "Inspect subagent call" }).press("Enter");
+    const inspector = page.getByRole("dialog", { name: "Tool call details" });
+    await inspector.getByText(/Second line of the child report/).waitFor();
+    assert.equal(reports, 1);
+    await page.keyboard.press("Escape");
+    await inspector.waitFor({ state: "hidden" });
     const cost = page.locator(".subagent-cost").getByRole("button");
     assert.match((await cost.getAttribute("aria-label")) ?? "", /\$0\.30/);
     await cost.click();
@@ -263,20 +268,24 @@ void describe("subagent title", { concurrency: 2 }, () => {
     });
     await page.route(reportUrl, (route) => {
       reports++;
-      return route.fulfill({ json: { output: "No eligible model", truncated: false } });
+      return route.fulfill({
+        json: { input: "{}", output: "No eligible model", truncated: false },
+      });
     });
     await page.goto(`${url}?failed`);
     const surface = page.locator(".subagent-surface"),
       preview = page.locator(".subagent-preview");
-    await preview.getByText("No eligible model", { exact: false }).waitFor();
+    await preview.getByText("Failed", { exact: true }).waitFor();
     assert.equal(await surface.getAttribute("data-subagent-state"), "failed");
-    assert.ok(reports > 0);
-    assert.equal(await page.locator(".subagent-report").count(), 0);
-    assert.match(await preview.innerText(), /^Failed:/);
+    assert.equal(reports, 0);
     await page.getByText("End of transcript").scrollIntoViewIfNeeded();
     await page.clock.runFor(500);
     await surface.scrollIntoViewIfNeeded();
     await page.clock.runFor(6_000);
+    await surface.getByRole("button", { name: "Inspect subagent call" }).press("Enter");
+    const inspector = page.getByRole("dialog", { name: "Tool call details" });
+    await inspector.getByText("No eligible model", { exact: true }).waitFor();
+    assert.equal(reports, 1);
     assert.equal(reads, 0);
   });
 
@@ -397,9 +406,11 @@ void describe("subagent title", { concurrency: 2 }, () => {
     await page.locator(".subagent-cost button").click();
     await page.getByRole("dialog", { name: "Subagent cost breakdown" }).waitFor();
     await page.keyboard.press("Escape");
-    await inspect.focus();
-    await page.keyboard.press("Enter");
+    await title.focus();
+    await page.keyboard.press("Shift+Tab");
     await inspector.waitFor();
+    assert.equal(await inspect.getAttribute("aria-expanded"), "true");
+    await page.keyboard.press("Enter");
     await page.keyboard.press("Tab");
     assert.equal(
       await inspector

@@ -52,13 +52,11 @@ export function InlineMarkdownPreview({
   markdown,
   blocks,
   limit,
-  truncated = false,
   includeImageAlt = false,
 }: {
   markdown?: TranscriptMarkdown | null;
   blocks?: readonly TranscriptMarkdown[] | null;
   limit: number;
-  truncated?: boolean;
   includeImageAlt?: boolean;
 }) {
   const source = blocks ?? (markdown ? [markdown] : []);
@@ -91,7 +89,7 @@ export function InlineMarkdownPreview({
   return (
     <>
       {pieces}
-      {truncated || didTruncate ? "…" : ""}
+      {didTruncate ? "…" : ""}
     </>
   );
 }

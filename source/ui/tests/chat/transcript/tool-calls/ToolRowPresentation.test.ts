@@ -4,7 +4,6 @@ import type { TranscriptToolFacts } from "../../../../sessions/transcript/Messag
 import {
   commandArguments,
   formatElapsedTime,
-  isToolCallFailed,
   toolCallDisplay,
   toolElapsedMilliseconds,
   toolRowStatus,
@@ -32,16 +31,6 @@ void test("formats elapsed time at the five-second threshold in whole units", ()
   assert.equal(formatElapsedTime(86_400_000), "1d");
   assert.equal(formatElapsedTime(93_600_000), "1d 2h");
   assert.equal(formatElapsedTime(Number.NaN), null);
-});
-
-void test("marks only started, non-interrupted tool errors as failures", () => {
-  assert.equal(isToolCallFailed({ outcome: "failed", started: true, interrupted: false }), true);
-  assert.equal(isToolCallFailed({ outcome: "failed", started: false, interrupted: false }), false);
-  assert.equal(isToolCallFailed({ outcome: "failed", started: true, interrupted: true }), false);
-  assert.equal(
-    isToolCallFailed({ outcome: "completed", started: true, interrupted: false }),
-    false,
-  );
 });
 
 void test("classifies tool lifecycle with interruption and outcome precedence", () => {

@@ -81,11 +81,10 @@
 }
 
 .tool-row-detail {
-  --streaming-text-color: var(--text-faint, #6e6e6e);
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  color: var(--streaming-text-color);
+  color: var(--text-faint, #6e6e6e);
   text-overflow: ellipsis;
 }
 
@@ -100,7 +99,7 @@
   cursor: default;
 }
 
-.tool-row.is-call-row:not(.is-draft):is(:hover, [data-inspection-open="true"]) {
+.tool-row.is-call-row:not(.is-draft):is(:hover, :has(> .tool-row-icon[aria-expanded="true"])) {
   background: #1c1c1c;
 }
 
@@ -156,13 +155,12 @@ button.tool-row-icon:hover {
   }
 }
 
-.tool-call-motion {
+[data-streaming-draft] {
   position: relative;
   display: flow-root;
 }
 
 .tool-row-draft-preview {
-  --streaming-text-color: var(--text-secondary);
   max-height: 148px;
   margin-left: 26px;
   padding-left: 10px;
@@ -176,41 +174,12 @@ button.tool-row-icon:hover {
   mask-image: linear-gradient(to bottom, transparent, black 18px);
 }
 
-.tool-call-motion > [data-live-height-outgoing] {
-  position: absolute;
-  inset-inline: 0;
-  pointer-events: none;
-}
-
-.tool-call-motion:has(
-    > [data-live-height-content] > .tool-row-draft-preview[data-continue-batch="true"],
-    > [data-live-height-outgoing][data-continue-batch="true"]
-  )::before {
+[data-streaming-draft]:has(> .tool-row-draft-preview[data-continue-batch="true"])::before {
   position: absolute;
   inset: 26px auto 0 1px;
   width: 1px;
   background: var(--tool-rail);
   content: "";
-}
-
-:where(:root:not([data-reduced-motion])) {
-  .tool-row-flash {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background: #262626;
-    pointer-events: none;
-    animation: tool-row-flash 400ms ease-out forwards;
-  }
-}
-
-@keyframes tool-row-flash {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
 }
 
 .tool-row-draft-preview-content {
@@ -228,8 +197,7 @@ button.tool-row-icon:hover {
 }
 
 .tool-row-draft-added {
-  --streaming-text-color: #c3d6bf;
-  color: var(--streaming-text-color);
+  color: #c3d6bf;
 }
 
 .tool-row-draft-removed {
@@ -330,7 +298,6 @@ button.tool-row-icon:hover {
 }
 
 .tool-row-arguments {
-  --streaming-text-color: var(--text-secondary);
-  color: var(--streaming-text-color);
+  color: var(--text-secondary);
   font-weight: 400;
 }

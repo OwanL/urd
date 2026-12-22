@@ -1,4 +1,4 @@
-import { Fragment, type RefObject } from "preact";
+import { Fragment } from "preact";
 import type { TranscriptMarkdown } from "../../../sessions/transcript/TranscriptProtocol.ts";
 import type { ToolCallTranscript } from "../../../sessions/transcript/Messages.ts";
 import { QuestionMarkdown } from "../../ask-user/QuestionMarkdown.tsx";
@@ -7,8 +7,6 @@ import type { ToolInspectionPresentation } from "./ToolInspectionPresentation.ts
 
 interface Props {
   presentation: ToolInspectionPresentation;
-  outputRow: RefObject<HTMLDivElement | null>;
-  outputRoot: RefObject<HTMLElement | null>;
   outputMarkdown?: readonly TranscriptMarkdown[] | null;
   askUserMarkdown?: ToolCallTranscript["askUserMarkdown"];
   raw: boolean;
@@ -16,8 +14,6 @@ interface Props {
 
 export function ToolInspectionArtifacts({
   presentation: p,
-  outputRow,
-  outputRoot,
   outputMarkdown,
   askUserMarkdown,
   raw,
@@ -37,27 +33,15 @@ export function ToolInspectionArtifacts({
     .join(" ");
   const showMarkdown = p.kind === "agent" && !raw && Boolean(outputMarkdown?.length);
   const output = (
-    <div class="tool-inspection-output" ref={outputRow} data-live-height-output>
+    <div class="tool-inspection-output">
       {showMarkdown ? (
-        <div
-          ref={(node) => {
-            outputRoot.current = node;
-          }}
-          class={`${outputClass} tool-inspection-markdown`}
-        >
+        <div class={`${outputClass} tool-inspection-markdown`}>
           {outputMarkdown!.map((markdown, index) => (
             <MarkdownContent key={index} markdown={markdown} renderImage={() => null} />
           ))}
         </div>
       ) : (
-        <pre
-          ref={(node) => {
-            outputRoot.current = node;
-          }}
-          class={outputClass}
-        >
-          {outputText}
-        </pre>
+        <pre class={outputClass}>{outputText}</pre>
       )}
     </div>
   );
@@ -139,39 +123,6 @@ export function ToolInspectionArtifacts({
             </div>
           )}
           {(p.danger || p.output === null) && output}
-        </>
-      )}
-      {p.kind === "web_search" && (
-        <>
-          <div class="tool-artifact-label">
-            <span>{p.query}</span>
-            <span>{p.results.length + p.omitted} results</span>
-          </div>
-          {p.warning && (
-            <p class="tool-artifact-warning" role="status">
-              {p.warning}
-            </p>
-          )}
-          <div class="tool-artifact-results">
-            {p.results.map((result, i) => (
-              <div class="tool-artifact-result" key={i}>
-                <div>{result.title}</div>
-                <small>{result.hostname}</small>
-                <p>{result.snippet}</p>
-              </div>
-            ))}
-            {p.omitted > 0 && <div class="tool-artifact-omitted">+{p.omitted} more</div>}
-          </div>
-          {!p.results.length && output}
-        </>
-      )}
-      {p.kind === "web_read" && (
-        <>
-          <div class="tool-artifact-label">
-            <span>{p.title}</span>
-            <span>{p.finalUrl}</span>
-          </div>
-          <div class="tool-artifact-excerpt">{p.excerpt}</div>
         </>
       )}
       {p.kind === "browser" && (

@@ -2,16 +2,15 @@ import { createContext, type ComponentChildren } from "preact";
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Popover } from "../../../controls/Popover.tsx";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
-import type { InspectionSource, InspectionTarget, Preview } from "./ToolRowInteractionTypes.ts";
+import type { InspectionSource, InspectionTarget } from "./ToolRowInteractionTypes.ts";
 import { ToolInspection } from "./ToolInspection.tsx";
-import { useToolPreview } from "./useToolPreview.ts";
 import { isToolAnchorVisible, useToolAnchorVisibility } from "./useToolAnchorVisibility.ts";
 import "./tool-row-interactions.css";
 
 interface ToolRowInteractionContext {
   readonly openInspection: (
     anchor: HTMLElement,
-    activation: "hover" | "focus" | "touch" | "click",
+    activation: "hover" | "focus" | "click",
     point?: { readonly x: number; readonly y: number },
   ) => void;
   readonly registerInspection: (anchor: HTMLElement, source: InspectionSource) => () => void;
@@ -53,7 +52,6 @@ export function ToolRowInteractionsProvider({
   scope.current = { historyRevision, enabled, root };
   const sources = useRef(new Map<HTMLElement, InspectionSource>());
   const inspectionSyncQueued = useRef(false);
-  const [preview, setPreview] = useState<Preview | null>(null);
   const nextId = useRef(0);
   const closeTimer = useRef<number | undefined>(undefined);
   const popoverHoveredRef = useRef(false);
@@ -118,7 +116,6 @@ export function ToolRowInteractionsProvider({
     popoverFocusedRef.current = false;
     activeRef.current = null;
     setActive(null);
-    setPreview(null);
   }, [clearTimers]);
 
   const syncInspection = useCallback(() => {
@@ -146,7 +143,7 @@ export function ToolRowInteractionsProvider({
               popoverHoveredRef.current ||
               popoverFocusedRef.current ||
               node === document.activeElement ||
-              current.touchOpen),
+              current.pinned),
         );
         if (!replacement) {
           dismiss();
@@ -196,7 +193,7 @@ export function ToolRowInteractionsProvider({
   const openInspection = useCallback(
     (
       anchor: HTMLElement,
-      activation: "hover" | "focus" | "touch" | "click",
+      activation: "hover" | "focus" | "click",
       point?: { readonly x: number; readonly y: number },
     ) => {
       const view = scope.current;
@@ -219,7 +216,7 @@ export function ToolRowInteractionsProvider({
         if (
           dismissedHover.current === anchor ||
           suppressHoverAt.current !== null ||
-          current?.touchOpen ||
+          current?.pinned ||
           popoverHoveredRef.current ||
           popoverFocusedRef.current
         )
@@ -227,11 +224,11 @@ export function ToolRowInteractionsProvider({
       }
       clearTimers();
       const focusOpen = activation === "focus";
-      const touchOpen = activation === "touch" || activation === "click";
+      const pinned = activation === "click";
       if (current?.anchor === anchor) {
-        if (activation === "click" && current.touchOpen) dismiss();
-        else if (touchOpen || (focusOpen && !current.focusOpen)) {
-          const updated = { ...current, touchOpen: touchOpen || current.touchOpen, focusOpen };
+        if (pinned && current.pinned) dismiss();
+        else if (pinned || (focusOpen && !current.focusOpen)) {
+          const updated = { ...current, pinned: pinned || current.pinned, focusOpen };
           activeRef.current = updated;
           setActive(updated);
         }
@@ -242,14 +239,13 @@ export function ToolRowInteractionsProvider({
         id: ++nextId.current,
         anchor,
         historyRevision: view.historyRevision,
-        touchOpen,
+        pinned,
         focusOpen,
       };
       popoverHoveredRef.current = false;
       popoverFocusedRef.current = false;
       activeRef.current = next;
       setActive(next);
-      setPreview(null);
     },
     [clearTimers, dismiss],
   );
@@ -267,7 +263,7 @@ export function ToolRowInteractionsProvider({
         !(current.focusOpen && current.anchor.matches(":focus-visible")) &&
         !popoverHoveredRef.current &&
         !popoverFocusedRef.current &&
-        !current.touchOpen
+        !current.pinned
       )
         dismiss();
     }, 220);
@@ -316,7 +312,6 @@ export function ToolRowInteractionsProvider({
     [clearTimers],
   );
 
-  useToolPreview(active, activeRef, client, sessionId, setPreview);
   useToolAnchorVisibility(active, activeRef, root, dismiss);
 
   return (
@@ -352,7 +347,6 @@ export function ToolRowInteractionsProvider({
             client={client}
             sessionId={sessionId}
             active={active}
-            shownPreview={preview?.id === active.id ? preview : null}
             onFocusIn={() => {
               popoverFocusedRef.current = true;
               clearTimers();

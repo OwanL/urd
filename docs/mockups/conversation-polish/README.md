@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Review paused.** The owner chose [A · Current](#thread--keep-current) over Thread. Keep the existing conversation. No open decision or implementation work.
+**Resume here: [choosing a model](#7--choosing-a-model).** Compare A · Current with B · Fixed details. Preview only. Wait for the owner’s decision before changing the shared picker. Leave the conversation and closed composer alone.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -155,6 +155,16 @@ The owner rejected B. Readers can scroll back when they want to. A separate retu
 
 The owner chose B. A [browser test](../../../source/ui/tests/browser/TranscriptTables.browser.ts) caught the broken number before the fix. The production table matched the preview pixel for pixel at 390px and both ends of the scroll at 335px. Checked six examples at seven widths from 320px to 1200px with [scripted replies](../../../source/ui/tests/browser/TranscriptHost.ts) in Chromium, including a long filename, a streaming 45-row split table, draft retention, keyboard scrolling and no sideways overflow in the surrounding chat. Simulated touch at 335px reached the last column and returned without moving the chat. Checked forced colours. UI checks, unit tests, the full browser suite and the production UI build passed. No physical phone test.
 
+## 7 · Choosing a model
+
+[390px sidebar](picker.png) · [900px window](picker-wide.png). Same conversation and opening scroll position in the style lab at `a60148e0`, using a synthetic catalogue and illustrative rates. GPT-5.4 is selected. The highlight and prices follow Claude Opus 4.5 without changing that selection.
+
+In A the [price card](../../../source/ui/providers/models/ModelDetails.tsx) sits beside the list where there’s room. At 390px it covers the names of GPT-5.3 and DeepSeek V3.2. B borrows [Raycast’s stable detail area](https://developers.raycast.com/api-reference/user-interface/list#list.item.detail), but puts it below the list, not to the right. Moving Hidden to the search row leaves room for ten full rows in both examples. The trade-off is a larger open picker (362 × 432px instead of 340 × 400px) even when prices aren’t needed.
+
+[Zed distinguishes providers for the same model](https://zed.dev/docs/ai/agent-panel#changing-models) with logos. A logo alone wouldn’t distinguish the two [OpenAI routes](../../../source/ui/providers/ProviderLabel.ts). B keeps provider names in a right-aligned column and qualifies the conflicting GPT-5.4 rows as **OpenAI API** and **OpenAI · ChatGPT**. The check stays on the selection as the highlight moves. No changes to model ordering or the closed composer.
+
+Checked the preview in Chromium at 335, 390, 456 and 900px. Hover and arrow navigation kept focus in search. Tried filtering, no results, hidden choices and Escape. Simulated touch at 335 and 390px dismissed the picker and selected a different model on tap. No physical phone, live provider, saved preferences or settings-page test.
+
 ## Cases
 
 | Case | What to try | What to judge |
@@ -170,7 +180,7 @@ The owner chose B. A [browser test](../../../source/ui/tests/browser/TranscriptT
 | **Reading after an interruption** | **Agreed: keep [A · current](reading-return.png).** Back to reading was a preview only. | Readers can scroll back after answering. |
 | **Comparing values in replies** | **Agreed and shipped in source: [B · Fit columns to content](table-comparison.png).** | Keep numbers readable even if the [table needs to scroll sideways](table-scroll.png). |
 | **Hierarchy and identity** | **Agreed: keep A · Current.** [Thread](#thread--keep-current) rejected. | No production changes. |
-| **Secondary surfaces** | Carry an agreed direction into menus and settings later. | Don’t start another control-by-control review. |
+| **7 · Secondary surfaces** | [Model picker](#7--choosing-a-model) · preview only. | Can you compare connection, rates and image support without covering other choices? |
 
 ## Preview and verification
 

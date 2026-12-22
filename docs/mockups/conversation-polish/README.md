@@ -1,6 +1,6 @@
 # Conversation polish — working plan
 
-**Resume here: [Thread](#thread--preview).** Compare the current conversation with one typographic direction. Does the drawing belong in the work indicator, or is the hierarchy stronger on its own? Preview only.
+**Review paused.** The owner chose [A · Current](#thread--keep-current) over Thread. Keep the existing conversation. No open decision or implementation work.
 
 **Aim:** the calm of a writing app with the density and responsiveness of a developer tool. Keep tabs, conversation and composer. Make the answer easy to read, decisions easy to spot and work easy to inspect without permanently displaying it. Refine Urd, don't turn it into an IDE.
 
@@ -22,7 +22,9 @@
 
 **Agreed: the hierarchy changes with the job.** While agents run, their separate cards should dominate, even over progress messages. On successful completion, [work folds away](../../features/transcript.md#work-and-replies) and the final answer leads. Don’t make the cards quieter to solve a reading problem. The owner wants a stronger type system and is open to art that serves a purpose. The [moving backgrounds](../style-lab.md#background-only) didn’t earn their space.
 
-### Thread · preview
+### Thread · keep current
+
+**Rejected.** Keep A in full, including the typography, position of the model and work details, questions, agent cards and activity indicator. The owner did not select the restyling without the drawing either. The study below is a record, not a proposal to implement.
 
 [A · Current and B · Thread](thread-reply.png) · [Short replies](thread-ordinary.png) · [Narrow technical answer](thread-tech.png) · [Four agents](thread-agents.png) · [Pending question](thread-question.png) · [Same run completed](thread-done.png)
 
@@ -167,7 +169,7 @@ The owner chose B. A [browser test](../../../source/ui/tests/browser/TranscriptT
 | **6 · Subagents** | **Agreed: keep [A · separate cards](parallel-cards.png).** [Grouped rows](parallel-grouped.png) were previewed only. | Can you read the request, progress and pending question together? Keep activity inspectable, preserve reading position and distinguish work from questions for the user. |
 | **Reading after an interruption** | **Agreed: keep [A · current](reading-return.png).** Back to reading was a preview only. | Readers can scroll back after answering. |
 | **Comparing values in replies** | **Agreed and shipped in source: [B · Fit columns to content](table-comparison.png).** | Keep numbers readable even if the [table needs to scroll sideways](table-scroll.png). |
-| **Hierarchy and identity** | [Thread](#thread--preview) · preview only. | Does the drawing add meaning without getting in the way? |
+| **Hierarchy and identity** | **Agreed: keep A · Current.** [Thread](#thread--keep-current) rejected. | No production changes. |
 | **Secondary surfaces** | Carry an agreed direction into menus and settings later. | Don’t start another control-by-control review. |
 
 ## Preview and verification

@@ -107,7 +107,6 @@ void test("provider settings and picker share automatic catalog discovery and al
   retry.resolve();
   await page.getByText("New Model", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Back to providers" }).click();
   await page.getByRole("button", { name: "two", exact: true }).click();
   await page.getByText("Advanced", { exact: true }).click();
   await settings.getByText("No models available.", { exact: true }).waitFor();

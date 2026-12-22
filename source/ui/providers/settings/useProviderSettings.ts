@@ -2,6 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import type { ProviderClient } from "../ProviderClient.ts";
 import { ProviderSettingsController } from "./ProviderSettingsController.ts";
 
+type ProviderPanel =
+  | { kind: "overview" }
+  | { kind: "connection"; id: string }
+  | { kind: "chooser" | "custom"; withoutCredentials?: boolean };
+
 // Parent keeps this hook mounted when the settings view is closed.
 export function useProviderSettings(
   client: ProviderClient,
@@ -26,6 +31,8 @@ export function useProviderSettings(
       ),
     [client, offerProviderBuckets],
   );
+  const [panel, setPanel] = useState<ProviderPanel>();
+  const creating = useRef<ReadonlySet<string> | null>(null);
   const [, render] = useState(0);
   const previousConfigurationRevision = useRef(profileConfigurationRevision);
 
@@ -55,6 +62,9 @@ export function useProviderSettings(
   return {
     ...controller.snapshot,
     active,
+    panel,
+    setPanel,
+    creating,
     discovery: client.catalogDiscovery,
     profileSecrets: client.profileSecrets,
     actions: controller,

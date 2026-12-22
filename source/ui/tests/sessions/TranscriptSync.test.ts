@@ -837,7 +837,6 @@ void test("Transcript handoff holds only the displayed facts and confirms revisi
     assert.equal(sync.read("first").sessionFacts, "unconfirmed", "disconnect ends the hold");
 
     sync.select({ session: "second", stream: "resumed", displayed: "first" });
-    assert.equal(watch().retainedBlocks, undefined, "different sessions cannot share client pins");
     sync.receive("transcriptSnapshot", frame(1), 100);
     apply("second");
     sync.select({ session: "second", stream: "resumed", displayed: "second" });
@@ -855,12 +854,8 @@ void test("Transcript handoff holds only the displayed facts and confirms revisi
       "unconfirmed",
       "revealing another chat ends the hold",
     );
-    assert.deepEqual(watch().retainedBlocks, {
-      historyRevision: 0,
-      formatterVersion: 2,
-      blocks: [version(block)],
-    });
-    const fresh = { ...board(frame(1), version(block)), epoch: "fresh" };
+    assert.ok(!("retainedBlocks" in watch()));
+    const fresh = { ...board(frame(1), body(1)), epoch: "fresh" };
     sync.receive("transcriptSnapshot", { ...fresh, partIndex: 0, partCount: 2 }, 100);
     assert.equal(sync.read("first").current, false);
     sync.receive(
@@ -873,9 +868,11 @@ void test("Transcript handoff holds only the displayed facts and confirms revisi
       },
       100,
     );
+    assert.equal(sync.read("first").ready?.window, retained);
+    assert.equal(sync.read("first").current, false);
+    assert.equal(sync.read("first").staging?.cursor.epoch, "fresh");
+    apply("first");
     assert.equal(sync.read("first").ready?.cursor.epoch, "fresh");
-    assert.equal(sync.read("first").ready?.window, retained, "unchanged layout needs no restaging");
-    assert.equal(sync.read("first").staging, null);
     assert.equal(sync.read("first").current, true);
   } finally {
     sync.select({ session: null, stream: null });
@@ -903,11 +900,11 @@ void test("an explicit jump to latest measures its position even with the same b
     );
     sync.seek("chat", { kind: "tail" });
     assert.equal(watch().target.kind, "tail");
-    sync.receive("transcriptSnapshot", board(frame(1), version(block)), 100);
+    sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
     const staged = sync.read("chat").staging?.window;
     assert.ok(staged);
     assert.notEqual(staged, before);
-    assert.equal(staged.blocks[0], before.blocks[0]);
+    assert.deepEqual(staged.blocks[0], before.blocks[0]);
     assert.equal(sync.read("chat").seekingLatest, true);
 
     apply("chat");
@@ -918,7 +915,7 @@ void test("an explicit jump to latest measures its position even with the same b
   }
 });
 
-void test("Transcript stages fresh row facts and misses together, preserving exact reused bodies", () => {
+void test("Transcript stages the entire fresh snapshot while displaying the previous board", () => {
   const { sync, frame, apply } = fixture();
   const block = body(1);
   const miss = body(2, "new");
@@ -928,12 +925,12 @@ void test("Transcript stages fresh row facts and misses together, preserving exa
     apply("chat");
     const retained = sync.read("chat").ready;
     sync.select({ session: "chat", stream: "two" });
-    const update = board(frame(1), version(block), miss);
+    const update = board(frame(1), body(1), miss);
     sync.receive("transcriptSnapshot", { ...update, rowStamp: nextStamp }, 100);
     assert.equal(sync.read("chat").ready, retained);
-    assert.equal(sync.read("chat").staging?.window?.blocks[0], block);
+    assert.equal(sync.read("chat").staging?.window?.blocks[0], update.window.blocks[0]);
     assert.equal(sync.read("chat").staging?.window?.blocks[1], miss);
-    assert.ok((sync.read("chat").staging?.bytes ?? 0) > 100 * 6, "charge reused body bytes");
+    assert.equal(sync.read("chat").staging?.bytes, 100 * 6);
     apply("chat");
     assert.equal(sync.read("chat").current, true);
   } finally {
@@ -941,45 +938,25 @@ void test("Transcript stages fresh row facts and misses together, preserving exa
   }
 });
 
-void test("Transcript rejects missing, stale and unadvertised references and retries once body-only", () => {
-  for (const variant of ["unknown", "stamp", "formatter", "revision"] as const) {
-    const { sync, watch, frame, apply } = fixture();
-    const block = body(1);
-    try {
-      sync.select({ session: "chat", stream: "one" });
-      sync.receive("transcriptSnapshot", board(frame(1), block), 100);
-      apply("chat");
-      sync.select({ session: "chat", stream: "two" });
-      const request = watch();
-      const hit = variant === "unknown" ? body(2) : variant === "stamp" ? body(1, "wrong") : block;
-      const next = board(frame(1), version(hit));
-      const formatterVersion = variant === "formatter" ? 3 : next.formatterVersion;
-      const historyRevision = variant === "revision" ? 1 : next.historyRevision;
-      sync.receive(
-        "transcriptSnapshot",
-        {
-          ...next,
-          formatterVersion,
-          historyRevision,
-          window: {
-            ...next.window,
-            formatterVersion,
-            state: { ...next.window.state, historyRevision },
-          },
-        },
-        100,
-      );
-      assert.notEqual(watch().requestId, request.requestId, variant);
-      assert.equal(watch().retainedBlocks, undefined, variant);
-      assert.equal(sync.read("chat").staging, null, variant);
-      assert.equal(sync.read("chat").current, false, variant);
-      const repair = watch();
-      sync.receive("transcriptSnapshot", board(frame(1), version(block)), 100);
-      assert.equal(watch().requestId, repair.requestId, variant);
-      assert.match(sync.read("chat").error ?? "", /exact transcript block body/, variant);
-    } finally {
-      sync.select({ session: null, stream: null });
-    }
+void test("Transcript rejects bodyless snapshots even when the displayed board matches", () => {
+  const { sync, watch, frame, apply } = fixture();
+  try {
+    sync.select({ session: "chat", stream: "one" });
+    sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
+    apply("chat");
+    sync.select({ session: "chat", stream: "two" });
+    const request = watch();
+    const missing = { id: "row-1", contentStamp: "stable" } as TranscriptBlock;
+    sync.receive("transcriptSnapshot", board(frame(1), missing), 100);
+    assert.notEqual(watch().requestId, request.requestId);
+    assert.equal(sync.read("chat").staging, null);
+    assert.equal(sync.read("chat").current, false);
+    const repair = watch();
+    sync.receive("transcriptSnapshot", board(frame(1), missing), 100);
+    assert.equal(watch(), repair);
+    assert.match(sync.read("chat").error ?? "", /Invalid transcript layout block/);
+  } finally {
+    sync.select({ session: null, stream: null });
   }
 });
 
@@ -998,7 +975,7 @@ void test("Transcript failed retained layout waits for and measures the authorit
     assert.equal(sync.canApply("chat", retained), false);
     assert.equal(sync.read("chat").error, null);
     assert.equal(watch(), request);
-    sync.receive("transcriptSnapshot", board(frame(1), version(block)), 100);
+    sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
     assert.notEqual(sync.read("chat").staging?.window, retained);
     apply("chat");
     assert.equal(sync.read("chat").current, true);
@@ -1035,7 +1012,7 @@ void test("Transcript hidden-budget eviction drops old bodies and stops the watc
     assert.ok(sync.read("recent").ready);
     assert.equal(sync.read("recent").current, false);
     sync.select({ session: "old", stream: "resumed", displayed: "recent" });
-    assert.equal(watch().retainedBlocks, undefined);
+    assert.equal(sync.read("old").ready, null);
   } finally {
     sync.select({ session: null, stream: null });
   }
@@ -1082,7 +1059,7 @@ void test("row splices replace mutable facts independently of blocks and reject 
   }
 });
 
-void test("Transcript admission counts shared warm and spliced bodies once but retains their settled cost", () => {
+void test("Transcript admission counts shared spliced bodies once but retains their settled cost", () => {
   const { sync, frame, apply, watch } = fixture();
   const source = { start: 0, end: 1_300_000 };
   const block = {
@@ -1117,10 +1094,10 @@ void test("Transcript admission counts shared warm and spliced bodies once but r
   };
   try {
     sync.select({ session: "chat", stream: "one" });
-    receiveParts("transcriptSnapshot", board(frame(1), block));
+    receiveParts("transcriptSnapshot", board(frame(1), { ...block }));
     apply("chat");
     sync.select({ session: "chat", stream: "two" });
-    receiveParts("transcriptSnapshot", { ...board(frame(1), version(block)), rowStamp: nextStamp });
+    receiveParts("transcriptSnapshot", { ...board(frame(1), block), rowStamp: nextStamp });
     assert.ok(sync.read("chat").staging);
     const request = watch();
     const delta = { ...board(frame(2)), replaceRange: { start: 1, deleteCount: 0 } };
@@ -1506,10 +1483,6 @@ void test("coverage exhaustion preserves the ready board and is distinct from a 
 
 function body(entryOrder: number, contentStamp = "stable"): TranscriptBlock {
   return { id: `row-${entryOrder}`, contentStamp, entryOrder, kind: "user" };
-}
-
-function version({ id, contentStamp }: TranscriptBlock) {
-  return { id, contentStamp };
 }
 
 function row(entryOrder: number): TranscriptRow {

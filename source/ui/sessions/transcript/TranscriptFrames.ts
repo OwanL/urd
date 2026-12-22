@@ -2,7 +2,6 @@ import {
   isCounter,
   maximumViewportBlocks,
   type TranscriptBlock,
-  type TranscriptBlockVersion,
   type TranscriptFrame,
   type TranscriptReplaceRange,
   type TranscriptRow,
@@ -25,7 +24,6 @@ export interface TranscriptBatch {
   readonly reused: readonly TranscriptRecord[];
 }
 
-type BlockPin = ReadonlyMap<string, TranscriptBlock>;
 const recordBytes = new WeakMap<TranscriptRecord, number>();
 
 export class TranscriptFrames {
@@ -49,7 +47,6 @@ export class TranscriptFrames {
     characters: number,
     snapshot: boolean,
     previous: TranscriptWindow | null,
-    pins: BlockPin | null,
   ): TranscriptBatch | null {
     const index = frame.partIndex ?? 0;
     const count = frame.partCount ?? 1;
@@ -84,7 +81,7 @@ export class TranscriptFrames {
         hasDrafts = true;
         drafts.push(...part.drafts);
       }
-      const window = this.resolveWindow(metadata, snapshot, previous, pins);
+      const window = this.resolveWindow(metadata, snapshot, previous);
       return {
         frame: hasDrafts ? { ...metadata, drafts } : metadata,
         window,
@@ -100,7 +97,6 @@ export class TranscriptFrames {
     frame: TranscriptFrame,
     snapshot: boolean,
     previous: TranscriptWindow | null,
-    pins: BlockPin | null,
   ): TranscriptWindow | null {
     const base = frame.window;
     const range = frame.replaceRange;
@@ -142,25 +138,15 @@ export class TranscriptFrames {
       )
         throw new Error("Inconsistent transcript viewport.");
       rows.push(...page.rows);
-      for (const block of page.blocks as (TranscriptBlock | TranscriptBlockVersion)[]) {
-        if (!validVersion(block)) throw new Error("Invalid transcript block version.");
-        if ("kind" in block) {
-          if (
-            !isCounter(block.entryOrder) ||
-            !isLayoutBlock(block) ||
-            block.markdown?.values.some((value) => "key" in value && value.key != null)
-          )
-            throw new Error("Invalid transcript layout block.");
-          blocks.push(block);
-        } else {
-          if (!snapshot || "entryOrder" in block || "markdown" in block)
-            throw new Error("An update omitted a transcript block body.");
-          const retained = pins?.get(block.id);
-          if (!retained || retained.contentStamp !== block.contentStamp)
-            throw new Error("An exact transcript block body is missing.");
-          this.retain(retained);
-          blocks.push(retained);
-        }
+      for (const block of page.blocks as TranscriptBlock[]) {
+        if (
+          !validVersion(block) ||
+          !isCounter(block.entryOrder) ||
+          !isLayoutBlock(block) ||
+          block.markdown?.values.some((value) => "key" in value && value.key != null)
+        )
+          throw new Error("Invalid transcript layout block.");
+        blocks.push(block);
       }
     }
 
@@ -259,7 +245,7 @@ export function retainedBytes(record: TranscriptRecord): number {
   return recordBytes.get(record) ?? 0;
 }
 
-function validVersion(block: TranscriptBlockVersion): boolean {
+function validVersion(block: TranscriptBlock): boolean {
   return (
     typeof block?.id === "string" &&
     block.id.length > 0 &&

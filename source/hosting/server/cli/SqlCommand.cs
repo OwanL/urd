@@ -4,10 +4,10 @@ namespace Urd.Server;
 
 internal static class SqlCommand {
   internal const string Help = """
-      Usage: urd sql [--cache | --instructions] [--tables | --schema [table] | <query>] [--data-root <absolute directory>]
+      Usage: urd sql [--instructions] [--tables | --schema [table] | <query>] [--data-root <absolute directory>]
       Read one SQLite query from an argument or redirected stdin. Requires a running profile.
-      Default: profile history and settings. --cache: transcript rendering. --instructions: indexed paths.
-      Caches are unavailable until Urd creates them. Use --tables or --schema [table] with either selector.
+      Default: profile history and settings. --instructions: indexed paths.
+      The index is unavailable until Urd creates it. Use --tables or --schema [table] with either database.
       JSON: version, columns, rows. Blobs use {"base64":"…"}. Limits: 16 KiB request, 64 KiB reply, 500 rows.
       Raw data includes other chats and stored credentials, possibly plaintext. Nothing is decrypted.
       Bash inputs and results can enter chat history and model context. Select only the fields you need.
@@ -16,7 +16,6 @@ internal static class SqlCommand {
       urd sql --schema execution_tools
       urd sql 'SELECT session_id, title FROM session_creation LEFT JOIN session_prepass_title USING (session_id) ORDER BY ordinal DESC LIMIT 10'
       urd sql 'SELECT name, error FROM execution_tools WHERE error IS NOT NULL ORDER BY ended_at DESC LIMIT 5'
-      urd sql --cache 'SELECT count(*) AS packs FROM packs'
       urd sql --instructions 'SELECT count(*) AS paths FROM resource_paths'
 
       In Urd Bash, sql defaults to the invoking profile. Quote the query so SQLite binds $session
@@ -49,8 +48,8 @@ internal static class SqlCommand {
       return Fail("Profile SQL is unavailable on this platform.", 1);
 
     string target = "profile";
-    if (args is ["--cache" or "--instructions", ..]) {
-      target = args[0][2..];
+    if (args is ["--instructions", ..]) {
+      target = "instructions";
       args = args[1..];
     }
     if (input is not null) {

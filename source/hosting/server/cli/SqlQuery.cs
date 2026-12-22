@@ -3,7 +3,6 @@ using System.Text.Unicode;
 using Microsoft.Data.Sqlite;
 using SQLitePCL;
 using Urd.Core.Context;
-using Urd.Core.TranscriptProjection;
 using static SQLitePCL.raw;
 
 namespace Urd.Server;
@@ -19,12 +18,11 @@ internal static class SqlQuery {
   internal static byte[] Run(string databasePath, string target, string query, string session, string table) {
     string? path = target switch {
       "profile" => databasePath,
-      "cache" => TranscriptProjectionReader.CachePath(databasePath),
       "instructions" => InstructionResourceCatalogIndex.GetPath(databasePath),
       _ => null
     };
     if (path is null)
-      return Error("Unknown SQL database. Use the profile, --cache or --instructions.");
+      return Error("Unknown SQL database. Use the profile or --instructions.");
     if (!File.Exists(path))
       return Error($"The {target} database is unavailable. SQL does not create databases.");
     if (string.IsNullOrWhiteSpace(query) || query.Contains('\0'))
@@ -40,8 +38,6 @@ internal static class SqlQuery {
       using var setup = connection.CreateCommand();
       setup.CommandText = "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA user_version;";
       long version = (long)setup.ExecuteScalar()!;
-      if (target == "cache")
-        version = TranscriptProjectionReader.FormatterVersion;
       sqlite3 db = connection.Handle!;
       long started = Environment.TickCount64;
       sqlite3_progress_handler(db, 1000, _ => Environment.TickCount64 - started >= 750 ? 1 : 0, null);

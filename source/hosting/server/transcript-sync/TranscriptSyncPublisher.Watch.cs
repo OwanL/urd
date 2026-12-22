@@ -130,9 +130,7 @@ internal sealed partial class TranscriptSyncPublisher {
       cursor = cursor with { Sequence = baseline + 1 };
       TranscriptViewportUpdate? update = null;
       if (last is null)
-        update = TranscriptViewportUpdate.Snapshot(viewport!, versions,
-            watch.Request.RetainedBlocks is { } retained && retained.HistoryRevision == source.HistoryRevision
-                && retained.FormatterVersion == formatter ? retained.Blocks : null);
+        update = TranscriptViewportUpdate.Snapshot(viewport!, versions);
       else if (windowChanged)
         update = TranscriptViewportUpdate.Replace(viewport!, versions, last.Versions, rowVersions, last.RowVersions);
       bool includeSnapshot = last is null || last.Control.SnapshotStamp != control.SnapshotStamp

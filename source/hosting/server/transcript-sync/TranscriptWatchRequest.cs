@@ -41,7 +41,7 @@ internal sealed record TranscriptWatchCoverage([property: JsonRequired] int Maxi
       && BeforeBlocks >= 0 && BeforeBlocks < MaximumBlocks;
 }
 
-// A bandwidth hint for the freshly projected board, never a grant or a cursor.
+// Older v4 clients may still offer block versions. Validate the input but always send bodies.
 internal sealed record TranscriptRetainedBlocks(long HistoryRevision, int FormatterVersion, TranscriptBlockVersion[] Blocks) {
   internal bool IsValid() => HistoryRevision >= 0 && FormatterVersion > 0
       && Blocks is { Length: > 0 } && ValidVersions(Blocks);

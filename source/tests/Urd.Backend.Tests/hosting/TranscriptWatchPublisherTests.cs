@@ -78,7 +78,7 @@ public sealed class TranscriptWatchPublisherTests {
   }
 
   [Fact]
-  public async Task FreshSnapshotTakesOnlyExactScopedReferencesFromAnAuthorizedWatch() {
+  public async Task FreshSnapshotIncludesBodiesEvenWhenAuthorizedLegacyClientOffersVersions() {
     await using var host = new TranscriptWatchFixture();
     Guid session = (await host.Sessions.CreatePrimaryAsync()).Id;
     TranscriptWorkFixture.Append(host.Store, session, toolCount: 0).Settle(host.Store);
@@ -100,20 +100,9 @@ public sealed class TranscriptWatchPublisherTests {
     Assert.False(warm.TryGetProperty("baseSequence", out _));
     Assert.Equal(cold.GetProperty("rowStamp").GetString(), warm.GetProperty("rowStamp").GetString());
     Assert.Equal(cold.GetProperty("window").GetProperty("rows").GetRawText(), warm.GetProperty("window").GetProperty("rows").GetRawText());
-    Assert.All(warm.GetProperty("window").GetProperty("blocks").EnumerateArray(), block =>
-        Assert.False(block.TryGetProperty("kind", out _)));
-
-    var mixed = retained with { Blocks = [versions[0] with { ContentStamp = "stale" }, .. versions.Skip(1)] };
-    var next = await SnapshotAsync(request with { Command = 4, RetainedBlocks = mixed });
-    Assert.Equal(blocks[0].GetRawText(), next.GetProperty("window").GetProperty("blocks")[0].GetRawText());
-    Assert.All(next.GetProperty("window").GetProperty("blocks").EnumerateArray().Skip(1), block =>
-        Assert.False(block.TryGetProperty("kind", out _)));
-
-    var stale = await SnapshotAsync(request with { Command = 5, RetainedBlocks = retained with { FormatterVersion = retained.FormatterVersion + 1 } });
-    Assert.All(stale.GetProperty("window").GetProperty("blocks").EnumerateArray(), block =>
-        Assert.True(block.TryGetProperty("kind", out _)));
+    Assert.Equal(cold.GetProperty("window").GetProperty("blocks").GetRawText(), warm.GetProperty("window").GetProperty("blocks").GetRawText());
     Assert.Equal(403, await host.Page.SetTranscriptAsync(request with {
-      Command = 6, RequestId = Guid.NewGuid(), Session = Guid.NewGuid(), RetainedBlocks = retained
+      Command = 4, RequestId = Guid.NewGuid(), Session = Guid.NewGuid(), RetainedBlocks = retained
     }, host.Deadline.Token));
 
     async Task<JsonElement> SnapshotAsync(TranscriptWatchRequest watch) {

@@ -1,4 +1,5 @@
-import { toolStatusLabels, type ToolRowStatus } from "./ToolRowPresentation.ts";
+import { formatTokenCount } from "../../TokenCountFormatting.ts";
+import type { ToolRowStatus } from "./ToolRowPresentation.ts";
 
 type Row = { key: string; value: string };
 type NumberedLine = { number: number; text: string };
@@ -29,6 +30,14 @@ export type ToolInspectionPresentation = Common &
         omitted: number;
       }
     | { kind: "edit"; path: string; changes: Change[] }
+    | {
+        kind: "web_search";
+        query: string;
+        results: { title: string; hostname: string; snippet: string }[];
+        omitted: number;
+        warning: string | null;
+      }
+    | { kind: "web_read"; title: string; finalUrl: string; excerpt: string }
     | { kind: "browser"; action: string; args: Row[] }
     | { kind: "ask_user"; question: string; context: string | null; choices: string[] }
     | {
@@ -142,9 +151,32 @@ function diff(oldText: string, newText: string, limit: number): Change {
   return { lines: result, omitted: total - result.length, added, removed };
 }
 function placeholder(status: ToolRowStatus): string {
-  if (status === "completed" || status === "failed") return "No output";
-  if (status === "running" || status === "pending") return `${toolStatusLabels[status]}…`;
-  return toolStatusLabels[status];
+  switch (status) {
+    case "pending":
+    case "running":
+      return "Running…";
+    case "not-run":
+      return "Not run";
+    case "cancelled":
+      return "Cancelled";
+    case "interrupted":
+      return "Interrupted";
+    default:
+      return "No output";
+  }
+}
+export function formatInspectionDuration(ms: number): string | null {
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${Number((ms / 1000).toFixed(ms < 10_000 ? 1 : 0))}s`;
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+export function formatInspectionTokens(input: number | null, output: number | null): string | null {
+  const parts = [];
+  if (input !== null) parts.push(`${formatTokenCount(input)} in`);
+  if (output !== null) parts.push(`${formatTokenCount(output)} out`);
+  return parts.length ? parts.join(" · ") : null;
 }
 export function buildToolInspectionPresentation(
   name: string | null,
@@ -277,6 +309,65 @@ export function buildToolInspectionPresentation(
       changes.push(change);
     }
     return { ...common, kind: "edit", path, changes };
+  }
+  if (
+    name === "web_search" &&
+    typeof data.query === "string" &&
+    output &&
+    output.length <= MAX_PARSE &&
+    status !== "failed"
+  ) {
+    const normalizedOutput = output.replace(/\r\n/g, "\n");
+    const warningMatch = normalizedOutput.match(
+      /^You\.com: [^\n]+\nBing: [^\n]+\n(Partial results: one source did not complete\.|No results from the completed source; the other source did not complete\.|Search failed: neither source completed\.|No results\.)$/m,
+    );
+    const warning = warningMatch?.[1] ?? null;
+    const resultOutput = warningMatch
+      ? normalizedOutput.replace(warningMatch[0], warningMatch[0].replace(`\n${warning}`, ""))
+      : normalizedOutput;
+    const matches = [
+      ...resultOutput.matchAll(
+        /(?:^|\n)(\d+)\. ([^\n]+)\n(https?:\/\/[^\s]+)\nSources: [^\n]+(?:\nPublished: [^\n]+)?(?:\n([^\n]*))?/g,
+      ),
+    ];
+    if (!matches.length && !warning) return generic();
+    const results = [];
+    for (const match of matches.slice(0, 6)) {
+      try {
+        results.push({
+          title: match[2]!,
+          hostname: new URL(match[3]!).hostname,
+          snippet: match[4] ?? "",
+        });
+      } catch {
+        return generic();
+      }
+    }
+    return {
+      ...common,
+      kind: "web_search",
+      query: data.query,
+      results,
+      warning,
+      omitted: Math.max(0, matches.length - 6),
+    };
+  }
+  if (
+    name === "web_read" &&
+    typeof data.url === "string" &&
+    output &&
+    output.length <= MAX_PARSE &&
+    status !== "failed"
+  ) {
+    const match = output.match(/^web_read completed: ([^\n]+)(?:\nTitle: ([^\n]+))?\n\n([\s\S]+)$/);
+    if (match)
+      return {
+        ...common,
+        kind: "web_read",
+        finalUrl: match[1]!,
+        title: match[2] ?? data.url,
+        excerpt: match[3]!,
+      };
   }
   if (name === "browser" && typeof data.action === "string")
     return { ...common, kind: "browser", action: data.action, args: rows(data, ["action"]) };

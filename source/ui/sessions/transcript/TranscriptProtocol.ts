@@ -126,6 +126,11 @@ export interface TranscriptRow {
   }[];
 }
 
+export interface TranscriptBlockVersion {
+  readonly id: string;
+  readonly contentStamp: string;
+}
+
 interface TranscriptWindowMetadata {
   readonly state: TranscriptPositionSummary;
   readonly formatterVersion: number;
@@ -143,7 +148,7 @@ export interface TranscriptReplaceRange {
 interface TranscriptWindowPart extends TranscriptWindowMetadata {
   readonly rowRange?: TranscriptReplaceRange;
   readonly blockCount: number;
-  readonly blocks: readonly TranscriptBlock[];
+  readonly blocks: readonly (TranscriptBlock | TranscriptBlockVersion)[];
 }
 
 export interface TranscriptWindow extends TranscriptWindowMetadata {
@@ -161,6 +166,7 @@ export interface TranscriptCursor {
 }
 
 export const maximumViewportBlocks = 192;
+export const maximumReusedBlocks = 96;
 
 export interface TranscriptCoverageRequest {
   readonly maximumBlocks: number;
@@ -186,6 +192,11 @@ export interface TranscriptWatch {
     readonly historyRevision: number;
     readonly ordinals: readonly number[];
   }[];
+  readonly retainedBlocks?: {
+    readonly historyRevision: number;
+    readonly formatterVersion: number;
+    readonly blocks: readonly TranscriptBlockVersion[];
+  };
   readonly retry?: true;
 }
 

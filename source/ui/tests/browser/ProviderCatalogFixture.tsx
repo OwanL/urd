@@ -1,5 +1,5 @@
 import { render } from "preact";
-import { useRef, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import "../../base.css";
 import { ProviderClient } from "../../providers/ProviderClient.ts";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
@@ -13,26 +13,18 @@ const refreshPreferences = async () => {};
 function Fixture() {
   const models = useModelOptions(client);
   const [selected, setSelected] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
-  const [show, setShow] = useState(true);
-  const inputRef = useRef<HTMLInputElement>(null);
   const selectedModel = models.options.find((option) => option.key === selected);
   const state = useProviderSettings(
     client,
-    show,
+    true,
     models.providersChanged,
-    show,
+    true,
     models.providerReady,
     refreshPreferences,
   );
   return (
     <main>
-      <button type="button" onClick={() => setShow(!show)}>
-        Toggle providers
-      </button>
-      {show && (
-        <ProviderSettings state={state} search={{ value: search, onChange: setSearch, inputRef }} />
-      )}
+      <ProviderSettings state={state} />
       <ModelPicker
         models={models.options}
         modelKey={selected}

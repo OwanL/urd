@@ -1,6 +1,6 @@
 import type { ProviderConnection } from "../ProviderConnection.ts";
 import { providerLabel } from "../ProviderLabel.ts";
-import { credentialState, signInPending } from "./ProviderConnectionStatus.ts";
+import { credentialState, providerReady, signInPending } from "./ProviderConnectionStatus.ts";
 import type {
   ProviderCredentialState,
   ProviderSettingsNotice,
@@ -53,6 +53,22 @@ export function connectionStatus(
     return signIn.status === "completing" ? "Completing sign-in…" : "Signing in…";
   if (state.errors[`credentials:${connection.id}`]) return "Status unavailable";
   return credentialStateLabels[credentialState(connection, state.credentials[connection.id])];
+}
+
+export function connectionAttention(
+  state: ConnectionStatusState,
+  connection: ProviderConnection,
+): string | null {
+  const signIn = state.signIns[connection.id];
+  const pendingSignIn = !!signIn && signInPending(signIn);
+  const statusReadError = !!state.errors[`credentials:${connection.id}`];
+  if (
+    !pendingSignIn &&
+    !statusReadError &&
+    providerReady(connection, state.credentials[connection.id])
+  )
+    return null;
+  return connectionStatus(state, connection);
 }
 
 export const operationLabels: Record<ProviderSettingsOperation, string> = {

@@ -3,7 +3,7 @@ import { HoverPopover } from "../../controls/HoverPopover.tsx";
 import type { SessionWorkingTime } from "../../sessions/SessionSnapshot.ts";
 import { formatWorkingTime, workingMilliseconds } from "./SessionWorkingTime.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
-import { WorkingTimeDetails } from "./WorkingTimeDetails.tsx";
+import { WorkingTimePopover } from "./WorkingTimePopover.tsx";
 import "./working-time.css";
 
 export function WorkingTimeControl({
@@ -50,7 +50,7 @@ export function WorkingTimeControl({
         placement="above-end"
         enabled={visible}
         content={
-          <WorkingTimeDetails
+          <WorkingTimePopover
             client={agentTimeClient}
             sessionId={sessionId}
             busy={busy}

@@ -11,6 +11,7 @@ const identity = {
   requestId: "tool-request",
   callId: "tool-call",
   historyRevision: 7,
+  payloadFinished: true,
   resultStamp: "completed",
 };
 
@@ -35,8 +36,20 @@ function Fixture() {
             target: null,
             status: "completed",
             elapsedMs: null,
-            pinned: false,
+            touchOpen: false,
             focusOpen: false,
+          }}
+          shownPreview={{
+            ...identity,
+            state: "ready",
+            transcript: {
+              input: "{}",
+              output: "Output prefix",
+              truncated: true,
+              projectionFinal: true,
+              inputTokens: 1,
+              outputTokens: null,
+            },
           }}
           onFocusIn={() => {}}
           onFocusOut={() => {}}

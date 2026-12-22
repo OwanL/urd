@@ -75,9 +75,8 @@ current-history folds. Only those sessions advance `position_version`. The [migr
 checks rollback, preservation of folds, retry and reopen without a second increment.
 
 User, tool and Markdown image bytes live in separate directories beside the database.
-The instruction path index (`urd.sqlite.instructions.sqlite`) is rebuildable.
-[Rendered transcript blocks](../architecture/transcript.md) are cached only in memory.
-The encrypted session-cookie file is **not** a disposable cache; see
+The instruction path index (`urd.sqlite.instructions.sqlite`) and [transcript render cache](../architecture/transcript.md)
+are rebuildable. The encrypted session-cookie file is **not** a disposable cache; see
 [profile key and recovery rules](../features/profile-secrets.md#migration-and-recovery-limits).
 
 ### Settings

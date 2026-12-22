@@ -118,7 +118,8 @@ button.subagent-title:hover .subagent-title-text {
 
 .subagent-call-icon:focus-visible,
 .subagent-title:focus-visible,
-.subagent-metric-control:focus-visible {
+.subagent-metric-control:focus-visible,
+.subagent-report-action:focus-visible {
   outline: var(--focus-outline);
   outline-offset: -1px;
 }
@@ -197,7 +198,7 @@ button.subagent-title:hover .subagent-title-text {
   font-weight: 500;
 }
 
-/* Keep activity and final status on one line. */
+/* Exactly one text line, even if loading, empty, or receiving a long report. */
 .subagent-preview {
   display: block;
   min-height: 20px;
@@ -213,6 +214,32 @@ button.subagent-title:hover .subagent-title-text {
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.subagent-report-error {
+  color: var(--danger);
+}
+
+.subagent-report-action {
+  margin-inline-start: 6px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.subagent-report-action:hover:not(:disabled) {
+  background: var(--surface-hover);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.subagent-report-action:disabled {
+  color: var(--text-secondary);
+  cursor: wait;
 }
 
 .subagent-preview:has(> .run-activity) {
@@ -277,6 +304,20 @@ button.subagent-title:hover .subagent-title-text {
   .subagent-surface {
     transition: background-color 150ms ease;
   }
+
+  .subagent-surface[data-title-arrived] .subagent-title-text {
+    animation: subagent-title-arrival 420ms ease-out both;
+  }
+
+  .subagent-surface[data-subagent-flash]::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: #262626;
+    pointer-events: none;
+    content: "";
+    animation: tool-row-flash 400ms ease-out forwards;
+  }
 }
 
 @media (forced-colors: none) {
@@ -289,6 +330,22 @@ button.subagent-title:hover .subagent-title-text {
     background-color: var(--text-secondary);
     -webkit-text-fill-color: transparent;
     animation: tool-drafting-shimmer 1.6s linear infinite;
+  }
+}
+
+@keyframes subagent-title-arrival {
+  from {
+    opacity: 0.45;
+    mask-image: linear-gradient(to right, black 50%, transparent);
+    mask-size: 220% 100%;
+    mask-position: 100% 0;
+  }
+
+  to {
+    opacity: 1;
+    mask-image: linear-gradient(to right, black 50%, transparent);
+    mask-size: 220% 100%;
+    mask-position: 0 0;
   }
 }
 

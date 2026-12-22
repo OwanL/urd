@@ -20,13 +20,13 @@ internal sealed record TranscriptViewportUpdate(TranscriptBlockWindow Board, Tra
     return new(block.Id, stamp);
   }
 
-  internal static TranscriptViewportUpdate Snapshot(TranscriptBlockWindow window, TranscriptBlockVersion[] versions) =>
-      Build(window, versions, null, versions.Length);
+  internal static TranscriptViewportUpdate Snapshot(TranscriptBlockWindow window, TranscriptBlockVersion[] versions,
+      TranscriptBlockVersion[]? known = null) => Build(window, versions, null, versions.Length, known);
 
   internal static TranscriptViewportUpdate Replace(TranscriptBlockWindow window, TranscriptBlockVersion[] versions,
       TranscriptBlockVersion[] previous, string[]? rowVersions = null, string[]? previousRows = null) {
     var (range, count) = Changes(versions, previous);
-    var update = Build(window, versions, range, count);
+    var update = Build(window, versions, range, count, null);
     if (rowVersions is null || previousRows is null)
       return update;
 
@@ -49,27 +49,30 @@ internal sealed record TranscriptViewportUpdate(TranscriptBlockWindow Board, Tra
   }
 
   private static TranscriptViewportUpdate Build(TranscriptBlockWindow window, TranscriptBlockVersion[] versions,
-      TranscriptReplaceRange? range, int count) {
+      TranscriptReplaceRange? range, int count, TranscriptBlockVersion[]? available) {
     int start = range?.Start ?? 0;
-    var blocks = new TranscriptBlockBody[count];
+    var reusable = available is { Length: > 0 } && count != 0 ? available.ToHashSet() : null;
+    var blocks = new TranscriptBlockVersion[count];
     for (int offset = 0; offset < count; offset++) {
       int index = start + offset;
       var version = versions[index];
       var block = window.Blocks[index];
-      blocks[offset] = new(version.Id, version.ContentStamp, block.EntryOrder, block.Kind, block.Markdown);
+      blocks[offset] = reusable?.Contains(version) == true ? version :
+          new TranscriptBlockBody(version.Id, version.ContentStamp, block.EntryOrder, block.Kind, block.Markdown);
     }
     return new(window, new(window.Projection.State, window.FormatterVersion, blocks, window.Rows,
         window.HasBefore, window.HasAfter, versions.Length, window.Projection.WorkVersion), range);
   }
 }
 
-internal sealed record TranscriptBlockVersion(string Id, string ContentStamp);
+[JsonDerivedType(typeof(TranscriptBlockBody))]
+internal record TranscriptBlockVersion(string Id, string ContentStamp);
 
 internal sealed record TranscriptBlockBody(string Id, string ContentStamp, long EntryOrder, TranscriptBlockKind Kind,
-    TranscriptMarkdownBlock? Markdown);
+    TranscriptMarkdownBlock? Markdown) : TranscriptBlockVersion(Id, ContentStamp);
 
 internal sealed record TranscriptReplaceRange(int Start, int DeleteCount);
 internal sealed record TranscriptViewportPart(TranscriptPositionState State, int FormatterVersion,
-    IReadOnlyList<TranscriptBlockBody> Blocks, IReadOnlyList<TranscriptRowFacts> Rows,
+    IReadOnlyList<TranscriptBlockVersion> Blocks, IReadOnlyList<TranscriptRowFacts> Rows,
     bool HasBefore, bool HasAfter, int BlockCount, long WorkVersion,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptReplaceRange? RowRange = null);

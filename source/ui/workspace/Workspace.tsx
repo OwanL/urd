@@ -372,6 +372,13 @@ export function Workspace({
   useLayoutEffect(() => {
     lastPaneWasNewChat.current = showingNewChat;
   }, [showingNewChat]);
+  // Baseline the restored tab strip before animating user or workspace changes.
+  const tabsMotionReady = useRef(false);
+  const animateTabs =
+    tabsReady && (tabsMotionReady.current || shownActiveId !== null || showingNewChat);
+  useLayoutEffect(() => {
+    if (animateTabs) tabsMotionReady.current = true;
+  }, [animateTabs]);
   // The old pane is still mounted during the render that reveals the new pane.
   const outgoingInput = promotedId && !showingNewChat ? newChat.input.current : null;
   const outgoingFocus = outgoingInput?.closest(".chat-view")?.contains(document.activeElement);
@@ -418,7 +425,7 @@ export function Workspace({
     (events.connected ? events.error : null);
 
   const viewport = useWorkspaceViewport();
-  const compact = useCompactTabs();
+  const compact = useCompactTabs(viewport);
   // Switching layouts replaces the keyed tab bar, including any focused menu.
   const focusedBar = document.activeElement?.closest(".chat-tab-bar");
   useLayoutEffect(() => {
@@ -459,6 +466,7 @@ export function Workspace({
           workingTabs={workingTabs.map((id) => ({ id, title: chats[id]?.title ?? "Chat" }))}
           metricsStore={events.metricsStore}
           activeId={shownActiveId}
+          animateChanges={animateTabs}
           opening={
             (!showingAcceptedDraft || promotedFailed) &&
             handoff.staging &&

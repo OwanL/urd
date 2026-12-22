@@ -25,8 +25,10 @@ import {
   type AdjacentCoverage,
   type TranscriptUnderfill,
 } from "./TranscriptCoverage.ts";
+import { maximumReusedBlocks } from "./TranscriptProtocol.ts";
 import type {
   TranscriptAnchor,
+  TranscriptBlock,
   TranscriptCoverageRequest,
   TranscriptCursor,
   TranscriptEventName,
@@ -59,6 +61,7 @@ export interface TranscriptPublication {
   readonly target: TranscriptTarget;
   readonly placement?: TranscriptPosition;
   readonly bytes: number;
+  readonly rowStamp?: string;
 }
 
 export interface TranscriptChatView {
@@ -128,6 +131,7 @@ interface Watch {
   readonly explicit: boolean;
   readonly coverage: CoveragePlan | undefined;
   readonly frames: TranscriptFrames;
+  pins: ReadonlyMap<string, TranscriptBlock> | null;
   rejectedLayout: boolean;
   received: TranscriptPublication | null;
   watermark: string | null;
@@ -615,9 +619,19 @@ export class TranscriptSync {
           frame.sequence !== prior.cursor.sequence + 1
     )
       throw new Error("The transcript stream missed an update.");
+    const offered = watch.request.retainedBlocks;
+    const pins =
+      snapshot &&
+      offered?.historyRevision === frame.historyRevision &&
+      offered.formatterVersion === frame.formatterVersion
+        ? watch.pins
+        : null;
     this.admit(watch, watch.frames.retainedBytes + characters * 6);
-    const batch = watch.frames.read(frame, characters, snapshot, prior?.window ?? null);
-    if (batch) this.accept(watch, batch, frame.watermark);
+    const batch = watch.frames.read(frame, characters, snapshot, prior?.window ?? null, pins);
+    if (batch) {
+      watch.pins = null;
+      this.accept(watch, batch, frame.watermark);
+    }
   }
 
   private accept(
@@ -649,8 +663,25 @@ export class TranscriptSync {
       throw new Error("The chat state does not match the transcript.");
     if (before && frame.historyRevision > before.cursor.historyRevision)
       this.unconfirm(frame.session);
-    const nextWindow = window ? { ...window, openWork: view.openWork } : received;
-    if (reused.length) {
+    const rowStamp = window ? frame.rowStamp : prior?.rowStamp;
+    // The same blocks can cover a new reading position. Explicit seeks still need layout.
+    const confirmed =
+      !prior &&
+      !watch.explicit &&
+      !watch.rejectedLayout &&
+      window &&
+      before &&
+      rowStamp &&
+      before.rowStamp === rowStamp &&
+      !before.drafts.length &&
+      !frame.drafts?.length &&
+      sameRetainedLayout(before.window, window) &&
+      before.window.openWork === view.openWork
+        ? before
+        : null;
+    const nextWindow =
+      confirmed?.window ?? (window ? { ...window, openWork: view.openWork } : received);
+    if (!confirmed && reused.length) {
       // Frame admission already charged the incoming JSON. Only reused records add bytes.
       reusedByWindow.set(nextWindow, reused);
       this.admit(watch, bytes, nextWindow);
@@ -668,6 +699,7 @@ export class TranscriptSync {
         historyRevision: frame.historyRevision,
       },
       window: nextWindow,
+      ...(rowStamp ? { rowStamp } : {}),
       snapshot,
       snapshotOrder: frame.snapshot ? nextSnapshotOrder() : (prior?.snapshotOrder ?? 0),
       drafts: frame.drafts ?? prior?.drafts ?? [],
@@ -692,7 +724,7 @@ export class TranscriptSync {
       ...(watch.coverage?.repair && watch.explicit && !view.current
         ? { placement: watch.coverage.repair.placement }
         : {}),
-      bytes: window ? bytes : (prior?.bytes ?? 0),
+      bytes: window ? Math.max(confirmed?.bytes ?? 0, bytes) : (prior?.bytes ?? 0),
     };
     clearTimeout(watch.timer);
     // A complete batch supersedes earlier formatting notices. Layout alone never does.
@@ -850,7 +882,10 @@ export class TranscriptSync {
   }
 
   private invalidate(session: string): void {
-    if (this.watch?.request.session === session) this.watch.frames.clear();
+    if (this.watch?.request.session === session) {
+      this.watch.pins = null;
+      this.watch.frames.clear();
+    }
     const view = this.read(session);
     this.publish(session, {
       ...view,
@@ -897,13 +932,24 @@ export class TranscriptSync {
         },
       ];
     });
+    const retained = view.ready;
+    const blocks =
+      !repairs && !retry ? retained?.window.blocks.slice(0, maximumReusedBlocks) : null;
+    const retainedBlocks =
+      retained && blocks?.length
+        ? {
+            historyRevision: retained.cursor.historyRevision,
+            formatterVersion: retained.window.formatterVersion,
+            blocks: blocks.map(({ id, contentStamp }) => ({ id, contentStamp })),
+          }
+        : null;
     // Treat detaching from the tail as an older-edge read so a selection can upgrade it.
     if (
       this.slowDelivery &&
       !explicit &&
       !coverage &&
       target.kind === "anchor" &&
-      view.ready?.target.kind === "tail"
+      retained?.target.kind === "tail"
     )
       coverage = readAheadCoverage("before");
     const request: TranscriptWatch = {
@@ -921,6 +967,7 @@ export class TranscriptSync {
         ? { foldGeneration: view.foldGeneration, openWork: [...view.openWork] }
         : {}),
       ...(retainedBoards.length ? { retainedBoards } : {}),
+      ...(retainedBlocks ? { retainedBlocks } : {}),
       ...(retry ? { retry: true } : {}),
     };
     const watch: Watch = {
@@ -930,6 +977,7 @@ export class TranscriptSync {
       coverage,
       repairs,
       frames: new TranscriptFrames(),
+      pins: blocks?.length ? new Map(blocks.map((block) => [block.id, block])) : null,
       rejectedLayout: false,
       received: null,
       watermark: null,
@@ -952,6 +1000,7 @@ export class TranscriptSync {
   private release(watch: Watch): void {
     clearTimeout(watch.timer);
     watch.frames.clear();
+    watch.pins = null;
     watch.received = null;
   }
 
@@ -997,6 +1046,27 @@ export class TranscriptSync {
     else this.chats.set(session, { view, reading: view.position });
     for (const listener of this.listeners.get(session) ?? []) listener();
   }
+}
+
+function sameRetainedLayout(before: TranscriptWindow, next: TranscriptWindow): boolean {
+  return (
+    before.state.sessionId === next.state.sessionId &&
+    before.state.historyRevision === next.state.historyRevision &&
+    before.state.positionVersion === next.state.positionVersion &&
+    before.state.entryCount === next.state.entryCount &&
+    before.state.totalWeight === next.state.totalWeight &&
+    before.workVersion === next.workVersion &&
+    before.formatterVersion === next.formatterVersion &&
+    before.hasBefore === next.hasBefore &&
+    before.hasAfter === next.hasAfter &&
+    before.beforeCursor === next.beforeCursor &&
+    before.afterCursor === next.afterCursor &&
+    (before.anchor && next.anchor
+      ? sameTarget(before.anchor, next.anchor)
+      : before.anchor === next.anchor) &&
+    before.blocks.length === next.blocks.length &&
+    before.blocks.every((block, index) => block === next.blocks[index])
+  );
 }
 
 export function createTranscriptSync(origin: URL): TranscriptSync {

@@ -182,7 +182,8 @@ public sealed class TranscriptSyncRoutesTests {
     var cachedBlocks = cachedParts.SelectMany(part => part.GetProperty("window").GetProperty("blocks").EnumerateArray()).ToArray();
     Assert.Equal(blocks.Select(block => block.GetProperty("id").GetString()),
         cachedBlocks.Select(block => block.GetProperty("id").GetString()));
-    Assert.All(cachedBlocks, block => Assert.True(block.TryGetProperty("kind", out _)));
+    Assert.True(cachedBlocks[0].TryGetProperty("kind", out _));
+    Assert.All(cachedBlocks.Skip(1), block => Assert.Equal(2, block.EnumerateObject().Count()));
     Assert.False(cachedParts[0].TryGetProperty("replaceRange", out _));
     Assert.Equal(blocks.Length, cachedParts[0].GetProperty("window").GetProperty("blockCount").GetInt32());
 

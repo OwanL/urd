@@ -30,18 +30,15 @@ also requires the same active watch and chat generation. On shutdown, stop the p
 drain the [projection reader](../../source/backend/transcript-projection/TranscriptProjectionReader.cs)
 before closing the store.
 
-The server caches recent windows in memory, not a second database. A complete page can
-satisfy another seek directly. For larger completed messages, the background formatter
-also keeps a bounded [compressed index](../../source/backend/transcript-projection/TranscriptMessageIndex.cs)
-when it fits. Only the selected band is decoded. The index is discarded as a unit on
-overflow. Expect a fresh parse after a restart or eviction, and for seeks outside the
-cached page when a large index doesn't fit. Cache entries match committed source facts;
-edits, retractions and closure evict affected sessions and fence in-flight cache
-insertions. This changes no durable history or schema.
-
-Older builds wrote a disposable `.transcript-cache.sqlite.simple.v10` file containing
-private transcript data. On opening a profile Urd tries to retire that database and its
-SQLite sidecars under the old ownership lock. It never reads them. This is not secure erasure.
+The optional profile-local render cache is a separate, versioned SQLite database of compressed
+blocks and a source/offset index. Formatter version and committed source identity fence reuse;
+incomplete or invalid generations are misses. Retractions from edits, provisional-output removal
+and closure invalidate derived data, including removed descendants. Cache storage and cleanup stay
+off the execution write path. Cache corruption or pressure can lose only derived data, never raw
+history. Cache files can contain private transcript data; they are not an archive or secure-erasure
+boundary. [TranscriptMessages](../../source/backend/transcript-projection/TranscriptMessages.cs)
+sets the production disk budget to **256 MiB total**. The [cache class](../../source/backend/transcript-projection/transcript-cache/TranscriptCache.cs)
+default of 320 MiB isn't the production setting.
 
 ## Watch and reveal
 
@@ -111,9 +108,9 @@ that cannot fit the byte or memory budgets reports a limit instead of publishing
 complete, while keeping any usable board already on screen.
 
 On revisit the browser may stage a known board at its saved anchor before the current watch is
-confirmed. This board is last-known and cannot enable current-only actions or settle input.
-Each new watch sends a complete bounded snapshot for measurement, even on a revisit. Live
-updates still send only changes to the current board. Applied and in-flight
+confirmed. It advertises up to 96 exact block IDs and stamps; the publisher sends bodies only for
+misses. This board is last-known until reconciled and cannot enable current-only actions or settle
+input. A missing or invalid reference triggers one fresh watch without hints. Applied and in-flight
 block/height data share a 12 MiB estimate across the active board and at most three recent boards;
 hidden pages clear their watch and trim to 4 MiB. These are accounting limits, not resident-memory
 guarantees. Image decode work is separately bounded and lazy.
@@ -144,7 +141,7 @@ protocol.
 
 These are open qualification goals, not measured system limits: next-paint input feedback, 100 ms p95
 from committed output to visible text, 33 ms warm return and 100 ms cold open, with no
-transcript-attributable task over 50 ms or settled layout shift. Test warm reads and cold
+transcript-attributable task over 50 ms or settled layout shift. Test warm, valid-disk and ordinary
 misses separately, including throttled Chromium. Report a huge first format, host startup and page
 navigation independently. Synthetic desktop runs do not qualify a physical phone/LAN trial or
 resident memory.
@@ -154,8 +151,9 @@ p50/p95/max and trace breaches with viewport, refresh rate, fonts, RTT and throu
 
 | Layer | Target or current source bound |
 | --- | --- |
-| Server hot set | ≤24 MiB for up to 256 recent pages (≤11 MiB per page including its optional compressed index). |
+| Server hot set | ≤24 MiB accounted; ≤1 MiB optional retained blocks per watched chat. Drop speculation under pressure. |
 | Server work | ≤16 MiB extra for scratch, queues and serialization; target ≤5 ms CPU per scheduling slice and ≤5 ms read-connection hold per viewport/metrics read at p95. No speculative formatting or polling without writes or watches. |
+| Server disk | Production derived-cache budget is 256 MiB total. Cache pressure evicts or misses; it never deletes raw history. |
 | Browser visible page | ≤12 MiB block/height accounting including staging across the active and up to three recent boards; image work uses a 24 MiB decoded-image budget and at most two concurrent fetch/decode jobs. An oversized visible image may exceed the budget to keep it usable. Each active surface can reuse ≤12 MiB of encoded image data; deactivation drops it. |
 | Hidden page | No mounted hidden-chat DOM beyond active transitions, image decodes or transcript jobs; trim retained transcript data to ≤4 MiB. Eviction may make a return cold. |
 | Viewport work | Target ≤2,000 mounted transcript elements for an ordinary viewport and ≤8 ms per scheduled main-thread work slice. |

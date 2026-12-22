@@ -1,6 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { springEasing } from "../../controls/SpringEasing.ts";
+import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
 import { tabDragIndex, tabDragOffset, type TabGroup } from "./TabOrder.ts";
 
+const dragSpring = springEasing(0.52);
+const neighborTravel = 16;
 const dropPaddingY = 8;
 
 // Keep layout fixed during a gesture; transforms use a single content-space snapshot.
@@ -62,7 +66,9 @@ export function useTabDrag(
     const initialBounds = element.getBoundingClientRect();
     // Transforms must not expand the scroll range or scroll past the dragged tab's group.
     const minScroll = first === 0 ? 0 : Math.max(0, positions[first]!.left - initialBounds.left);
-    const stripEnd = element.scrollWidth - element.clientWidth;
+    const contentWidth = element.scrollWidth;
+    const contentRight = initialBounds.left + contentWidth;
+    const stripEnd = contentWidth - element.clientWidth;
     const groupEnd = positions[last]!.right - initialBounds.right;
     const maxScroll = last === positions.length - 1 ? stripEnd : Math.min(stripEnd, groupEnd);
     const scrollStart = Math.min(element.scrollLeft, minScroll);
@@ -79,7 +85,20 @@ export function useTabDrag(
     let frame = 0;
     let lastTime = 0;
     let heldOffset = 0;
+    let heldPull = 0;
     let paintedScroll = element.scrollLeft;
+    const impacts = new Map<HTMLElement, Animation>();
+    function clearImpacts() {
+      for (const animation of impacts.values()) animation.cancel();
+      impacts.clear();
+    }
+    // Only observe the preference, never tab mutations or drag styling.
+    const preferenceObserver = new MutationObserver(() => {
+      if (prefersReducedMotion()) clearImpacts();
+    });
+    preferenceObserver.observe(document.documentElement, {
+      attributeFilter: ["data-reduced-motion"],
+    });
     suppressClick.current = false;
 
     function paint(bounds: DOMRect, scrollLeft: number) {
@@ -96,12 +115,46 @@ export function useTabDrag(
         heldOffset = offset;
         held.style.translate = `${offset}px`;
       }
+      // Press into the edge without dragging the scroll bounds with the tab.
+      const pull = x - grab + scrollLeft - left;
+      if (heldPull !== pull) {
+        heldPull = pull;
+        const distance = Math.abs(pull);
+        const squeeze = 1 - (0.1 * distance) / (distance + 32);
+        held.style.setProperty("--tab-drag-scale", `${squeeze} 1`);
+        held.style.transformOrigin = pull < 0 ? "left center" : "right center";
+      }
       const next = tabDragIndex(positions, from, to, x + scrollLeft, grab, first, last);
       if (next === to) return;
+      // A tab moving with the pointer shouldn't make every neighbor recalculate styles.
       elements.forEach((tab, index) => {
         if (index === from) return;
         const offset = tabDragOffset(positions, from, next, index);
-        tab.style.translate = offset ? `${offset}px` : "";
+        if (offset === tabDragOffset(positions, from, to, index)) return;
+        impacts.get(tab)?.cancel();
+        if (!prefersReducedMotion()) {
+          const impact = tab.animate(
+            [
+              { scale: "1 1" },
+              { scale: "1 0.62", offset: 0.2 },
+              { scale: "1 1.13", offset: 0.55 },
+              { scale: "1 1" },
+            ],
+            { duration: 180, easing: "ease-out" },
+          );
+          impacts.set(tab, impact);
+          impact.onfinish = impact.oncancel = () => {
+            if (impacts.get(tab) === impact) impacts.delete(tab);
+          };
+        }
+        // Open the gap immediately. Only the last few pixels travel on the spring.
+        const travel = Math.sign(offset) * Math.min(Math.abs(offset), neighborTravel);
+        tab.style.transform = offset ? `translateX(${offset - travel}px)` : "";
+        tab.style.translate = travel ? `${travel}px` : "";
+        tab.style.setProperty(
+          "--tab-neighbor-easing",
+          positions[index]!.right + offset + neighborTravel >= contentRight ? "ease-out" : "",
+        );
       });
       to = next;
     }
@@ -148,6 +201,7 @@ export function useTabDrag(
         suppressClick.current = true;
         control.setPointerCapture(pointerId);
         setDraggedId(id);
+        element.style.setProperty("--tab-drag-spring", dragSpring);
         element.classList.add("is-reordering");
         held.classList.add("is-dragging");
       }
@@ -159,6 +213,8 @@ export function useTabDrag(
     function finish(commit: boolean, unmount = false) {
       stop.current = null;
       cancelAnimationFrame(frame);
+      preferenceObserver.disconnect();
+      clearImpacts();
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -175,8 +231,15 @@ export function useTabDrag(
         }
       } finally {
         element.classList.remove("is-reordering");
+        element.style.removeProperty("--tab-drag-spring");
         held.classList.remove("is-dragging");
-        elements.forEach((tab) => tab.style.removeProperty("translate"));
+        held.style.removeProperty("--tab-drag-scale");
+        held.style.removeProperty("transform-origin");
+        elements.forEach((tab) => {
+          tab.style.removeProperty("transform");
+          tab.style.removeProperty("translate");
+          tab.style.removeProperty("--tab-neighbor-easing");
+        });
         if (!unmount) setDraggedId(null);
       }
     }

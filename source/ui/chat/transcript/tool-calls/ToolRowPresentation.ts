@@ -35,6 +35,12 @@ export function commandArguments(title: string): string {
   return title.match(/^[\w./~+-]+(\s+.*)$/)?.[1] ?? "";
 }
 
+export function isToolCallFailed(
+  tool: Pick<TranscriptToolFacts, "outcome" | "started" | "interrupted">,
+): boolean {
+  return tool.outcome === "failed" && tool.started && !tool.interrupted;
+}
+
 export type ToolRowStatus =
   | "completed"
   | "failed"
@@ -44,19 +50,6 @@ export type ToolRowStatus =
   | "not-run"
   | "pending"
   | "running";
-
-export const toolStatusLabels = {
-  drafted: "Drafted",
-  drafting: "Drafting",
-  completed: "Completed",
-  failed: "Failed",
-  cancelled: "Cancelled",
-  interrupted: "Interrupted",
-  unknown: "Outcome unavailable",
-  "not-run": "Not run",
-  pending: "Pending",
-  running: "Running",
-} satisfies Record<ToolRowStatus | "drafted" | "drafting", string>;
 
 export function toolRowStatus(tool: TranscriptToolFacts, completion: boolean): ToolRowStatus {
   if (tool.interrupted) return tool.started ? "interrupted" : "not-run";

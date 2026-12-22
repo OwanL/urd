@@ -1,5 +1,6 @@
 import type { Chart } from "chart.js";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
+import { Popover } from "../controls/Popover.tsx";
 import { UsagePointDetails } from "./UsageProviders.tsx";
 import type { CumulativeUsagePoint } from "./UsageAggregation.ts";
 import { usageProviders } from "./UsageAggregation.ts";
@@ -19,18 +20,17 @@ export function UsageHistory({
   onSelect: (index: number | null) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const detailAnchor = useRef<HTMLElement | null>(null);
   const chart = useRef<Chart<"line", CostPoint[]> | null>(null);
-  const latestSelection = useRef(selected);
-  latestSelection.current = selected;
   const [unavailable, setUnavailable] = useState(false);
   const detailId = useId();
   const providers = useMemo(() => usageProviders(history.at(-1)?.breakdown ?? []), [history]);
   const colors = useMemo(() => usageColors(providers.map((provider) => provider.key)), [providers]);
-  const latest = history.at(-1);
-  const point = selected === null ? (history.length === 1 ? latest : undefined) : history[selected];
+  const point = selected === null ? undefined : history[selected];
 
   useEffect(() => {
     let disposed = false;
+    detailAnchor.current = canvas.current?.closest<HTMLElement>(".usage-popover") ?? null;
     void import("./UsageChart.ts")
       .then(({ Chart }) => {
         if (disposed || !canvas.current || history.length === 0) return;
@@ -41,7 +41,7 @@ export function UsageHistory({
         );
         const first = Date.parse(history[0]!.at);
         const last = Date.parse(history.at(-1)!.at);
-        const current = new Chart<"line", CostPoint[]>(canvas.current, {
+        chart.current = new Chart<"line", CostPoint[]>(canvas.current, {
           type: "line",
           data: {
             datasets: providers.map((provider) => ({
@@ -106,14 +106,6 @@ export function UsageHistory({
             plugins: { tooltip: { enabled: false } },
           },
         });
-        chart.current = current;
-        const selectedIndex = latestSelection.current;
-        if (selectedIndex !== null) {
-          current.setActiveElements(
-            providers.map((_provider, datasetIndex) => ({ datasetIndex, index: selectedIndex })),
-          );
-          current.update("none");
-        }
       })
       .catch(() => {
         if (!disposed) setUnavailable(true);
@@ -136,57 +128,48 @@ export function UsageHistory({
     current.update("none");
   }, [selected, providers]);
 
-  if (!history.length || !latest) return <p class="usage-muted">No usage yet</p>;
-  const selectedPoint = point ?? latest;
+  if (history.length === 0) return <p class="usage-muted">No usage yet</p>;
+  const latest = history.at(-1)!;
   return (
-    <div class="usage-history">
+    <div class="usage-chart">
       {unavailable ? (
         <p class="usage-muted">Chart unavailable</p>
       ) : (
-        <div class="usage-chart">
-          <canvas
-            ref={canvas}
-            role="slider"
-            tabIndex={0}
-            aria-label="Cumulative cost history"
-            aria-valuemin={0}
-            aria-valuemax={history.length - 1}
-            aria-valuenow={selected ?? history.length - 1}
-            aria-valuetext={`${formatUsageTime(selectedPoint.at)}, ${formatUsageCost(selectedPoint.totals)}`}
-            aria-describedby={point ? detailId : undefined}
-            onFocus={() => onSelect(history.length - 1)}
-            onKeyDown={(event) => {
-              let index = selected ?? history.length - 1;
-              if (event.key === "ArrowLeft" || event.key === "ArrowDown") index--;
-              else if (event.key === "ArrowRight" || event.key === "ArrowUp") index++;
-              else if (event.key === "Home") index = 0;
-              else if (event.key === "End") index = history.length - 1;
-              else return;
-              event.preventDefault();
-              onSelect(Math.max(0, Math.min(history.length - 1, index)));
-            }}
-          />
-        </div>
-      )}
-      {unavailable && history.length > 1 && (
-        <label class="usage-history-select">
-          <span>History point</span>
-          <input
-            type="range"
-            min={0}
-            max={history.length - 1}
-            step={1}
-            value={selected ?? history.length - 1}
-            aria-valuetext={`${formatUsageTime(selectedPoint.at)}, ${formatUsageCost(selectedPoint.totals)}`}
-            aria-describedby={point ? detailId : undefined}
-            onInput={(event) => onSelect(Number(event.currentTarget.value))}
-          />
-        </label>
+        <canvas
+          ref={canvas}
+          role="slider"
+          tabIndex={0}
+          aria-label="Cumulative cost history"
+          aria-valuemin={0}
+          aria-valuemax={history.length - 1}
+          aria-valuenow={selected ?? history.length - 1}
+          aria-valuetext={`${formatUsageTime((point ?? latest).at)}, ${formatUsageCost((point ?? latest).totals)}`}
+          aria-describedby={point ? detailId : undefined}
+          onFocus={() => onSelect(history.length - 1)}
+          onKeyDown={(event) => {
+            let index = selected ?? history.length - 1;
+            if (event.key === "ArrowLeft" || event.key === "ArrowDown") index--;
+            else if (event.key === "ArrowRight" || event.key === "ArrowUp") index++;
+            else if (event.key === "Home") index = 0;
+            else if (event.key === "End") index = history.length - 1;
+            else return;
+            event.preventDefault();
+            onSelect(Math.max(0, Math.min(history.length - 1, index)));
+          }}
+        />
       )}
       {point && (
-        <div id={detailId} class="usage-history-point">
+        <Popover
+          anchor={detailAnchor}
+          id={detailId}
+          class="usage-point-popover"
+          role="tooltip"
+          placement="below"
+          autoFocus={false}
+          onClose={() => onSelect(null)}
+        >
           <UsagePointDetails point={point} colors={colors} />
-        </div>
+        </Popover>
       )}
     </div>
   );

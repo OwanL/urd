@@ -17,11 +17,6 @@
   overflow-anchor: none;
 }
 
-/* Override even an in-flight Web Animation when the preference changes. */
-:root[data-reduced-motion] .transcript-block {
-  opacity: 1 !important;
-}
-
 .transcript:focus-visible {
   outline: var(--focus-outline);
   outline-offset: -1px;

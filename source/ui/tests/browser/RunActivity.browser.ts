@@ -46,26 +46,20 @@ void test("a quiet wait extends the batch only after 320ms and yields to visible
   assert.equal(await page.locator(".run-activity.is-batched").count(), 1);
 });
 
-void test("only the wait stroke animates and a draft takes its place immediately", async (t) => {
+void test("a draft interrupts the opening bend without a jump or a stale label", async (t) => {
   const { page, line, stage, height } = await openTranscript(t, "no-preference");
-  await page.clock.runFor(320);
-  assert.equal(await height(), 30);
-  assert.equal(
-    await line.locator(".run-activity-sweep").evaluate((node) => node.getAnimations().length),
-    1,
-  );
-  const top = (await line.boundingBox())!.y;
+  await page.clock.runFor(520);
+  const peak = await height();
+  assert.ok(peak > 0 && peak < 30);
   await stage("draft");
+  assert.equal(await line.getAttribute("aria-hidden"), "true");
+  assert.equal(await height(), peak);
+  await page.clock.runFor(180);
+  const closing = await height();
+  assert.ok(closing > 0 && closing < peak);
+  await page.clock.runFor(260);
   assert.equal(await line.count(), 0);
-  assert.equal(await page.locator("[data-wait-rail]").count(), 0);
-  const draft = page.locator("[data-streaming-draft]");
-  assert.equal(await draft.evaluate((node) => getComputedStyle(node).opacity), "1");
-  assert.equal((await draft.boundingBox())!.y, top);
-  await stage("group");
-  await page.clock.runFor(319);
-  assert.equal(await line.count(), 0, "a resumed wait must be quiet again");
-  await page.clock.runFor(1);
-  assert.equal(await height(), 30);
+  assert.equal(await page.locator("[data-wait-rail], [data-wait-leaving]").count(), 0);
 });
 
 for (const initial of [false, true]) {

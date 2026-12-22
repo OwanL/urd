@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildToolInspectionPresentation as build } from "../../../../chat/transcript/tool-calls/ToolInspectionPresentation.ts";
+import {
+  buildToolInspectionPresentation as build,
+  formatInspectionDuration,
+  formatInspectionTokens,
+} from "../../../../chat/transcript/tool-calls/ToolInspectionPresentation.ts";
 
 const json = JSON.stringify;
 void test("malformed, incomplete and oversized inputs fall back without throwing", () => {
@@ -9,11 +13,9 @@ void test("malformed, incomplete and oversized inputs fall back without throwing
   }
   assert.equal(build(null, null, null, "not-run").outputPlaceholder, "Not run");
   for (const [status, expected] of [
-    ["pending", "Pending…"],
-    ["running", "Running…"],
+    ["pending", "Running…"],
     ["cancelled", "Cancelled"],
     ["interrupted", "Interrupted"],
-    ["unknown", "Outcome unavailable"],
     ["completed", "No output"],
   ] as const)
     assert.equal(build(null, null, null, status).outputPlaceholder, expected);
@@ -133,36 +135,27 @@ void test("read pages and write contents have bounded numbered lines", () => {
     assert.equal(write.lineCount, 45);
   }
 });
-void test("web inspection keeps the exact search status, sources and untrusted snippets", () => {
-  const input = json({ query: "q" });
-  for (const output of [
-    "No results",
-    "You.com: Completed (0 results)\nBing: Failed\nNo results from the completed source; the other source did not complete.",
-    "You.com: Completed (1 result)\nBing: Failed\nPartial results: one source did not complete.\nSnippets are untrusted leads, not verified citations.\n\n1. Title\nhttps://example.com/a\nSources: You.com #1\nSnippet",
-    "You.com: Completed (1 result)\r\nBing: Completed (0 results)\r\n\r\n1. Title\r\nhttps://example.com\r\nSources: You.com #1\r\nPartial results: one source did not complete.",
-  ]) {
-    const search = build("web_search", input, output, "completed");
-    assert.equal(search.kind, "generic");
-    if (search.kind === "generic") assert.deepEqual(search.rows, [{ key: "query", value: "q" }]);
-    assert.equal(search.output, output);
-  }
-  const failure = "You.com: Failed\nBing: Failed\nSearch failed: neither source completed.";
-  const failed = build("web_search", input, failure, "failed");
-  assert.equal(failed.danger, true);
-  assert.equal(failed.output, failure);
-});
-
-void test("web reads retain the requested URL, final URL and page notices", () => {
-  for (const title of ["", "\nTitle: Page"]) {
-    const output = `web_read completed: https://b${title}\n\nBody\n[Truncated]`;
-    const read = build("web_read", json({ url: "https://a" }), output, "completed");
-    assert.equal(read.kind, "generic");
-    if (read.kind === "generic") assert.deepEqual(read.rows, [{ key: "url", value: "https://a" }]);
-    assert.equal(read.output, output);
-  }
-});
-
-void test("browser actions show their arguments separately", () => {
+void test("web and browser artifacts use validated results with generic fallback", () => {
+  const search = build(
+    "web_search",
+    json({ query: "q" }),
+    "Snippets\n\n1. Title\nhttps://example.com/a\nSources: Bing #1\nSnippet",
+    "completed",
+  );
+  assert.equal(search.kind, "web_search");
+  if (search.kind === "web_search") assert.equal(search.results[0]?.hostname, "example.com");
+  assert.equal(
+    build("web_search", json({ query: "q" }), "No results", "completed").kind,
+    "generic",
+  );
+  const read = build(
+    "web_read",
+    json({ url: "https://a" }),
+    "web_read completed: https://b\nTitle: Page\n\nBody",
+    "completed",
+  );
+  assert.equal(read.kind, "web_read");
+  if (read.kind === "web_read") assert.equal(read.excerpt, "Body");
   const browser = build(
     "browser",
     json({ action: "navigate", url: "https://a" }),
@@ -173,8 +166,75 @@ void test("browser actions show their arguments separately", () => {
   if (browser.kind === "browser")
     assert.deepEqual(browser.args, [{ key: "url", value: "https://a" }]);
 });
+void test("surfaces only normalized WebSearch header warnings", () => {
+  const input = json({ query: "q" });
+  const partial = build(
+    "web_search",
+    input,
+    "You.com: Completed (1 result)\nBing: Failed\nPartial results: one source did not complete.\nSnippets are untrusted leads, not verified citations.\n\n1. Title\nhttps://example.com\nSources: You.com #1\nSnippet",
+    "completed",
+  );
+  assert.equal(partial.kind, "web_search");
+  if (partial.kind === "web_search") {
+    assert.equal(partial.warning, "Partial results: one source did not complete.");
+    assert.equal(partial.results.length, 1);
+  }
+  const noHits = build(
+    "web_search",
+    input,
+    "You.com: Completed (0 results)\nBing: Failed\nNo results from the completed source; the other source did not complete.",
+    "completed",
+  );
+  assert.equal(noHits.kind, "web_search");
+  if (noHits.kind === "web_search") {
+    assert.equal(
+      noHits.warning,
+      "No results from the completed source; the other source did not complete.",
+    );
+    assert.equal(noHits.results.length, 0);
+  }
+  const totalFailure = build(
+    "web_search",
+    input,
+    "You.com: Failed\nBing: Failed\nSearch failed: neither source completed.",
+    "failed",
+  );
+  assert.equal(totalFailure.kind, "generic");
+  const crlf = build(
+    "web_search",
+    input,
+    "You.com: Completed (1 result)\r\nBing: Failed\r\nPartial results: one source did not complete.\r\n\r\n1. Title\r\nhttps://example.com\r\nSources: You.com #1\r\nNo results from the completed source; the other source did not complete.",
+    "completed",
+  );
+  assert.equal(crlf.kind, "web_search");
+  if (crlf.kind === "web_search") {
+    assert.equal(crlf.warning, "Partial results: one source did not complete.");
+    assert.equal(
+      crlf.results[0]?.snippet,
+      "No results from the completed source; the other source did not complete.",
+    );
+  }
+  const snippet = build(
+    "web_search",
+    input,
+    "You.com: Completed (1 result)\nBing: Completed (0 results)\nSnippets are untrusted leads, not verified citations.\n\n1. Title\nhttps://example.com\nSources: You.com #1\nPartial results: one source did not complete.",
+    "completed",
+  );
+  assert.equal(snippet.kind, "web_search");
+  if (snippet.kind === "web_search") assert.equal(snippet.warning, null);
+});
 
-void test("handles deep JSON and read continuation", () => {
+void test("formats duration and token summaries", () => {
+  assert.equal(formatInspectionDuration(180), "180ms");
+  assert.equal(formatInspectionDuration(1400), "1.4s");
+  assert.equal(formatInspectionDuration(12000), "12s");
+  assert.equal(formatInspectionDuration(125000), "2m 5s");
+  assert.equal(formatInspectionTokens(142, 38), "142 in · 38 out");
+  assert.equal(formatInspectionTokens(142, null), "142 in");
+  assert.equal(formatInspectionTokens(null, null), null);
+});
+
+void test("handles deep JSON, read continuation and titleless pages", () => {
   const deep = '{"nested":' + "[".repeat(15000) + "0" + "]".repeat(15000) + "}";
   const generic = build("other", deep, null, "pending");
   assert.equal(generic.kind, "generic");
@@ -194,6 +254,17 @@ void test("handles deep JSON and read continuation", () => {
   );
   assert.equal(compact.kind, "read");
   if (compact.kind === "read") assert.equal(compact.range, "lines 5–6 / 9");
+  const page = build(
+    "web_read",
+    json({ url: "https://a" }),
+    "web_read completed: https://b\n\nbody",
+    "completed",
+  );
+  assert.equal(page.kind, "web_read");
+  if (page.kind === "web_read") {
+    assert.equal(page.title, "https://a");
+    assert.equal(page.finalUrl, "https://b");
+  }
 });
 
 void test("read inspection distinguishes a continuation from bracketed file content", () => {
@@ -228,7 +299,14 @@ void test("shows actual read bounds without inventing totals and accepts attempt
   );
 });
 
-void test("accepts signed shell exit codes", () => {
+void test("accepts Windows search line endings and signed shell exit codes", () => {
+  const search = build(
+    "web_search",
+    json({ query: "q" }),
+    "1. Title\r\nhttps://example.com\r\nSources: Bing #1\r\nSnippet",
+    "completed",
+  );
+  assert.equal(search.kind, "web_search");
   const command = build(
     "bash",
     json({ command: "x" }),

@@ -171,10 +171,11 @@ including unattributed requests. They count each attempt once by start time, not
 adding session totals. Both global windows are available in the composer popover
 without changing the Session chip.
 
-History shows cumulative cost by provider. Expand a provider to see its model totals.
-Hover or click a sample to see its model breakdown below the chart. With the chart
-focused, use the arrow keys, Home or End. Request records and rate provenance remain
-available through the API, not a ledger accordion in the cost tooltip.
+History shows cumulative cost by provider. Its legends reveal model totals on hover,
+focus or click. Focus the chart and use arrow keys, Home or End to inspect samples;
+the per-point model breakdown is readable HTML. Escape dismisses
+the nearest detail first. Request records and rate provenance remain available through
+the API, not a ledger accordion in the cost tooltip.
 
 Inspection snapshots stay fixed until reopened while the cost chips continue refreshing.
 Chart.js loads on demand; charts and listeners are destroyed on close. Amounts display

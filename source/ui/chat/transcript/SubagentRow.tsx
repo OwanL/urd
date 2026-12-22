@@ -1,7 +1,8 @@
-import { useContext, useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { HoverPopover } from "../../controls/HoverPopover.tsx";
 import { BackgroundCallIcon } from "../BackgroundCallIcon.tsx";
 import { Icon } from "../../controls/Icon.tsx";
+import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { SubagentCall } from "../../sessions/SubagentCall.ts";
 import type { TranscriptRow } from "../../sessions/transcript/TranscriptProtocol.ts";
@@ -19,17 +20,51 @@ import { SubagentNavigationContext } from "../subagents/SubagentNavigation.ts";
 import { LiveExecutionContext, useViewport, type ViewportActivity } from "./ViewportActivity.ts";
 import { SubagentCostControl } from "./tool-calls/SubagentCostControl.tsx";
 import type { SubagentRowPresentation } from "./tool-calls/SubagentPresentation.ts";
+import { SubagentReport } from "./tool-calls/SubagentReport.tsx";
 import { InlineMarkdownPreview } from "./tool-calls/InlineMarkdownPreview.tsx";
 import { ToolRowPreview } from "./tool-calls/ToolRow.tsx";
 import { subscribeToToolRowClock } from "./tool-calls/ToolRowClock.ts";
 import {
   toolElapsedMilliseconds,
   toolRowStatus,
-  toolStatusLabels,
+  type ToolRowStatus,
 } from "./tool-calls/ToolRowPresentation.ts";
-import { ToolInspectionButton } from "./tool-calls/ToolInspectionButton.tsx";
+import { useToolRowInteractions } from "./tool-calls/ToolRowInteractions.tsx";
 import { useSubagentCall } from "./tool-calls/useSubagentCall.ts";
 import "./tool-calls/subagent-row.css";
+
+const statusText: Record<ToolRowStatus, string> = {
+  pending: "Queued",
+  running: "",
+  completed: "Completed",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  interrupted: "Interrupted",
+  unknown: "Outcome unavailable",
+  "not-run": "Not run",
+};
+
+type SubagentState = ToolRowStatus | "naming" | "waiting";
+
+function useSubagentMotion(state: SubagentState, title: string, settled: boolean) {
+  const previous = useRef({ state, title, settled });
+  const [motion, setMotion] = useState({ reveal: false, flash: false });
+  useLayoutEffect(() => {
+    const old = previous.current;
+    previous.current = { state, title, settled };
+    if (prefersReducedMotion()) return;
+    const reveal = old.state === "naming" && title !== old.title;
+    const flash = !old.settled && settled;
+    if (!reveal && !flash) return;
+    setMotion({ reveal, flash });
+  }, [state, title, settled]);
+  useEffect(() => {
+    if (!motion.reveal && !motion.flash) return;
+    const timer = window.setTimeout(() => setMotion({ reveal: false, flash: false }), 420);
+    return () => window.clearTimeout(timer);
+  }, [motion]);
+  return motion;
+}
 
 export function SubagentRow({
   row,
@@ -50,6 +85,8 @@ export function SubagentRow({
   const { child } = row;
   const tool = row.entry.tool;
   const node = useRef<HTMLDivElement>(null);
+  const inspectButton = useRef<HTMLButtonElement>(null);
+  const interactions = useToolRowInteractions();
   const [visible, setVisible] = useState(false);
   const [now, setNow] = useState(Date.now);
   const root = useViewport(viewport);
@@ -99,12 +136,15 @@ export function SubagentRow({
       : polledDetails;
   const elapsed = tool ? subagentElapsed(currentDetails, tool, now) : null;
   const running = elapsed?.running ?? false;
-  const outcome = tool ? toolRowStatus(tool, presentation.hasCompletion) : "unknown";
+  const outcome = tool ? toolRowStatus(tool, presentation.kind === "completion") : "unknown";
+  // For a started background tool, the origin's output is only a start acknowledgement.
+  // The child report, including failures, is published separately from the tool outcome.
+  const returned = presentation.kind === "completion" || Boolean(tool?.background && tool.started);
   const settled = presentation.hasCompletion || tool?.isClosed === true;
-  const fallback =
-    settled && !currentDetails?.live && currentDetails?.activity?.kind === "text"
-      ? currentDetails.activity
-      : null;
+  const showReport =
+    settled &&
+    (presentation.hasCompletion ||
+      (outcome !== "not-run" && (tool?.outcome != null || (tool?.started && !returned))));
   const polledTitle = currentDetails?.titlePending ? "" : (currentDetails?.title?.trim() ?? "");
   const knownTitle =
     (freshness.current.preferBoardTitle ? boardTitle || polledTitle : polledTitle || boardTitle) ||
@@ -124,6 +164,7 @@ export function SubagentRow({
   const title = naming
     ? "Starting subagent…"
     : knownTitle || (presentation.kind === "completion" ? "Subagent result" : "Subagent call");
+  const motion = useSubagentMotion(state, title, settled);
 
   useEffect(() => {
     if (!root || !node.current) {
@@ -142,37 +183,90 @@ export function SubagentRow({
     setNow(Date.now());
     return subscribeToToolRowClock(setNow);
   }, [visible, running]);
-  // Background origins only acknowledge startup; the report belongs to the return.
   const inspectReturned =
-    presentation.hasCompletion || Boolean(tool?.background && tool.started && settled);
-  const elapsedMs = tool ? toolElapsedMilliseconds(tool, now, presentation.hasCompletion) : null;
+    presentation.kind === "completion" || Boolean(tool?.background && tool.started && settled);
+  const elapsedMs = tool
+    ? toolElapsedMilliseconds(tool, now, presentation.kind === "completion")
+    : null;
+  const registerInspection = interactions.registerInspection;
+  useLayoutEffect(() => {
+    if (!inspectButton.current || !tool) return;
+    return registerInspection(inspectButton.current, {
+      requestId: tool.requestId,
+      callId: tool.callId,
+      returned: inspectReturned,
+      label: "Subagent",
+      iconName: toolCallIcons.subagent.name,
+      toolName: tool.name,
+      target: knownTitle || null,
+      status: outcome,
+      elapsedMs,
+      payloadFinished: Boolean(settled && (tool.outcome !== null || presentation.hasCompletion)),
+      resultStamp: JSON.stringify([
+        tool.isClosed,
+        tool.outcome,
+        tool.endedAt,
+        presentation.hasCompletion,
+      ]),
+    });
+  }, [
+    registerInspection,
+    tool,
+    inspectReturned,
+    knownTitle,
+    outcome,
+    elapsedMs,
+    settled,
+    presentation.hasCompletion,
+  ]);
   if (!tool || !elapsed) return null;
 
   const model = modelDisplayName(child?.modelId ?? currentDetails?.modelId, modelNames ?? null);
   const cost = child ? { usd: child.costUsd, partial: child.costPartial } : null;
   const costLabel = cost && (cost.usd !== null || cost.partial) ? subagentCostLabel(cost) : "—";
   const childId = child?.sessionId;
-  const titleText = <span class="subagent-title-text">{title}</span>;
+  const titleText = (
+    <span class="subagent-title-text" data-streaming-field="title">
+      {title}
+    </span>
+  );
+  const open = interactions.openAnchor === inspectButton.current;
 
   return (
     <div ref={node} class="subagent-row" data-tool-call-id={tool.callId}>
-      <div class="subagent-surface" data-subagent-state={state}>
+      <div
+        class="subagent-surface"
+        data-subagent-state={state}
+        data-title-arrived={motion.reveal || undefined}
+        data-subagent-flash={motion.flash || undefined}
+      >
         <div class="subagent-line">
           <div class="subagent-inspection-anchor">
-            <ToolInspectionButton
-              tool={tool}
-              className="subagent-call-icon"
-              inspectLabel="subagent call"
-              label={toolCallIcons.subagent.label}
-              iconName={toolCallIcons.subagent.name}
-              target={knownTitle || null}
-              status={outcome}
-              elapsedMs={elapsedMs}
-              returned={inspectReturned}
-              hasCompletion={presentation.hasCompletion}
-              fallbackText={fallback?.text}
-              fallbackMarkdown={fallback?.markdown}
-            />
+            <button
+              type="button"
+              ref={inspectButton}
+              class="subagent-call-icon"
+              data-tool-icon={toolCallIcons.subagent.name}
+              aria-label="Inspect subagent call"
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== "touch")
+                  interactions.openInspection(event.currentTarget, "hover", {
+                    x: event.clientX,
+                    y: event.clientY,
+                  });
+              }}
+              onPointerLeave={(event) => {
+                if (event.pointerType !== "touch") interactions.leaveSource(event.currentTarget);
+              }}
+              onClick={() => {
+                if (inspectButton.current)
+                  interactions.openInspection(inspectButton.current, "click");
+              }}
+            >
+              <Icon name={toolCallIcons.subagent.name} />
+            </button>
             {childId && navigate ? (
               <button
                 type="button"
@@ -222,17 +316,29 @@ export function SubagentRow({
             </span>
           </span>
         </div>
-        <div class="subagent-preview">
-          {waiting ? (
-            <RunActivityIndicator label={backgroundWaitLabel(currentDetails.backgroundTools)} />
-          ) : !settled && (outcome === "running" || naming) ? (
-            <SubagentActivity details={live ? currentDetails : null} fresh={fresh} />
-          ) : outcome === "pending" ? (
-            "Queued"
-          ) : (
-            toolStatusLabels[outcome]
-          )}
-        </div>
+        {showReport ? (
+          <SubagentReport
+            client={client}
+            sessionId={sessionId}
+            historyRevision={row.entry.entry.historyRevision}
+            tool={tool}
+            returned={returned}
+            visible={visible}
+            hasCompletion={presentation.hasCompletion}
+            fallbackText={currentDetails?.activity?.text}
+            fallbackMarkdown={currentDetails?.activity?.markdown}
+          />
+        ) : (
+          <div class="subagent-preview">
+            {waiting ? (
+              <RunActivityIndicator label={backgroundWaitLabel(currentDetails.backgroundTools)} />
+            ) : !settled && (outcome === "running" || naming) ? (
+              <SubagentActivity details={live ? currentDetails : null} fresh={fresh} />
+            ) : (
+              statusText[outcome]
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

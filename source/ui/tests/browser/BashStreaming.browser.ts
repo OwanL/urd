@@ -11,14 +11,14 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
     const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
     await page.goto(await fixture.url());
     const draft = page.locator(draftSelector);
-    const preview = draft.locator(".tool-row-draft-preview-content");
+    const preview = draft.locator('.tool-row-draft-preview [data-streaming-field="preview"]');
     await preview.waitFor();
     assert.equal(await preview.innerText(), "printf abcdefgh");
     assert.equal(await draft.locator("[data-tool-title]").innerText(), "Terminal");
     await page.getByRole("button", { name: "Chunk 2" }).click();
     await page.waitForFunction(
       (text) =>
-        document.querySelector('[data-streaming-draft="entry"] .tool-row-draft-preview-content')
+        document.querySelector('[data-streaming-draft="entry"] [data-streaming-field="preview"]')
           ?.textContent === text,
       command,
     );
@@ -29,10 +29,30 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
     assert.equal(await draft.locator(".tool-row-status").innerText(), "Drafted");
     assert.ok(await preview.isVisible());
     assert.equal(await preview.innerText(), command);
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (keyframes, options) {
+        const animation = animate.call(this, keyframes, options);
+        if (this.matches("[data-tool-handoff-outgoing], [data-tool-handoff-incoming]"))
+          animation.playbackRate = 0.05;
+        return animation;
+      };
+    });
     await page.getByRole("button", { name: "Promote without label" }).click();
     const row = page.locator('[data-transcript-row="entry"] [data-tool-row-kind="call"]');
     await row.waitFor();
-    assert.equal(await draft.count(), 0);
+    const outgoing = page.locator("[data-tool-handoff-outgoing]");
+    const incoming = page.locator("[data-tool-handoff-incoming]");
+    await outgoing.waitFor();
+    await incoming.waitFor();
+    assert.equal(await outgoing.getAttribute("aria-hidden"), "true");
+    await page
+      .locator("[data-tool-handoff-outgoing], [data-tool-handoff-incoming]")
+      .evaluateAll((nodes) =>
+        nodes.forEach((node) => node.getAnimations().forEach((a) => a.finish())),
+      );
+    await outgoing.waitFor({ state: "detached" });
+    assert.equal(await incoming.count(), 0);
     assert.equal(await row.getAttribute("data-tool-status"), "running");
     const running = row.getByRole("img", { name: "Running" });
     await running.waitFor();
@@ -86,20 +106,58 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
     await page.goto(await fixture.url("?long&drafted"));
     const draft = page.locator(draftSelector);
     const preview = draft.locator(".tool-row-draft-preview");
+    const expected = "second line";
     await draft.getByText("Drafted", { exact: true }).waitFor();
     assert.ok(await preview.isVisible());
     assert.match(await preview.innerText(), /\n.*second line/);
     assert.equal(await draft.locator("[data-tool-title]").innerText(), "Terminal");
     const dimensions = await preview.evaluate((node) => ({
       panel: node.getBoundingClientRect(),
-      header: node.parentElement!.querySelector(".tool-row")!.getBoundingClientRect(),
+      header: node.parentElement!.querySelector(".tool-call-header")!.getBoundingClientRect(),
     }));
     assert.ok(dimensions.panel.top >= dimensions.header.bottom - 1 && dimensions.panel.height > 24);
+    await page.waitForFunction(
+      () =>
+        !document
+          .querySelector('[data-streaming-draft="entry"]')
+          ?.getAnimations()
+          .some((a) => a.playState === "running"),
+    );
     const before = (await draft.boundingBox())!.height;
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (keyframes, options) {
+        const animation = animate.call(this, keyframes, options);
+        if (this.matches('[data-streaming-draft="entry"]')) animation.playbackRate = 0.05;
+        return animation;
+      };
+    });
     await page.getByRole("button", { name: "Promote before row" }).click();
     await page.locator('[data-fixture-applied-draft="promoted"]').waitFor();
-    assert.ok((await draft.boundingBox())!.height < before);
-    assert.doesNotMatch(await draft.innerText(), /second line/);
+    const outgoing = draft.locator("[data-live-height-outgoing]");
+    await outgoing.waitFor();
+    assert.equal(await outgoing.getAttribute("aria-hidden"), "true");
+    assert.equal(await outgoing.getAttribute("inert"), "");
+    assert.match((await outgoing.textContent()) ?? "", new RegExp(expected));
+    const geometry = await draft.evaluate((row) => {
+      const animation = row.getAnimations().find((a) => a.playState === "running")!;
+      animation.currentTime = Number(animation.effect!.getTiming().duration) * 0.15;
+      const box = row.getBoundingClientRect();
+      const text = row
+        .querySelector("[data-live-height-outgoing] .tool-row-draft-preview-content")!
+        .getBoundingClientRect();
+      return {
+        height: box.height,
+        natural: row.firstElementChild!.getBoundingClientRect().height,
+        clipped: text.top < box.bottom && text.bottom > box.bottom,
+        overflow: getComputedStyle(row).overflow,
+      };
+    });
+    assert.ok(geometry.height < before && geometry.height > geometry.natural);
+    assert.ok(geometry.clipped);
+    assert.match(geometry.overflow, /clip|hidden/);
+    await draft.evaluate((row) => row.getAnimations().forEach((a) => a.finish()));
+    await outgoing.waitFor({ state: "detached" });
     assert.equal(await preview.count(), 0);
   });
 });

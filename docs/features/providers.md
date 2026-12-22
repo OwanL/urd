@@ -426,9 +426,9 @@ credential availability, catalog discovery and model entitlement:
   `http://127.0.0.1:11434/v1` with Chat Completions and no key. The endpoint must be
   reachable **from the server**. Urd discovers models; it doesn't install them or verify
   tool support. Rejected custom creation retains the draft.
-- Expand a saved connection in the list to manage it, finish setup or remove it. The list
-  includes unfinished connections and those with expired credentials. Unknown status isn't
-  missing data. Model pickers and bucket suggestions use `/available`;
+- The main list contains connections with credentials or no authentication, including expired
+  credentials needing attention. **Finish setup** resumes or removes unfinished connections.
+  Unknown status isn't missing data. Model pickers and bucket suggestions use `/available`;
   an unavailable connection can still be managed. Setup needs a usable provider with models.
 - Discovery runs automatically. Offer a retry on failure; a successful empty catalog isn't a
   failure. Saved models, configuration and removal live under **Advanced**. Confirm binding

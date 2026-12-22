@@ -33,11 +33,11 @@ public sealed class SqlCommandTests {
     string[] examples = SqlCommand.Help.Split('\n').Select(line => line.Trim())
         .Where(line => line.StartsWith("urd sql ", StringComparison.Ordinal) && !line.Contains("<<'SQL'", StringComparison.Ordinal))
         .ToArray();
-    Assert.Equal(5, examples.Length);
+    Assert.Equal(6, examples.Length);
     foreach (string example in examples) {
       string[] args = ParseExample(example);
       var (exit, output, error) = await Run(args, options.DataRoot);
-      if (args[0] == "--instructions" && exit == 1) {
+      if ((args[0] is "--cache" or "--instructions") && exit == 1) {
         Assert.Equal($"The {args[0][2..]} database is unavailable. SQL does not create databases.", error.Trim());
         continue;
       }

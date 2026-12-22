@@ -2,8 +2,9 @@ import { createContext, type ComponentChildren } from "preact";
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Popover } from "../../../controls/Popover.tsx";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
-import type { InspectionSource, InspectionTarget } from "./ToolRowInteractionTypes.ts";
+import type { InspectionSource, InspectionTarget, Preview } from "./ToolRowInteractionTypes.ts";
 import { ToolInspection } from "./ToolInspection.tsx";
+import { useToolPreview } from "./useToolPreview.ts";
 import { isToolAnchorVisible, useToolAnchorVisibility } from "./useToolAnchorVisibility.ts";
 import "./tool-row-interactions.css";
 
@@ -52,6 +53,7 @@ export function ToolRowInteractionsProvider({
   scope.current = { historyRevision, enabled, root };
   const sources = useRef(new Map<HTMLElement, InspectionSource>());
   const inspectionSyncQueued = useRef(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
   const nextId = useRef(0);
   const closeTimer = useRef<number | undefined>(undefined);
   const popoverHoveredRef = useRef(false);
@@ -116,6 +118,7 @@ export function ToolRowInteractionsProvider({
     popoverFocusedRef.current = false;
     activeRef.current = null;
     setActive(null);
+    setPreview(null);
   }, [clearTimers]);
 
   const syncInspection = useCallback(() => {
@@ -143,7 +146,7 @@ export function ToolRowInteractionsProvider({
               popoverHoveredRef.current ||
               popoverFocusedRef.current ||
               node === document.activeElement ||
-              current.pinned),
+              current.touchOpen),
         );
         if (!replacement) {
           dismiss();
@@ -216,7 +219,7 @@ export function ToolRowInteractionsProvider({
         if (
           dismissedHover.current === anchor ||
           suppressHoverAt.current !== null ||
-          current?.pinned ||
+          current?.touchOpen ||
           popoverHoveredRef.current ||
           popoverFocusedRef.current
         )
@@ -224,11 +227,11 @@ export function ToolRowInteractionsProvider({
       }
       clearTimers();
       const focusOpen = activation === "focus";
-      const pinned = activation === "click";
+      const touchOpen = activation === "click";
       if (current?.anchor === anchor) {
-        if (pinned && current.pinned) dismiss();
-        else if (pinned || (focusOpen && !current.focusOpen)) {
-          const updated = { ...current, pinned: pinned || current.pinned, focusOpen };
+        if (touchOpen && current.touchOpen) dismiss();
+        else if (touchOpen || (focusOpen && !current.focusOpen)) {
+          const updated = { ...current, touchOpen: touchOpen || current.touchOpen, focusOpen };
           activeRef.current = updated;
           setActive(updated);
         }
@@ -239,13 +242,14 @@ export function ToolRowInteractionsProvider({
         id: ++nextId.current,
         anchor,
         historyRevision: view.historyRevision,
-        pinned,
+        touchOpen,
         focusOpen,
       };
       popoverHoveredRef.current = false;
       popoverFocusedRef.current = false;
       activeRef.current = next;
       setActive(next);
+      setPreview(null);
     },
     [clearTimers, dismiss],
   );
@@ -263,7 +267,7 @@ export function ToolRowInteractionsProvider({
         !(current.focusOpen && current.anchor.matches(":focus-visible")) &&
         !popoverHoveredRef.current &&
         !popoverFocusedRef.current &&
-        !current.pinned
+        !current.touchOpen
       )
         dismiss();
     }, 220);
@@ -312,6 +316,7 @@ export function ToolRowInteractionsProvider({
     [clearTimers],
   );
 
+  useToolPreview(active, activeRef, client, sessionId, setPreview);
   useToolAnchorVisibility(active, activeRef, root, dismiss);
 
   return (
@@ -347,6 +352,7 @@ export function ToolRowInteractionsProvider({
             client={client}
             sessionId={sessionId}
             active={active}
+            shownPreview={preview?.id === active.id ? preview : null}
             onFocusIn={() => {
               popoverFocusedRef.current = true;
               clearTimers();

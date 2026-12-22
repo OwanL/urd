@@ -6,7 +6,7 @@ import type { ProviderSignIn } from "../../../providers/ProviderSignIn.ts";
 import { RequestError } from "../../../http/RequestError.ts";
 import { commandFailureNotice } from "../../../providers/settings/ProviderSettingsCommand.ts";
 import {
-  connectionStatus,
+  connectionAttention,
   copilotSignInError,
   noticeText,
 } from "../../../providers/settings/ProviderSettingsPresentation.ts";
@@ -30,14 +30,15 @@ const credentials: ProviderCredentialStatus = {
 };
 const state = { credentials: { provider: credentials }, signIns: {}, errors: {} };
 
-void test("provider status distinguishes healthy credentials, unknown status and no authentication", () => {
-  assert.equal(connectionStatus(state, connection), "Connected");
-  assert.equal(connectionStatus({ ...state, credentials: {} }, connection), "Checking…");
-  const local = { ...connection, authentication: "none" } as const;
-  assert.equal(connectionStatus({ ...state, credentials: {} }, local), "Checking…");
-  assert.equal(connectionStatus(state, local), "No sign-in needed");
+void test("provider attention distinguishes healthy credentials, unknown status and no authentication", () => {
+  assert.equal(connectionAttention(state, connection), null);
+  assert.equal(connectionAttention({ ...state, credentials: {} }, connection), "Checking…");
   assert.equal(
-    connectionStatus(
+    connectionAttention({ ...state, credentials: {} }, { ...connection, authentication: "none" }),
+    null,
+  );
+  assert.equal(
+    connectionAttention(
       { ...state, credentials: { provider: { ...credentials, requiresSignIn: true } } },
       connection,
     ),
@@ -48,7 +49,7 @@ void test("provider status distinguishes healthy credentials, unknown status and
 void test("unavailable storage takes precedence over sign-in and is a definite rejection", () => {
   const unavailable = { ...credentials, credentialsUnavailable: true, requiresSignIn: true };
   assert.equal(
-    connectionStatus({ ...state, credentials: { provider: unavailable } }, connection),
+    connectionAttention({ ...state, credentials: { provider: unavailable } }, connection),
     "Credential storage unavailable",
   );
   const notice = commandFailureNotice(
@@ -88,23 +89,23 @@ void test("pending sign-in and failed credential reads remain visible over healt
     error: null,
   };
   const failed = { ...state, errors: { "credentials:provider": "read failed" } };
-  assert.equal(connectionStatus(failed, connection), "Status unavailable");
+  assert.equal(connectionAttention(failed, connection), "Status unavailable");
   assert.equal(
-    connectionStatus({ ...failed, signIns: { provider: signIn } }, connection),
+    connectionAttention({ ...failed, signIns: { provider: signIn } }, connection),
     "Signing in…",
   );
   assert.equal(
-    connectionStatus(
+    connectionAttention(
       { ...state, signIns: { provider: { ...signIn, status: "completing" } } },
       connection,
     ),
     "Completing sign-in…",
   );
   assert.equal(
-    connectionStatus(
+    connectionAttention(
       { ...state, signIns: { provider: { ...signIn, status: "completed" } } },
       connection,
     ),
-    "Connected",
+    null,
   );
 });

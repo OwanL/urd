@@ -1,28 +1,41 @@
+import { HoverPopover } from "../controls/HoverPopover.tsx";
 import type { UsagePoint } from "./Usage.ts";
 import type { UsageProvider } from "./UsageAggregation.ts";
 import { usageProviders } from "./UsageAggregation.ts";
 import { formatUsageCost, formatUsageTime, usageColors } from "./UsagePresentation.ts";
 
-export function UsageProviders({ providers }: { providers: UsageProvider[] }) {
+export function UsageProviders({
+  providers,
+  onInspect,
+}: {
+  providers: UsageProvider[];
+  onInspect: () => void;
+}) {
   const colors = usageColors(providers.map((provider) => provider.key));
   return (
-    <div class="usage-provider-list" role="group" aria-label="Providers">
+    <div class="usage-provider-legend" role="group" aria-label="Providers">
       {providers.map((provider) => (
-        <details key={provider.key} class="usage-provider">
-          <summary
-            class="usage-provider-trigger"
-            aria-label={`${provider.label} ${formatUsageCost(provider.totals)}; model breakdown`}
-          >
-            <span class="usage-provider-summary">
-              <span class="usage-provider-name">
-                <span class="usage-swatch" style={{ background: colors[provider.key] }} />
-                <span class="usage-provider-label">{provider.label}</span>
-              </span>
-              <span>{formatUsageCost(provider.totals)}</span>
-            </span>
-          </summary>
-          <ModelRows provider={provider} />
-        </details>
+        <HoverPopover
+          key={provider.key}
+          label={`${provider.label} ${formatUsageCost(provider.totals)}; model breakdown`}
+          surfaceLabel={`${provider.label} models`}
+          class="usage-provider-trigger"
+          surfaceClass="usage-model-popover"
+          onReveal={onInspect}
+          content={
+            <div class="usage-details">
+              <header class="usage-row usage-heading">
+                <strong>{provider.label}</strong>
+                <strong>{formatUsageCost(provider.totals)}</strong>
+              </header>
+              <ModelRows provider={provider} />
+            </div>
+          }
+        >
+          <span class="usage-swatch" style={{ background: colors[provider.key] }} />
+          <span class="usage-provider-label">{provider.label}</span>
+          <span>{formatUsageCost(provider.totals)}</span>
+        </HoverPopover>
       ))}
     </div>
   );

@@ -119,11 +119,12 @@ window.questionFixture = {
       requestId: "request",
       callId: "call",
       historyRevision: 1,
+      payloadFinished: true,
       resultStamp: "done",
     };
     render(
       <ToolInspection
-        client={{ readToolCallTranscript: async () => transcript }}
+        client={client}
         sessionId="fixture"
         active={{
           ...identity,
@@ -134,9 +135,10 @@ window.questionFixture = {
           target: null,
           status: "completed",
           elapsedMs: null,
-          pinned: false,
+          touchOpen: false,
           focusOpen: false,
         }}
+        shownPreview={{ ...identity, state: "ready", transcript }}
         onFocusIn={() => {}}
         onFocusOut={() => {}}
       />,

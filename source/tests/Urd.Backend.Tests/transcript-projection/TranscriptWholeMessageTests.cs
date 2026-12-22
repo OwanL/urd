@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Data.Sqlite;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.MarkdownRendering;
@@ -44,7 +45,7 @@ public sealed class TranscriptWholeMessageTests {
   }
 
   [Fact]
-  public async Task LargeFormattedSeekMatchesWholeSourceAfterColdRestart() {
+  public async Task LargeFormattedSeekMatchesWholeSourceAfterReopenAndCacheLoss() {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);
     var (session, run, request, reply) = StartReply(store);
@@ -66,53 +67,72 @@ public sealed class TranscriptWholeMessageTests {
       expected = blocks.Select(TranscriptMarkdownFormatter.Encode).ToArray();
     }
 
-    await using var reopened = TranscriptProjectionReader.Open(store);
-    var saved = Blocks(await ReadReady(reopened, session, target), reply);
-    Assert.Equal(expected, saved.Select(TranscriptMarkdownFormatter.Encode));
+    await using (var connection = new SqliteConnection($"Data Source={database.Path}.transcript-cache.sqlite.simple.v{TranscriptProjectionReader.FormatterVersion};Pooling=False")) {
+      await connection.OpenAsync();
+      await using var command = connection.CreateCommand();
+      command.CommandText = "SELECT COUNT(*) FROM packs";
+      Assert.True((long)(await command.ExecuteScalarAsync())! > 1);
+    }
+    int duplicateFormats = 0;
+    await using (var reopened = TranscriptProjectionReader.Open(store, (id, _, _) => {
+      if (id == reply) Interlocked.Increment(ref duplicateFormats);
+    })) {
+      var blocks = Blocks(await ReadReady(reopened, session, target), reply);
+      Assert.Equal(expected, blocks.Select(TranscriptMarkdownFormatter.Encode));
+    }
+    Assert.Equal(0, Volatile.Read(ref duplicateFormats));
+    foreach (string file in Directory.GetFiles(Path.GetDirectoryName(database.Path)!, "urd.sqlite.transcript-cache.sqlite.simple.v*"))
+      File.Delete(file);
+    await using var rebuilt = TranscriptProjectionReader.Open(store);
+    var afterLoss = Blocks(await ReadReady(rebuilt, session, target), reply);
+    Assert.Equal(expected, afterLoss.Select(TranscriptMarkdownFormatter.Encode));
   }
 
   [Fact]
-  public async Task MaximumBlockRequestDoesNotLoopOnAnUncacheableLivePage() {
+  public async Task OrdinaryViewportDoesNotWaitForLockedCacheWriterAndDisposeDrainsIt() {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);
     var (session, run, request, reply) = StartReply(store);
-    string source = new('x', 1024 * 1024);
-    AppendChunks(store, run, request, reply, source, closed: false);
-    var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Tail);
-    int formats = 0;
-    await using var reader = TranscriptProjectionReader.Open(store, (id, _, _) => {
-      if (id == reply) Interlocked.Increment(ref formats);
-    });
-    var window = await ReadReady(reader, session, target, TranscriptProjectionReader.MaximumWindowBlocks);
-    Assert.Equal(source.Length, Blocks(window, reply)[^1].Source.End);
-    Assert.Equal(1, formats);
-  }
+    Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, "**ordinary**", true)));
+    var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor,
+        new(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0));
+    using var connection = new SqliteConnection(new SqliteConnectionStringBuilder {
+      DataSource = database.Path + $".transcript-cache.sqlite.simple.v{TranscriptProjectionReader.FormatterVersion}",
+      Pooling = false,
+    }.ToString());
+    bool locked = false;
+    byte[][] expected;
+    await using (var reader = TranscriptProjectionReader.Open(store, (id, _, _) => {
+      if (id != reply) return;
+      connection.Open();
+      using var command = connection.CreateCommand();
+      command.CommandText = "BEGIN EXCLUSIVE;";
+      command.ExecuteNonQuery();
+      locked = true;
+    })) {
+      try {
+        var window = await Task.Run(() => ReadReady(reader, session, target)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(locked);
+        var blocks = Blocks(window, reply);
+        Assert.NotEmpty(blocks);
+        expected = blocks.Select(TranscriptMarkdownFormatter.Encode).ToArray();
+      } finally {
+        if (locked) {
+          using var command = connection.CreateCommand();
+          command.CommandText = "ROLLBACK;";
+          await command.ExecuteNonQueryAsync();
+        }
+      }
+    }
 
-  [Fact]
-  public async Task AWindowAcrossTwoLargeMessagesMakesProgressAndSeeksWithoutReparsing() {
-    using var database = new TemporaryDatabase();
-    using var store = TestStore.Open(database);
-    var (session, run, request, reply) = StartReply(store);
-    string source = new('x', 1024 * 1024);
-    AppendChunks(store, run, request, reply, source, closed: true);
-    Assert.True(store.LlmResponses.CompleteRequest(run, new(request, ExecutionOutcome.Completed)));
-    Assert.NotNull(store.SessionExecutions.TryFinish(session, run.ExecutionId, ExecutionOutcome.Completed,
-        canStartQueuedInput: false).Result);
-    var nextRun = TranscriptWorkFixture.Begin(store, session);
-    Guid next = Guid.NewGuid();
-    AppendChunks(store, nextRun, TranscriptWorkFixture.StartRequest(store, nextRun), next, source, closed: true);
-    int formats = 0;
-    await using var reader = TranscriptProjectionReader.Open(store, (_, background, _) => {
-      if (background) Interlocked.Increment(ref formats);
-    });
-    var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), source.Length - 1);
-    var window = await ReadReady(reader, session, new(TranscriptProjectionTargetKind.Anchor, anchor),
-        TranscriptProjectionReader.MaximumWindowBlocks);
-    Assert.Equal(source.Length, Blocks(window, reply)[^1].Source.End);
-    Assert.Equal(0, Blocks(window, next)[0].Source.Start);
-    var tail = await ReadReady(reader, session, new(TranscriptProjectionTargetKind.Tail));
-    Assert.Equal(source.Length, Blocks(tail, next)[^1].Source.End);
-    Assert.Equal(2, formats);
+    int duplicateFormats = 0;
+    await using (var reopened = TranscriptProjectionReader.Open(store, (id, _, _) => {
+      if (id == reply) Interlocked.Increment(ref duplicateFormats);
+    })) {
+      var blocks = Blocks(await ReadReady(reopened, session, target), reply);
+      Assert.Equal(expected, blocks.Select(TranscriptMarkdownFormatter.Encode));
+    }
+    Assert.Equal(0, Volatile.Read(ref duplicateFormats));
   }
 
   [Fact]
@@ -248,10 +268,10 @@ public sealed class TranscriptWholeMessageTests {
           TranscriptProjectionReader.WindowBlocks, default);
 
   private static async Task<TranscriptBlockWindow> ReadReady(TranscriptProjectionReader reader, Guid session,
-      TranscriptProjectionTarget target, int maximumBlocks = TranscriptProjectionReader.WindowBlocks) {
+      TranscriptProjectionTarget target) {
     using var deadline = new CancellationTokenSource(Timeout);
     while (!deadline.IsCancellationRequested) {
-      var result = await reader.ReadWindowAsync(session, 0, target, Closed, maximumBlocks, deadline.Token);
+      var result = await Read(reader, session, target).WaitAsync(deadline.Token);
       if (result is TranscriptWindowResult.Ready ready)
         return ready.Window;
       Assert.IsType<TranscriptWindowResult.Deferred>(result);

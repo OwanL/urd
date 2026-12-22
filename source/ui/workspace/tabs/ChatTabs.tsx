@@ -2,6 +2,7 @@ import type { RefObject, TargetedKeyboardEvent, TargetedWheelEvent } from "preac
 import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.ts";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
+import type { CloseTally } from "../../sessions/SessionClient.ts";
 import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
 import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
 import { sessionStatusLabels } from "../../sessions/SessionStatus.ts";
@@ -15,7 +16,9 @@ import { PinnedTabAvatar } from "./PinnedTabAvatar.tsx";
 import { SubagentMenu, useSubagentMenu } from "./SubagentMenu.tsx";
 import { TabContextMenu } from "./TabContextMenu.tsx";
 import { moveTab, tabGroup, type TabMoveAnchor } from "./TabOrder.ts";
+import { useTabCloseTally } from "./useTabCloseTally.ts";
 import { useTabDrag } from "./useTabDrag.ts";
+import { useTabMotion } from "./useTabMotion.ts";
 import { WorkingSessionsMenu, type WorkingSessionsMode } from "./WorkingSessionsMenu.tsx";
 import "./chat-tabs.css";
 
@@ -35,6 +38,7 @@ export interface ChatTabsProps {
   compact?: boolean;
   tabs: readonly ChatTab[];
   activeId: string | null;
+  animateChanges?: boolean;
   closingIds?: ReadonlySet<string>;
   opening?: { tabId: string; session: string; sync: TranscriptSync } | null;
   workingTabs?: readonly { id: string; title: string }[];
@@ -46,7 +50,7 @@ export interface ChatTabsProps {
   onOpenWorkingTab?(id: string): boolean;
   canArrange: boolean;
   onTogglePin(id: string): boolean;
-  onClose(id: string): Promise<boolean | void>;
+  onClose(id: string): Promise<CloseTally | void>;
   onSnooze(id: string, until: string): Promise<string | null>;
   onReorder(id: string, anchor: TabMoveAnchor): boolean;
   modelOptions?: readonly Pick<ModelOption, "modelId" | "modelLabel">[];
@@ -87,6 +91,7 @@ export function ChatTabs({
   compact = false,
   tabs,
   activeId,
+  animateChanges = true,
   closingIds,
   opening,
   workingTabs = noWorkingTabs,
@@ -123,7 +128,9 @@ export function ChatTabs({
     return unsubscribe;
   }, [sync, openingSession, openingFailed]);
   const tabList = useRef<HTMLDivElement>(null);
+  const workingSlot = useRef<HTMLDivElement>(null);
   const workingToggle = useRef<HTMLButtonElement>(null);
+  const closeTally = useTabCloseTally(emptyFocusTarget);
   const tabFocusRequest = useRef<string | null>(null);
   const attachedTab = tabs.find((tab) => tab.id === workingTabId);
   const backgroundWorkingTabs = workingTabs.filter(({ id }) => id !== attachedTab?.id);
@@ -134,15 +141,25 @@ export function ChatTabs({
     openingIndex >= 0 ? openingIndex : workingTabs.findIndex(({ id }) => id === attachedTab?.id);
   const nextIndex = cycleIndex + 1 < workingTabs.length ? cycleIndex + 1 : 0;
   const cycleTarget = nextIndex === cycleIndex ? undefined : workingTabs[nextIndex]?.id;
+  const lastAttachment = useRef<{ title: string; exitWidth?: number } | null>(null);
+  // Keep the outgoing width as the exit label has no status or action controls.
+  const departingWidth = attachedTab
+    ? undefined
+    : workingSlot.current?.querySelector(".chat-tab")?.getBoundingClientRect().width;
+  useLayoutEffect(() => {
+    if (attachedTab) lastAttachment.current = { title: attachedTab.title };
+    else if (lastAttachment.current && departingWidth !== undefined)
+      lastAttachment.current.exitWidth = departingWidth;
+  }, [attachedTab, departingWidth]);
   const stripTabs = attachedTab ? tabs.filter((tab) => tab !== attachedTab) : tabs;
   // Compact layouts keep the full menu order for keyboard navigation, but mount just one tab.
   const slots = compact ? stripTabs.filter(({ id }) => id === activeId) : stripTabs;
+  const stripIds = slots.map((tab) => tab.id);
   const renderedTabs = attachedTab ? [attachedTab, ...slots] : slots;
   const tabOrder = compact ? tabs : renderedTabs;
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [workingMenu, setWorkingMenu] = useState<WorkingSessionsMode>(null);
   const [announcement, setAnnouncement] = useState("");
-  const closeConfirmations = useRef({ started: 0, announced: 0 });
   const [context, setContext] = useState<{
     id: string;
     anchor: RefObject<HTMLElement | null>;
@@ -150,8 +167,11 @@ export function ChatTabs({
   const drag = useTabDrag(
     slots.map((tab) => ({ id: tab.id, group: arrangementGroup(tab) })),
     (id, drop) => {
-      if (!drop) return;
-      reorder(id, drop.beforeId);
+      if (!drop) {
+        motion.captureReorder(id)?.(stripIds);
+        return;
+      }
+      reorder(id, drop.beforeId, true);
       focusTab(id);
     },
     canArrange && !compact,
@@ -209,6 +229,27 @@ export function ChatTabs({
   const subagents = useSubagentMenu();
   const { target, close: closeMenu } = subagents;
   const dragging = drag.draggedId !== null;
+  const motion = useTabMotion({
+    strip: drag.strip,
+    slot: workingSlot,
+    launcher: workingToggle,
+    ...(closingIds && { closingIds }),
+    layout: JSON.stringify(
+      slots.map(({ id, title, pinned, status, questionStatus }) => [
+        id,
+        title,
+        pinned,
+        status,
+        questionStatus,
+      ]),
+    ),
+    stripIds,
+    working: backgroundWorkingTabs.map(({ id }) => id).join(","),
+    attached: attachedTab?.id ?? null,
+    activeId,
+    dragging,
+    enabled: animateChanges && !compact,
+  });
   const menuTab = target && tabs.find((tab) => tab.id === target.rootId);
   const menuUnavailable =
     !!target && (!isBusySessionStatus(menuTab?.status) || (compact && target.rootId !== activeId));
@@ -272,7 +313,7 @@ export function ChatTabs({
       const strip = drag.strip.current;
       const slot = tab?.closest<HTMLElement>(".chat-tab");
       if (!strip || !slot || slot.offsetParent !== strip) return;
-      // Reveal the committed slot after a reorder or layout update.
+      // Reveal the committed slot, not the tab's transient position during a spring.
       const left = slot.offsetLeft;
       const right = left + slot.offsetWidth;
       if (left < strip.scrollLeft) strip.scrollLeft = left;
@@ -281,20 +322,17 @@ export function ChatTabs({
     });
   }
   async function closeTab(id: string, source: "tab" | "switcher" = "tab") {
-    const title = tabs.find((tab) => tab.id === id)?.title ?? "Chat";
-    const request = ++closeConfirmations.current.started;
     const closingTab = source === "tab" ? document.getElementById(tabButtonId(id)) : null;
+    const gesture = animateChanges ? closeTally.capture(closingTab) : null;
     if (source === "tab") {
       setSwitcherOpen(false);
       closingTab?.focus({ preventScroll: true });
     } else if (tabs.length === 1) {
       emptyFocusTarget.current?.focus({ preventScroll: true });
     }
-    const closed = await onClose(id);
-    if (closed === true && request > closeConfirmations.current.announced) {
-      closeConfirmations.current.announced = request;
-      setAnnouncement(`${title} closed`);
-    }
+    const receipt = await onClose(id);
+    if (receipt && gesture && closeTally.confirm(receipt, gesture))
+      setAnnouncement(`${receipt.count} closed today`);
   }
   const activeTitle = tabs.find((tab) => tab.id === activeId)?.title;
   useLayoutEffect(() => {
@@ -317,9 +355,15 @@ export function ChatTabs({
     return () => observer.disconnect();
   }, [activeId, activeTitle, attachedTab?.id, drag.strip]);
 
-  function reorder(id: string, beforeId: string | null) {
+  function reorder(id: string, beforeId: string | null, fromDrag = false) {
     const next = moveTab(stripTabs, id, beforeId);
-    if (next === stripTabs) return;
+    if (next === stripTabs && !fromDrag) return;
+    const settle = motion.captureReorder(id);
+    if (next === stripTabs) {
+      // Let edge pressure release even if the user drops back in the starting slot.
+      settle?.(stripIds);
+      return;
+    }
     const index = next.findIndex((tab) => tab.id === id);
     const moved = next[index]!;
     const group = arrangementGroup(moved);
@@ -331,8 +375,10 @@ export function ChatTabs({
         : preceding && arrangementGroup(preceding) === group
           ? { afterId: preceding.id }
           : null;
-    if (anchor && onReorder(id, anchor))
+    if (anchor && onReorder(id, anchor)) {
+      settle?.(next.map((tab) => tab.id));
       setAnnouncement(`${moved.title}, position ${index + 1} of ${next.length}`);
+    } else if (fromDrag) settle?.(stripIds);
   }
 
   function renderTab(tab: ChatTab, attached = false) {
@@ -431,6 +477,7 @@ export function ChatTabs({
               if (button.isConnected) openTabMenu(id, button);
             }, 500);
           } else if (canArrange && !attached && !compact) {
+            motion.cancelMotion();
             drag.start(event, id);
           }
         }}
@@ -654,7 +701,19 @@ export function ChatTabs({
         onClickCapture={drag.suppressClick}
         onKeyDown={navigateTabs}
       >
-        <div class="working-tab-slot">{attachedTab && renderTab(attachedTab, true)}</div>
+        <div class="working-tab-slot" ref={workingSlot}>
+          {attachedTab ? (
+            renderTab(attachedTab, true)
+          ) : !compact && lastAttachment.current ? (
+            <div
+              class="working-tab-exit"
+              aria-hidden="true"
+              style={{ inlineSize: departingWidth ?? lastAttachment.current.exitWidth }}
+            >
+              <span class="tab-title">{lastAttachment.current.title}</span>
+            </div>
+          ) : null}
+        </div>
         <div class="chat-tabs-frame">
           <div
             class="chat-tabs"

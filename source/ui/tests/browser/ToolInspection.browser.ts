@@ -4,31 +4,10 @@ import { deferred } from "../support/Deferred.ts";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("ToolInspectionFixture");
-const endpoint = "**/api/sessions/session/tool-calls/tool-request/tool-call?**";
-const preview = {
-  input: "{}",
-  output: "Output prefix",
-  truncated: true,
-  projectionFinal: true,
-  inputTokens: 1,
-  outputTokens: null,
-};
-
-void test("tool inspection retries a failed initial preview read", async (t) => {
-  const page = await fixture.newPage(t);
-  let requests = 0;
-  await page.route(endpoint, (route) => {
-    assert.equal(new URL(route.request().url()).searchParams.get("full"), "false");
-    return route.fulfill(++requests === 1 ? { status: 500 } : { json: preview });
-  });
-  await page.goto(await fixture.url());
-  await page.getByText("Could not load tool call.").waitFor();
-  await page.getByRole("button", { name: "Retry", exact: true }).press("Enter");
-  await page.getByText("Output prefix", { exact: true }).waitFor();
-});
 
 void test("tool inspection requests full text only on demand, retries, and aborts on close", async (t) => {
   const page = await fixture.newPage(t);
+  const endpoint = "**/api/sessions/session/tool-calls/tool-request/tool-call?**";
   const requests: URL[] = [];
   const full = {
     input: "{}",
@@ -41,9 +20,7 @@ void test("tool inspection requests full text only on demand, retries, and abort
   const pending = deferred<void>();
   t.after(() => pending.resolve());
   await page.route(endpoint, async (route) => {
-    const url = new URL(route.request().url());
-    if (url.searchParams.get("full") === "false") return route.fulfill({ json: preview });
-    requests.push(url);
+    requests.push(new URL(route.request().url()));
     if (requests.length === 1) await route.fulfill({ status: 500 });
     else if (requests.length === 2) await route.fulfill({ json: full });
     else await pending.promise;

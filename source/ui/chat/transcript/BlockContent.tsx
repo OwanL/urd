@@ -90,7 +90,7 @@ export const BlockContent = memo(function BlockContent({
       preparationByBoundary.set(summary.boundaryId, summaries);
     }
     return (
-      <div class="transcript-block-content">
+      <div class="transcript-block-content" data-live-height-content>
         {onToggleFold ? (
           <WorkDisclosure
             executionId={entry.executionId}
@@ -205,6 +205,8 @@ export const BlockContent = memo(function BlockContent({
     content = (
       <TranscriptToolRow
         row={row}
+        client={client}
+        sessionId={sessionId}
         viewport={viewport}
         joinsPrevious={joinsPrevious}
         batchContinues={batchContinues}
@@ -213,7 +215,7 @@ export const BlockContent = memo(function BlockContent({
     );
   }
   return (
-    <div class="transcript-block-content">
+    <div class="transcript-block-content" data-live-height-content>
       {first && status?.before}
       {content}
       {last && status?.after}
@@ -223,12 +225,16 @@ export const BlockContent = memo(function BlockContent({
 
 function TranscriptToolRow({
   row,
+  client,
+  sessionId,
   viewport,
   joinsPrevious,
   batchContinues,
   draftLabel,
 }: {
   row: TranscriptRow;
+  client: SessionClient;
+  sessionId: string;
   viewport: ViewportActivity;
   joinsPrevious: boolean;
   batchContinues: boolean;
@@ -244,7 +250,15 @@ function TranscriptToolRow({
   );
   if (!tool) return null;
   return toolLabel && isAgentExchange(descriptor, toolLabel) ? (
-    <AgentToolExchange tool={tool} label={toolLabel} root={root} paused={!root} />
+    <AgentToolExchange
+      client={client}
+      sessionId={sessionId}
+      entry={entry}
+      tool={tool}
+      label={toolLabel}
+      root={root}
+      paused={!root}
+    />
   ) : (
     <ToolRow
       tool={tool}

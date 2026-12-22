@@ -147,9 +147,10 @@ LAN hosting pauses agent access.
 ### Read-only SQL
 
 Start with `urd sql --tables` and `urd sql --schema execution_tools`; use one query argument or
-pipe one query to `urd sql`. `--instructions` selects indexed instruction paths. The command
-requires a running profile and does not create or rebuild caches. Limits are 16 KiB per request,
-64 KiB per response and 500 rows; narrow large reads.
+pipe one query to `urd sql`. `--cache` selects transcript-rendering cache data and
+`--instructions` indexed instruction paths. The command requires a running profile and does not
+create or rebuild caches. Limits are 16 KiB per request, 64 KiB per response and 500 rows; narrow
+large reads.
 
 This is raw profile-wide access to other chats, tool output and stored credentials, potentially
 in plaintext. SQL does not decrypt credentials. Bash commands and results can enter chat history

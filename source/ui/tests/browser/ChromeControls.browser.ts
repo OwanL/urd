@@ -509,11 +509,15 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     const second = page.getByRole("tab", { name: "Second chat" });
     const draft = page.getByRole("textbox", { name: "Message" });
     const announcement = page.locator('.chat-tab-bar > [aria-live="polite"][aria-atomic="true"]');
-    const settle = (status: 204 | 409, id?: string) =>
-      page.evaluate(({ status, id }) => window.optimisticClose.settleClose(status, id), {
-        status,
-        id,
-      });
+    const settle = (status: 204 | 409, count?: number, id?: string) =>
+      page.evaluate(
+        ({ status, count, id }) => window.optimisticClose.settleClose(status, count, id),
+        {
+          status,
+          count,
+          id,
+        },
+      );
     await first.click();
     await draft.fill("Restore this draft");
     await second.press("Shift+F10");
@@ -554,22 +558,22 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     await second.and(page.locator('[aria-selected="true"]')).waitFor();
     await second.press("Delete");
     await page.waitForFunction(() => window.optimisticClose.closePending === 2);
-    await settle(204, secondId);
+    await settle(204, 7, secondId);
     await page.waitForFunction(
-      () => document.querySelector(".tab-announcement")?.textContent === "Second chat closed",
+      () => document.querySelector(".tab-announcement")?.textContent === "7 closed today",
     );
-    await settle(204, firstId);
+    await settle(204, 6, firstId);
     await page.waitForFunction(
       (id) => !sessionStorage.getItem("urd.workspace.v1")?.includes(id),
       firstId,
     );
-    // An earlier close completing late must not overwrite the latest acknowledgement.
+    // The close handler consumes the receipt after the workspace update.
     await page.evaluate(() => new Promise(requestAnimationFrame));
-    assert.equal(await announcement.textContent(), "Second chat closed");
+    assert.equal(await announcement.textContent(), "7 closed today");
     assert.equal(await first.count(), 0);
   });
 
-  void test("working time expands details inline and only polls descendant time while open", async (t) => {
+  void test("working time opens its nested details and only polls descendant time while open", async (t) => {
     const page = await workingTime.newPage(t);
     await page.clock.install();
     let reads = 0;
@@ -590,20 +594,24 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     await page.goto(await workingTime.url("?agents"));
     const time = page.getByRole("button", { name: /Agent working time/ });
     const summary = page.getByRole("dialog", { name: "Working time breakdown" });
-    const tools = summary.locator("summary").filter({ hasText: /Tools\s*3m/ });
-    const detail = summary.getByText("Overlapping calls count once.");
+    const tools = summary.getByRole("button", { name: /Tools 3m/ });
+    const detail = page.getByRole("dialog", { name: "Tools timing breakdown" });
     await time.waitFor();
     await page.clock.fastForward(1_500);
     assert.equal(reads, 0);
     await time.press("Enter");
     await summary.getByRole("heading", { name: "Agent time" }).waitFor();
-    assert.equal(await detail.isVisible(), false);
-    await tools.press("Enter");
-    await detail.waitFor();
-    await summary.getByText("Overlapping tools").waitFor();
-    await tools.press("Space");
-    await detail.waitFor({ state: "hidden" });
+    await tools.hover();
+    await page.clock.fastForward(150);
+    await detail.getByText("Overlapping calls count once.").waitFor();
+    await tools.press("Escape");
+    await detail.waitFor({ state: "detached" });
+    assert.equal(await summary.isVisible(), true);
     assert.equal(await focused(tools), true);
+    await tools.press("ArrowRight");
+    await detail.waitFor();
+    await page.keyboard.press("ArrowLeft");
+    await detail.waitFor({ state: "detached" });
 
     fail = true;
     await page.clock.fastForward(1_200);
@@ -617,7 +625,7 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     assert.equal(reads, stopped);
   });
 
-  void test("touch expands and collapses timing details without replacing the summary", async (t) => {
+  void test("touch switches between working time and drilldown and restores focus on Back", async (t) => {
     const page = await workingTime.newPage(t, {
       viewport: { width: 390, height: 660 },
       hasTouch: true,
@@ -627,13 +635,12 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     await page.goto(await workingTime.url());
     await page.getByRole("button", { name: /Agent working time/ }).tap();
     const summary = page.getByRole("heading", { name: "Working time", exact: true });
-    const tools = page.locator("summary").filter({ hasText: /Tools\s*3m/ });
-    const detail = page.getByText("Overlapping calls count once.");
+    const tools = page.getByRole("button", { name: /Tools 3m/ });
     await tools.tap();
-    await detail.waitFor();
-    assert.equal(await summary.isVisible(), true);
-    await tools.tap();
-    await detail.waitFor({ state: "hidden" });
-    assert.equal(await summary.isVisible(), true);
+    await page.getByRole("dialog", { name: "Tools timing breakdown" }).waitFor();
+    assert.equal(await summary.isVisible(), false);
+    await page.getByRole("button", { name: "Back to working time" }).tap();
+    await summary.waitFor();
+    assert.equal(await focused(tools), true);
   });
 });

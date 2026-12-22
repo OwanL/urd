@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.MarkdownRendering;
@@ -13,7 +14,7 @@ namespace Urd.Backend.Tests.TranscriptProjection;
 
 public sealed class TranscriptProjectionTests {
   [Fact]
-  public async Task TailAndDistantAnchorShareOneFormatAndMatchAfterReopen() {
+  public async Task TailAndDistantAnchorReturnSameBlocksAfterReopenAndCacheLoss() {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
@@ -28,15 +29,11 @@ public sealed class TranscriptProjectionTests {
 
     var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 51_200);
     TranscriptBlockWindow tail, middle;
-    int formats = 0;
-    await using (var projection = TranscriptProjectionReader.Open(store, (id, _, _) => {
-      if (id == reply) Interlocked.Increment(ref formats);
-    })) {
+    await using (var projection = TranscriptProjectionReader.Open(store)) {
       Assert.Throws<InvalidOperationException>(() => TranscriptProjectionReader.Open(store));
       tail = await Read(projection, session);
       middle = await Read(projection, session, anchor);
     }
-    Assert.Equal(1, formats);
     Assert.True(tail.HasBefore);
     Assert.False(tail.HasAfter);
     Assert.True(middle.HasBefore);
@@ -52,26 +49,16 @@ public sealed class TranscriptProjectionTests {
       Assert.Equal(Fingerprint(tail), Fingerprint(await Read(reopened, session)));
       Assert.Equal(Fingerprint(middle), Fingerprint(await Read(reopened, session, anchor)));
     }
-    Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(database.Path)!, "urd.sqlite.transcript-cache.sqlite*"));
-  }
-
-  [Fact]
-  public async Task RetiresOnlyKnownRenderFilesAndOnlyUnderTheOldLock() {
-    using var database = new TemporaryDatabase();
-    using var store = TestStore.Open(database);
-    string path = database.Path + ".transcript-cache.sqlite.simple";
-    string[] obsolete = [".v10", ".v10-wal", ".v10-shm", ".v10-journal"];
-    string[] keep = [".v11", ".v10-other", ".v10.bak"];
-    foreach (var suffix in obsolete.Concat(keep))
-      await File.WriteAllTextAsync(path + suffix, "not a database");
-    using (var owner = new FileStream(path + ".lock", FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)) {
-      await using var locked = TranscriptProjectionReader.Open(store);
-      Assert.All(obsolete, suffix => Assert.True(File.Exists(path + suffix)));
-    }
-    await using var reopened = TranscriptProjectionReader.Open(store);
-    Assert.All(obsolete, suffix => Assert.False(File.Exists(path + suffix)));
-    Assert.All(keep, suffix => Assert.True(File.Exists(path + suffix)));
-    Assert.True(File.Exists(path + ".lock"));
+    string[] cacheFiles = Directory.GetFiles(Path.GetDirectoryName(database.Path)!, "urd.sqlite.transcript-cache.sqlite*");
+    Assert.NotEmpty(cacheFiles);
+    foreach (string file in cacheFiles)
+      await File.WriteAllTextAsync(file, "not a SQLite cache");
+    await using (var damaged = TranscriptProjectionReader.Open(store))
+      Assert.Equal(Fingerprint(tail), Fingerprint(await Read(damaged, session)));
+    foreach (string file in Directory.EnumerateFiles(Path.GetDirectoryName(database.Path)!, "urd.sqlite.transcript-cache.sqlite*"))
+      File.Delete(file);
+    await using var rebuilt = TranscriptProjectionReader.Open(store);
+    Assert.Equal(Fingerprint(tail), Fingerprint(await Read(rebuilt, session)));
   }
 
   [Fact]
@@ -116,18 +103,23 @@ public sealed class TranscriptProjectionTests {
     const int segments = 24;
     const string suffix = "\r\n- A late loose item\r\n";
     var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
-    await using var projection = TranscriptProjectionReader.Open(store);
-    for (int i = 0; i < segments / 3; i++)
-      Assert.True(store.LlmResponses.Append(run, new(request, reply, i, string.Concat(Enumerable.Repeat(segment, 3)), false)));
-    var tight = Lists(await Read(projection, session, anchor));
-    Assert.NotEmpty(tight);
-    Assert.All(tight, context => Assert.False(context.Flags.HasFlag(TranscriptMarkdownContextState.Loose)));
-    Assert.True(store.LlmResponses.Append(run, new(request, reply, segments / 3, suffix, true)));
-    var loose = Lists(await Read(projection, session));
-    Assert.NotEmpty(loose);
-    Assert.All(loose, context => Assert.True(context.Flags.HasFlag(TranscriptMarkdownContextState.Loose)));
+    await using (var projection = TranscriptProjectionReader.Open(store)) {
+      for (int i = 0; i < segments / 3; i++)
+        Assert.True(store.LlmResponses.Append(run, new(request, reply, i, string.Concat(Enumerable.Repeat(segment, 3)), false)));
+      var tight = Lists(await Read(projection, session));
+      Assert.NotEmpty(tight);
+      Assert.All(tight, context => Assert.False(context.Flags.HasFlag(TranscriptMarkdownContextState.Loose)));
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, segments / 3, suffix, true)));
+      var loose = Lists(await Read(projection, session));
+      Assert.NotEmpty(loose);
+      Assert.All(loose, context => Assert.True(context.Flags.HasFlag(TranscriptMarkdownContextState.Loose)));
+      await WaitForCacheAsync(database.Path, reply, TimeSpan.FromSeconds(10));
+    }
 
-    var cached = (await Read(projection, session, anchor)).Blocks.Select(block => block.Markdown)
+    await using var reopened = TranscriptProjectionReader.Open(store, (id, _, _) => {
+      if (id == reply) throw new InvalidOperationException("The list must be served by the completed cache.");
+    });
+    var cached = (await Read(reopened, session, anchor)).Blocks.Select(block => block.Markdown)
         .OfType<TranscriptMarkdownBlock>().Where(block => block.Identity.MessageId == reply).ToArray();
     Assert.NotEmpty(cached);
     var oracle = TranscriptMarkdownFormatter.Format(string.Concat(Enumerable.Repeat(segment, segments)) + suffix,
@@ -209,7 +201,7 @@ public sealed class TranscriptProjectionTests {
   }
 
   [Fact]
-  public async Task RetractionDoesNotWaitForAnotherSessionsLargeFormat() {
+  public async Task RetractionSweepsDiskWhileLargeFormattingIsParked() {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
@@ -232,11 +224,13 @@ public sealed class TranscriptProjectionTests {
       }
     });
     await Read(projection, session);
+    await WaitForCacheAsync(database.Path, reply, TestAsync.TestTimeout);
     try {
       Assert.IsType<TranscriptWindowResult.Deferred>(await projection.ReadWindowAsync(largeSession, 0,
           new(TranscriptProjectionTargetKind.Tail), new(new HashSet<Guid>()), TranscriptProjectionReader.WindowBlocks, CancellationToken.None));
       await started.Task.WaitAsync(TestAsync.TestTimeout);
       Assert.Equal((true, true), store.LlmResponses.DiscardProvisionalResponse(run, request));
+      await WaitForCacheAsync(database.Path, reply, TestAsync.TestTimeout, present: false);
       Assert.DoesNotContain((await Read(projection, session)).Rows, row => row.Entry.Entry.EntryId == reply);
     } finally {
       release.Set();
@@ -326,6 +320,12 @@ public sealed class TranscriptProjectionTests {
     var warm = AddReply(store, "cached reply");
     Guid empty = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TimeSpan deadline = TestAsync.TestTimeout;
+    TranscriptBlockWindow expected;
+    // Reopen after draining cache writes so only the disk page can serve the new anchor.
+    await using (var seed = TranscriptProjectionReader.Open(store))
+      expected = await Read(seed, warm.Session).WaitAsync(deadline);
+    var anchor = new TranscriptSourceAnchor(expected.Rows.Single(row => row.Entry.Entry.EntryId == warm.Reply).Entry.Entry, 1);
+
     using var release = new ManualResetEventSlim();
     using var cancelFirst = new CancellationTokenSource();
     var firstStarted = TestAsync.Signal();
@@ -349,16 +349,14 @@ public sealed class TranscriptProjectionTests {
       }
     });
 
-    var expected = await Read(projection, warm.Session).WaitAsync(deadline);
-    var anchor = new TranscriptSourceAnchor(expected.Rows.Single(row => row.Entry.Entry.EntryId == warm.Reply).Entry.Entry, 1);
     Task<TranscriptBlockWindow> heldFirst = Read(projection, first.Session, cancellation: cancelFirst.Token);
     Task<TranscriptBlockWindow>? heldSecond = null;
     try {
       await firstStarted.Task.WaitAsync(deadline);
       heldSecond = Read(projection, second.Session);
       await secondStarted.Task.WaitAsync(deadline);
-      var cached = await Read(projection, warm.Session, anchor).WaitAsync(deadline);
-      Assert.Equal(Fingerprint(expected), Fingerprint(cached));
+      var fromDisk = await Read(projection, warm.Session, anchor).WaitAsync(deadline);
+      Assert.Equal(Fingerprint(expected), Fingerprint(fromDisk));
       Assert.Empty((await Read(projection, empty).WaitAsync(deadline)).Blocks);
       await cancelFirst.CancelAsync();
       await Assert.ThrowsAnyAsync<OperationCanceledException>(() => heldFirst.WaitAsync(deadline));
@@ -415,6 +413,30 @@ public sealed class TranscriptProjectionTests {
         return ready.Window;
       Assert.IsType<TranscriptWindowResult.Deferred>(result);
       await Task.Delay(15, deadline.Token);
+    }
+  }
+
+  private static async Task WaitForCacheAsync(string databasePath, Guid reply, TimeSpan timeout, bool present = true) {
+    var path = $"{databasePath}.transcript-cache.sqlite.simple.v{TranscriptProjectionReader.FormatterVersion}";
+    using var deadline = new CancellationTokenSource(timeout);
+    await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder {
+      DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 1
+    }.ToString());
+    await connection.OpenAsync(deadline.Token);
+    await using var query = connection.CreateCommand();
+    query.CommandText = "SELECT 1 FROM sources WHERE entry=$reply AND complete=1";
+    query.Parameters.AddWithValue("$reply", reply.ToString("D"));
+    while (await IsCachedAsync() != present)
+      await Task.Delay(TimeSpan.FromMilliseconds(15), deadline.Token);
+
+    async Task<bool?> IsCachedAsync() {
+      const int sqliteBusy = 5;
+      try {
+        return await query.ExecuteScalarAsync(deadline.Token) is not null;
+      } catch (SqliteException error) when (error.SqliteErrorCode == sqliteBusy) {
+        // A writer can hold the lock through one poll. Busy proves neither presence nor removal.
+        return null;
+      }
     }
   }
 

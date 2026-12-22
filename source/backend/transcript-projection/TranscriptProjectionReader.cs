@@ -19,26 +19,14 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   private int readers;
   private bool disposed;
 
-  // Older builds wrote private render data next to the profile. Retire only
-  // the known disposable format, under the same ownership lock they use.
-  private static void RetireDiskCache(string databasePath) {
-    string path = databasePath + ".transcript-cache.sqlite.simple";
-    if (!File.Exists(path + ".lock")) return;
-    try {
-      using var owner = new FileStream(path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-      foreach (string suffix in new[] { "", "-journal", "-wal", "-shm" })
-        File.Delete(path + ".v10" + suffix);
-    } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
-      // An unavailable cache must never block the durable profile.
-    }
-  }
+  private static string CacheBase(string databasePath) => databasePath + ".transcript-cache.sqlite.simple";
+  internal static string CachePath(string databasePath) => Cache.TranscriptCache.VersionedPath(CacheBase(databasePath), FormatterVersion);
 
   private TranscriptProjectionReader(UrdStore store, TranscriptProjectionStorage storage,
       Action<Guid, bool, CancellationToken>? beforeFormatting) {
     this.store = store;
     this.storage = storage;
-    RetireDiskCache(store.DatabasePath);
-    messages = new(store.Content, beforeFormatting);
+    messages = new(store.Content, CacheBase(store.DatabasePath), beforeFormatting);
     store.HistoryRetracted += messages.Retract;
   }
 

@@ -129,6 +129,7 @@ export function SavedLogin({
         <div class="browser-saved-login-menu" aria-label="Saved login actions">
           {(["fill", "save", "forget"] as const).map((action) => (
             <button
+              key={action}
               type="button"
               disabled={pending}
               onClick={() => {

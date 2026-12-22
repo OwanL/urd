@@ -81,7 +81,7 @@ export function LanHostingSetting() {
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible") refresh();
     }, 5_000);
-    void refresh();
+    refresh();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {

@@ -138,7 +138,9 @@ function Fixture() {
   return (
     <>
       {(Object.keys(transcripts) as (keyof typeof transcripts)[]).map((next) => (
-        <button onClick={() => setStage(next)}>{next}</button>
+        <button key={next} onClick={() => setStage(next)}>
+          {next}
+        </button>
       ))}
       <button onClick={() => setQueued(!queued)}>queue</button>
       <main style={{ display: "grid", height: "480px", width: "720px" }}>

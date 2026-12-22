@@ -569,7 +569,7 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     assert.equal(await first.count(), 0);
   });
 
-  void test("working time opens its nested details and only polls descendant time while open", async (t) => {
+  void test("working time expands details inline and only polls descendant time while open", async (t) => {
     const page = await workingTime.newPage(t);
     await page.clock.install();
     let reads = 0;
@@ -590,24 +590,20 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     await page.goto(await workingTime.url("?agents"));
     const time = page.getByRole("button", { name: /Agent working time/ });
     const summary = page.getByRole("dialog", { name: "Working time breakdown" });
-    const tools = summary.getByRole("button", { name: /Tools 3m/ });
-    const detail = page.getByRole("dialog", { name: "Tools timing breakdown" });
+    const tools = summary.locator("summary").filter({ hasText: /Tools\s*3m/ });
+    const detail = summary.getByText("Overlapping calls count once.");
     await time.waitFor();
     await page.clock.fastForward(1_500);
     assert.equal(reads, 0);
     await time.press("Enter");
     await summary.getByRole("heading", { name: "Agent time" }).waitFor();
-    await tools.hover();
-    await page.clock.fastForward(150);
-    await detail.getByText("Overlapping calls count once.").waitFor();
-    await tools.press("Escape");
-    await detail.waitFor({ state: "detached" });
-    assert.equal(await summary.isVisible(), true);
-    assert.equal(await focused(tools), true);
-    await tools.press("ArrowRight");
+    assert.equal(await detail.isVisible(), false);
+    await tools.press("Enter");
     await detail.waitFor();
-    await page.keyboard.press("ArrowLeft");
-    await detail.waitFor({ state: "detached" });
+    await summary.getByText("Overlapping tools").waitFor();
+    await tools.press("Space");
+    await detail.waitFor({ state: "hidden" });
+    assert.equal(await focused(tools), true);
 
     fail = true;
     await page.clock.fastForward(1_200);
@@ -621,7 +617,7 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     assert.equal(reads, stopped);
   });
 
-  void test("touch switches between working time and drilldown and restores focus on Back", async (t) => {
+  void test("touch expands and collapses timing details without replacing the summary", async (t) => {
     const page = await workingTime.newPage(t, {
       viewport: { width: 390, height: 660 },
       hasTouch: true,
@@ -631,12 +627,13 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     await page.goto(await workingTime.url());
     await page.getByRole("button", { name: /Agent working time/ }).tap();
     const summary = page.getByRole("heading", { name: "Working time", exact: true });
-    const tools = page.getByRole("button", { name: /Tools 3m/ });
+    const tools = page.locator("summary").filter({ hasText: /Tools\s*3m/ });
+    const detail = page.getByText("Overlapping calls count once.");
     await tools.tap();
-    await page.getByRole("dialog", { name: "Tools timing breakdown" }).waitFor();
-    assert.equal(await summary.isVisible(), false);
-    await page.getByRole("button", { name: "Back to working time" }).tap();
-    await summary.waitFor();
-    assert.equal(await focused(tools), true);
+    await detail.waitFor();
+    assert.equal(await summary.isVisible(), true);
+    await tools.tap();
+    await detail.waitFor({ state: "hidden" });
+    assert.equal(await summary.isVisible(), true);
   });
 });

@@ -9,10 +9,6 @@
   overflow-y: auto;
 }
 
-.working-time-detail {
-  width: var(--working-time-detail-width);
-}
-
 .working-time-agent-section {
   margin-top: 12px;
   padding-top: 12px;
@@ -43,42 +39,40 @@
   display: none;
 }
 
+.working-time-category {
+  margin: 0;
+}
+
 .working-time-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto 12px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   min-height: 32px;
   width: 100%;
   padding: 4px 6px;
-  border: 0;
   border-radius: var(--radius-4);
-  background: transparent;
   text-align: start;
 }
 
-button.working-time-row:hover,
-button.working-time-row[aria-expanded="true"] {
+.working-time-category-summary {
+  cursor: pointer;
+  border-radius: var(--radius-4);
+}
+
+.working-time-category-summary:hover,
+.working-time-category[open] > .working-time-category-summary {
   background: var(--surface-hover);
+}
+
+.working-time-category-summary > .working-time-row {
+  padding-inline: 0;
 }
 
 .working-time-value {
   color: var(--text-secondary);
   text-align: end;
   white-space: nowrap;
-}
-
-.working-time-chevron,
-.working-time-back {
-  color: var(--text-secondary);
-}
-
-.working-time-chevron .icon,
-.working-time-back .icon {
-  display: block;
-  transform: rotate(-90deg);
-  width: 12px;
-  height: 12px;
 }
 
 .working-time-swatch {
@@ -89,34 +83,20 @@ button.working-time-row[aria-expanded="true"] {
 
 .working-time-parts {
   display: grid;
-  gap: 10px;
-  margin: 14px 0 0;
+  gap: 2px;
+  margin: 2px 6px 0 26px;
+  color: var(--text-secondary);
 }
 
-.working-time-part {
+.working-time-parts > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 8px;
-  row-gap: 4px;
 }
 
-.working-time-part dd {
+.working-time-parts dd {
   margin: 0;
-  color: var(--text-secondary);
   white-space: nowrap;
-}
-
-.working-time-part::after {
-  content: "";
-  grid-column: 1 / -1;
-  height: 3px;
-  border-radius: 2px;
-  corner-shape: round;
-  background: linear-gradient(
-    to right,
-    var(--working-time-category-color) var(--working-time-share),
-    var(--border-subtle) var(--working-time-share)
-  );
 }
 
 .working-time-note {
@@ -127,48 +107,14 @@ button.working-time-row[aria-expanded="true"] {
   font-size: 12px;
 }
 
-.working-time-back {
-  display: none;
-  align-self: center;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  margin: -5px 0 -5px -5px;
+.working-time-category > .working-time-note {
+  margin: 6px 6px 0 26px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-4);
-  background: transparent;
-}
-
-.working-time-back .icon {
-  width: 16px;
-  height: 16px;
-  transform: rotate(90deg);
-}
-
-.working-time-back:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.working-time-detail[data-placement="overlap"] .working-time-back {
-  display: grid;
-}
-
-/* Keep the summary's geometry for the return trip without leaving a second visible card. */
-.working-time-popover:has(.working-time-detail[data-placement="overlap"]) {
-  border-color: transparent;
-  background: transparent;
-  outline: none;
-}
-
-.working-time-popover:has(.working-time-detail[data-placement="overlap"]) .working-time-summary {
-  visibility: hidden;
 }
 
 @media (pointer: coarse) {
-  .working-time-row,
-  .working-time-back {
+  .working-time-row {
     min-height: 38px;
   }
 }

@@ -11,7 +11,6 @@ export function HoverPopover({
   surfaceClass,
   placement = "above",
   enabled = true,
-  onReveal,
   children,
   content,
 }: {
@@ -21,7 +20,6 @@ export function HoverPopover({
   surfaceClass: string;
   placement?: PopoverPlacement;
   enabled?: boolean;
-  onReveal?: () => void;
   children: ComponentChildren;
   content: ComponentChildren;
 }) {
@@ -78,10 +76,7 @@ export function HoverPopover({
           if (!enabled || pinned || event.pointerType === "touch") return;
           clearTimeout(closeTimer.current);
           clearTimeout(enterTimer.current);
-          enterTimer.current = setTimeout(() => {
-            onReveal?.();
-            setOpen(true);
-          }, 300);
+          enterTimer.current = setTimeout(() => setOpen(true), 300);
         }}
         onPointerLeave={() => {
           clearTimeout(enterTimer.current);
@@ -91,7 +86,6 @@ export function HoverPopover({
           clearTimeout(enterTimer.current);
           clearTimeout(closeTimer.current);
           if (!enabled) return;
-          onReveal?.();
           setPinned(false);
           setOpen(true);
         }}
@@ -105,7 +99,6 @@ export function HoverPopover({
           clearTimeout(enterTimer.current);
           clearTimeout(closeTimer.current);
           if (!enabled) return;
-          if (!(open && pinned)) onReveal?.();
           setOpen(!(open && pinned));
           setPinned(!(open && pinned));
         }}

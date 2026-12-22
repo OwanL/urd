@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "preact/hooks";
+import { useMemo, useRef, useState } from "preact/hooks";
 import { WarningRow } from "../controls/WarningRow.tsx";
 import type { UsageRange, UsageSummary } from "./Usage.ts";
 import { UsageClient } from "./UsageClient.ts";
@@ -20,6 +20,8 @@ const costScopes = [
   { value: "sevenDays", label: "7d" },
 ] as const;
 
+type CostScope = (typeof costScopes)[number]["value"];
+
 interface UsageDetailsProps {
   client: UsageClient;
   sessionId?: string;
@@ -27,62 +29,40 @@ interface UsageDetailsProps {
 }
 
 export function UsageDetails({ client, sessionId, range }: UsageDetailsProps) {
-  const id = useId();
-  const [scope, setScope] = useState<"session" | UsageRange>(
-    sessionId ? "session" : (range ?? "day"),
-  );
+  const [scope, setScope] = useState<CostScope>(sessionId ? "session" : (range ?? "day"));
   return (
     <section class="usage-details" aria-label="Usage details">
       {sessionId && (
-        <div class="usage-tabs" role="tablist" aria-label="Cost scope">
-          {costScopes.map((tab, index) => (
-            <button
-              key={tab.value}
-              id={`${id}-${tab.value}`}
-              type="button"
-              role="tab"
-              aria-selected={scope === tab.value}
-              aria-controls={`${id}-panel`}
-              tabIndex={scope === tab.value ? 0 : -1}
-              onClick={() => setScope(tab.value)}
-              onKeyDown={(event) => {
-                let next: number;
-                if (event.key === "ArrowRight") next = (index + 1) % costScopes.length;
-                else if (event.key === "ArrowLeft")
-                  next = (index + costScopes.length - 1) % costScopes.length;
-                else if (event.key === "Home") next = 0;
-                else if (event.key === "End") next = costScopes.length - 1;
-                else return;
-                event.preventDefault();
-                const target = costScopes[next]!;
-                setScope(target.value);
-                document.getElementById(`${id}-${target.value}`)?.focus();
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <label class="usage-scope">
+          <span>Cost scope</span>
+          <select
+            value={scope}
+            onChange={(event) => {
+              const next = costScopes.find(
+                ({ value }) => value === event.currentTarget.value,
+              )?.value;
+              if (next) setScope(next);
+            }}
+          >
+            {costScopes.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
-      <div
-        id={`${id}-panel`}
-        class={scope === "session" ? "detail-card-text" : undefined}
-        role={sessionId ? "tabpanel" : undefined}
-        aria-labelledby={sessionId ? `${id}-${scope}` : undefined}
-        tabIndex={sessionId ? 0 : undefined}
-      >
-        <UsageSnapshot
-          key={scope}
-          client={client}
-          {...(scope === "session" ? { sessionId: sessionId! } : { range: scope })}
-        />
-      </div>
+      <UsageSnapshot
+        key={scope}
+        client={client}
+        {...(scope === "session" ? { sessionId: sessionId! } : { range: scope })}
+      />
     </section>
   );
 }
 
 function UsageSnapshot({ client, sessionId, range }: UsageDetailsProps) {
-  // Each scope is read on demand and stays still until switched or reopened.
+  // Read each scope only when selected and keep it still until the details reopen.
   const snapshot = useRef<UsageSummary | null>(null);
   const state = useUsageSummary({
     client,
@@ -161,7 +141,7 @@ function SummaryContent({
       {session ? (
         <UsageProviderBreakdown providers={providers} />
       ) : (
-        <UsageProviders providers={providers} onInspect={() => setSelected(null)} />
+        <UsageProviders providers={providers} />
       )}
       {session && sources.length > 1 && (
         <section class="usage-sources">

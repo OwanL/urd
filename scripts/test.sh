@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Run local verification with installed dependencies, including Chromium.
 set -euo pipefail
-started=$SECONDS
+readonly budget_seconds=60
+# Linux uptime is monotonic and includes hundredths of a second.
+read -r started _ < /proc/uptime
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$root"
 source scripts/unix-build-tools.sh
@@ -34,10 +36,12 @@ run() {
   shift
   # Build-server daemons must not inherit the runner lock.
   "$@" 9>&- >"$logs/$name.log" 2>&1 || result=$?
+  local duration=$((SECONDS - began))
+  printf '%d %s\n' "$duration" "$name" >>"$logs/stages"
   if (( result == 0 )); then
-    printf 'PASS %-17s %3ss\n' "$name" "$((SECONDS - began))"
+    printf 'PASS %-17s %3ss\n' "$name" "$duration"
   else
-    printf 'FAIL %-17s %3ss (exit %s; %s/%s.log)\n' "$name" "$((SECONDS - began))" "$result" "$logs" "$name" >&2
+    printf 'FAIL %-17s %3ss (exit %s; %s/%s.log)\n' "$name" "$duration" "$result" "$logs" "$name" >&2
   fi
   return "$result"
 }
@@ -85,7 +89,7 @@ if (( status == 0 )) && run stage-ui stage_ui; then
   start command-setup bash scripts/command-setup.test.sh "$root/source/hosting/server/${output}Release/net10.0"
   start command-lifecycle bash scripts/command-lifecycle.test.sh "$root/source/hosting/server/${output}Release/net10.0"
   start command-host bash scripts/command-host.test.sh "$root/source/hosting/server/${output}Release/net10.0"
-  start backend-tests dotnet test "$URD_TEST_SERVER_ASSEMBLY" --nologo -- xUnit.MaxParallelThreads=2x
+  start backend-tests dotnet test "$URD_TEST_SERVER_ASSEMBLY" --nologo --logger 'console;verbosity=normal' -- xUnit.MaxParallelThreads=2x
   start ui-chromium npm --prefix source/ui run test:browser
   start ui-integration npm --prefix source/ui run test:integration
 else
@@ -96,5 +100,15 @@ fi
 for pid in "${jobs[@]}"; do
   wait "$pid" || status=1
 done
-printf 'Total: %ss\n' "$((SECONDS - started))"
+read -r finished _ < /proc/uptime
+elapsed=$((10#${finished/./} - 10#${started/./}))
+printf 'Total: %d.%02ds\n' "$((elapsed / 100))" "$((elapsed % 100))"
+if (( elapsed >= budget_seconds * 100 )); then
+  {
+    printf 'FAIL: urd test must finish in under %d seconds, including builds. Slowest stages (may overlap):\n' "$budget_seconds"
+    sort -nr "$logs/stages" | awk -v logs="$logs" 'NR <= 3 { printf "  %3ds  %s/%s.log\n", $1, logs, $2 }'
+    printf 'Clean up slow tests: replace real waits with controlled clocks, optimize or refactor expensive fixtures, and remove redundant or low-value cases without losing coverage.\n'
+  } >&2
+  status=1
+fi
 exit "$status"

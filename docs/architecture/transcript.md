@@ -107,9 +107,11 @@ requests coverage toward its measured shortfall, up to a separate 192-block safe
 that cannot fit the byte or memory budgets reports a limit instead of publishing a clipped board as
 complete, while keeping any usable board already on screen.
 
-On revisit the browser may stage a known board at its saved anchor before the current watch is
-confirmed. It advertises up to 96 exact block IDs and stamps; the publisher sends bodies only for
-misses. This board is last-known until reconciled and cannot enable current-only actions or settle
+On revisit the browser can measure a cached board at its saved anchor while awaiting the current
+watch. Keep it hidden: even a previously complete tail can have changed while away. The browser
+advertises up to 96 exact block IDs and stamps; the publisher sends bodies only for misses. If the
+watch confirms the measured board, reveal it without another layout pass. Otherwise measure the
+replacement before switching. A cached board alone cannot enable current-only actions or settle
 input. A missing or invalid reference triggers one fresh watch without hints. Applied and in-flight
 block/height data share a 12 MiB estimate across the active board and at most three recent boards;
 hidden pages clear their watch and trim to 4 MiB. These are accounting limits, not resident-memory

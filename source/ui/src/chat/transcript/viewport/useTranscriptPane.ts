@@ -26,12 +26,10 @@ export function useTranscriptPane(
   const measured = useRef(new WeakSet<TranscriptWindow>());
   const revealMeasured = useCallback(
     (window: TranscriptWindow) => {
-      if (
-        staging &&
-        measured.current.has(window) &&
-        sync.read(session).ready?.window === window &&
-        sync.canApply(session, window)
-      )
+      if (!staging || !measured.current.has(window)) return;
+      // A cached window can be measured early, but its tail may have moved while away.
+      const latest = sync.read(session);
+      if (latest.current && latest.ready?.window === window && sync.canApply(session, window))
         reveal?.(session);
     },
     [sync, session, staging, reveal],

@@ -105,6 +105,56 @@ void test(
   },
 );
 
+void test("a cached chat stays hidden until its current scroll position is ready", async (t) => {
+  const first = chatId(1);
+  const second = chatId(2);
+  const host = await startMembershipHost(t, [first, second]);
+  const { page, url } = await host.view(second);
+  const firstPane = page.locator(`#chat-view[data-chat-session="${first}"]`);
+  const secondPane = page.locator(`#chat-view[data-chat-session="${second}"]`);
+  const destination = page.locator(`[data-chat-session="${second}"] [data-transcript]`);
+  await page.goto(url);
+  await secondPane.waitFor();
+
+  // First confirm the exact cached window, then return after the chat grew offscreen.
+  for (const size of [0, 4, 40]) {
+    await page.locator(`#tab-${first}`).click();
+    await firstPane.waitFor();
+    host.transcriptSizes.set(second, size);
+    const gate = deferred<void>();
+    await page.route(
+      "**/api/events/*/transcript",
+      async (route) => {
+        await gate.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      await page.locator(`#tab-${second}`).click();
+      await destination.waitFor({ state: "attached" });
+      await afterPaint(page);
+      assert.equal(await firstPane.isVisible(), true, "measuring cached rows must not reveal them");
+      assert.equal(await destination.isVisible(), false);
+      assert.equal(await page.locator(`#tab-${second}`).getAttribute("aria-busy"), "true");
+    } finally {
+      gate.resolve();
+    }
+    await secondPane.waitFor();
+    if (size) {
+      const position = await destination.evaluate((port) => {
+        const rows = port.querySelectorAll<HTMLElement>("[data-transcript-block]");
+        return {
+          last: rows[rows.length - 1]?.dataset.transcriptBlock,
+          gap: port.scrollHeight - port.clientHeight - port.scrollTop,
+        };
+      });
+      assert.equal(position.last, `marker-${size - 1}`);
+      assert.ok(Math.abs(position.gap) <= 1);
+    }
+  }
+});
+
 void test(
   "suspending the workspace closes the viewer socket without losing focus or audio intent",
   { timeout: 15_000 },

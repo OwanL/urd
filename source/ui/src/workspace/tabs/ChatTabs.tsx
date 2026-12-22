@@ -138,8 +138,8 @@ export function ChatTabs({
   const attachedTab = tabs.find((tab) => tab.id === workingTabId);
   const backgroundWorkingTabs = workingTabs.filter(({ id }) => id !== attachedTab?.id);
   // Advance from the latest request even if the previous transcript is still on screen.
-  const openingIndex =
-    opening && !openingFailed ? workingTabs.findIndex(({ id }) => id === opening.tabId) : -1;
+  const openingId = openingFailed ? undefined : opening?.tabId;
+  const openingIndex = openingId ? workingTabs.findIndex(({ id }) => id === openingId) : -1;
   const cycleIndex =
     openingIndex >= 0 ? openingIndex : workingTabs.findIndex(({ id }) => id === attachedTab?.id);
   const nextIndex = cycleIndex + 1 < workingTabs.length ? cycleIndex + 1 : 0;
@@ -433,8 +433,8 @@ export function ChatTabs({
         indicatorStatus !== "updates-paused" ? (
         "?"
       ) : null;
-    const openingHere = id === opening?.tabId;
-    const openError = openingHere && openingFailed ? "Could not open" : null;
+    const openingHere = id === openingId;
+    const openError = id === opening?.tabId && openingFailed ? "Could not open" : null;
     const tabLabel = [
       title,
       openError,
@@ -463,7 +463,7 @@ export function ChatTabs({
           attached && cycleTarget ? "Activate to cycle working sessions." : undefined
         }
         aria-selected={id === activeId}
-        aria-busy={closing || (openingHere && !openingFailed)}
+        aria-busy={closing || openingHere}
         aria-controls="chat-view"
         aria-haspopup="menu"
         aria-expanded={context?.id === id || (compact && !attached && switcherOpen)}
@@ -569,6 +569,7 @@ export function ChatTabs({
         key={id}
         data-tab-id={id}
         data-tab-group={arrangementGroup(tab)}
+        data-opening={openingHere || undefined}
         class={`chat-tab ${id === activeId ? "is-active" : ""} ${drag.draggedId === id ? "is-dragging" : ""} ${completed ? "has-unread" : ""} ${context?.id === id ? "is-context-target" : ""} ${pinned ? "is-pinned" : ""}`}
         onPointerEnter={!questionLabel ? hoverAgents : undefined}
         onPointerLeave={hoverAgents && !questionLabel ? subagents.leave : undefined}
@@ -677,6 +678,7 @@ export function ChatTabs({
       <div class="working-sessions-anchor">
         <WorkingSessionsMenu
           anchor={workingToggle}
+          opening={openingIndex >= 0}
           tabs={backgroundWorkingTabs}
           hasAttachedTab={!!attachedTab}
           metricsStore={metricsStore}
@@ -700,6 +702,7 @@ export function ChatTabs({
       <div
         ref={tabList}
         class="chat-tab-list"
+        data-opening={(compact && openingIndex < 0 && !!openingId) || undefined}
         onPointerDownCapture={drag.resetClick}
         onClickCapture={drag.suppressClick}
         onKeyDown={navigateTabs}

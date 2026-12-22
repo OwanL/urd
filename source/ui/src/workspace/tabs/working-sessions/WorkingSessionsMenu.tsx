@@ -11,6 +11,7 @@ export type WorkingSessionsMode = "hover" | "explicit" | null;
 
 export function WorkingSessionsMenu({
   anchor,
+  opening,
   tabs,
   hasAttachedTab,
   metricsStore,
@@ -22,6 +23,7 @@ export function WorkingSessionsMenu({
   focusFallback,
 }: {
   anchor: RefObject<HTMLButtonElement | null>;
+  opening: boolean;
   tabs: readonly { id: string; title: string }[];
   hasAttachedTab: boolean;
   metricsStore?: WorkingSessionMetricsStore | undefined;
@@ -80,6 +82,7 @@ export function WorkingSessionsMenu({
           ref={anchor}
           class="working-sessions-toggle"
           aria-label={`Working sessions: ${totalCount}`}
+          aria-busy={opening}
           aria-haspopup="menu"
           aria-description={onCycle ? "Activate to cycle. Arrow Down opens the list." : undefined}
           aria-keyshortcuts="ArrowDown"

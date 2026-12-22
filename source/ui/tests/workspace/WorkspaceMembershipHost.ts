@@ -45,9 +45,8 @@ function sendJson(response: ServerResponse, data: unknown) {
   response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(data));
 }
 
-function transcriptEntries(session: string, historyRevision: number): TranscriptEntryDescriptor[] {
-  if (session !== chatId(1)) return [];
-  return Array.from({ length: 40 }, (_, index) => ({
+function transcriptEntries(length: number, historyRevision: number): TranscriptEntryDescriptor[] {
+  return Array.from({ length }, (_, index) => ({
     entry: {
       executionId: firstExecutionId,
       entryId: `marker-${index}`,
@@ -71,6 +70,7 @@ export async function startMembershipHost(
   model = selection,
 ) {
   const sessions = new Set(initialSessions);
+  const transcriptSizes = new Map([[chatId(1), 40]]);
   const views = new Map<string, View>();
   const releaseOnCleanup = new Set<() => void>();
   const closed: string[] = [];
@@ -132,7 +132,7 @@ export async function startMembershipHost(
       if ("session" in watch && sessions.has(watch.session)) {
         const snapshot = sessionSnapshot(watch.session);
         const { historyRevision } = snapshot;
-        const entries = transcriptEntries(watch.session, historyRevision);
+        const entries = transcriptEntries(transcriptSizes.get(watch.session) ?? 0, historyRevision);
         view.stream?.write(
           sse("transcriptSnapshot", {
             session: watch.session,
@@ -142,6 +142,7 @@ export async function startMembershipHost(
             formatterVersion: 10,
             sequence: 1,
             watermark: "1",
+            rowStamp: String(entries.length).padStart(64, "0"),
             snapshot,
             snapshotVersion: 1,
             questionsVersion: 0,
@@ -337,6 +338,7 @@ export async function startMembershipHost(
 
   return {
     sessions,
+    transcriptSizes,
     closed,
     status(id: string, status: string, question = false) {
       const previous = statuses.get(id);

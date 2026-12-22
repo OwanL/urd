@@ -91,6 +91,24 @@
   border-color: #505050;
 }
 
+/* Acknowledge a switch without moving selection away from the displayed chat. */
+.chat-tab[data-opening],
+.working-sessions-toggle[aria-busy="true"],
+.chat-tab-list[data-opening] .chat-switcher {
+  &::after {
+    content: "";
+    position: absolute;
+    inset-inline: 20%;
+    bottom: 1px;
+    border-bottom: 2px solid var(--accent);
+    pointer-events: none;
+  }
+
+  :where(:root:not([data-reduced-motion])) &::after {
+    animation: activity-pulse 1.2s ease-in-out infinite;
+  }
+}
+
 .chat-tab [role="tab"] {
   display: flex;
   align-items: center;

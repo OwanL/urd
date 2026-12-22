@@ -11,16 +11,16 @@
     "build": "vite build",
     "build:watch": "vite build --watch",
     "dev:browser:host": "node tests/support/BrowserFixture.ts",
-    "check": "oxfmt --check . && oxlint --type-aware --deny-warnings . && tsc --noEmit",
+    "check": "node tests/support/checks/CheckUi.ts && oxfmt --check . && oxlint --type-aware --deny-warnings . && tsc --noEmit",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "lint": "oxlint --type-aware --deny-warnings .",
     "lint:fast": "oxlint --deny-warnings .",
     "typecheck": "tsc --noEmit",
     "typecheck:watch": "tsc --noEmit --watch",
-    "test": "node --test --test-isolation=none \"tests/**/*.test.ts\"",
-    "test:browser": "node --test tests/support/BrowserTests.ts",
-    "test:integration": "node --test \"tests/**/*.integration.ts\""
+    "test": "node tests/support/checks/RunTests.ts test",
+    "test:browser": "node tests/support/checks/RunTests.ts browser",
+    "test:integration": "node tests/support/checks/RunTests.ts integration"
   },
   "devDependencies": {
     "@types/node": "24.19.2",

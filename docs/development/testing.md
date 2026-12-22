@@ -48,7 +48,7 @@ acceptance or a candidate release package.
 
 **Tests and helpers must not exceed application source in size.** Count physical lines,
 including blanks, of first-party C#, JS/TS, JSX/TSX, CSS and HTML under `source/`. Test
-directories, test/spec files and helpers count as tests. Include tracked and unignored new
+directories, test/spec files, UI mockups and helpers count as tests. Include tracked and unignored new
 files; exclude deletions, dependencies, generated output, documentation and project metadata.
 Review the budget locally when changing tests. Strengthen an existing case or replace a weak
 one before adding a new fixture. Don't move helpers or compress formatting to beat the count.

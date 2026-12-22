@@ -93,6 +93,11 @@ production code just to match a test subfolder. Shared fixture servers and helpe
 `tests/support/`; use them instead of a personal profile or real provider account. Manual
 previews live in `mockups/`, outside the test tree.
 
+Every directory, including `source/ui/` itself, has a **20-entry maximum**. Count immediate
+files and subdirectories together, including hidden files. Only the generated `dist/` and
+`node_modules/` at the project root are excluded. Split a cohesive responsibility, not an
+arbitrary batch of files; update imports and tests together.
+
 ## Where to save state
 
 Use [PreferencesClient](../../source/ui/src/preferences/PreferencesClient.ts) and
@@ -191,7 +196,7 @@ npm test
 
 | Command | Boundary |
 | --- | --- |
-| `npm run check` | Formatter check, one typed Oxlint pass and strict TypeScript compilation. |
+| `npm run check` | Directory and test checks, formatting, typed Oxlint and strict TypeScript compilation. |
 | `npm test` | Node tests under `tests/**/*.test.ts`; no Chromium launch. For one file: `node --test tests/workspace/new-chat/NewChatDraft.test.ts`. |
 | `npm run test:browser` | Chromium interaction/layout tests. Install the pinned browser when needed with `npx playwright install chromium`. Server-backed cases also need built UI assets and the Release backend test assembly. |
 | `npm run build` | Build static assets into `source/ui/dist`; it does not start a server. |
@@ -201,10 +206,16 @@ npm test
 control flow, async work, hooks, list keys and accessibility. Review new rules against Preact
 and the test fixtures before enabling them across the UI.
 
-`npm run test:browser` discovers all `tests/**/*.browser.ts` files. Suites share one
-Chromium process and a server that bundles each fixture on first use. Tests still own their
-browser contexts. For focused checks across separate Node test workers, share the browser
-and server with:
+Register cases directly with `node:test` in `*.test.ts` (Node), `*.browser.ts` (Chromium)
+or `*.integration.ts` (server). All three runners discover files recursively under `tests/`
+and compare test results against the source locations of the declarations. Every file needs
+at least one test and each declaration must run at least once. No registration lists, focused,
+skipped, TODO or empty cases. Use `node --test` with specific paths for a focused local run
+rather than editing the suite.
+
+Browser suites share one Chromium process and a server that bundles each fixture on first use.
+Tests still own their browser contexts. For focused checks across separate Node test workers,
+share the browser and server with:
 
 ```sh
 node --test --test-global-setup=./tests/support/BrowserSuite.ts \

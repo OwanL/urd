@@ -42,6 +42,9 @@ run() {
     printf 'PASS %-17s %3ss\n' "$name" "$duration"
   else
     printf 'FAIL %-17s %3ss (exit %s; %s/%s.log)\n' "$name" "$duration" "$result" "$logs" "$name" >&2
+    if [[ $name == ui-* ]]; then
+      grep -m 10 '^UI: ' "$logs/$name.log" >&2 || true
+    fi
   fi
   return "$result"
 }

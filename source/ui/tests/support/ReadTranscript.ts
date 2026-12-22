@@ -1,8 +1,8 @@
-import { requestEmpty } from "../../http/Requests.ts";
-import { SessionEvents } from "../../sessions/SessionEvents.ts";
-import { followLatest } from "../../sessions/transcript/TranscriptPosition.ts";
-import { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
-import type { TranscriptWindow } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { requestEmpty } from "../../src/http/Requests.ts";
+import { SessionEvents } from "../../src/sessions/SessionEvents.ts";
+import { followLatest } from "../../src/sessions/transcript/TranscriptPosition.ts";
+import { TranscriptSync } from "../../src/sessions/transcript/TranscriptSync.ts";
+import type { TranscriptWindow } from "../../src/sessions/transcript/TranscriptProtocol.ts";
 
 // Read the same admitted, assembled tail window that the UI uses. The caller owns the deadline.
 export async function readTranscript(

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ModelPickerOption } from "../../../providers/models/ModelOptions.ts";
-import { sortModelPickerOptions } from "../../../providers/models/ModelPickerOrder.ts";
+import type { ModelPickerOption } from "../../../src/providers/models/ModelOptions.ts";
+import { sortModelPickerOptions } from "../../../src/providers/models/ModelPickerOrder.ts";
 
 void test("orders globally by release date ahead of price, without guessing from model versions", () => {
   const expected = [

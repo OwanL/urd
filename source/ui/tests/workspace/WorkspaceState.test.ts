@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { withPendingSubmission } from "./WorkspaceCommandsFixture.ts";
+import { withPendingSubmission } from "./commands/WorkspaceCommandsFixture.ts";
 import {
   applyContinuationReceipt,
   applyReceipt,
@@ -10,25 +10,25 @@ import {
   editDraft,
   executionSettled,
   newChat,
-} from "../../chat/ChatState.ts";
+} from "../../src/chat/ChatState.ts";
 import {
   applySessionTitle,
   decodeWorkspace,
   emptyWorkspace,
   encodeWorkspace,
   mergeWorkspaceSessions,
-} from "../../workspace/WorkspaceState.ts";
-import type { WorkspaceState } from "../../workspace/WorkspaceState.ts";
-import type { LlmSelection } from "../../providers/LlmSelection.ts";
-import type { SessionSnapshot } from "../../sessions/SessionSnapshot.ts";
+} from "../../src/workspace/WorkspaceState.ts";
+import type { WorkspaceState } from "../../src/workspace/WorkspaceState.ts";
+import type { LlmSelection } from "../../src/providers/LlmSelection.ts";
+import type { SessionSnapshot } from "../../src/sessions/SessionSnapshot.ts";
 import type {
   ContinuationReceipt,
   ContinuationSubmission,
-} from "../../sessions/inputs/Continuation.ts";
+} from "../../src/sessions/inputs/Continuation.ts";
 import type {
   UserMessageReceipt,
   UserMessageSubmission,
-} from "../../sessions/inputs/UserMessageSubmission.ts";
+} from "../../src/sessions/inputs/UserMessageSubmission.ts";
 
 const sessionId = "10000000-0000-0000-0000-000000000001";
 const executionId = "20000000-0000-0000-0000-000000000002";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isOptionNavigationKey, nextOptionIndex } from "../../controls/OptionNavigation.ts";
+import { isOptionNavigationKey, nextOptionIndex } from "../../src/controls/OptionNavigation.ts";
 
 void test("vertical option navigation moves one row and wraps both ways", () => {
   assert.equal(nextOptionIndex("ArrowDown", 1, 3), 2);

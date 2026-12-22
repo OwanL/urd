@@ -8,9 +8,9 @@ import {
   BuildsClient,
   type BuildEntry,
   type BuildsStatus,
-} from "../../build-management/BuildsClient.ts";
-import type { BuildsState } from "../../build-management/useBuilds.ts";
-import { RequestError } from "../../http/RequestError.ts";
+} from "../../src/build-management/BuildsClient.ts";
+import type { BuildsState } from "../../src/build-management/useBuilds.ts";
+import { RequestError } from "../../src/http/RequestError.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 
 const builtAt = "2026-12-11T00:00:00Z";
@@ -542,14 +542,14 @@ async function loadBuildUi(t: TestContext) {
   });
   t.after(() => vite.close());
   const [settings, banner, hook] = await Promise.all([
-    vite.ssrLoadModule("/build-management/BuildsSettings.tsx") as Promise<{
-      BuildsSettings: typeof import("../../build-management/BuildsSettings.tsx").BuildsSettings;
+    vite.ssrLoadModule("/src/build-management/BuildsSettings.tsx") as Promise<{
+      BuildsSettings: typeof import("../../src/build-management/BuildsSettings.tsx").BuildsSettings;
     }>,
-    vite.ssrLoadModule("/build-management/BuildBanner.tsx") as Promise<{
-      BuildBanner: typeof import("../../build-management/BuildBanner.tsx").BuildBanner;
+    vite.ssrLoadModule("/src/build-management/BuildBanner.tsx") as Promise<{
+      BuildBanner: typeof import("../../src/build-management/BuildBanner.tsx").BuildBanner;
     }>,
-    vite.ssrLoadModule("/build-management/useBuilds.ts") as Promise<{
-      useBuilds: typeof import("../../build-management/useBuilds.ts").useBuilds;
+    vite.ssrLoadModule("/src/build-management/useBuilds.ts") as Promise<{
+      useBuilds: typeof import("../../src/build-management/useBuilds.ts").useBuilds;
     }>,
   ]);
   return { ...settings, ...banner, ...hook };

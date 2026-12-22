@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   compactionSliderPosition,
   defaultCompactionTriggerTokenCount,
-} from "../../preferences/CompactionTrigger.ts";
+} from "../../src/preferences/CompactionTrigger.ts";
 
 void test("compaction slider fits the default and rounds the thumb for existing overrides", () => {
   assert.equal(compactionSliderPosition(defaultCompactionTriggerTokenCount), 150_000);

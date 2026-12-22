@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ModelOptions, selectModelOption } from "../../../providers/models/ModelOptions.ts";
-import { replaceProviderOptions } from "../../../providers/models/useModelOptions.ts";
-import type { ProviderConnection } from "../../../providers/ProviderConnection.ts";
-import type { ProviderModelCatalog } from "../../../providers/ProviderModels.ts";
-import type { ModelSettings } from "../../../providers/ModelSettings.ts";
+import { ModelOptions, selectModelOption } from "../../../src/providers/models/ModelOptions.ts";
+import { replaceProviderOptions } from "../../../src/providers/models/useModelOptions.ts";
+import type { ProviderConnection } from "../../../src/providers/ProviderConnection.ts";
+import type { ProviderModelCatalog } from "../../../src/providers/ProviderModels.ts";
+import type { ModelSettings } from "../../../src/providers/ModelSettings.ts";
 
 const firstConnection: ProviderConnection = {
   id: "10000000-0000-0000-0000-000000000001",

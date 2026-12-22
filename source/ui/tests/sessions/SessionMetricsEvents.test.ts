@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SessionEvents } from "../../sessions/SessionEvents.ts";
+import { SessionEvents } from "../../src/sessions/SessionEvents.ts";
 import { encoder, waitFor } from "./SessionEventFixtures.ts";
 
 void test("metric pushes are scoped to the latest background candidates and live busy status", async (t) => {

@@ -12,12 +12,12 @@ automated checks.
 With [UI dependencies](../development/ui.md#toolchain-and-checks) installed, run from `source/ui/`:
 
 ```sh
-npm exec -- vite tests/mockups/workspace-tabs --host 127.0.0.1 --port 5338 --strictPort
+npm exec -- vite mockups/workspace-tabs --host 127.0.0.1 --port 5338 --strictPort
 ```
 
 Replace `workspace-tabs` with a directory below. Open the printed address, appending the
 query or fragment if needed. Stop Vite with Ctrl+C. These entry points live in
-[tests/mockups](../../source/ui/tests/mockups/), outside the application bundle.
+[mockups](../../source/ui/mockups/), outside the application bundle.
 
 | Fixture | What to try |
 | --- | --- |

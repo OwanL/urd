@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { safeMarkdownLink } from "../../markdown-rendering/MarkdownLinkPolicy.ts";
+import { safeMarkdownLink } from "../../src/markdown-rendering/MarkdownLinkPolicy.ts";
 
 void test("allows only safe absolute and relative Markdown links", () => {
   for (const destination of [

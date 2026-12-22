@@ -10,10 +10,10 @@ import {
   prepassRowMood,
   unanchoredPrepass,
   uniqueModelNames,
-} from "../../../chat/prepass/PrepassPresentation.ts";
-import { initialBoundaryId } from "../../../sessions/transcript/Prepass.ts";
-import type { PrepassSummary } from "../../../sessions/transcript/Prepass.ts";
-import type { TranscriptEntryDescriptor } from "../../../sessions/transcript/Messages.ts";
+} from "../../../src/chat/prepass/PrepassPresentation.ts";
+import { initialBoundaryId } from "../../../src/sessions/transcript/Prepass.ts";
+import type { PrepassSummary } from "../../../src/sessions/transcript/Prepass.ts";
+import type { TranscriptEntryDescriptor } from "../../../src/sessions/transcript/Messages.ts";
 
 function summary(overrides: Partial<PrepassSummary>): PrepassSummary {
   return {

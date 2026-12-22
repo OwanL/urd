@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SessionClient } from "../../sessions/SessionClient.ts";
-import { RequestError } from "../../http/RequestError.ts";
-import type { UserMessageReceipt } from "../../sessions/inputs/UserMessageSubmission.ts";
+import { SessionClient } from "../../src/sessions/SessionClient.ts";
+import { RequestError } from "../../src/http/RequestError.ts";
+import type { UserMessageReceipt } from "../../src/sessions/inputs/UserMessageSubmission.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
-import { testSessionMappings, type MappingCase } from "./SessionClientMapping.ts";
+import { checkSessionMapping, type MappingCase } from "./SessionClientMapping.ts";
 import { deferred } from "./SessionEventFixtures.ts";
 import {
   sessionId,
@@ -144,7 +144,8 @@ for (const [kind, segment] of [
   });
 }
 
-testSessionMappings(mappings);
+for (const mapping of mappings)
+  void test(mapping.name, { timeout: 5_000 }, (t) => checkSessionMapping(t, mapping));
 
 void test("a missing receipt is null, not a refused submission", { timeout: 5_000 }, async (t) => {
   const refused: UserMessageReceipt = {

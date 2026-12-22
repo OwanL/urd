@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SessionEvents } from "../../sessions/SessionEvents.ts";
+import { SessionEvents } from "../../src/sessions/SessionEvents.ts";
 import { encoder, sessionEventStream, waitFor } from "./SessionEventFixtures.ts";
 
 void test("parses chunked SSE events and sends the browser registration", async (t) => {

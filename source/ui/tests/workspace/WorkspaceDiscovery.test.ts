@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { SessionIdPage } from "../../sessions/SessionIdPage.ts";
-import { WorkspaceDiscovery } from "../../workspace/WorkspaceDiscovery.ts";
-import { deferred } from "./WorkspaceCommandsFixture.ts";
+import type { SessionIdPage } from "../../src/sessions/SessionIdPage.ts";
+import { WorkspaceDiscovery } from "../../src/workspace/WorkspaceDiscovery.ts";
+import { deferred } from "./commands/WorkspaceCommandsFixture.ts";
 
 void test("invalidations coalesce behind a paginated read and only its replacement is applied", async (t) => {
   const lastPage = deferred<SessionIdPage>();

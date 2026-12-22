@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ProfileSecretsClient } from "../../profile-secrets/ProfileSecretsClient.ts";
-import { RequestError } from "../../http/RequestError.ts";
+import { ProfileSecretsClient } from "../../src/profile-secrets/ProfileSecretsClient.ts";
+import { RequestError } from "../../src/http/RequestError.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 
 void test("profile secret requests use the supplied origin and browser transport", async (t) => {

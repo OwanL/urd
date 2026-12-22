@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RequestError } from "../../http/RequestError.ts";
-import { ProviderClient } from "../../providers/ProviderClient.ts";
-import type { BucketSuggestions } from "../../providers/ProviderClient.ts";
-import type { ProviderConnection } from "../../providers/ProviderConnection.ts";
-import type { ProviderModelCatalog } from "../../providers/ProviderModels.ts";
-import type { ModelSettings } from "../../providers/ModelSettings.ts";
+import { RequestError } from "../../src/http/RequestError.ts";
+import { ProviderClient } from "../../src/providers/ProviderClient.ts";
+import type { BucketSuggestions } from "../../src/providers/ProviderClient.ts";
+import type { ProviderConnection } from "../../src/providers/ProviderConnection.ts";
+import type { ProviderModelCatalog } from "../../src/providers/ProviderModels.ts";
+import type { ModelSettings } from "../../src/providers/ModelSettings.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 
 const connectionId = "50000000-0000-0000-0000-000000000005";

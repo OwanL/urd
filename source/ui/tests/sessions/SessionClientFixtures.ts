@@ -1,22 +1,22 @@
-import type { LlmSelection } from "../../providers/LlmSelection.ts";
+import type { LlmSelection } from "../../src/providers/LlmSelection.ts";
 import type {
   MessageContentCursor,
   MessageContentPage,
-} from "../../sessions/transcript/Messages.ts";
+} from "../../src/sessions/transcript/Messages.ts";
 import type {
   CompactionReceipt,
   ManualCompactionRequest,
   CompactionSummary,
-} from "../../sessions/inputs/Compaction.ts";
-import type { SessionSnapshot } from "../../sessions/SessionSnapshot.ts";
+} from "../../src/sessions/inputs/Compaction.ts";
+import type { SessionSnapshot } from "../../src/sessions/SessionSnapshot.ts";
 import type {
   ContinuationReceipt,
   ContinuationSubmission,
-} from "../../sessions/inputs/Continuation.ts";
+} from "../../src/sessions/inputs/Continuation.ts";
 import type {
   UserMessageReceipt,
   UserMessageSubmission,
-} from "../../sessions/inputs/UserMessageSubmission.ts";
+} from "../../src/sessions/inputs/UserMessageSubmission.ts";
 
 export const sessionId = "10000000-0000-0000-0000-000000000001";
 export const executionId = "20000000-0000-0000-0000-000000000002";

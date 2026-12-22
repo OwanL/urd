@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SessionEvents } from "../../sessions/SessionEvents.ts";
+import { SessionEvents } from "../../src/sessions/SessionEvents.ts";
 import { encoder, waitFor, deferred } from "./SessionEventFixtures.ts";
 
 void test("stop aborts the stream and its independent registration request", async (t) => {

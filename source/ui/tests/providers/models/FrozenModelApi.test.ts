@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isSelection } from "../../../chat/ChatState.ts";
-import { sameContextModel } from "../../../providers/LlmSelection.ts";
-import { ModelOptions } from "../../../providers/models/ModelOptions.ts";
-import type { ProviderConnection } from "../../../providers/ProviderConnection.ts";
-import type { ProviderModelCatalog } from "../../../providers/ProviderModels.ts";
+import { isSelection } from "../../../src/chat/ChatState.ts";
+import { sameContextModel } from "../../../src/providers/LlmSelection.ts";
+import { ModelOptions } from "../../../src/providers/models/ModelOptions.ts";
+import type { ProviderConnection } from "../../../src/providers/ProviderConnection.ts";
+import type { ProviderModelCatalog } from "../../../src/providers/ProviderModels.ts";
 
 void test("picker freezes Copilot protocol without rewriting the provider binding", async () => {
   const copilot: ProviderConnection = {

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RequestError } from "../../http/RequestError.ts";
-import { McpClient } from "../../mcp/McpClient.ts";
-import { McpSettingsController } from "../../mcp/McpSettingsController.ts";
-import type { McpOperation } from "../../mcp/McpServer.ts";
+import { RequestError } from "../../src/http/RequestError.ts";
+import { McpClient } from "../../src/mcp/McpClient.ts";
+import { McpSettingsController } from "../../src/mcp/McpSettingsController.ts";
+import type { McpOperation } from "../../src/mcp/McpServer.ts";
 import { connecting, deferred, flush, savedServer, setup } from "./McpSettingsFixtures.ts";
 
 const emptyForm = { url: "", authentication: "automatic", headerName: "", credential: "" };

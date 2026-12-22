@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SessionEvents } from "../../sessions/SessionEvents.ts";
+import { SessionEvents } from "../../src/sessions/SessionEvents.ts";
 import { encoder, flush } from "./SessionEventFixtures.ts";
 
 void test("reconnects after EOF and resyncs both unchanged and restarted boot versions", async (t) => {

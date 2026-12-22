@@ -418,7 +418,7 @@ never replayed to repair context. Private reasoning is not appended to public tr
 
 ## Browser settings
 
-[Provider settings](../../source/ui/providers/settings/) distinguishes saved configuration,
+[Provider settings](../../source/ui/src/providers/settings/) distinguishes saved configuration,
 credential availability, catalog discovery and model entitlement:
 
 - **Add provider** shares its chooser with onboarding. ChatGPT subscription sign-in and

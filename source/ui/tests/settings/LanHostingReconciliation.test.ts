@@ -4,7 +4,7 @@ import {
   lostAcknowledgement,
   observeRead,
   readApplies,
-} from "../../settings/LanHostingReconciliation.ts";
+} from "../../src/settings/LanHostingReconciliation.ts";
 
 const status = { enabled: true, remembered: false, origins: ["on"], startupError: null };
 

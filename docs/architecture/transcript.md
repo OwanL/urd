@@ -123,15 +123,15 @@ order and pins are host-wide; reading positions, active tab, drafts and watches 
 
 ## Browser responsibilities
 
-[TranscriptSync](../../source/ui/sessions/transcript/TranscriptSync.ts) coordinates the page watch. Keep received, staged and applied windows
+[TranscriptSync](../../source/ui/src/sessions/transcript/TranscriptSync.ts) coordinates the page watch. Keep received, staged and applied windows
 distinct: receipt is not confirmation of controls or composer target. Use named navigation options
 so a caller distinguishes deliberate `select`/`open` from a background read or recovery. The
 coordinator decides when to start or supersede a request.
-[TranscriptCoverage](../../source/ui/sessions/transcript/TranscriptCoverage.ts) sizes the window.
+[TranscriptCoverage](../../source/ui/src/sessions/transcript/TranscriptCoverage.ts) sizes the window.
 The viewport reports direction, mounted blocks and selection requirements, and owns pixel measurement
 and native selection.
 
-Staging stays in [TranscriptViewport](../../source/ui/chat/transcript/TranscriptViewport.tsx). A candidate must be prepared and measured on the same live
+Staging stays in [TranscriptViewport](../../source/ui/src/chat/transcript/viewport/TranscriptViewport.tsx). A candidate must be prepared and measured on the same live
 surface as scrolling and reading-position restore, with the same interaction and focus state. The
 viewport decides whether it is still wanted and safe to show. Moving this staging elsewhere would
 require duplicating that state to cancel superseded handoffs; it does not justify a second cache or

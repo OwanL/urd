@@ -1,22 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MessageEditing } from "../../../chat/message-editing/MessageEditing.ts";
-import { ReceiptRequests } from "../../../workspace/ReceiptRequests.ts";
+import { MessageEditing } from "../../../src/chat/message-editing/MessageEditing.ts";
+import { ReceiptRequests } from "../../../src/workspace/commands/ReceiptRequests.ts";
 import { stubPageEvents } from "../../support/PageEvents.ts";
-import { newChat } from "../../../chat/ChatState.ts";
+import { newChat } from "../../../src/chat/ChatState.ts";
 import {
   decodeWorkspace,
   emptyWorkspace,
   encodeWorkspace,
-} from "../../../workspace/WorkspaceState.ts";
-import type { MessageEditingAccess } from "../../../chat/message-editing/MessageEditingAccess.ts";
-import type { LlmSelection } from "../../../providers/LlmSelection.ts";
-import type { MessageEditSubmission } from "../../../sessions/inputs/MessageEdit.ts";
+} from "../../../src/workspace/WorkspaceState.ts";
+import type { MessageEditingAccess } from "../../../src/chat/message-editing/MessageEditingAccess.ts";
+import type { LlmSelection } from "../../../src/providers/LlmSelection.ts";
+import type { MessageEditSubmission } from "../../../src/sessions/inputs/MessageEdit.ts";
 import type {
   TranscriptEntryRef,
   TranscriptTextFacts,
-} from "../../../sessions/transcript/Messages.ts";
-import type { SessionClient } from "../../../sessions/SessionClient.ts";
+} from "../../../src/sessions/transcript/Messages.ts";
+import type { SessionClient } from "../../../src/sessions/SessionClient.ts";
 
 const selection: LlmSelection = {
   connection: {

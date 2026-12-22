@@ -22,14 +22,14 @@ and detailed content is fetched on demand.
 
 - [Setup](server.md#profile-setup-http-contract) gates the workspace until its required
   settings are saved, including assignments for all three model buckets. Both setup and Settings
-  use the same [source picker](../../source/ui/setup/SourceIgnorePicker.tsx). Checked means
+  use the same [source picker](../../source/ui/src/setup/SourceIgnorePicker.tsx). Checked means
   included. Folder rules cover future descendants, not just loaded rows. Preserve mixed states
-  and [save individual changes](../../source/ui/setup/useSourcePreferences.ts), not the scan result.
+  and [save individual changes](../../source/ui/src/setup/useSourcePreferences.ts), not the scan result.
 - New chat is a browser-local draft, not a session tab. Its first Send is prepared and journaled
   separately from an existing chat's prompt queue. A missing acknowledgement is uncertain: check
   the exact receipt and only retry the original operation. Do not invent a new operation or rewrite
   a frozen request. See [draft recovery](#draft-and-command-recovery),
-  [PromptQueueCommands](../../source/ui/workspace/PromptQueueCommands.ts) and
+  [PromptQueueCommands](../../source/ui/src/workspace/commands/PromptQueueCommands.ts) and
   [the server contract](server.md#session-commands-and-reads).
 - A saved model choice binds to its provider connection and model, not just matching display labels.
   Catalog refreshes must not silently rebind it. Keep queued and paused selections distinct, and
@@ -47,12 +47,12 @@ For [inline editing](../features/transcript.md#work-and-replies), keep the edit 
 from the composer and virtualized rows. Opening the editor doesn't stop work. A held Enter
 must not also send it. Use the composer's IME guard for Enter and Escape. A fresh Enter or
 **Send** stops work, awaits cleanup, replaces later history and starts a response. Preserve the
-exact operation if the response is lost. See [MessageEditing](../../source/ui/chat/message-editing/MessageEditing.ts)
-and [click, touch and keyboard tests](../../source/ui/tests/browser/EditableMessage.cases.ts).
+exact operation if the response is lost. See [MessageEditing](../../source/ui/src/chat/message-editing/MessageEditing.ts)
+and [click, touch and keyboard tests](../../source/ui/tests/chat/message-editing/EditableMessage.browser.ts).
 
 ## Workspace composition
 
-[`workspace/Workspace.tsx`](../../source/ui/workspace/Workspace.tsx) connects owners; it should not
+[`src/workspace/Workspace.tsx`](../../source/ui/src/workspace/Workspace.tsx) connects owners; it should not
 become a store for every request lifecycle or feature state.
 
 | Owner | Responsibility |
@@ -63,7 +63,7 @@ become a store for every request lifecycle or feature state.
 | `WorkspaceCommands`, `NewChatDraft`, `MessageEditing` | Separate exact-operation journals for existing-chat commands, first Send and message edits. |
 | `useSessionEvents` / `TranscriptSync` | Page event stream, session status and scoped transcript watches. |
 | `WorkspaceCommands.forChat` | Current commands for one session, including in-flight receipt checks. Never persist these flags with the draft. |
-| [`deriveChatStatus`](../../source/ui/chat/ChatStatus.ts) | Combine the journal, session snapshot and commands into one run and model selection for the chat and composer. |
+| [`deriveChatStatus`](../../source/ui/src/chat/activity/ChatStatus.ts) | Combine the journal, session snapshot and commands into one run and model selection for the chat and composer. |
 | `Chat` / `WorkspaceChatPane` | Display the transcript, status and composer. Own local interactions such as focus and a draft waiting for uploads. |
 | `usePreferences` | Profile preference snapshot and saves shared across clients. |
 
@@ -72,7 +72,7 @@ or state framework for code that has one real caller.
 
 ## Source layout
 
-`source/ui/` is feature-oriented. Use the owning folder rather than placing new logic in the shell.
+`source/ui/src/` is feature-oriented. Use the owning folder rather than placing new logic in the shell.
 Do not infer a strict import graph from folder names; inspect actual imports before changing a
 boundary.
 
@@ -86,13 +86,17 @@ boundary.
 | `controls/`, `folder-browser/`, `http/`, `markdown-rendering/` | Shared controls, filesystem navigation, request helpers and render policy. |
 | `build-management/`, `mcp/`, `profile-secrets/`, `usage/` | Their respective feature clients and UI. |
 
-`source/ui/tests/` mirrors feature ownership. Shared fixture servers and helpers live under
-`tests/support/`; use them instead of a personal profile or real provider account.
+`source/ui/tests/` mirrors `src/` by feature. Keep unit, browser and integration tests with
+that feature's fixtures. For example, the tests for `src/chat/message-editing/` belong in
+`tests/chat/message-editing/`. Group tests further by behaviour when useful; don't reorganise
+production code just to match a test subfolder. Shared fixture servers and helpers live under
+`tests/support/`; use them instead of a personal profile or real provider account. Manual
+previews live in `mockups/`, outside the test tree.
 
 ## Where to save state
 
-Use [PreferencesClient](../../source/ui/preferences/PreferencesClient.ts) and
-[usePreferences](../../source/ui/preferences/usePreferences.ts) for settings that follow the
+Use [PreferencesClient](../../source/ui/src/preferences/PreferencesClient.ts) and
+[usePreferences](../../source/ui/src/preferences/usePreferences.ts) for settings that follow the
 user across browsers, devices and the VS Code sidebar. Validate and persist changes in the
 [profile backend](backend.md#settings), then use the shared snapshot rather than a browser copy. Keep effective
 defaults in shared preference code. Reuse the owning subsystem for host or workspace settings that
@@ -106,23 +110,23 @@ schema migrations.
 
 ### Draft and command recovery
 
-- [WorkspacePersistence](../../source/ui/workspace/WorkspacePersistence.ts) saves ordinary
+- [WorkspacePersistence](../../source/ui/src/workspace/WorkspacePersistence.ts) saves ordinary
   drafts per chat in `sessionStorage`. If the workspace is valid but one overlay is corrupt,
   restore just that chat's last full snapshot. A storage read failure isn't corruption. Block
   dispatch until retry succeeds. Only generated-title cache writes are batched; draft and
   command journal writes stay synchronous.
-- [NewChatDraft](../../source/ui/workspace/NewChatDraft.ts) owns the first Send journal.
+- [NewChatDraft](../../source/ui/src/workspace/new-chat/NewChatDraft.ts) owns the first Send journal.
   Image bytes stay in IndexedDB until upload. Preparation and upload don't open a tab; only a
   matching acceptance does. If the server already prepared the chat, keep its ID. Check live
   settings before a fresh Send, not before checking a possible dispatch or retrying its exact
   submission. Don't silently discard a damaged journal.
-- [ReceiptRequests](../../source/ui/workspace/ReceiptRequests.ts) tracks existing-chat Send,
+- [ReceiptRequests](../../source/ui/src/workspace/commands/ReceiptRequests.ts) tracks existing-chat Send,
   Continue, edit and queued prompt requests. Hiding the page cancels receipt reads, never submissions.
   Returning can start a fresh read before the cancelled request finishes. A late response must
   neither update the journal nor retire the new read.
 - Exercise [failed reads and writes](../../source/ui/tests/workspace/WorkspacePersistence.test.ts),
-  [first Send](../../source/ui/tests/workspace/NewChatDraft.test.ts) and
-  [existing-chat recovery](../../source/ui/tests/workspace/WorkspaceSubmissionRecovery.test.ts)
+  [first Send](../../source/ui/tests/workspace/new-chat/NewChatDraft.test.ts) and
+  [existing-chat recovery](../../source/ui/tests/workspace/commands/WorkspaceSubmissionRecovery.test.ts)
   separately. A missing receipt doesn't prove refusal.
 
 ## Markdown rendering
@@ -130,7 +134,7 @@ schema migrations.
 The server formats committed Markdown into typed, independently renderable blocks. The browser
 renders those blocks in the transcript's virtual list; it does not parse a whole message or create
 one window per message. Preserve source ranges, stable block identity and the existing link/image
-policy when changing [`TranscriptMarkdown`](../../source/ui/chat/transcript/TranscriptMarkdown.tsx)
+policy when changing [`TranscriptMarkdown`](../../source/ui/src/chat/transcript/markdown/TranscriptMarkdown.tsx)
 or shared `markdown-rendering/` code.
 
 Reader-facing behavior belongs in the [transcript feature guide](../features/transcript.md).
@@ -141,13 +145,13 @@ Projection, cache, watch and qualification contracts belong in
 
 Put work feedback in the scrollable transcript tail, not a competing footer above the composer.
 Show one current phase and distinguish pending, running, completed, failed and uncertain outcomes.
-[Send and Continue](../../source/ui/chat/composer/ComposerSubmission.ts) are different actions:
+[Send and Continue](../../source/ui/src/chat/composer/ComposerSubmission.ts) are different actions:
 an eligible empty composer can offer Continue without adding a message. Unclaimed input can be
 removed without stopping work. Claimed input shows **Preparing** until the [send attempt](../architecture/execution.md#send-attempt-and-result-recording);
 the [preview](server.md#session-commands-and-reads) isn't committed history. Keep recovery actions
 tied to the exact operation.
 
-The [Context control](../../source/ui/chat/composer/SessionIndicators.tsx) reveals **Compact** on
+The [Context control](../../source/ui/src/chat/composer/SessionIndicators.tsx) reveals **Compact** on
 hover or focus. It's also under **More** when space is tight. Use **Cancel** for a queued
 compaction, **Stop** once it starts. Read queued and running states from the snapshot, not
 just the [operation receipt](server.md#manual-compaction). Keep the draft intact. A successful
@@ -156,8 +160,8 @@ a skipped or failed request automatically.
 
 ## Shared UI controls
 
-Use [Popover](../../source/ui/controls/Popover.tsx) or [HoverPopover](../../source/ui/controls/HoverPopover.tsx)
-for interactive anchored panels and [Tooltip](../../source/ui/controls/Tooltip.tsx) for descriptive hints.
+Use [Popover](../../source/ui/src/controls/Popover.tsx) or [HoverPopover](../../source/ui/src/controls/HoverPopover.tsx)
+for interactive anchored panels and [Tooltip](../../source/ui/src/controls/Tooltip.tsx) for descriptive hints.
 Keep panel content reachable across its pointer gap, keyboard-operable, dismissible with Escape and
 focus-safe. Use `IconButton` for icon-only actions so their accessible name is part of the control.
 Do not add native `title` hints or native select menus alongside the shared controls.
@@ -168,7 +172,7 @@ Do not add native `title` hints or native select menus alongside the shared cont
 cancellation and retries. Abort obsolete reads. Keep [provider reasoning policy](../features/providers.md#shared-model-requests)
 out of transport code.
 
-For [MCP Connect or Reconnect](../../source/ui/mcp/McpSettingsController.ts), a lost or unusable
+For [MCP Connect or Reconnect](../../source/ui/src/mcp/McpSettingsController.ts), a lost or unusable
 acknowledgement means **unknown**. Clear the credential field, refresh the server list once and
 never replay the POST automatically. Neither absence nor a pre-existing entry proves the outcome.
 Test [uncertain starts separately from confirmed rejections](../../source/ui/tests/mcp/McpSettingsController.test.ts).
@@ -188,7 +192,7 @@ npm test
 | Command | Boundary |
 | --- | --- |
 | `npm run check` | Formatter check, one typed Oxlint pass and strict TypeScript compilation. |
-| `npm test` | Node tests under `tests/**/*.test.ts`; no Chromium launch. For one file: `node --test tests/workspace/NewChatDraft.test.ts`. |
+| `npm test` | Node tests under `tests/**/*.test.ts`; no Chromium launch. For one file: `node --test tests/workspace/new-chat/NewChatDraft.test.ts`. |
 | `npm run test:browser` | Chromium interaction/layout tests. Install the pinned browser when needed with `npx playwright install chromium`. Server-backed cases also need built UI assets and the Release backend test assembly. |
 | `npm run build` | Build static assets into `source/ui/dist`; it does not start a server. |
 | `npm run test:integration` | Real test Server and owned loopback model fixture. Requires built UI assets and a Release `Urd.Backend.Tests.dll`; it does not use a personal profile. |
@@ -197,14 +201,14 @@ npm test
 control flow, async work, hooks, list keys and accessibility. Review new rules against Preact
 and the test fixtures before enabling them across the UI.
 
-`npm run test:browser` discovers all `tests/browser/*.browser.ts` files. Suites share one
+`npm run test:browser` discovers all `tests/**/*.browser.ts` files. Suites share one
 Chromium process and a server that bundles each fixture on first use. Tests still own their
 browser contexts. For focused checks across separate Node test workers, share the browser
 and server with:
 
 ```sh
 node --test --test-global-setup=./tests/support/BrowserSuite.ts \
-  tests/browser/EditableMessage.cases.ts tests/browser/SubagentView.cases.ts
+  tests/chat/message-editing/EditableMessage.browser.ts tests/chat/subagents/SubagentView.browser.ts
 ```
 
 It does not replace the standard command.

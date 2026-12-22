@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ToolDraft } from "../../../../sessions/SessionEvents.ts";
-import { presentToolDraft } from "../../../../chat/transcript/tool-calls/ToolDraftPresentation.ts";
-import { toolCallIcons, toolCallKind } from "../../../../chat/ToolCallIcons.ts";
+import type { ToolDraft } from "../../../../src/sessions/SessionEvents.ts";
+import { presentToolDraft } from "../../../../src/chat/transcript/tool-calls/ToolDraftPresentation.ts";
+import { toolCallIcons, toolCallKind } from "../../../../src/chat/ToolCallIcons.ts";
 
 function draft(name: string, head: string, tail = ""): ToolDraft {
   return {

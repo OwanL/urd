@@ -1,8 +1,8 @@
 # Subagent rows — design reference
 
 This is the earlier study used in [conversation polish](../conversation-polish/README.md),
-not the live UI. For current behavior see [the cost control](../../../source/ui/chat/transcript/tool-calls/SubagentCostControl.tsx)
-and [row tests](../../../source/ui/tests/browser/SubagentRow.cases.ts).
+not the live UI. For current behavior see [the cost control](../../../source/ui/src/chat/transcript/tool-calls/subagents/SubagentCostControl.tsx)
+and [row tests](../../../source/ui/tests/chat/transcript/tool-calls/subagents/SubagentRow.browser.ts).
 
 [Interactive mockup](index.html) · [Wide and narrow panes](preview.png) · [Narrow pane with cost breakdown](narrow.png)
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DirectoryClient } from "../../folder-browser/DirectoryClient.ts";
+import { DirectoryClient } from "../../src/folder-browser/DirectoryClient.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 
 void test("directory listings use the browser API contract", { timeout: 5_000 }, async (t) => {

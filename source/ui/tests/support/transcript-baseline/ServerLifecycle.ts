@@ -1,4 +1,4 @@
-import type { SessionClient } from "../../../sessions/SessionClient.ts";
+import type { SessionClient } from "../../../src/sessions/SessionClient.ts";
 import { ServerProcess, ServerProcessNotStoppedError } from "../ServerProcess.ts";
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { McpClient } from "../../mcp/McpClient.ts";
-import type { McpConnectRequest } from "../../mcp/McpConnectRequest.ts";
-import type { McpOperation, McpServer } from "../../mcp/McpServer.ts";
+import { McpClient } from "../../src/mcp/McpClient.ts";
+import type { McpConnectRequest } from "../../src/mcp/McpConnectRequest.ts";
+import type { McpOperation, McpServer } from "../../src/mcp/McpServer.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 
 const serverId = "5e5d0dc0-4b0e-4a86-9dcd-b7f0b8d70977";

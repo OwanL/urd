@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatClockTime } from "../../../ClockTime.ts";
+import { formatClockTime } from "../../../src/ClockTime.ts";
 import {
   formatElapsedMilliseconds,
   formatPrepassElapsed,
   prepassCostLabel,
-} from "../../../chat/prepass/PrepassFormatting.ts";
+} from "../../../src/chat/prepass/PrepassFormatting.ts";
 
 void test("clock time drops seconds from the started time", () => {
   const local = new Date(2026, 10, 17, 14, 32, 9);

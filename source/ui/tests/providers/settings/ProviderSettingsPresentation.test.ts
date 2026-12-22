@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ProviderConnection } from "../../../providers/ProviderConnection.ts";
-import type { ProviderCredentialStatus } from "../../../providers/ProviderCredentials.ts";
-import type { ProviderSignIn } from "../../../providers/ProviderSignIn.ts";
-import { RequestError } from "../../../http/RequestError.ts";
-import { commandFailureNotice } from "../../../providers/settings/ProviderSettingsCommand.ts";
+import type { ProviderConnection } from "../../../src/providers/ProviderConnection.ts";
+import type { ProviderCredentialStatus } from "../../../src/providers/ProviderCredentials.ts";
+import type { ProviderSignIn } from "../../../src/providers/ProviderSignIn.ts";
+import { RequestError } from "../../../src/http/RequestError.ts";
+import { commandFailureNotice } from "../../../src/providers/settings/ProviderSettingsCommand.ts";
 import {
   connectionAttention,
   copilotSignInError,
   noticeText,
-} from "../../../providers/settings/ProviderSettingsPresentation.ts";
+} from "../../../src/providers/settings/ProviderSettingsPresentation.ts";
 
 const connection: ProviderConnection = {
   id: "provider",

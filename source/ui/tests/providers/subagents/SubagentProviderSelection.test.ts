@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toggleSubagentProvider } from "../../../providers/subagents/SubagentProviderSelection.ts";
+import { toggleSubagentProvider } from "../../../src/providers/subagents/SubagentProviderSelection.ts";
 
 void test("disabling one connection from the open policy locks to the other loaded IDs", () => {
   assert.deepEqual(toggleSubagentProvider(null, ["a", "b"], "a", false), ["b"]);

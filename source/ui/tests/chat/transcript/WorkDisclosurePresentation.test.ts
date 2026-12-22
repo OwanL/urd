@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { workDisclosureLabel } from "../../../chat/transcript/WorkDisclosurePresentation.ts";
+import { workDisclosureLabel } from "../../../src/chat/transcript/WorkDisclosurePresentation.ts";
 
 void test("formats finished work duration with seconds for minutes", () => {
   assert.equal(workDisclosureLabel(null), "Finished work");

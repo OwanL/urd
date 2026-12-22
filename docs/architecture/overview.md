@@ -11,11 +11,11 @@ second specification of each layer.
 
 | Step | Start in the source | Boundary to preserve |
 | --- | --- | --- |
-| Submit | [SubmissionCommands](../../source/ui/workspace/SubmissionCommands.ts) → [SessionRoutes](../../source/hosting/server/SessionRoutes.cs) | Journal the submission before dispatch. A lost reply isn't a refusal. Check the receipt; only an explicit retry resends. [UI state](../development/ui.md#where-to-save-state) |
+| Submit | [SubmissionCommands](../../source/ui/src/workspace/commands/SubmissionCommands.ts) → [SessionRoutes](../../source/hosting/server/SessionRoutes.cs) | Journal the submission before dispatch. A lost reply isn't a refusal. Check the receipt; only an explicit retry resends. [UI state](../development/ui.md#where-to-save-state) |
 | Accept | [PrimarySession](../../source/backend/harness/sessions/PrimarySession.cs) → [SessionInputs](../../source/backend/harness/sessions/inputs/SessionInputs.cs) → [SessionInputStorage](../../source/backend/harness/storage/messages/SessionInputStorage.cs) | Live checks and durable acceptance have different owners. Replaying a receipt doesn't start work. [Sessions](sessions.md) |
 | Prepare | [SessionExecution](../../source/backend/harness/execution/SessionExecution.cs) → [SessionContextManager](../../source/backend/harness/context/runtime/SessionContextManager.cs) | The request captures inputs and history. Creating a request isn't sending it. [Context](context.md) |
 | Run | [SessionLoop](../../source/backend/harness/execution/SessionLoop.cs) and [SessionExecutionRecorder](../../source/backend/harness/execution/SessionExecutionRecorder.cs) | Save the accepted model outcome before dispatching tools. The run owns outstanding work and cleanup. [Execution](execution.md) · [Provider recovery](provider-resilience.md) |
-| Display | [Projection](../../source/backend/transcript-projection/) → [host watch](../../source/hosting/server/transcript-sync/) → [transcript](../../source/ui/chat/transcript/) | Streamed previews can be replaced. Durable history is authoritative, not render caches or client state. [Transcript architecture](transcript.md) |
+| Display | [Projection](../../source/backend/transcript-projection/) → [host watch](../../source/hosting/server/transcript-sync/) → [transcript](../../source/ui/src/chat/transcript/) | Streamed previews can be replaced. Durable history is authoritative, not render caches or client state. [Transcript architecture](transcript.md) |
 
 ## System boundaries
 

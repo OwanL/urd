@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { missingSetupStep, nextSetupStep } from "../../setup/SetupSteps.ts";
+import { missingSetupStep, nextSetupStep } from "../../src/setup/SetupSteps.ts";
 
 void test("choose a directory first, then connect and assign models before reviewing sources", () => {
   const status = {

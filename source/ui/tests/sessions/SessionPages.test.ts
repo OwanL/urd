@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { enumerateSessionPages } from "../../sessions/SessionPages.ts";
-import type { SessionIdPage } from "../../sessions/SessionIdPage.ts";
+import { enumerateSessionPages } from "../../src/sessions/SessionPages.ts";
+import type { SessionIdPage } from "../../src/sessions/SessionIdPage.ts";
 
 void test("session page enumeration preserves cursors and stops after the final page", async () => {
   const opaqueCursor = "opaque /+?&=#%雪";

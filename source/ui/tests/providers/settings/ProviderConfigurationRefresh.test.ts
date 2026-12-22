@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RequestError } from "../../../http/RequestError.ts";
-import type { ProviderConnection } from "../../../providers/ProviderConnection.ts";
+import { RequestError } from "../../../src/http/RequestError.ts";
+import type { ProviderConnection } from "../../../src/providers/ProviderConnection.ts";
 import { connection, setup } from "./ProviderSettingsFixtures.ts";
 
 void test("profile refresh updates saved providers without replacing an edited draft", async () => {

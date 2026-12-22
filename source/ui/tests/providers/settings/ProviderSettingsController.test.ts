@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ProviderConnection } from "../../../providers/ProviderConnection.ts";
-import type { ProviderCredentialStatus } from "../../../providers/ProviderCredentials.ts";
-import type { ProviderSignIn } from "../../../providers/ProviderSignIn.ts";
-import { providerLabel } from "../../../providers/ProviderLabel.ts";
+import type { ProviderConnection } from "../../../src/providers/ProviderConnection.ts";
+import type { ProviderCredentialStatus } from "../../../src/providers/ProviderCredentials.ts";
+import type { ProviderSignIn } from "../../../src/providers/ProviderSignIn.ts";
+import { providerLabel } from "../../../src/providers/ProviderLabel.ts";
 import {
   connection,
   credential,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { placePopover } from "../../controls/PopoverGeometry.ts";
+import { placePopover } from "../../src/controls/PopoverGeometry.ts";
 
 const viewport = { width: 800, height: 600 };
 const size = { width: 200, height: 120 };

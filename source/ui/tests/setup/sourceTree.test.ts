@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { SourceIgnoreRules } from "../../preferences/PreferencesClient.ts";
+import type { SourceIgnoreRules } from "../../src/preferences/PreferencesClient.ts";
 import {
   applySourceChange,
   filenameKey,
@@ -9,12 +9,12 @@ import {
   sourceChecks,
   sourceTargetId,
   unknownSourceRules,
-} from "../../setup/sourceRules.ts";
+} from "../../src/setup/sourceRules.ts";
 import {
   buildSourceCatalog,
   externalSourcesId,
   projectSourceTree,
-} from "../../setup/sourceTree.ts";
+} from "../../src/setup/sourceTree.ts";
 
 const emptyRules: SourceIgnoreRules = {
   instructions: [],

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { folderBreadcrumbs } from "../../folder-browser/FolderPath.ts";
+import { folderBreadcrumbs } from "../../src/folder-browser/FolderPath.ts";
 
 const cases = [
   {

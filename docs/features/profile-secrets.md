@@ -20,7 +20,7 @@ For a running profile, check `urd status --verbose` first. Verify the target and
 `credentialStorage` separately from provider setup and `mcpCredentialsSupported`.
 A saved account isn't evidence that its key can be read. Trace initialization in
 [ProfileSecrets](../../source/hosting/server/security/ProfileSecrets.cs), availability in
-[the settings hook](../../source/ui/profile-secrets/useProfileSecrets.ts), and payload
+[the settings hook](../../source/ui/src/profile-secrets/useProfileSecrets.ts), and payload
 protection in [Core](../../source/backend/harness/security/ProfileSecretProtector.cs).
 
 The host holds the existing exclusive profile lease. Vault work runs outside SQLite transactions

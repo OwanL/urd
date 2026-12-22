@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { UsageSummary } from "../../usage/Usage.ts";
-import { UsageClient } from "../../usage/UsageClient.ts";
+import type { UsageSummary } from "../../src/usage/Usage.ts";
+import { UsageClient } from "../../src/usage/UsageClient.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 
 const sessionId = "10000000-0000-0000-0000-000000000001";

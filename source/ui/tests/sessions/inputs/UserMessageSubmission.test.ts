@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { submissionTextError } from "../../../sessions/inputs/UserMessageSubmission.ts";
+import { submissionTextError } from "../../../src/sessions/inputs/UserMessageSubmission.ts";
 
 void test("text validation accepts large submissions and rejects incomplete Unicode without trimming", () => {
   assert.equal(submissionTextError("  \r\n雪 🦉  "), null);

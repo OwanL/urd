@@ -1,6 +1,6 @@
-import type { McpSettingsClient } from "../../mcp/McpClient.ts";
-import { McpSettingsController } from "../../mcp/McpSettingsController.ts";
-import type { McpOperation, McpServer } from "../../mcp/McpServer.ts";
+import type { McpSettingsClient } from "../../src/mcp/McpClient.ts";
+import { McpSettingsController } from "../../src/mcp/McpSettingsController.ts";
+import type { McpOperation, McpServer } from "../../src/mcp/McpServer.ts";
 
 export const savedServer: McpServer = {
   id: "one",

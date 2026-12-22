@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { TranscriptToolFacts } from "../../../../sessions/transcript/Messages.ts";
+import type { TranscriptToolFacts } from "../../../../src/sessions/transcript/Messages.ts";
 import {
   commandArguments,
   formatElapsedTime,
@@ -8,7 +8,7 @@ import {
   toolCallDisplay,
   toolElapsedMilliseconds,
   toolRowStatus,
-} from "../../../../chat/transcript/tool-calls/ToolRowPresentation.ts";
+} from "../../../../src/chat/transcript/tool-calls/ToolRowPresentation.ts";
 
 const tool: TranscriptToolFacts = {
   requestId: "request-a",

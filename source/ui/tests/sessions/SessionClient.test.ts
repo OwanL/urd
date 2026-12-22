@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SessionClient } from "../../sessions/SessionClient.ts";
-import { RequestError } from "../../http/RequestError.ts";
+import { SessionClient } from "../../src/sessions/SessionClient.ts";
+import { RequestError } from "../../src/http/RequestError.ts";
 import { deferred } from "../support/Deferred.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
-import { testSessionMappings, type MappingCase } from "./SessionClientMapping.ts";
+import { checkSessionMapping, type MappingCase } from "./SessionClientMapping.ts";
 import { sessionId, snapshot, page } from "./SessionClientFixtures.ts";
 
 void test("session subagent provider requests preserve all, none, and explicit IDs", async (t) => {
@@ -69,7 +69,8 @@ const mappings: MappingCase[] = [
   },
 ];
 
-testSessionMappings(mappings);
+for (const mapping of mappings)
+  void test(mapping.name, { timeout: 5_000 }, (t) => checkSessionMapping(t, mapping));
 
 void test("close posts the encoded session ID and requires 204", { timeout: 5_000 }, async (t) => {
   const replies = [

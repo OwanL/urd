@@ -5,9 +5,9 @@ import { cpus, freemem, hostname, platform, release, tmpdir, totalmem } from "no
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { chromium } from "playwright";
-import { emptyWorkspace, encodeWorkspace } from "../../../workspace/WorkspaceState.ts";
-import { newChat } from "../../../chat/ChatState.ts";
-import { SessionClient } from "../../../sessions/SessionClient.ts";
+import { emptyWorkspace, encodeWorkspace } from "../../../src/workspace/WorkspaceState.ts";
+import { newChat } from "../../../src/chat/ChatState.ts";
+import { SessionClient } from "../../../src/sessions/SessionClient.ts";
 import { startLocalModelServer } from "../LocalModelServer.ts";
 import { seed, queryPlans } from "./DatabaseFixture.ts";
 import {

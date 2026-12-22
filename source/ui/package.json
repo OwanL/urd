@@ -20,7 +20,7 @@
     "typecheck:watch": "tsc --noEmit --watch",
     "test": "node --test --test-isolation=none \"tests/**/*.test.ts\"",
     "test:browser": "node --test tests/support/BrowserTests.ts",
-    "test:integration": "node --test tests/sessions/SessionClient.integration.ts tests/sessions/AgentCommunication.integration.ts"
+    "test:integration": "node --test \"tests/**/*.integration.ts\""
   },
   "devDependencies": {
     "@types/node": "24.19.2",

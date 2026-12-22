@@ -96,7 +96,7 @@ A prompt instruction isn't a runtime guarantee. Use scripted clients to force th
 
 ### Test design
 
-- For [workspace navigation](../../source/ui/workspace/useWorkspaceNavigation.ts), check a
+- For [workspace navigation](../../source/ui/src/workspace/useWorkspaceNavigation.ts), check a
   URL fragment change separately from a tab click. Hold a read for B, navigate to C and
   delay C's snapshot by two paints. A past regression rewrote the hash to B before C's
   watch started. Also release B after C is visible and check focus and draft retention.

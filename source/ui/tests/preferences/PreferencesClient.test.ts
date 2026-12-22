@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RequestError } from "../../http/RequestError.ts";
-import { PreferencesClient } from "../../preferences/PreferencesClient.ts";
+import { RequestError } from "../../src/http/RequestError.ts";
+import { PreferencesClient } from "../../src/preferences/PreferencesClient.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 
 void test("preferences use the browser API contract", { timeout: 5_000 }, async (t) => {

@@ -1,5 +1,5 @@
 import { globSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { startHttpServer } from "./HttpTestServer.ts";
@@ -32,7 +32,16 @@ async function bundle(entry: string, assets: Map<string, string | Uint8Array>) {
 }
 
 export async function startFixtureServer() {
-  const entries = new Set(globSync("tests/browser/*Fixture.tsx", { cwd: root }));
+  const entries = new Map<string, string>();
+  for (const entry of globSync("tests/**/*Fixture.tsx", { cwd: root })) {
+    const name = basename(entry, ".tsx");
+    const previous = entries.get(name);
+    if (previous)
+      throw new Error(
+        `Duplicate browser fixture: ${previous} and ${entry}. Give each fixture a distinct name.`,
+      );
+    entries.set(name, entry);
+  }
   const bundles = new Map<string, Promise<string>>();
   const assets = new Map<string, string | Uint8Array>();
   const server = await startHttpServer((request, response) => {
@@ -40,8 +49,8 @@ export async function startFixtureServer() {
     const fixture = /^\/__fixture\/(mobile\/)?([A-Z][A-Za-z0-9]+Fixture)$/u.exec(pathname);
     if (fixture) {
       const [, mobile, name] = fixture;
-      const entry = `tests/browser/${name}.tsx`;
-      if (!entries.has(entry)) return response.writeHead(404).end();
+      const entry = entries.get(name!);
+      if (!entry) return response.writeHead(404).end();
       const viewport = mobile
         ? '<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">'
         : "";

@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RequestError } from "../../http/RequestError.ts";
-import { requestJson } from "../../http/Requests.ts";
-import { ProviderClient } from "../../providers/ProviderClient.ts";
+import { RequestError } from "../../src/http/RequestError.ts";
+import { requestJson } from "../../src/http/Requests.ts";
+import { ProviderClient } from "../../src/providers/ProviderClient.ts";
 import type {
   CustomProviderSettings,
   ProviderConnection,
-} from "../../providers/ProviderConnection.ts";
+} from "../../src/providers/ProviderConnection.ts";
 import type {
   ProviderCredentialStatus,
   ProviderDisconnectResult,
-} from "../../providers/ProviderCredentials.ts";
-import type { ProviderSignIn, ProviderSignInStatus } from "../../providers/ProviderSignIn.ts";
+} from "../../src/providers/ProviderCredentials.ts";
+import type { ProviderSignIn, ProviderSignInStatus } from "../../src/providers/ProviderSignIn.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 
 // Opaque values also exercise single-segment encoding on every addressed route.

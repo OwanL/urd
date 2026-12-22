@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RequestError } from "../../../http/RequestError.ts";
-import { ProviderCatalogDiscovery } from "../../../providers/models/ProviderCatalogDiscovery.ts";
-import type { ProviderModelCatalog } from "../../../providers/ProviderModels.ts";
+import { RequestError } from "../../../src/http/RequestError.ts";
+import { ProviderCatalogDiscovery } from "../../../src/providers/models/ProviderCatalogDiscovery.ts";
+import type { ProviderModelCatalog } from "../../../src/providers/ProviderModels.ts";
 import { deferred, emptyCatalog } from "../settings/ProviderSettingsFixtures.ts";
 
 void test("a new grant can discover after the retired request settles, without publishing its stale catalog", async () => {

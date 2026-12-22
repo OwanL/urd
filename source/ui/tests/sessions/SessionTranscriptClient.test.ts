@@ -1,4 +1,5 @@
-import { testSessionMappings, type MappingCase } from "./SessionClientMapping.ts";
+import test from "node:test";
+import { checkSessionMapping, type MappingCase } from "./SessionClientMapping.ts";
 import {
   sessionId,
   executionId,
@@ -41,4 +42,5 @@ const mappings: MappingCase[] = [
   },
 ];
 
-testSessionMappings(mappings);
+for (const mapping of mappings)
+  void test(mapping.name, { timeout: 5_000 }, (t) => checkSessionMapping(t, mapping));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PreferencesClient } from "../../preferences/PreferencesClient.ts";
-import { createPreferenceStore } from "../../preferences/usePreferences.ts";
+import { PreferencesClient } from "../../src/preferences/PreferencesClient.ts";
+import { createPreferenceStore } from "../../src/preferences/usePreferences.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 import { stubPageEvents } from "../support/PageEvents.ts";
 

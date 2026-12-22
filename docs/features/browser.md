@@ -46,7 +46,7 @@ Select the globe on the composer or follow a live link from a primary agent mess
 pending question. A standalone link renders as a button, an inline one as a link. User
 messages, choices and tool output don't activate browser links. A closed page isn't reopened.
 
-- The [viewer](../../source/ui/chat/browser/BrowserViewer.tsx) lists the chat's and its helpers'
+- The [viewer](../../source/ui/src/chat/browser/BrowserViewer.tsx) lists the chat's and its helpers'
   tabs. It starts on the agent's active page, then the user selects independently. Only a
   page opened by the user's input takes over the view. The window never opens itself and
   closes when no pages remain.

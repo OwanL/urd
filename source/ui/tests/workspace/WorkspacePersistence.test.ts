@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { stubPageEvents } from "../support/PageEvents.ts";
-import { createPersistedWorkspace } from "../../workspace/usePersistedWorkspace.ts";
-import { WorkspacePersistence } from "../../workspace/WorkspacePersistence.ts";
-import { appendDraftImage, editDraft, newChat } from "../../chat/ChatState.ts";
-import { emptyWorkspace, removeWorkspaceSessions } from "../../workspace/WorkspaceState.ts";
-import { selection, withPendingSubmission } from "./WorkspaceCommandsFixture.ts";
-import type { ChatState } from "../../chat/ChatState.ts";
+import { createPersistedWorkspace } from "../../src/workspace/usePersistedWorkspace.ts";
+import { WorkspacePersistence } from "../../src/workspace/WorkspacePersistence.ts";
+import { appendDraftImage, editDraft, newChat } from "../../src/chat/ChatState.ts";
+import { emptyWorkspace, removeWorkspaceSessions } from "../../src/workspace/WorkspaceState.ts";
+import { selection, withPendingSubmission } from "./commands/WorkspaceCommandsFixture.ts";
+import type { ChatState } from "../../src/chat/ChatState.ts";
 
 class MemoryStorage implements Storage {
   readonly values = new Map<string, string>();

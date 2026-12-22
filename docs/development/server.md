@@ -244,7 +244,7 @@ Server paths below are relative to [source/hosting/server](../../source/hosting/
 | Browser event stream and transcript watch | [`EventRoutes.cs`](../../source/hosting/server/EventRoutes.cs), `SessionEventHub.cs` and `transcript-sync/` |
 | Preferences, providers, MCP and setup | `PreferencesRoutes.cs`, `ProviderRoutes.cs`, `McpRoutes.cs`, `SetupRoutes.cs` |
 | Files, usage, workspace tabs and build status | `FileRoutes.cs`, `UsageRoutes.cs`, `WorkspaceTabRoutes.cs`, `build-management/BuildRoutes.cs` |
-| Browser API shapes | [`SessionClient.ts`](../../source/ui/sessions/SessionClient.ts) and the relevant UI client/hook |
+| Browser API shapes | [`SessionClient.ts`](../../source/ui/src/sessions/SessionClient.ts) and the relevant UI client/hook |
 
 ### New chat preparation
 
@@ -297,7 +297,7 @@ Under `/api/sessions/{sessionId}`, POST `{}` to `{path}/{operationId}/interrupt`
 is `message-submissions`, `continuations`, `prompt-queue` or `prompt-queue/resumptions`.
 A prompt interrupt holds an undispatched queue or targets the exact admitted generation.
 
-For a known run, `POST executions/{executionId}/stop` with the [expected action](../../source/ui/sessions/inputs/Stop.ts)
+For a known run, `POST executions/{executionId}/stop` with the [expected action](../../source/ui/src/sessions/inputs/Stop.ts)
 (`interrupt` or `endPaused`). Use `expectedResumeOperationId` only with `interrupt` and
 `expectedInterruptId` only with `endPaused`. A `requested` receipt isn't `settled`; 409
 returns a `stale` or `unavailable` receipt. Never retarget a stale Stop. See
@@ -311,7 +311,7 @@ replaying the release.
 ### Manual compaction
 
 Under `/api/sessions/{sessionId}`, `POST compactions` takes an [operation ID, expected history
-revision, model selection and optional focus](../../source/ui/sessions/inputs/Compaction.ts).
+revision, model selection and optional focus](../../source/ui/src/sessions/inputs/Compaction.ts).
 It returns a receipt or 409 when unavailable. `GET compactions/operations/{operationId}`
 returns the receipt or JSON `null`. DELETE with `{}` at the same path cancels only a queued
 operation (409 otherwise). Read the [summary](../../source/hosting/server/SessionTranscriptRoutes.cs)

@@ -3,7 +3,7 @@
 Usage is published API-equivalent USD, not invoices or subscription charges.
 There are no spend limits or enforcement policies. To trace a discrepancy, compare
 [attempt accounting](../../source/backend/harness/usage/), [the stored ledger](../../source/backend/harness/storage/usage/),
-[HTTP reports](../../source/hosting/server/UsageRoutes.cs) and [UI aggregation](../../source/ui/usage/).
+[HTTP reports](../../source/hosting/server/UsageRoutes.cs) and [UI aggregation](../../source/ui/src/usage/).
 For a warning beside the context count, start with [low reuse](#low-reuse-warning), not pricing.
 
 ## Capture and durability

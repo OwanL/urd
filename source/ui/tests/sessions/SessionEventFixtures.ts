@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { SessionEvents, type SessionEventCallbacks } from "../../sessions/SessionEvents.ts";
+import { SessionEvents, type SessionEventCallbacks } from "../../src/sessions/SessionEvents.ts";
 
 export const encoder = new TextEncoder();
 

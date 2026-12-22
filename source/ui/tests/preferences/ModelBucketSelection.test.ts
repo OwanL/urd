@@ -7,7 +7,7 @@ import {
   modelBuckets,
   removeBucketModel,
   setBucketModelEffort,
-} from "../../preferences/ModelBucketSelection.ts";
+} from "../../src/preferences/ModelBucketSelection.ts";
 
 const first = { connectionId: "provider-a", modelId: "vendor/shared" };
 const second = { connectionId: "provider-b", modelId: "vendor/shared" };

@@ -1,8 +1,8 @@
 # Urd style lab
 
-[Style lab](../../source/ui/tests/mockups/style-lab/) renders the real workspace with three sample chats. Use the top bar to change designs without remounting the workspace. **Current** removes the design overrides. The comparison bar isn't part of any design.
+[Style lab](../../source/ui/mockups/style-lab/) renders the real workspace with three sample chats. Use the top bar to change designs without remounting the workspace. **Current** removes the design overrides. The comparison bar isn't part of any design.
 
-From `source/ui`, run `npm exec -- vite --host 127.0.0.1 --port 5337 --strictPort` on a port reserved for the preview. Open [a conversation](http://127.0.0.1:5337/tests/mockups/style-lab/) or [New chat](http://127.0.0.1:5337/tests/mockups/style-lab/#new). Use **+** to return to New chat. `?style=dock` selects a starting design; use the lowercase name of any option.
+From `source/ui`, run `npm exec -- vite --host 127.0.0.1 --port 5337 --strictPort` on a port reserved for the preview. Open [a conversation](http://127.0.0.1:5337/mockups/style-lab/) or [New chat](http://127.0.0.1:5337/mockups/style-lab/#new). Use **+** to return to New chat. `?style=dock` selects a starting design; use the lowercase name of any option.
 
 Try switching tabs with a draft, opening the model picker and narrowing the window. Open a sample prompt to try the inline editor, then **Cancel**. **Reset** reloads the samples. The preview uses an in-page fixture, not a Urd server. It doesn't send prompts, save edits or settings, or access real chats.
 
@@ -10,8 +10,8 @@ Try switching tabs with a draft, opening the model picker and narrowing the wind
 
 These previews use the current workspace without the comparison bar. Move the pointer or tap in empty space. Both backgrounds settle at rest, fade while drafting and disappear as messages fill the chat. Reduced motion and forced colours turn them off.
 
-- [Ink](http://127.0.0.1:5337/tests/mockups/style-lab/?style=ink#new) lays black brushstrokes over a cold grey wash. Sweep across the grain to pull the ink into ragged streaks.
-- [Quiet](http://127.0.0.1:5337/tests/mockups/style-lab/?style=quiet#new) bends a faint field of dots.
+- [Ink](http://127.0.0.1:5337/mockups/style-lab/?style=ink#new) lays black brushstrokes over a cold grey wash. Sweep across the grain to pull the ink into ragged streaks.
+- [Quiet](http://127.0.0.1:5337/mockups/style-lab/?style=quiet#new) bends a faint field of dots.
 
 ## Conversation layouts
 
@@ -22,7 +22,7 @@ These previews use the current workspace without the comparison bar. Move the po
 
 ## Illustrated designs
 
-[Open the earlier set](http://127.0.0.1:5337/tests/mockups/style-lab/?set=illustrated#new). Direct links such as `?style=folio` also select this set.
+[Open the earlier set](http://127.0.0.1:5337/mockups/style-lab/?set=illustrated#new). Direct links such as `?style=folio` also select this set.
 
 | Design | New chat | Conversation |
 | --- | --- | --- |

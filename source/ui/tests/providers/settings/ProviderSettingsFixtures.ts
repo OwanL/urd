@@ -1,10 +1,10 @@
-import type { ProviderConnection } from "../../../providers/ProviderConnection.ts";
-import type { ProviderCredentialStatus } from "../../../providers/ProviderCredentials.ts";
-import { ProviderCatalogDiscovery } from "../../../providers/models/ProviderCatalogDiscovery.ts";
-import type { ProviderClient } from "../../../providers/ProviderClient.ts";
-import type { ProviderSignIn } from "../../../providers/ProviderSignIn.ts";
-import { ProviderSettingsController } from "../../../providers/settings/ProviderSettingsController.ts";
-import type { ProviderSettingsClient } from "../../../providers/settings/ProviderSettingsTypes.ts";
+import type { ProviderConnection } from "../../../src/providers/ProviderConnection.ts";
+import type { ProviderCredentialStatus } from "../../../src/providers/ProviderCredentials.ts";
+import { ProviderCatalogDiscovery } from "../../../src/providers/models/ProviderCatalogDiscovery.ts";
+import type { ProviderClient } from "../../../src/providers/ProviderClient.ts";
+import type { ProviderSignIn } from "../../../src/providers/ProviderSignIn.ts";
+import { ProviderSettingsController } from "../../../src/providers/settings/ProviderSettingsController.ts";
+import type { ProviderSettingsClient } from "../../../src/providers/settings/ProviderSettingsTypes.ts";
 
 export const connection: ProviderConnection = {
   id: "one",

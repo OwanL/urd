@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { UsageBreakdown, UsagePoint, UsageTotals } from "../../usage/Usage.ts";
+import type { UsageBreakdown, UsagePoint, UsageTotals } from "../../src/usage/Usage.ts";
 import {
   cumulativeUsageHistory,
   usageRange,
   usageProviders,
   usageSources,
-} from "../../usage/UsageAggregation.ts";
+} from "../../src/usage/UsageAggregation.ts";
 
 const totals = (overrides: Partial<UsageTotals> = {}): UsageTotals => ({
   costUsd: 0,

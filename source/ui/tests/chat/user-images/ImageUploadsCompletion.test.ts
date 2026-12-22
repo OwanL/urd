@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { ImageUploadQueue } from "../../../chat/user-images/useImageUploads.ts";
-import { imageLimitError } from "../../../chat/user-images/ImagePaste.ts";
-import type { UserImage } from "../../../sessions/transcript/Messages.ts";
+import { ImageUploadQueue } from "../../../src/chat/user-images/useImageUploads.ts";
+import { imageLimitError } from "../../../src/chat/user-images/ImagePaste.ts";
+import type { UserImage } from "../../../src/sessions/transcript/Messages.ts";
 
 void test("completed uploads reserve capacity until the draft observes them", async () => {
   const previousFetch = globalThis.fetch;

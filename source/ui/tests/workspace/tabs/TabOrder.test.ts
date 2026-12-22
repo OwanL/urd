@@ -5,7 +5,7 @@ import {
   savedTabMoveAnchor,
   tabDragIndex,
   tabDragOffset,
-} from "../../../workspace/tabs/TabOrder.ts";
+} from "../../../src/workspace/tabs/TabOrder.ts";
 
 const tabs = Object.freeze([
   Object.freeze({ id: "a", title: "First", draft: "Keep me" }),

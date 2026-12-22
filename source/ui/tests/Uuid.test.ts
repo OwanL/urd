@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { newUuid } from "../Uuid.ts";
+import { newUuid } from "../src/Uuid.ts";
 
 void test("newUuid needs only getRandomValues, not secure-context-only randomUUID", () => {
   let filledBytes = 0;

@@ -7,7 +7,7 @@ import {
   providerWarningVisible,
   secondsUntil,
   type ProviderHealth,
-} from "../../providers/ProviderHealth.ts";
+} from "../../src/providers/ProviderHealth.ts";
 
 function provider(overrides: Partial<ProviderHealth> = {}): ProviderHealth {
   return {

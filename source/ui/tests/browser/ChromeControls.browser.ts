@@ -509,15 +509,11 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     const second = page.getByRole("tab", { name: "Second chat" });
     const draft = page.getByRole("textbox", { name: "Message" });
     const announcement = page.locator('.chat-tab-bar > [aria-live="polite"][aria-atomic="true"]');
-    const settle = (status: 204 | 409, count?: number, id?: string) =>
-      page.evaluate(
-        ({ status, count, id }) => window.optimisticClose.settleClose(status, count, id),
-        {
-          status,
-          count,
-          id,
-        },
-      );
+    const settle = (status: 204 | 409, id?: string) =>
+      page.evaluate(({ status, id }) => window.optimisticClose.settleClose(status, id), {
+        status,
+        id,
+      });
     await first.click();
     await draft.fill("Restore this draft");
     await second.press("Shift+F10");
@@ -558,18 +554,18 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     await second.and(page.locator('[aria-selected="true"]')).waitFor();
     await second.press("Delete");
     await page.waitForFunction(() => window.optimisticClose.closePending === 2);
-    await settle(204, 7, secondId);
+    await settle(204, secondId);
     await page.waitForFunction(
-      () => document.querySelector(".tab-announcement")?.textContent === "7 closed today",
+      () => document.querySelector(".tab-announcement")?.textContent === "Second chat closed",
     );
-    await settle(204, 6, firstId);
+    await settle(204, firstId);
     await page.waitForFunction(
       (id) => !sessionStorage.getItem("urd.workspace.v1")?.includes(id),
       firstId,
     );
-    // The close handler consumes the receipt after the workspace update.
+    // An earlier close completing late must not overwrite the latest acknowledgement.
     await page.evaluate(() => new Promise(requestAnimationFrame));
-    assert.equal(await announcement.textContent(), "7 closed today");
+    assert.equal(await announcement.textContent(), "Second chat closed");
     assert.equal(await first.count(), 0);
   });
 

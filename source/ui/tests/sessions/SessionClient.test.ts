@@ -72,26 +72,15 @@ const mappings: MappingCase[] = [
 testSessionMappings(mappings);
 
 void test("close posts the encoded session ID and requires 204", { timeout: 5_000 }, async (t) => {
-  const replies = [
-    [204, { "X-Urd-Closed-Day": "2026-12-07", "X-Urd-Closed-Today": "6" }],
-    [204, { "X-Urd-Closed-Day": "invalid", "X-Urd-Closed-Today": "6" }],
-    [204, {}],
-    [404, {}],
-    [409, {}],
-    [200, {}],
-  ] as const;
+  const replies = [204, 404, 409, 200];
   let requestCount = 0;
   const server = await startHttpServer((_request, response) => {
-    const [status, headers] = replies[requestCount++]!;
-    response.writeHead(status, headers);
-    response.end();
+    response.writeHead(replies[requestCount++]!).end();
   });
   t.after(() => server.close());
   const client = new SessionClient(server.origin);
 
-  assert.deepEqual(await client.closeSession("session/id"), { day: "2026-12-07", count: 6 });
-  assert.equal(await client.closeSession("session/id"), undefined);
-  assert.equal(await client.closeSession("session/id"), undefined);
+  await client.closeSession("session/id");
   await assert.rejects(
     client.closeSession("session/id"),
     (cause) => cause instanceof RequestError && cause.status === 404,

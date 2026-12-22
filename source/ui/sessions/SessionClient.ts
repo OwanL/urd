@@ -1,6 +1,6 @@
 import { isNonEmptyUuid } from "../Uuid.ts";
 import { RequestError } from "../http/RequestError.ts";
-import { requestEmpty, requestJson, requestNoContent } from "../http/Requests.ts";
+import { requestEmpty, requestJson } from "../http/Requests.ts";
 import type {
   SubagentProviderConnectionIds,
   SubagentProviders,
@@ -37,11 +37,6 @@ import type {
 import type { PromptQueue, PromptQueueReceipt } from "./inputs/PromptQueue.ts";
 import type { UserMessageReceipt, UserMessageSubmission } from "./inputs/UserMessageSubmission.ts";
 import type { PendingUserMessagePresentation } from "./transcript/TranscriptProtocol.ts";
-
-export interface CloseTally {
-  readonly day: string;
-  readonly count: number;
-}
 
 const sendRequestTimeout = 15_000;
 
@@ -98,18 +93,8 @@ export class SessionClient {
       .catch(optionalRead404);
   }
 
-  async closeSession(sessionId: string): Promise<CloseTally | void> {
-    const headers = await requestNoContent(
-      this.sessionUrl(sessionId, "close"),
-      "POST",
-      {},
-      commandDeadline(),
-    );
-    const day = headers.get("X-Urd-Closed-Day");
-    const tally = headers.get("X-Urd-Closed-Today");
-    if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !tally || !/^[1-9]\d*$/.test(tally)) return;
-    const count = Number(tally);
-    if (Number.isSafeInteger(count)) return { day, count };
+  closeSession(sessionId: string): Promise<void> {
+    return requestEmpty(this.sessionUrl(sessionId, "close"), "POST", {}, commandDeadline());
   }
 
   getSnapshot(sessionId: string, signal?: AbortSignal): Promise<SessionSnapshot> {

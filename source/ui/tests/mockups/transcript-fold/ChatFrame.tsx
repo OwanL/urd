@@ -55,7 +55,6 @@ export function ChatFrame({
             },
           ]}
           activeId={fixedTabId}
-          animateChanges={false}
           unread={new Set()}
           emptyFocusTarget={newChat}
           onOpen={() => {}}

@@ -1,6 +1,6 @@
 /** Shared motion helpers for the close and switch studies. */
 
-import { springEasing } from "../../../controls/SpringEasing.ts";
+import { springEasing } from "./SpringEasing.ts";
 
 export const easing = {
   out: "cubic-bezier(0.2, 0.7, 0.3, 1)",

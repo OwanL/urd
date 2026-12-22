@@ -89,7 +89,6 @@ export function installPreviewServer({ tabs }: { tabs?: typeof sampleSessions } 
   let layout: WorkspaceTabLayout = { revision: 0, tabs: sessions.map((s) => s.id), pinnedCount: 0 };
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
   let version = 0;
-  let closedToday = 0;
   const send = (event: string, data: object) => {
     controller?.enqueue(
       new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
@@ -189,13 +188,7 @@ export function installPreviewServer({ tabs }: { tabs?: typeof sampleSessions } 
         revision: layout.revision + 1,
       };
       send("sessions-changed", {});
-      return new Response(null, {
-        status: 204,
-        headers: {
-          "X-Urd-Closed-Day": "2026-12-01",
-          "X-Urd-Closed-Today": String(++closedToday),
-        },
-      });
+      return new Response(null, { status: 204 });
     }
     if (path === "/api/workspace/tabs") {
       if (method === "POST") {

@@ -60,21 +60,10 @@
   border-radius: var(--radius-7);
   background: #151515;
   color: var(--text-secondary);
-}
-
-/* Normally the moving strip tabs paint over the inert departure copy. */
-.chat-tab-departure,
-.chat-tab-departure-clip {
-  position: absolute;
-  pointer-events: none;
-}
-
-.chat-tab-departure-clip {
-  inset: 0;
-}
-
-.chat-tab-departure-front {
-  z-index: 1;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .chat-tab:hover {
@@ -252,12 +241,11 @@
 }
 
 .chat-tabs.is-reordering .chat-tab:not(.is-dragging) {
-  transition: translate 120ms var(--tab-neighbor-easing, var(--tab-drag-spring));
+  transition: translate 100ms ease-out;
 }
 
 .chat-tabs.is-reordering .chat-tab.is-dragging {
   z-index: 1;
-  scale: var(--tab-drag-scale, none);
 }
 
 .chat-tabs.is-reordering [role="tab"] {
@@ -297,10 +285,7 @@
 }
 
 :where(:root[data-reduced-motion]) {
-  .chat-tabs.is-reordering .chat-tab.is-dragging {
-    scale: none;
-  }
-
+  .chat-tab,
   .chat-tabs.is-reordering .chat-tab:not(.is-dragging),
   .chat-tab.has-unread .tab-completion-marker,
   .chat-tab.has-unread .close-tab {

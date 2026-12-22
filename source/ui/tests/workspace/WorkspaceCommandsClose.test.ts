@@ -35,8 +35,7 @@ function setup(client = emptyClient()) {
 
 void test("close marks the tab as closing immediately and keeps its draft until acknowledgement", async () => {
   const client = emptyClient();
-  const tally = { day: "2026-12-07", count: 3 };
-  const response = deferred<typeof tally>();
+  const response = deferred<void>();
   const dispatches: string[] = [];
   client.closeSession = (id) => {
     dispatches.push(id);
@@ -47,7 +46,7 @@ void test("close marks the tab as closing immediately and keeps its draft until 
   const closing = commands.close(sessionId, "idle", forget);
   assert.equal(commands.status.closing.has(sessionId), true);
   assert.equal(durable().chats[sessionId]?.draft, "submitted text");
-  await commands.close(sessionId, "idle", forget);
+  assert.equal(await commands.close(sessionId, "idle", forget), false);
   assert.deepEqual(dispatches, [sessionId]);
   const other = editDraft(newChat(null), "keep this draft");
   access.save({
@@ -56,8 +55,8 @@ void test("close marks the tab as closing immediately and keeps its draft until 
     activeId: otherId,
     chats: { ...read().chats, [otherId]: other },
   });
-  response.resolve(tally);
-  assert.deepEqual(await closing, tally);
+  response.resolve();
+  assert.equal(await closing, true);
 
   assert.deepEqual(read().tabs, [otherId]);
   assert.equal(read().activeId, otherId);

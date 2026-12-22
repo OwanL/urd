@@ -1,5 +1,5 @@
 import { centre, check, decoration, easing, pointAt } from "./motion.ts";
-import "../../../workspace/tabs/tab-close-tally.css";
+import "./tally-close.css";
 
 let tally = 2; // Pretend a couple of chats were already closed today.
 const both = "both" as const;

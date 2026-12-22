@@ -141,16 +141,12 @@ const fixture = {
   get closePending() {
     return pendingCloses.size;
   },
-  settleClose(status: 204 | 409, count?: number, id = pendingCloses.keys().next().value) {
+  settleClose(status: 204 | 409, id = pendingCloses.keys().next().value) {
     if (!id) throw new Error("No close is pending");
     const complete = pendingCloses.get(id);
     if (!complete) throw new Error(`No close is pending for ${id}`);
     pendingCloses.delete(id);
-    const headers =
-      count === undefined
-        ? undefined
-        : { "X-Urd-Closed-Day": "2026-12-07", "X-Urd-Closed-Today": String(count) };
-    complete(new Response(null, { status, ...(headers && { headers }) }));
+    complete(new Response(null, { status }));
   },
 };
 

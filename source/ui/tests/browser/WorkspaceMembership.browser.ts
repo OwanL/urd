@@ -281,7 +281,7 @@ void test("desktop keeps the full tab strip unless the window is narrow and phon
   }
 });
 
-async function holdTabSwitches(
+async function openResponsiveTabs(
   t: TestContext,
   { status = "idle", mobile = false, title = "Chat 2" } = {},
 ) {
@@ -304,122 +304,63 @@ async function holdTabSwitches(
   const active = bar.getByRole("tab", { name: title, selected: true });
   await active.waitFor();
   if (status === "running") await active.locator(".activity-dot").waitFor();
-  const finish = () =>
-    bar.evaluate((el) => {
-      for (const animation of el.getAnimations({ subtree: true }))
-        if (animation.effect?.getComputedTiming().iterations !== Infinity) animation.finish();
-    });
-  await finish();
-  // Hold the switch early enough for the selected tab to still overlap its neighbours.
-  await page.evaluate(() => {
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function (keyframes, options) {
-      const animation = animate.call(this, keyframes, options);
-      if (this.closest(".chat-tab-bar")) {
-        animation.pause();
-        animation.currentTime = Number(animation.effect?.getTiming().duration) / 8;
-      }
-      return animation;
-    };
-  });
-  return { host, page, bar, active, resize, finish };
+  return { host, page, bar, active, resize };
 }
 
 for (const status of ["idle", "running"]) {
-  void test(`the selected ${status} tab moves between layouts unless motion is reduced`, async (t) => {
-    const { page, bar, active, resize, finish } = await holdTabSwitches(t, { status });
-    const position = () =>
-      active.evaluate((el) => {
-        const tab = el.closest(".chat-tab")!;
-        const { left, right } = tab.getBoundingClientRect();
-        const edge = tab.parentElement!.getBoundingClientRect().right;
-        return { left, width: Math.min(edge, right) - left };
-      });
-    const full = await position();
-    await resize("compact");
-    const expanding = await position();
-    await finish();
-    const compact = await position();
-    assert.ok(full.width < expanding.width && expanding.width < compact.width);
-    await resize("full");
-    const shrinking = await position();
-    assert.ok(full.width < shrinking.width && shrinking.width < compact.width);
-    if (status === "idle") {
-      assert.ok(compact.left < expanding.left && expanding.left < full.left);
-      assert.ok(compact.left < shrinking.left && shrinking.left < full.left);
+  void test(`the selected ${status} tab retains focus and fits both layouts`, async (t) => {
+    const { bar, active, resize } = await openResponsiveTabs(t, { status });
+    await active.focus();
+    for (const layout of ["compact", "full"] as const) {
+      await resize(layout);
+      assert.ok(await active.evaluate((node) => node === document.activeElement));
+      assert.equal(await bar.getByRole("tab").count(), layout === "compact" ? 1 : 3);
+      assert.ok(
+        await active.evaluate((node) => {
+          const { left, right } = node.getBoundingClientRect();
+          const slot = node.closest(".chat-tab")!.parentElement!.getBoundingClientRect();
+          return left >= slot.left - 1 && right <= slot.right + 1;
+        }),
+      );
     }
-    await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
-    assert.deepEqual(await position(), full, "enabling reduced motion settles the current switch");
-    await resize("compact");
-    assert.deepEqual(await position(), compact);
-    assert.equal(await bar.evaluate((el) => el.getAnimations({ subtree: true }).length), 0);
   });
 }
 
-void test("compact tabs start at the original edges of wide and partially scrolled titles", async (t) => {
-  const { bar, active, resize, finish } = await holdTabSwitches(t, {
+void test("switching layouts reveals the selected tab even after scrolling a wide title", async (t) => {
+  const { bar, active, resize } = await openResponsiveTabs(t, {
     title:
       "Review the mobile navigation and simplify the chat header before deploying to production",
   });
-  const edges = () =>
-    active.evaluate((el) => {
-      const { left, right } = el.closest(".chat-tab")!.getBoundingClientRect();
-      return { left, right };
-    });
-  const full = await edges();
-  for (const offset of [0, 50, -50]) {
-    await bar.locator(".chat-tabs").evaluate((el, x) => (el.scrollLeft += x), offset);
-    const from = await edges();
-    assert.equal(from.left, full.left - offset);
+  const strip = bar.locator(".chat-tabs");
+  for (const offset of [50, -50]) {
+    await strip.evaluate((el, x) => (el.scrollLeft += x), offset);
     await resize("compact");
-    await bar.evaluate((el) => {
-      for (const animation of el.getAnimations({ subtree: true })) animation.currentTime = 0;
-    });
-    assert.deepEqual(await edges(), from, "the first frame preserves the title and close position");
-    await finish();
-    const compact = await edges();
-    assert.ok(Math.abs(compact.left - full.left) <= 1);
-    assert.ok(compact.right < full.right);
+    assert.ok(await active.isVisible());
     await resize("full");
-    await finish();
+    const bounds = (await strip.boundingBox())!;
+    const tab = (await active.boundingBox())!;
+    assert.ok(tab.x >= bounds.x - 1 && tab.x + tab.width <= bounds.x + bounds.width + 1);
   }
 });
 
-void test("a press on a moving close button can complete or be cancelled", async (t) => {
-  const { host, page, bar, resize } = await holdTabSwitches(t);
+void test("a press on the close button after a layout switch can complete or be cancelled", async (t) => {
+  const { host, page, bar, resize } = await openResponsiveTabs(t);
   const close = bar.getByRole("button", { name: "Close Chat 2" });
-  const full = await close.boundingBox();
   await resize("compact");
   await close.hover();
-  const pressed = await close.boundingBox();
-  // Resume just before the bar handles the press, not while aiming the pointer.
-  await bar.evaluate((el) => {
-    document.addEventListener(
-      "pointerdown",
-      () => {
-        for (const animation of el.getAnimations({ subtree: true })) animation.play();
-      },
-      { capture: true, once: true },
-    );
-  });
   await page.mouse.down();
-  await afterPaint(page);
-  assert.deepEqual(await close.boundingBox(), pressed, "the button stays under the pointer");
   await page.mouse.move(260, 100);
   await page.mouse.up();
   assert.deepEqual(host.closed, []);
-
   await resize("full");
-  assert.notDeepEqual(await close.boundingBox(), full, "click before the switch finishes");
   await close.click();
   await bar.getByRole("tab", { name: /Chat 2/ }).waitFor({ state: "hidden" });
   assert.deepEqual(host.closed, [chatId(2)]);
 });
 
-void test("a vertical drag on the shrinking selection does not reorder overlapping tabs", async (t) => {
-  const { page, bar, active, resize, finish } = await holdTabSwitches(t);
+void test("a vertical drag after a layout switch does not reorder tabs", async (t) => {
+  const { page, bar, active, resize } = await openResponsiveTabs(t);
   await resize("compact");
-  await finish();
   await resize("full");
   const neighbour = bar.getByRole("tab", { name: "Chat 3" });
   const left = async () => (await neighbour.boundingBox())!.x;
@@ -435,8 +376,8 @@ void test("a vertical drag on the shrinking selection does not reorder overlappi
   await page.mouse.up();
 });
 
-void test("a touch tap reaches the close button during the switch to compact tabs", async (t) => {
-  const { host, bar, resize } = await holdTabSwitches(t, { mobile: true });
+void test("a touch tap reaches the close button after switching to compact tabs", async (t) => {
+  const { host, bar, resize } = await openResponsiveTabs(t, { mobile: true });
   await resize("compact");
   await bar.getByRole("button", { name: "Close Chat 2" }).tap();
   await bar.getByRole("tab", { name: /Chat 2/ }).waitFor({ state: "hidden" });

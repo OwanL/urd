@@ -21,7 +21,7 @@ query or fragment if needed. Stop Vite with Ctrl+C. These entry points live in
 
 | Fixture | What to try |
 | --- | --- |
-| `workspace-tabs` | Current workspace tab movement and a fixture-backed close count. Reload to reset. |
+| `workspace-tabs` | Current workspace tab movement, switching and closing. Reload to reset. |
 | `session-close` | Compare alternative close and switch motion, e.g. `?close=tally-thud&switch=slide&glide=off`. Replay a close and check reduced motion. |
 | `session-fold` | Expand a turn, scroll to a call, switch chats and return. Expansion is page-local. |
 | `work-dropdown` | Scroll through 4,096 entries and fold from the sticky trigger. `#row` changes the hit area. |

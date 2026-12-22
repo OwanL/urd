@@ -2,7 +2,7 @@
   --working-toggle-size: 38px;
   --working-tab-limit: max(0px, calc(100cqi - 100px));
   --working-tab-compact-size: min(var(--working-tab-limit), clamp(76px, 23vw, 154px));
-  --working-motion: 160ms cubic-bezier(0.2, 0.7, 0.3, 1);
+  --working-motion: 160ms ease-out;
   position: relative;
   display: flex;
   flex: 1 1 0;
@@ -64,8 +64,7 @@
   margin-inline-end: 6px;
 }
 
-.working-tab-slot .chat-tab.is-active,
-.working-tab-exit {
+.working-tab-slot .chat-tab.is-active {
   inline-size: max-content;
   min-inline-size: var(--working-tab-compact-size);
   max-inline-size: var(--working-tab-limit);
@@ -91,19 +90,6 @@
   max-inline-size: none;
 }
 
-.working-tab-slot.is-docking {
-  overflow: visible;
-}
-
-.working-tab-slot.is-docking > .chat-tab {
-  z-index: 1;
-}
-
-/* Keep the grid track's old width while it closes; the motion hook paints departures. */
-.working-tab-exit {
-  visibility: hidden;
-}
-
 .working-tab-slot .chat-tab > .tooltip-anchor {
   flex: 1;
 }
@@ -122,9 +108,6 @@
 }
 
 :where(:root[data-reduced-motion]) {
-  .working-tab-exit {
-    display: none;
-  }
   .working-sessions-anchor,
   .working-tab-slot {
     transition: none;
@@ -167,8 +150,7 @@
 
 @media (pointer: coarse) {
   .working-sessions-toggle,
-  .working-tab-slot .chat-tab.is-active,
-  .working-tab-exit {
+  .working-tab-slot .chat-tab.is-active {
     height: 36px;
   }
 }

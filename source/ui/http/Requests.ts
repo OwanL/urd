@@ -23,17 +23,8 @@ export async function requestEmpty(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<void> {
-  await requestNoContent(url, method, body, signal);
-}
-
-export async function requestNoContent(
-  url: URL,
-  method: "POST" | "DELETE",
-  body: unknown,
-  signal?: AbortSignal,
-): Promise<Headers> {
   const response = await request(url, method, body, signal);
-  if (response.status === 204) return response.headers;
+  if (response.status === 204) return;
   await response.body?.cancel();
   throw new TypeError("Server did not return an empty acknowledgement (HTTP 204).");
 }

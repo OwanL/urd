@@ -41,7 +41,7 @@ import {
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 
 import type { WorkspaceState } from "./WorkspaceState.ts";
-import type { CloseTally, SessionClient } from "../sessions/SessionClient.ts";
+import type { SessionClient } from "../sessions/SessionClient.ts";
 import { nextSnapshotOrder } from "../sessions/SessionSnapshot.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 
@@ -288,12 +288,11 @@ export class WorkspaceCommands {
     id: string,
     status: string | undefined,
     forget: (id: string) => void,
-  ): Promise<CloseTally | void> {
-    if (!this.canClose(id, status)) return;
+  ): Promise<boolean> {
+    if (!this.canClose(id, status)) return false;
     this.publish({ closing: new Set([...this.state.closing, id]), closeError: null });
-    let tally: CloseTally | void;
     try {
-      tally = await this.client.closeSession(id);
+      await this.client.closeSession(id);
     } catch (cause) {
       if (cause instanceof RequestError && cause.status === 409) {
         this.finishClose(id, "Chat is still busy or Urd can’t confirm its work has stopped.");
@@ -303,11 +302,11 @@ export class WorkspaceCommands {
         // itself before discarding its draft; never resend a destructive request.
         await this.checkClose(id, forget);
       }
-      return;
+      return false;
     }
     forget(id);
     this.finishClose(id);
-    return tally;
+    return true;
   }
 
   async retryCloseChecks(forget: (id: string) => void): Promise<void> {

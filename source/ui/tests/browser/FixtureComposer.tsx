@@ -29,8 +29,6 @@ export function FixtureComposer({ browserLauncher }: { browserLauncher?: Compone
       canSend={true}
       canContinue={false}
       continuationAvailable={false}
-      working={false}
-      stopping={false}
       canStop={false}
       onSend={() => setText("")}
       onContinue={() => {}}

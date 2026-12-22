@@ -1,15 +1,7 @@
-import type {
-  SubagentProviderConnectionIds,
-  SubagentProviders,
-} from "../providers/subagents/SubagentProviderSelection.ts";
-import type { LlmSelection } from "../providers/LlmSelection.ts";
-import type { ContinuationReceipt } from "../sessions/inputs/Continuation.ts";
+import type { WorkspaceCommands } from "../workspace/WorkspaceCommands.ts";
 import type { StopAction } from "../sessions/inputs/Stop.ts";
-import type { StartInterruptReceipt, StartOperation } from "../sessions/inputs/StartOperation.ts";
-import type { PromptQueueReceipt } from "../sessions/inputs/PromptQueue.ts";
-import type { UserMessageReceipt } from "../sessions/inputs/UserMessageSubmission.ts";
+import type { StartOperation } from "../sessions/inputs/StartOperation.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
-import type { PromptDraft } from "./ChatState.ts";
 
 // Status of a stop request shown by the chat.
 export interface ChatStopState {
@@ -55,18 +47,20 @@ export type ChatCompactionState =
   | { readonly phase: "uncertain"; readonly operationId: string; readonly message: string }
   | { readonly phase: "settled"; readonly message: string; readonly cancelledOperationId?: string };
 
+export function pendingCompactionId(compaction: ChatCompactionState | undefined): string | null {
+  return compaction?.phase === "starting" ||
+    (compaction?.phase === "observing" && !compaction.queued)
+    ? compaction.operationId
+    : null;
+}
+
 export function compactionAwaitingSnapshot(
   snapshot: SessionSnapshot | null | undefined,
   compaction: ChatCompactionState | undefined,
 ): boolean {
-  if (
-    compaction?.phase !== "starting" &&
-    !(compaction?.phase === "observing" && !compaction.queued)
-  )
-    return false;
-  return !(
-    snapshot?.manualCompactionId === compaction.operationId &&
-    snapshot.unsettledExecutionId === compaction.operationId
+  const id = pendingCompactionId(compaction);
+  return (
+    id !== null && (snapshot?.manualCompactionId !== id || snapshot.unsettledExecutionId !== id)
   );
 }
 
@@ -94,60 +88,28 @@ export function compactionStatus(
   return compaction?.phase === "starting" ? "requesting" : null;
 }
 
-// Commands and status consumed by the chat view.
-export interface ChatCommands {
-  readonly status: {
-    readonly savingSubagentProviders: ReadonlySet<string>;
-    readonly subagentProviderError: { readonly sessionId: string; readonly message: string } | null;
-    readonly compactions: Readonly<Record<string, ChatCompactionState>>;
-    readonly pendingInputRemovals: Readonly<Record<string, PendingInputRemovalState>>;
-    readonly queueHolds: Readonly<Record<string, { interruptId: string; observeAfter: number }>>;
-    readonly startInterrupts: Readonly<Record<string, StartInterruptState>>;
-  };
-  observeSnapshot(
-    snapshot: SessionSnapshot,
-    knownWhenRead: string | null,
-    readOrder?: number,
-  ): void;
-  hasPendingInputRemoval(sessionId: string): boolean;
-  pendingInputRemoval(
-    sessionId: string,
-    executionId: string,
-    submissionId: string,
-  ): PendingInputRemovalState | undefined;
-  removePendingInput(id: string, executionId: string, submissionId: string): Promise<void>;
-  checkPendingInputRemoval(id: string, executionId: string, submissionId: string): Promise<void>;
-  saveSubagentProviders(
-    id: string,
-    connectionIds: SubagentProviderConnectionIds,
-  ): Promise<SubagentProviders | null>;
-  compact(
-    id: string,
-    snapshot: SessionSnapshot,
-    defaultSelection: LlmSelection | null,
-  ): Promise<void>;
-  cancelCompaction(id: string, snapshot: SessionSnapshot): Promise<void>;
-  enqueuePrompt(
-    id: string,
-    snapshot: SessionSnapshot,
-    selection: LlmSelection,
-    onJournaled?: (submissionId: string) => void,
-    draft?: PromptDraft,
-  ): Promise<PromptQueueReceipt | null>;
-  checkPromptQueueReceipt(id: string): Promise<PromptQueueReceipt | null>;
-  retryEnqueuePrompt(id: string): Promise<PromptQueueReceipt | null>;
-  continueSession(
-    id: string,
-    snapshot: SessionSnapshot,
-    canContinue: boolean,
-    defaultSelection: LlmSelection | null,
-  ): Promise<void>;
-  stop(id: string, snapshot: SessionSnapshot, stopId: string | undefined): Promise<void>;
-  canInterruptStart(id: string, start: StartOperation): boolean;
-  interruptStart(id: string, start: StartOperation): Promise<StartInterruptReceipt | null>;
-  resumePromptQueue(id: string, interruptId: string): Promise<void>;
-  checkReceipt(id: string): Promise<UserMessageReceipt | null>;
-  retryOriginalSubmission(id: string): Promise<UserMessageReceipt | null>;
-  checkContinuationReceipt(id: string): Promise<ContinuationReceipt | null>;
-  retryOriginalContinuation(id: string): Promise<ContinuationReceipt | null>;
-}
+// Chat only needs its own command view and the operations available from that pane.
+export type ChatCommands = Pick<
+  WorkspaceCommands,
+  | "forChat"
+  | "messageEditing"
+  | "observeSnapshot"
+  | "pendingInputRemoval"
+  | "removePendingInput"
+  | "checkPendingInputRemoval"
+  | "saveSubagentProviders"
+  | "compact"
+  | "cancelCompaction"
+  | "enqueuePrompt"
+  | "checkPromptQueueReceipt"
+  | "retryEnqueuePrompt"
+  | "continueSession"
+  | "stop"
+  | "canInterruptStart"
+  | "interruptStart"
+  | "resumePromptQueue"
+  | "checkReceipt"
+  | "retryOriginalSubmission"
+  | "checkContinuationReceipt"
+  | "retryOriginalContinuation"
+>;

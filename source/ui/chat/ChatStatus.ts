@@ -11,7 +11,8 @@ import {
   type PromptDraft,
 } from "./ChatState.ts";
 import { maxUserImages } from "./user-images/ImagePaste.ts";
-import type { ChatStopState } from "./ChatCommands.ts";
+import type { ChatStopState, ChatResumeState, StartInterruptState } from "./ChatCommands.ts";
+import type { StartOperation } from "../sessions/inputs/StartOperation.ts";
 
 export type ChatExecutionStatus =
   | "recovery-required"
@@ -52,10 +53,126 @@ export function canEnqueuePrompt(
   );
 }
 
+interface RunCommands {
+  stop?: ChatStopState | undefined;
+  resuming?: ChatResumeState | undefined;
+  startInterrupt?: StartInterruptState | undefined;
+  queueHold?: string | undefined;
+}
+
+// Before execution admission, Stop addresses an exact operation rather than a run.
+function startingOperation(
+  chat: ChatState,
+  snapshot: SessionSnapshot | null,
+  resume: string | null,
+  queueHeld: boolean,
+): StartOperation | undefined {
+  const continuation = resume ?? chat.pendingContinuation?.original.operationId;
+  if (continuation) return { kind: "continuation", operationId: continuation };
+  if (chat.pending) return { kind: "message", operationId: chat.pending.original.submissionId };
+  if (chat.queueStart) return chat.queueStart;
+  if (snapshot?.promptQueueResumeOperationId)
+    return { kind: "queueResume", operationId: snapshot.promptQueueResumeOperationId };
+  if (!snapshot?.unsettledExecutionId && !queueHeld && chat.pendingPrompt)
+    return { kind: "queue", operationId: chat.pendingPrompt.original.submissionId };
+}
+
+function runControls(chat: ChatState, snapshot: SessionSnapshot | null, commands: RunCommands) {
+  const { stop, resuming, startInterrupt, queueHold } = commands;
+  const active = Boolean(snapshot?.unsettledExecutionId && !snapshot.admissionFenced);
+  // A receipt can lead the stream. It can never override a live execution or its own settlement.
+  const accepted =
+    snapshot &&
+    !snapshot.unsettledExecutionId &&
+    snapshot.lastSettlement?.executionId !== chat.knownExecutionId
+      ? chat.knownExecutionId
+      : null;
+  const currentId = snapshot?.unsettledExecutionId ?? accepted;
+  const stopping = stop?.pending && stop.executionId === currentId ? stop : null;
+  const stopId = stopping?.executionId;
+  const status = executionStatus(snapshot, accepted, stopId);
+  // Only execution-fenced commands may use the accepted target. Don't publish it as a server observation.
+  const target =
+    accepted &&
+    snapshot &&
+    !snapshot.admissionFenced &&
+    !snapshot.requiresRecovery &&
+    (!snapshot.stopRequested || stopping || resuming?.executionId === accepted)
+      ? { ...snapshot, unsettledExecutionId: accepted, stopAction: "interrupt" as const }
+      : snapshot;
+  const interrupting = stopping?.action === "interrupt";
+  const interruptIntent = interrupting && !!target?.unsettledExecutionId;
+  const resumeId =
+    resuming && resuming.executionId === target?.unsettledExecutionId
+      ? resuming.operationId
+      : (snapshot?.pendingResumeOperationId ?? null);
+  const pendingResumeOperationId =
+    stop?.pending && stop.expectedResumeOperationId === resumeId ? null : resumeId;
+  const queueInterruptId = queueHold ?? snapshot?.promptQueueInterruptId;
+  const queueCheckpoint = snapshot?.unsettledExecutionId ? null : queueInterruptId;
+  const candidate = startingOperation(
+    chat,
+    snapshot,
+    resuming?.operationId ?? pendingResumeOperationId,
+    !!queueCheckpoint,
+  );
+  const start =
+    startInterrupt?.confirmed &&
+    startInterrupt.start.kind === candidate?.kind &&
+    startInterrupt.start.operationId === candidate.operationId
+      ? undefined
+      : candidate;
+  const resumeCheckpoint =
+    !pendingResumeOperationId &&
+    Boolean(
+      queueCheckpoint ||
+      interruptIntent ||
+      (status === "paused" && snapshot?.stopAction !== "interrupt") ||
+      (snapshot?.interruptId && snapshot.canContinue),
+    );
+  const stopTarget =
+    !start &&
+    target &&
+    !target.requiresRecovery &&
+    (pendingResumeOperationId || (target.stopAction === "interrupt" && !stopping))
+      ? target
+      : null;
+  return {
+    status,
+    active,
+    manualCompaction: active && isRunningManualCompaction(snapshot),
+    backgroundWork:
+      active &&
+      snapshot?.isWaitingForBackgroundTools === true &&
+      !snapshot.isCompacting &&
+      !snapshot.requiresRecovery,
+    backgroundTools: snapshot?.backgroundTools ?? null,
+    // Keep the activity popover and pressed button keyed across the receipt-to-stream handoff.
+    executionId: snapshot?.unsettledExecutionId ?? chat.knownExecutionId,
+    activeResumeOperationId: snapshot?.activeResumeOperationId ?? null,
+    stopId,
+    interrupting,
+    target,
+    stopTarget,
+    start,
+    pendingResumeOperationId,
+    queueInterruptId,
+    queueCheckpoint,
+    resumeCheckpoint,
+    releaseQueue: !target?.interruptId && !interruptIntent ? queueCheckpoint : null,
+    interruptId: stop?.interruptId ?? snapshot?.interruptId ?? queueCheckpoint ?? null,
+    interruptPending: interruptIntent || Boolean(snapshot?.stopRequested && snapshot.interruptId),
+    interruptConfirmed: Boolean(interruptIntent ? stop?.interruptId : snapshot?.interruptId),
+    working:
+      Boolean(target?.unsettledExecutionId) &&
+      (status !== "paused" || snapshot?.stopAction === "interrupt"),
+  };
+}
+
 export function deriveChatStatus(
   chat: ChatState,
   snapshot: SessionSnapshot | null,
-  stop: ChatStopState | undefined,
+  commands: RunCommands = {},
   commandsReady: boolean,
   canPersist: boolean,
   pendingCommand = false,
@@ -63,29 +180,20 @@ export function deriveChatStatus(
   availableProviderIds: ReadonlySet<string> | null = null,
   queueHead?: LlmSelection | null,
 ) {
-  const active = Boolean(snapshot?.unsettledExecutionId && !snapshot.admissionFenced);
   const pausedId = pausedExecutionId(snapshot);
-  const stopTargetsSnapshot = Boolean(
-    stop?.pending &&
-    snapshot &&
-    (stop.executionId === snapshot.unsettledExecutionId ||
-      (!snapshot.unsettledExecutionId &&
-        stop.executionId === chat.knownExecutionId &&
-        snapshot.lastSettlement?.executionId !== stop.executionId)),
-  );
-  const stopId = stopTargetsSnapshot ? stop?.executionId : undefined;
-  const interrupting = Boolean(stopTargetsSnapshot && stop?.action === "interrupt");
+  const run = runControls(chat, snapshot, commands);
+  const { active, manualCompaction, stopId, interrupting } = run;
+  const { stop } = commands;
   const supersedingResume = Boolean(
     interrupting &&
     stop?.expectedResumeOperationId &&
     stop.expectedResumeOperationId === chat.pendingContinuation?.original.operationId,
   );
   const checkpointId = interrupting
-    ? (stop?.executionId ?? null)
+    ? (stopId ?? null)
     : snapshot?.unsettledExecutionId && snapshot.interruptId && snapshot.canContinue
       ? snapshot.unsettledExecutionId
       : null;
-  const manualCompaction = active && isRunningManualCompaction(snapshot);
   const queued = manualCompaction ? (queueHead ?? chat.pendingPrompt?.original.llmSelection) : null;
   const useSavedSelection = usesSavedMessageSelection(snapshot, active);
   const selectionLocked = Boolean(
@@ -145,16 +253,13 @@ export function deriveChatStatus(
   );
 
   return {
-    active,
-    manualCompaction,
     contextSelection: manualCompaction ? (snapshot?.latestLlmSelection ?? null) : selection,
-    stopId,
+    run,
     selectionLocked,
     selection,
     selectedProviderUnavailable,
     pausedModelMessage,
     textError,
-    executionStatus: executionStatus(snapshot, chat.knownExecutionId, stopId),
     pendingStatus: chat.pending?.status ?? null,
     canContinue,
     continuationAvailable,
@@ -191,7 +296,7 @@ export function rateLimitLabel(retryAt: number, now: number): string {
 
 function executionStatus(
   snapshot: SessionSnapshot | null,
-  knownExecutionId: string | null,
+  accepted: string | null,
   stopId: string | undefined,
 ): ChatExecutionStatus {
   if (snapshot?.requiresRecovery)
@@ -200,9 +305,7 @@ function executionStatus(
   if (stopId || snapshot?.stopRequested) return "stopping";
   if (pausedExecutionId(snapshot)) return "paused";
   if (snapshot?.unsettledExecutionId) return snapshot.isCompacting ? "compacting" : "running";
-  const settlement = snapshot?.lastSettlement;
-  if (snapshot && knownExecutionId && knownExecutionId !== settlement?.executionId)
-    return "accepted";
-  const outcome = settlement?.outcome;
+  if (accepted) return "accepted";
+  const outcome = snapshot?.lastSettlement?.outcome;
   return outcome === "failed" || outcome === "cancelled" ? outcome : null;
 }

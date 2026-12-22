@@ -1,6 +1,6 @@
 import type { SessionClient } from "../sessions/SessionClient.ts";
 import type { PendingInputPreview, SessionSnapshot } from "../sessions/SessionSnapshot.ts";
-import type { ChatCommands } from "./ChatCommands.ts";
+import type { ChatCommands, PendingInputRemovalState } from "./ChatCommands.ts";
 import { PendingInputBubble } from "./PendingInputBubble.tsx";
 import type { usePromptQueue } from "./usePromptQueue.ts";
 
@@ -9,6 +9,7 @@ export function PendingInputQueue({
   sessionId,
   snapshot,
   commands,
+  removals,
   queue,
   ready,
 }: {
@@ -16,6 +17,7 @@ export function PendingInputQueue({
   sessionId: string;
   snapshot: SessionSnapshot | null;
   commands: ChatCommands;
+  removals: readonly PendingInputRemovalState[];
   queue: ReturnType<typeof usePromptQueue>;
   ready: boolean;
 }) {
@@ -32,11 +34,10 @@ export function PendingInputQueue({
   const inputs = pendingInputs.filter(
     (input) => !input.isClaimed && !input.isDurable && !durableIds.has(input.submissionId),
   );
-  const unlistedRemovals = Object.values(commands.status.pendingInputRemovals).filter(
+  const unlistedRemovals = removals.filter(
     (removal) =>
-      removal.sessionId === sessionId &&
-      (pendingExecutionId !== removal.executionId ||
-        !pendingInputs.some((input) => input.submissionId === removal.submissionId)),
+      pendingExecutionId !== removal.executionId ||
+      !pendingInputs.some((input) => input.submissionId === removal.submissionId),
   );
 
   function renderPendingInput(input: PendingInputPreview) {

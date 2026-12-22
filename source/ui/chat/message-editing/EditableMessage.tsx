@@ -21,6 +21,7 @@ interface MessageEditingContextValue {
   controller: MessageEditing;
   sessionId: string;
   draft: MessageEditDraft | undefined;
+  checkingReceipt: boolean;
   uploads: ImageUploads;
   active: boolean;
   selection: LlmSelection | null;
@@ -252,7 +253,11 @@ export function InlineMessageEditor({
           : draft.status === "saving"
             ? "Stopping work and sending…"
             : null}
-        {(draft.error || textError) && <span>{draft.error || textError}</span>}
+        {draft.status === "uncertain" && context.checkingReceipt ? (
+          <span>Checking receipt…</span>
+        ) : (
+          (draft.error || textError) && <span>{draft.error || textError}</span>
+        )}
       </div>
     </div>
   );

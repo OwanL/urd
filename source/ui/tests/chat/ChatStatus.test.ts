@@ -77,7 +77,7 @@ void test("rate limit status follows execution precedence and remains truthful a
   const retryAt = "2026-11-27T04:00:12.000Z";
   const time = Date.parse(retryAt);
   const running = snapshot({ unsettledExecutionId: executionId, rateLimitRetryAt: retryAt });
-  const status = deriveChatStatus(chat, running, undefined, true, true).executionStatus;
+  const status = deriveChatStatus(chat, running, undefined, true, true).run.status;
   assert.equal(rateLimitRetryTime(status, running.rateLimitRetryAt), time);
   assert.equal(rateLimitLabel(time, time - 11_001), "Rate limited · retrying in 12s");
   assert.equal(rateLimitLabel(time, time), "Rate limited · retrying…");
@@ -92,12 +92,12 @@ void test("rate limit status follows execution precedence and remains truthful a
     { unsettledExecutionId: null },
   ]) {
     const next = { ...running, ...overrides };
-    const nextStatus = deriveChatStatus(chat, next, undefined, true, true).executionStatus;
+    const nextStatus = deriveChatStatus(chat, next, undefined, true, true).run.status;
     assert.equal(rateLimitRetryTime(nextStatus, next.rateLimitRetryAt), null);
   }
   const stop: ChatStopState = { executionId, pending: true, error: null };
   assert.equal(
-    rateLimitRetryTime(deriveChatStatus(chat, running, stop, true, true).executionStatus, retryAt),
+    rateLimitRetryTime(deriveChatStatus(chat, running, { stop }, true, true).run.status, retryAt),
     null,
   );
 });
@@ -122,13 +122,36 @@ void test("a local interrupt offers resume before acknowledgement without target
     action: "interrupt",
     error: null,
   };
-  assert.equal(deriveChatStatus(chat, running, stop, true, true).canContinue, true);
-  assert.equal(
-    deriveChatStatus(chat, { ...running, unsettledExecutionId: otherExecutionId }, stop, true, true)
-      .canContinue,
-    false,
-  );
-  assert.equal(deriveChatStatus(chat, running, stop, false, true).canContinue, false);
+  const stopping = deriveChatStatus(chat, running, { stop }, true, true);
+  assert.equal(stopping.canContinue, true);
+  assert.equal(stopping.run.resumeCheckpoint, true);
+  assert.equal(stopping.run.interruptConfirmed, false);
+  const successor = snapshot({ unsettledExecutionId: otherExecutionId, stopAction: "interrupt" });
+  const next = deriveChatStatus(chat, successor, { stop }, true, true);
+  assert.equal(next.canContinue, false);
+  assert.equal(next.run.resumeCheckpoint, false);
+  assert.equal(next.run.stopTarget, successor);
+  assert.equal(deriveChatStatus(chat, running, { stop }, false, true).canContinue, false);
+});
+
+void test("Stop targets the pending Resume, not the underlying execution", () => {
+  const running = snapshot({ unsettledExecutionId: executionId, stopAction: "interrupt" });
+  const resuming = { executionId, operationId: otherExecutionId, phase: "admitting" } as const;
+  const { run } = deriveChatStatus(chat, running, { resuming }, true, true);
+  assert.deepEqual(run.start, { kind: "continuation", operationId: otherExecutionId });
+  assert.equal(run.stopTarget, null);
+  assert.equal(run.resumeCheckpoint, false);
+});
+
+void test("Resume releases a held queue only when there is no execution checkpoint", () => {
+  const queueHold = otherExecutionId;
+  const held = deriveChatStatus(chat, snapshot(), { queueHold }, true, true);
+  assert.equal(held.run.resumeCheckpoint, true);
+  assert.equal(held.run.releaseQueue, queueHold);
+  const interrupted = snapshot({ interruptId: executionId, canContinue: true });
+  const paused = deriveChatStatus(chat, interrupted, { queueHold }, true, true);
+  assert.equal(paused.run.interruptId, executionId);
+  assert.equal(paused.run.releaseQueue, null);
 });
 
 void test("paused chat uses its saved selection until the run ends", () => {
@@ -139,7 +162,7 @@ void test("paused chat uses its saved selection until the run ends", () => {
   });
   const tracked = { ...chat, knownExecutionId: executionId };
   const state = deriveChatStatus(tracked, paused, undefined, true, true);
-  assert.equal(state.executionStatus, "paused");
+  assert.equal(state.run.status, "paused");
   assert.equal(state.selection, latestSelection);
   assert.equal(state.selectionLocked, true);
   assert.equal(state.canContinue, true);
@@ -365,10 +388,10 @@ void test("active execution steers selection; a blocked run locks without steeri
     true,
     true,
   );
-  assert.equal(active.active, true);
+  assert.equal(active.run.active, true);
   assert.equal(active.selectionLocked, true);
   assert.equal(active.selection, latestSelection);
-  assert.equal(active.executionStatus, "running");
+  assert.equal(active.run.status, "running");
 
   const draining = snapshot({
     unsettledExecutionId: executionId,
@@ -376,8 +399,8 @@ void test("active execution steers selection; a blocked run locks without steeri
     stopRequested: true,
   });
   const fenced = deriveChatStatus(chat, draining, undefined, true, true);
-  assert.equal(fenced.active, false);
-  assert.equal(fenced.executionStatus, "blocked-run");
+  assert.equal(fenced.run.active, false);
+  assert.equal(fenced.run.status, "blocked-run");
   assert.equal(fenced.selectionLocked, true);
   assert.equal(fenced.selection, selection);
   assert.equal(canEnqueuePrompt(chat, draining, selection), true);
@@ -395,7 +418,10 @@ void test("uncertain submissions and known executions retain their distinct stat
     true,
     true,
   );
-  assert.equal(known.executionStatus, "accepted");
+  assert.equal(known.run.status, "accepted");
+  assert.equal(known.run.active, false);
+  assert.equal(known.run.working, true);
+  assert.equal(known.run.stopTarget?.unsettledExecutionId, executionId);
 
   const settled = deriveChatStatus(
     { ...chat, knownExecutionId: executionId },
@@ -404,7 +430,8 @@ void test("uncertain submissions and known executions retain their distinct stat
     true,
     true,
   );
-  assert.equal(settled.executionStatus, null);
+  assert.equal(settled.run.status, null);
+  assert.equal(settled.run.stopTarget, null);
 });
 
 void test("compaction preserves the running model and prevents Continue", () => {
@@ -416,7 +443,7 @@ void test("compaction preserves the running model and prevents Continue", () => 
     true,
     true,
   );
-  assert.equal(running.executionStatus, "running");
+  assert.equal(running.run.status, "running");
 
   const compacting = deriveChatStatus(
     knownChat,
@@ -425,7 +452,7 @@ void test("compaction preserves the running model and prevents Continue", () => 
     true,
     true,
   );
-  assert.equal(compacting.executionStatus, "compacting");
+  assert.equal(compacting.run.status, "compacting");
   assert.equal(compacting.selectionLocked, true);
   assert.equal(compacting.selection, latestSelection);
   assert.equal(compacting.canContinue, false);
@@ -501,23 +528,24 @@ void test("a chat that needs recovery shows only the recovery state", () => {
   const status = deriveChatStatus(
     { ...chat, knownExecutionId: executionId },
     blocked,
-    stop,
+    { stop },
     true,
     true,
   );
-  assert.equal(status.executionStatus, "recovery-required");
-  assert.equal(status.active, false);
+  assert.equal(status.run.status, "recovery-required");
+  assert.equal(status.run.stopTarget, null);
+  assert.equal(status.run.active, false);
   assert.equal(status.canContinue, false);
   assert.equal(
-    deriveChatStatus(chat, { ...blocked, canCloseAfterFailure: true }, stop, true, true)
-      .executionStatus,
+    deriveChatStatus(chat, { ...blocked, canCloseAfterFailure: true }, { stop }, true, true).run
+      .status,
     "recovery-can-close",
   );
 });
 
 void test("a blocked chat does not infer a recovery failure", () => {
   const blocked = snapshot({ admissionFenced: true });
-  assert.equal(deriveChatStatus(chat, blocked, undefined, true, true).executionStatus, "blocked");
+  assert.equal(deriveChatStatus(chat, blocked, undefined, true, true).run.status, "blocked");
   assert.equal(
     deriveChatStatus(
       { ...chat, knownExecutionId: executionId },
@@ -525,7 +553,7 @@ void test("a blocked chat does not infer a recovery failure", () => {
       undefined,
       true,
       true,
-    ).executionStatus,
+    ).run.status,
     "blocked-run",
   );
 });
@@ -538,12 +566,13 @@ void test("stopping takes priority over settlement facts", () => {
       unsettledExecutionId: executionId,
       lastSettlement: { executionId: otherExecutionId, outcome: "failed" },
     }),
-    stop,
+    { stop },
     true,
     true,
   );
-  assert.equal(stopping.stopId, executionId);
-  assert.equal(stopping.executionStatus, "stopping");
+  assert.equal(stopping.run.stopId, executionId);
+  assert.equal(stopping.run.stopTarget, null);
+  assert.equal(stopping.run.status, "stopping");
 
   const stopRequested = deriveChatStatus(
     chat,
@@ -552,7 +581,7 @@ void test("stopping takes priority over settlement facts", () => {
     true,
     true,
   );
-  assert.equal(stopRequested.executionStatus, "stopping");
+  assert.equal(stopRequested.run.status, "stopping");
 
   const failed = deriveChatStatus(
     chat,
@@ -561,7 +590,7 @@ void test("stopping takes priority over settlement facts", () => {
     true,
     true,
   );
-  assert.equal(failed.executionStatus, "failed");
+  assert.equal(failed.run.status, "failed");
 
   const cancelled = deriveChatStatus(
     chat,
@@ -570,5 +599,5 @@ void test("stopping takes priority over settlement facts", () => {
     true,
     true,
   );
-  assert.equal(cancelled.executionStatus, "cancelled");
+  assert.equal(cancelled.run.status, "cancelled");
 });

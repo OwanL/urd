@@ -2,46 +2,54 @@ import type { ComponentChildren } from "preact";
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
-import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
+import type { ChatStatus } from "../ChatStatus.ts";
 import { ActivityPopover } from "./ActivityPopover.tsx";
 import { ComposerActionGlyph } from "./ComposerActionGlyph.tsx";
 import "../../controls/icon-button.css";
 
-export type ComposerActionState = "idle" | "starting" | "working" | "background" | "stopping";
+export type ComposerRun = Pick<
+  ChatStatus["run"],
+  | "status"
+  | "working"
+  | "manualCompaction"
+  | "executionId"
+  | "interruptId"
+  | "resumeCheckpoint"
+  | "pendingResumeOperationId"
+  | "activeResumeOperationId"
+  | "backgroundWork"
+  | "backgroundTools"
+>;
 
-interface ComposerActionProps {
-  state: ComposerActionState;
+export interface ComposerButton {
+  state: "idle" | "starting" | "working" | "background" | "stopping";
   action: "send" | "continue" | "stop" | null;
-  executionId: string | null;
-  startInterruptKey?: string | undefined;
-  interruptId: string | null;
-  pendingResumeOperationId: string | null;
-  activeResumeOperationId: string | null;
   label: string;
+}
+
+interface ComposerActionProps extends ComposerButton {
+  run: ComposerRun | undefined;
+  startInterruptKey?: string | undefined;
   hint: ComponentChildren;
   activityEnabled: boolean;
   activityClient: SessionClient | null;
   activitySessionId: string | null;
-  backgroundTools: BackgroundTools | null;
   onActivate(): void;
 }
 
 export function ComposerAction({
   state,
   action,
-  executionId,
+  run,
   startInterruptKey,
-  interruptId,
-  pendingResumeOperationId,
-  activeResumeOperationId,
   label,
   hint,
   activityEnabled,
   activityClient,
   activitySessionId,
-  backgroundTools,
   onActivate,
 }: ComposerActionProps) {
+  const executionId = run?.executionId ?? null;
   const actionIdentity = JSON.stringify(
     startInterruptKey
       ? [action, activitySessionId, startInterruptKey]
@@ -49,9 +57,9 @@ export function ComposerAction({
           action,
           activitySessionId,
           executionId,
-          interruptId,
-          pendingResumeOperationId,
-          activeResumeOperationId,
+          run?.interruptId,
+          run?.pendingResumeOperationId,
+          run?.activeResumeOperationId,
         ],
   );
   const pressedAction = useRef<string | null | undefined>(undefined);
@@ -210,7 +218,7 @@ export function ComposerAction({
                 ? "Waiting for background tools"
                 : label
           }
-          backgroundTools={state === "background" ? backgroundTools : null}
+          backgroundTools={state === "background" ? (run?.backgroundTools ?? null) : null}
           allowStop={action === "stop"}
           entry={entry}
           onClose={close}

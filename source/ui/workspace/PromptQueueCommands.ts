@@ -12,6 +12,7 @@ import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { SessionClient } from "../sessions/SessionClient.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import { newUuid } from "../Uuid.ts";
+import type { ReceiptOperation, ReceiptRequests } from "./ReceiptRequests.ts";
 import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
 
 export type PromptQueueClient = Pick<SessionClient, "enqueuePrompt" | "getPromptQueueReceipt">;
@@ -21,17 +22,19 @@ export class PromptQueueCommands {
   private readonly client: PromptQueueClient;
   private readonly access: WorkspaceCommandAccess;
   private readonly refreshSession: () => void;
-  private readonly requests = new Map<string, AbortController | null>();
+  private readonly receipts: ReceiptRequests;
   private readonly retireStart: (id: string, operationId: string) => void;
 
   constructor(
     client: PromptQueueClient,
     access: WorkspaceCommandAccess,
+    receipts: ReceiptRequests,
     refreshSession: () => void,
     retireStart: (id: string, operationId: string) => void,
   ) {
     this.client = client;
     this.access = access;
+    this.receipts = receipts;
     this.refreshSession = refreshSession;
     this.retireStart = retireStart;
   }
@@ -85,25 +88,21 @@ export class PromptQueueCommands {
       return Promise.resolve(null);
     }
     onJournaled(original.submissionId);
-    return this.reconcile(id, "enqueue");
+    return this.reconcile(id, "submit");
   }
 
-  async reconcile(id: string, operation: "enqueue" | "check" | "retry") {
+  async reconcile(id: string, operation: ReceiptOperation) {
     const journal = this.access.read().chats[id]?.pendingPrompt;
     const original = journal?.original;
     const checking = operation === "check";
-    if (
-      !original ||
-      this.requests.has(id) ||
-      !this.access.canPersist() ||
-      (checking && (document.hidden || journal.status !== "uncertain"))
-    )
+    if (!original || !this.access.canPersist() || (checking && journal.status !== "uncertain"))
       return null;
 
-    const controller = checking ? new AbortController() : null;
+    const request = this.receipts.begin(id, "prompt", original.submissionId, operation);
+    if (!request) return null;
     const current = () =>
+      !request.signal?.aborted &&
       this.access.read().chats[id]?.pendingPrompt?.original.submissionId === original.submissionId;
-    this.requests.set(id, controller);
     try {
       if (
         operation === "retry" &&
@@ -115,9 +114,9 @@ export class PromptQueueCommands {
       )
         throw new Error("The retry was not sent because its journal could not be saved.");
       const receipt = checking
-        ? await this.client.getPromptQueueReceipt(id, original.submissionId, controller?.signal)
+        ? await this.client.getPromptQueueReceipt(id, original.submissionId, request.signal)
         : await this.client.enqueuePrompt(id, original);
-      if (controller?.signal.aborted || !current()) return null;
+      if (!current()) return null;
       if (!receipt) throw new Error("No queue receipt found.");
       const saved = this.access.updateChat(id, (chat) =>
         applyPromptQueueReceipt(chat, id, receipt),
@@ -125,9 +124,9 @@ export class PromptQueueCommands {
       if (receipt.status === "removed") this.retireStart(id, original.submissionId);
       return saved ? receipt : null;
     } catch (cause) {
-      if (controller?.signal.aborted || !current()) return null;
+      if (!current()) return null;
       const refused =
-        operation === "enqueue" && cause instanceof RequestError && cause.status === 400;
+        operation === "submit" && cause instanceof RequestError && cause.status === 400;
       this.access.updateChat(id, (previous) => ({
         ...previous,
         pendingPrompt: refused ? undefined : { ...journal, status: "uncertain" },
@@ -138,12 +137,8 @@ export class PromptQueueCommands {
       if (refused) this.retireStart(id, original.submissionId);
       return null;
     } finally {
-      this.requests.delete(id);
+      request.finish();
       this.refreshSession();
     }
-  }
-
-  abortReads() {
-    for (const controller of this.requests.values()) controller?.abort();
   }
 }

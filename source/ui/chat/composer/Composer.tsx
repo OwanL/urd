@@ -3,14 +3,13 @@ import type { ComponentChildren, RefObject, TargetedKeyboardEvent } from "preact
 import { useCallback, useMemo } from "preact/hooks";
 import { useTextComposition } from "../useTextComposition.ts";
 import { Icon } from "../../controls/Icon.tsx";
-import { ComposerAction, type ComposerActionState } from "./ComposerAction.tsx";
+import { ComposerAction, type ComposerButton, type ComposerRun } from "./ComposerAction.tsx";
 import { composerSubmissionState } from "./ComposerSubmission.ts";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
 import type { ModelPickerOption } from "../../providers/models/ModelPicker.tsx";
 import type { LlmSelection } from "../../providers/LlmSelection.ts";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
-import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
 import { ComposerControls } from "./ComposerControls.tsx";
 import { ReasoningPicker } from "./ReasoningPicker.tsx";
 import { useComposerSizing } from "./useComposerSizing.ts";
@@ -42,23 +41,14 @@ interface ComposerProps {
   canSend: boolean;
   canContinue: boolean;
   continuationAvailable: boolean;
-  working: boolean;
-  manualCompaction?: boolean;
+  run?: ComposerRun;
   queueDraft?: boolean;
-  stopping: boolean;
   canStop: boolean;
   startInterruptKey?: string | undefined;
-  executionId?: string | null;
-  resumeCheckpoint?: boolean;
-  pendingResumeOperationId?: string | null;
-  activeResumeOperationId?: string | null;
-  interruptId?: string | null;
   activityEnabled?: boolean;
   activityClient?: SessionClient | null;
   activitySessionId?: string | null;
   starting?: boolean;
-  backgroundWork?: boolean;
-  backgroundTools?: BackgroundTools | null;
   onSend: () => void;
   onContinue: () => void;
   onStop: () => void;
@@ -94,23 +84,14 @@ export function Composer({
   canSend,
   canContinue,
   continuationAvailable,
-  working,
-  manualCompaction = false,
-  queueDraft = manualCompaction,
-  stopping,
+  run,
+  queueDraft = false,
   canStop,
   startInterruptKey,
-  executionId = null,
-  resumeCheckpoint = false,
-  pendingResumeOperationId = null,
-  activeResumeOperationId = null,
-  interruptId = null,
   activityEnabled = true,
   activityClient = null,
   activitySessionId = null,
-  starting = false,
-  backgroundWork = false,
-  backgroundTools = null,
+  starting = Boolean(startInterruptKey),
   onSend,
   onContinue,
   onStop,
@@ -131,7 +112,8 @@ export function Composer({
       ]),
     [activitySessionId, modelKey, modelBinding],
   );
-  const locked = selectionLocked || (working && !manualCompaction) || stopping || starting;
+  const stopping = run?.status === "stopping";
+  const locked = selectionLocked || (run?.working && !run.manualCompaction) || stopping || starting;
   const submission = composerSubmissionState(
     text,
     canSend,
@@ -144,45 +126,31 @@ export function Composer({
     ((!stopping && !starting) || (queueDraft && submission.action === "send"));
   const submissionLabel =
     queueDraft && submission.label === "Send" ? "Queue message" : submission.label;
-  // The start can remain the interrupt target even after the agent parks.
-  const activeState = backgroundWork && !stopping ? "background" : "working";
-  let actionState: ComposerActionState = "idle";
-  if (startInterruptKey) actionState = !canStop ? "stopping" : working ? activeState : "starting";
-  else if (pendingResumeOperationId) actionState = activeState;
-  else if (resumeCheckpoint) actionState = "idle";
-  else if (stopping) actionState = "stopping";
-  else if (working) actionState = activeState;
-  else if (starting) actionState = "starting";
-  const action =
-    startInterruptKey || pendingResumeOperationId
-      ? canStop
-        ? "stop"
-        : null
-      : resumeCheckpoint
-        ? canContinue
-          ? "continue"
-          : null
-        : actionState === "idle"
-          ? submission.action
-          : working && canStop && !stopping && !starting
-            ? "stop"
-            : null;
-  const actionLabel =
-    action === "stop"
-      ? "Stop"
-      : resumeCheckpoint && !pendingResumeOperationId && !startInterruptKey
-        ? "Resume"
-        : {
-            idle: submissionLabel,
-            starting: "Starting…",
-            working: "Stop",
-            background: "Stop",
-            stopping: "Stopping…",
-          }[actionState];
   function submit() {
     if (submission.action === "send") onSend();
     else if (submission.action === "continue") onContinue();
   }
+
+  // Enter can queue a message while the button still targets the current run.
+  function primaryButton(): ComposerButton {
+    const activeState = run?.backgroundWork && !stopping ? "background" : "working";
+    if (startInterruptKey) {
+      const state = !canStop ? "stopping" : run?.working ? activeState : "starting";
+      return { state, action: canStop ? "stop" : null, label: canStop ? "Stop" : "Stopping…" };
+    }
+    if (run?.pendingResumeOperationId)
+      return { state: activeState, action: canStop ? "stop" : null, label: "Stop" };
+    if (run?.resumeCheckpoint)
+      return { state: "idle", action: canContinue ? "continue" : null, label: "Resume" };
+    if (stopping) return { state: "stopping", action: null, label: "Stopping…" };
+    if (run?.working)
+      return { state: activeState, action: canStop && !starting ? "stop" : null, label: "Stop" };
+    if (starting) return { state: "starting", action: null, label: "Starting…" };
+    return { state: "idle", action: submission.action, label: submissionLabel };
+  }
+  const button = primaryButton();
+  const onActivate =
+    button.action === "stop" ? onStop : button.action === "continue" ? onContinue : submit;
 
   useComposerSizing(input, text);
 
@@ -271,25 +239,19 @@ export function Composer({
         actions={
           <>
             <ComposerAction
-              state={actionState}
-              action={action}
-              executionId={executionId}
+              {...button}
+              run={run}
               startInterruptKey={startInterruptKey}
-              interruptId={interruptId}
-              pendingResumeOperationId={pendingResumeOperationId}
-              activeResumeOperationId={activeResumeOperationId}
-              label={actionLabel}
               activityEnabled={activityEnabled}
               activityClient={activityClient}
               activitySessionId={activitySessionId}
-              backgroundTools={backgroundTools}
               hint={
                 configurationPending ? (
                   "Saving model settings…"
                 ) : (
                   <>
-                    {resumeCheckpoint ? "Resume" : submissionLabel}
-                    {!resumeCheckpoint && (
+                    {run?.resumeCheckpoint ? "Resume" : submissionLabel}
+                    {!run?.resumeCheckpoint && (
                       <>
                         {" "}
                         <kbd>Enter</kbd>
@@ -298,7 +260,7 @@ export function Composer({
                   </>
                 )
               }
-              onActivate={action === "stop" ? onStop : resumeCheckpoint ? onContinue : submit}
+              onActivate={onActivate}
             />
           </>
         }

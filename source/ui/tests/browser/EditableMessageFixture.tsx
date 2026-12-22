@@ -9,6 +9,7 @@ import "../../chat/transcript/transcript.css";
 import { ViewportActivity } from "../../chat/transcript/ViewportActivity.ts";
 import { useImageUploads } from "../../chat/user-images/useImageUploads.ts";
 import { SessionClient } from "../../sessions/SessionClient.ts";
+import { ReceiptRequests } from "../../workspace/ReceiptRequests.ts";
 import { selection } from "../sessions/SessionClientFixtures.ts";
 
 const entry = { executionId: "run", entryId: "message", kind: "user", historyRevision: 1 } as const;
@@ -49,6 +50,7 @@ function Fixture() {
         },
         canPersist: () => true,
       },
+      new ReceiptRequests(() => {}),
       () => {},
     );
   });
@@ -64,6 +66,7 @@ function Fixture() {
             controller,
             sessionId: "chat",
             draft: chat.messageEdit,
+            checkingReceipt: false,
             uploads,
             active: true,
             selection,

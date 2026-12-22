@@ -61,7 +61,6 @@ void test("a late Stop failure for an earlier execution cannot replace or block 
   const stopFirst = coordinator.stop(
     sessionId,
     snapshot({ unsettledExecutionId: firstExecutionId }),
-    undefined,
   );
   coordinator.observeSnapshot(
     snapshot({
@@ -74,7 +73,6 @@ void test("a late Stop failure for an earlier execution cannot replace or block 
   const stopSecond = coordinator.stop(
     sessionId,
     snapshot({ unsettledExecutionId: nextExecutionId }),
-    undefined,
   );
   second.reject(new Error("acknowledgement lost"));
   await stopSecond;
@@ -89,7 +87,6 @@ void test("a late Stop failure for an earlier execution cannot replace or block 
   const retrySecond = coordinator.stop(
     sessionId,
     snapshot({ unsettledExecutionId: nextExecutionId }),
-    undefined,
   );
   assert.deepEqual(executions, [firstExecutionId, nextExecutionId, nextExecutionId]);
   third.resolve({
@@ -111,7 +108,7 @@ void test("interrupt Stop ignores a same-run drained snapshot started before ack
   );
   const running = snapshot({ unsettledExecutionId: firstExecutionId });
   const olderRead = nextSnapshotOrder();
-  const stop = coordinator.stop(sessionId, running, undefined);
+  const stop = coordinator.stop(sessionId, running);
   const readBeforeAcknowledgement = nextSnapshotOrder();
   acknowledged.resolve({
     executionId: firstExecutionId,
@@ -160,7 +157,7 @@ void test("a drain seen before Stop acknowledgement triggers a fresh check after
     },
   });
   const running = snapshot({ unsettledExecutionId: firstExecutionId });
-  const stop = coordinator.stop(sessionId, running, undefined);
+  const stop = coordinator.stop(sessionId, running);
   coordinator.observeSnapshot(interrupted, null, nextSnapshotOrder());
   assert.equal(reads, 0);
   acknowledged.resolve({
@@ -190,11 +187,7 @@ void test("a lost Interrupt checks the live checkpoint before retiring the error
       return live;
     },
   });
-  await coordinator.stop(
-    sessionId,
-    snapshot({ unsettledExecutionId: firstExecutionId }),
-    undefined,
-  );
+  await coordinator.stop(sessionId, snapshot({ unsettledExecutionId: firstExecutionId }));
   const lost = coordinator.status.stopping[sessionId]!;
   coordinator.observeSnapshot(interrupted, null, lost.observeAfter);
   assert.equal(reads, 0);
@@ -224,7 +217,7 @@ void test("a requested End paused waits for the target settlement", async () => 
       return client.stopExecution(...args);
     },
   });
-  await coordinator.stop(sessionId, interrupted, undefined);
+  await coordinator.stop(sessionId, interrupted);
   assert.equal(target, interrupted.interruptId);
   coordinator.observeSnapshot(snapshot(), null, nextSnapshotOrder());
   assert.equal(coordinator.status.stopping[sessionId]?.pending, true);
@@ -254,7 +247,7 @@ void test("a stale Stop reports the state change and does not keep the composer 
     }),
   );
   for (const observed of [running, paused, saved]) {
-    await coordinator.stop(sessionId, observed, undefined);
+    await coordinator.stop(sessionId, observed);
     assert.equal(coordinator.status.stopping[sessionId]?.pending, false);
     assert.match(coordinator.status.stopping[sessionId]?.error ?? "", /run changed state/);
   }
@@ -274,7 +267,7 @@ void test("a Resume waiting for its exact checkpoint can be interrupted locally"
     },
   });
   const running = snapshot({ unsettledExecutionId: firstExecutionId });
-  const stop = coordinator.stop(sessionId, running, undefined);
+  const stop = coordinator.stop(sessionId, running);
   const cancelled = coordinator.continueSession(sessionId, running, true);
   const cancelledId = coordinator.status.resuming[sessionId]!.operationId;
   await coordinator.interruptStart(sessionId, { kind: "continuation", operationId: cancelledId });
@@ -310,7 +303,7 @@ void test("an old same-execution checkpoint cannot clear a newer interrupt", asy
     }),
   });
   const running = snapshot({ unsettledExecutionId: firstExecutionId });
-  await coordinator.stop(sessionId, running, undefined);
+  await coordinator.stop(sessionId, running);
   await coordinator.continueSession(sessionId, running, true);
   const operationId = coordinator.status.resuming[sessionId]!.operationId;
   const stop = coordinator.interruptStart(sessionId, { kind: "continuation", operationId });
@@ -354,7 +347,7 @@ void test("interrupting a Resume does not wait for its lost acknowledgement or b
     },
   });
   const running = snapshot({ unsettledExecutionId: firstExecutionId });
-  await coordinator.stop(sessionId, running, undefined);
+  await coordinator.stop(sessionId, running);
   const first = coordinator.continueSession(sessionId, running, true);
   const operationId = coordinator.status.resuming[sessionId]!.operationId;
   await coordinator.interruptStart(sessionId, { kind: "continuation", operationId });
@@ -370,7 +363,7 @@ void test("interrupting a Resume does not wait for its lost acknowledgement or b
     workspace.read().chats[sessionId]?.pendingContinuation?.original.operationId,
     newerId,
   );
-  assert.equal(coordinator.status.checkingContinuations[sessionId], true);
+  assert.equal(coordinator.forChat(sessionId).checkingContinuation, true);
   newerAdmission.resolve({ sessionId, operationId: newerId, executionId: firstExecutionId });
   await second;
   assert.equal(workspace.read().chats[sessionId]?.pendingContinuation, null);
@@ -386,7 +379,7 @@ void test("same-run replacement is verified by an authoritative read, not an eve
     getSnapshot: async () => (++reads === 1 ? firstRead.promise : secondRead.promise),
   });
   const running = snapshot({ unsettledExecutionId: firstExecutionId });
-  await coordinator.stop(sessionId, running, undefined);
+  await coordinator.stop(sessionId, running);
   const replaced = { ...running, interruptId: null, stopAction: "interrupt" as const };
   coordinator.observeSnapshot(replaced, null, nextSnapshotOrder());
   assert.equal(coordinator.status.stopping[sessionId]?.pending, true);
@@ -422,7 +415,6 @@ void test("Stop fences an active resumed generation even when the execution ID i
   await coordinator.stop(
     sessionId,
     snapshot({ unsettledExecutionId: firstExecutionId, activeResumeOperationId: nextExecutionId }),
-    undefined,
   );
   assert.deepEqual(targets, [nextExecutionId]);
 });
@@ -442,7 +434,7 @@ void test("a Resume remains locally fenced until its active generation is confir
     getSnapshot: async () => (++reads === 1 ? firstRead.promise : secondRead.promise),
   });
   const running = snapshot({ unsettledExecutionId: firstExecutionId });
-  await coordinator.stop(sessionId, running, undefined);
+  await coordinator.stop(sessionId, running);
   await coordinator.continueSession(sessionId, running, true);
   const operationId = coordinator.status.resuming[sessionId]!.operationId;
   firstRead.resolve({
@@ -472,7 +464,7 @@ for (const replacement of ["newer-generation", "settled", "successor"] as const)
       getSnapshot: async () => read.promise,
     });
     const running = snapshot({ unsettledExecutionId: firstExecutionId });
-    await coordinator.stop(sessionId, running, undefined);
+    await coordinator.stop(sessionId, running);
     await coordinator.continueSession(sessionId, running, true);
     assert.ok(coordinator.status.resuming[sessionId]);
     read.resolve(
@@ -497,11 +489,7 @@ void test("a lost Stop releases Close only after exact settlement past its fence
       throw new Error("lost");
     },
   });
-  await coordinator.stop(
-    sessionId,
-    snapshot({ unsettledExecutionId: firstExecutionId }),
-    undefined,
-  );
+  await coordinator.stop(sessionId, snapshot({ unsettledExecutionId: firstExecutionId }));
   const lost = coordinator.status.stopping[sessionId]!;
   assert.equal(lost.pending, false);
   const settled = snapshot({

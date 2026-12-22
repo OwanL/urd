@@ -10,6 +10,7 @@ import type {
   ContinuationSubmission,
 } from "../sessions/inputs/Continuation.ts";
 import type { UserMessageReceipt } from "../sessions/inputs/UserMessageSubmission.ts";
+import type { ReceiptOperation, ReceiptRequests } from "./ReceiptRequests.ts";
 import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
 
 type SubmissionClient = Pick<
@@ -21,21 +22,13 @@ type SubmissionCoordinator = {
   isCompacting(id: string): boolean;
   isStopping(id: string): boolean;
   hasPendingInputRemoval(id: string): boolean;
-  isChecking(id: string): boolean;
-  isCheckingContinuation(id: string, operationId: string): boolean;
-  beginReceiptRead(id: string, controller: AbortController | null): void;
-  endReceiptRead(id: string): void;
-  beginContinuationReceiptRead(
-    id: string,
-    operationId: string,
-    controller: AbortController | null,
-  ): void;
+  receipts: ReceiptRequests;
   acceptContinuation(id: string, operationId: string, receipt: ContinuationReceipt): void;
-  endContinuationReceiptRead(id: string, operationId: string): void;
+  clearUnadmittedResume(id: string, operationId: string): void;
   refreshSnapshot(): void;
 };
 
-// The coordinator owns admission state, publication and receipt-read cancellation.
+// A retry posts the saved operation. Checking a receipt never creates a new one.
 export class SubmissionCommands {
   private readonly client: SubmissionClient;
   private readonly access: WorkspaceCommandAccess;
@@ -112,42 +105,26 @@ export class SubmissionCommands {
       );
       return null;
     }
-    return this.retryOriginalContinuation(id);
+    return this.reconcileContinuation(id, "submit");
   }
 
-  checkReceipt(id: string): Promise<UserMessageReceipt | null> {
-    return this.reconcile(id, false);
-  }
-
-  checkContinuationReceipt(id: string): Promise<ContinuationReceipt | null> {
-    return this.reconcileContinuation(id, false);
-  }
-
-  retryOriginalContinuation(id: string): Promise<ContinuationReceipt | null> {
-    return this.reconcileContinuation(id, true);
-  }
-
-  retryOriginalSubmission(id: string): Promise<UserMessageReceipt | null> {
-    return this.reconcile(id, true);
-  }
-
-  private async reconcileContinuation(
+  async reconcileContinuation(
     id: string,
-    retry: boolean,
+    operation: ReceiptOperation,
   ): Promise<ContinuationReceipt | null> {
+    const checking = operation === "check";
     const original = this.access.read().chats[id]?.pendingContinuation?.original;
     if (
       !original ||
-      this.coordinator.isCheckingContinuation(id, original.operationId) ||
-      (retry && (!this.access.canPersist() || this.coordinator.executionSettingsSaving(id))) ||
-      (!retry && document.hidden)
+      (!checking && (!this.access.canPersist() || this.coordinator.executionSettingsSaving(id)))
     )
       return null;
 
     const { operationId } = original;
-    const controller = retry ? null : new AbortController();
+    const request = this.coordinator.receipts.begin(id, "continuation", operationId, operation);
+    if (!request) return null;
     const current = () =>
-      !controller?.signal.aborted &&
+      !request.signal?.aborted &&
       this.access.read().chats[id]?.pendingContinuation?.original.operationId === operationId;
     const update = (status: "sending" | "uncertain" | null, error: string | null) =>
       this.access.updateChat(id, (chat) => ({
@@ -155,20 +132,19 @@ export class SubmissionCommands {
         pendingContinuation: status ? { original, status } : null,
         error,
       }));
-    this.coordinator.beginContinuationReceiptRead(id, operationId, controller);
     let conflict: RequestError | undefined;
     try {
       if (!current()) return null;
-      if (retry && !update("sending", null))
+      if (operation === "retry" && !update("sending", null))
         throw new Error("The original Continue could not be journaled; it was not dispatched.");
       let receipt: ContinuationReceipt | null;
       try {
-        receipt = retry
-          ? await this.client.continueSession(id, original)
-          : await this.client.getContinuationReceipt(id, operationId, controller?.signal);
+        receipt = checking
+          ? await this.client.getContinuationReceipt(id, operationId, request.signal)
+          : await this.client.continueSession(id, original);
       } catch (cause) {
         // An exact retry may conflict after the original was already accepted.
-        if (!retry || !(cause instanceof RequestError) || cause.status !== 409 || !current())
+        if (checking || !(cause instanceof RequestError) || cause.status !== 409 || !current())
           throw cause;
         conflict = cause;
         receipt = await this.client.getContinuationReceipt(id, operationId);
@@ -187,26 +163,30 @@ export class SubmissionCommands {
         );
       return null;
     } finally {
-      this.coordinator.endContinuationReceiptRead(id, operationId);
+      request.finish();
+      this.coordinator.clearUnadmittedResume(id, operationId);
       this.coordinator.refreshSnapshot();
     }
   }
 
-  private async reconcile(id: string, retry: boolean): Promise<UserMessageReceipt | null> {
+  async reconcileMessage(
+    id: string,
+    operation: "check" | "retry",
+  ): Promise<UserMessageReceipt | null> {
+    const retry = operation === "retry";
     const pending = this.access.read().chats[id]?.pending;
     if (
       !pending ||
-      this.coordinator.isChecking(id) ||
-      (retry && (!this.access.canPersist() || this.coordinator.executionSettingsSaving(id))) ||
-      (!retry && document.hidden)
+      (retry && (!this.access.canPersist() || this.coordinator.executionSettingsSaving(id)))
     )
       return null;
 
-    const controller = retry ? null : new AbortController();
     const { original } = pending;
     const { submissionId } = original;
+    const request = this.coordinator.receipts.begin(id, "message", submissionId, operation);
+    if (!request) return null;
     const current = () =>
-      !controller?.signal.aborted &&
+      !request.signal?.aborted &&
       this.access.read().chats[id]?.pending?.original.submissionId === submissionId;
     const update = (status: "sending" | "uncertain", error: string | null) =>
       this.access.updateChat(id, (chat) => ({ ...chat, pending: { ...pending, status }, error }));
@@ -215,14 +195,13 @@ export class SubmissionCommands {
       this.access.updateChat(id, (chat) => applyReceipt(chat, id, receipt));
       return receipt;
     };
-    this.coordinator.beginReceiptRead(id, controller);
     try {
       if (!current()) return null;
       if (retry && !update("sending", null))
         throw new Error("The original Send could not be journaled; it was not dispatched.");
       const receipt = retry
         ? await this.client.submitMessage(id, original)
-        : await this.client.getMessageReceipt(id, original.submissionId, controller?.signal);
+        : await this.client.getMessageReceipt(id, original.submissionId, request.signal);
       if (receipt === null) throw new Error("No receipt found. Send remains uncertain.");
       return accept(receipt);
     } catch (cause) {
@@ -238,7 +217,7 @@ export class SubmissionCommands {
       if (current()) update("uncertain", errorMessage(cause));
       return null;
     } finally {
-      this.coordinator.endReceiptRead(id);
+      request.finish();
       this.coordinator.refreshSnapshot();
     }
   }

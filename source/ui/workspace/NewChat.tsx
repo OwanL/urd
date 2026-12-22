@@ -180,8 +180,6 @@ export function NewChat(props: NewChatProps) {
         canSend={props.canSend}
         canContinue={false}
         continuationAvailable={false}
-        working={false}
-        stopping={false}
         canStop={props.canStop}
         startInterruptKey={props.stopOperationId}
         starting={props.accepted || status.kind === "pending"}

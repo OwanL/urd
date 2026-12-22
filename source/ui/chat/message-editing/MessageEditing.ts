@@ -12,29 +12,33 @@ import type {
 } from "../../sessions/transcript/Messages.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { MessageEditingAccess } from "./MessageEditingAccess.ts";
+import type { ReceiptOperation, ReceiptRequests } from "../../workspace/ReceiptRequests.ts";
 import { submissionTextError } from "../../sessions/inputs/UserMessageSubmission.ts";
 import { isUserImage } from "../ChatState.ts";
 import { maxUserImages } from "../user-images/ImagePaste.ts";
 
 const journalError = "Could not send the edit because the request could not be saved locally.";
 
+export type MessageEditClient = Pick<
+  SessionClient,
+  "getMessageContent" | "editMessage" | "getMessageEditReceipt"
+>;
+
 // Owns inline drafts and their submission journals independently of transcript row lifetimes.
 export class MessageEditing {
-  private readonly requests = new Set<string>();
   private readonly reads = new Map<string, AbortController>();
-
-  private readonly client: Pick<
-    SessionClient,
-    "getMessageContent" | "editMessage" | "getMessageEditReceipt"
-  >;
+  private readonly receipts: ReceiptRequests;
+  private readonly client: MessageEditClient;
   private readonly access: MessageEditingAccess;
   private readonly refresh: () => void;
 
   constructor(
-    client: Pick<SessionClient, "getMessageContent" | "editMessage" | "getMessageEditReceipt">,
+    client: MessageEditClient,
     access: MessageEditingAccess,
+    receipts: ReceiptRequests,
     refresh: () => void,
   ) {
+    this.receipts = receipts;
     this.client = client;
     this.access = access;
     this.refresh = refresh;
@@ -231,38 +235,33 @@ export class MessageEditing {
       }));
       return;
     }
-    await this.reconcile(id, true);
+    await this.reconcile(id, "submit");
   }
 
-  async reconcile(id: string, retry = false): Promise<void> {
+  async reconcile(id: string, operation: ReceiptOperation = "check"): Promise<void> {
+    const checking = operation === "check";
     const edit = this.access.read().chats[id]?.messageEdit;
     const original = edit?.submission;
-    if (!original || this.requests.has(id) || (retry && !this.access.canPersist())) return;
-    this.requests.add(id);
+    if (!original || (!checking && !this.access.canPersist())) return;
+    const request = this.receipts.begin(id, "edit", original.operationId, operation);
+    if (!request) return;
     try {
       if (
-        retry &&
+        operation === "retry" &&
         !this.access.updateChat(id, (chat) => ({
           ...chat,
           messageEdit: { ...edit, status: "saving", error: null },
         }))
       )
         throw new Error(journalError);
-      if (!retry)
-        this.access.updateChat(id, (chat) =>
-          chat.messageEdit
-            ? {
-                ...chat,
-                messageEdit: { ...chat.messageEdit, error: "Checking receipt…" },
-              }
-            : chat,
-        );
-      const receipt = retry
-        ? await this.client.editMessage(id, original)
-        : await this.client.getMessageEditReceipt(id, original.operationId);
+      const receipt = checking
+        ? await this.client.getMessageEditReceipt(id, original.operationId, request.signal)
+        : await this.client.editMessage(id, original);
+      if (request.signal?.aborted) return;
       if (receipt === null) throw new Error("No receipt found. The edit is still unconfirmed.");
       this.applyReceipt(id, original, receipt);
     } catch (cause) {
+      if (request.signal?.aborted) return;
       const rejected = cause instanceof RequestError && [400, 404, 409].includes(cause.status);
       this.access.updateChat(id, (chat) =>
         chat.messageEdit?.submission?.operationId === original.operationId
@@ -280,24 +279,9 @@ export class MessageEditing {
           : chat,
       );
     } finally {
-      this.requests.delete(id);
+      request.finish();
       this.refresh();
     }
-  }
-
-  watchPendingReceipts(): () => void {
-    const check = () => {
-      if (document.hidden) return;
-      for (const [id, chat] of Object.entries(this.access.read().chats))
-        if (chat.messageEdit?.status === "uncertain") void this.reconcile(id);
-    };
-    check();
-    window.addEventListener("focus", check);
-    document.addEventListener("visibilitychange", check);
-    return () => {
-      window.removeEventListener("focus", check);
-      document.removeEventListener("visibilitychange", check);
-    };
   }
 
   private applyReceipt(

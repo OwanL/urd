@@ -107,9 +107,18 @@ export function ChatFrame({
           canSend={false}
           canContinue={false}
           continuationAvailable={false}
-          working={busy}
-          backgroundWork={waiting}
-          stopping={false}
+          run={{
+            status: busy ? "running" : null,
+            working: busy,
+            backgroundWork: waiting,
+            manualCompaction: false,
+            backgroundTools: null,
+            executionId: null,
+            interruptId: null,
+            pendingResumeOperationId: null,
+            activeResumeOperationId: null,
+            resumeCheckpoint: false,
+          }}
           canStop={false}
           onSend={() => {}}
           onContinue={() => {}}

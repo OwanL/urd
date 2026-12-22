@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { flush } from "../support/Deferred.ts";
+import { stubPageEvents } from "../support/PageEvents.ts";
 import { RequestError } from "../../http/RequestError.ts";
 import { appendDraftImage, capturePromptDraft, editDraft } from "../../chat/ChatState.ts";
 import { maxUserImages } from "../../chat/user-images/ImagePaste.ts";
@@ -266,6 +267,49 @@ void test("a 400 on queue retry cannot rule out an earlier admission", async () 
   const pending = workspace.reload().chats[sessionId]?.pendingPrompt;
   assert.equal(pending?.status, "uncertain");
   assert.deepEqual(pending?.original, posts[0]);
+});
+
+void test("returning to a tab can recheck an aborted queue read without replaying the prompt", async (t) => {
+  stubPageEvents(t);
+  const workspace = fixture();
+  const stale = deferred<null>();
+  const fresh = deferred<null>();
+  const reads: (AbortSignal | undefined)[] = [];
+  let posts = 0;
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    async enqueuePrompt() {
+      posts++;
+      throw new Error("lost reply");
+    },
+    getPromptQueueReceipt(_id, _submission, signal) {
+      reads.push(signal);
+      return reads.length === 1 ? stale.promise : fresh.promise;
+    },
+  });
+  await coordinator.enqueuePrompt(sessionId, snapshot(), selection);
+  const stopWatching = coordinator.watchPendingReceipts();
+  assert.ok(coordinator.forChat(sessionId).checkingPrompt);
+  const visibility = (hidden: boolean) => {
+    Object.assign(document, { hidden });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  visibility(true);
+  assert.ok(reads[0]?.aborted);
+  assert.equal(coordinator.forChat(sessionId).checkingPrompt, false);
+  visibility(false);
+  assert.equal(reads.length, 2);
+  stale.resolve(null);
+  await flush();
+  window.dispatchEvent(new Event("focus"));
+  await coordinator.retryEnqueuePrompt(sessionId);
+  assert.equal(reads.length, 2);
+  assert.equal(posts, 1);
+  fresh.resolve(null);
+  await flush();
+  stopWatching();
+  assert.equal(coordinator.forChat(sessionId).checkingPrompt, false);
+  assert.equal(workspace.read().chats[sessionId]?.pendingPrompt?.status, "uncertain");
 });
 
 for (const saved of [true, false]) {

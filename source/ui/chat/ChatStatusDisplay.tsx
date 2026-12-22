@@ -1,7 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
 import { rateLimitLabel } from "./ChatStatus.ts";
 import type { ChatExecutionStatus, ChatStatus } from "./ChatStatus.ts";
+import type { ChatCommands } from "./ChatCommands.ts";
 import type { SessionPause } from "../sessions/SessionSnapshot.ts";
+import type { MessageEditDraft } from "../sessions/inputs/MessageEdit.ts";
 import { pauseLabel, type providerWaitRows } from "./ProviderWaitPresentation.ts";
 import { WarningRow } from "../controls/WarningRow.tsx";
 
@@ -44,14 +46,8 @@ interface ChatStatusDisplayProps {
   workingDirectoryLocked: boolean;
   onRefresh(): void;
   provisioning: string | null;
-  state: Pick<
-    ChatStatus,
-    | "executionStatus"
-    | "pendingStatus"
-    | "selectedProviderUnavailable"
-    | "pausedModelMessage"
-    | "textError"
-  >;
+  state: ChatStatus;
+  operations: ReturnType<ChatCommands["forChat"]>;
   hasActivity: boolean;
   settlementError: string | null | undefined;
   rateLimitRetryTime: number | null;
@@ -59,15 +55,8 @@ interface ChatStatusDisplayProps {
   providerResponseWarning: boolean;
   pauses: readonly SessionPause[];
   onResumePaused: (() => void) | undefined;
-  interruptPending: boolean;
-  interruptConfirmed: boolean;
   continuationStatus: "sending" | "uncertain" | null;
-  editStatus: {
-    status: "loading" | "editing" | "saving" | "uncertain";
-    error: string | null;
-  } | null;
-  checking: boolean;
-  checkingContinuation: boolean;
+  editStatus: MessageEditDraft | null;
   canPersist: boolean;
   executionSettingsSaving: boolean;
   onCheckReceipt(): void;
@@ -86,6 +75,7 @@ export function ChatStatusDisplay({
   onRefresh,
   provisioning,
   state,
+  operations,
   hasActivity,
   settlementError,
   rateLimitRetryTime,
@@ -93,12 +83,8 @@ export function ChatStatusDisplay({
   providerResponseWarning,
   pauses,
   onResumePaused,
-  interruptPending,
-  interruptConfirmed,
   continuationStatus,
   editStatus,
-  checking,
-  checkingContinuation,
   canPersist,
   executionSettingsSaving,
   onCheckReceipt,
@@ -108,7 +94,8 @@ export function ChatStatusDisplay({
   onCheckEdit,
   onRetryEdit,
 }: ChatStatusDisplayProps) {
-  const status = state.executionStatus;
+  const { status, interruptPending, interruptConfirmed } = state.run;
+  const { checkingEdit, checking, checkingContinuation } = operations;
   const canCheckStatus = status === "blocked" || status === "blocked-run";
   const statusClass =
     status === "recovery-required" || status === "recovery-can-close" || status === "failed"
@@ -218,12 +205,20 @@ export function ChatStatusDisplay({
       )}
       {editStatus && (
         <span>
-          {editStatus.status === "saving" ? "Sending edit… " : "Edit status unknown. "}
+          {editStatus.status === "saving"
+            ? "Sending edit… "
+            : checkingEdit
+              ? "Checking receipt… "
+              : "Edit status unknown. "}
           {editStatus.status === "uncertain" && (
             <>
-              {editStatus.error && <span class="inline-error">{editStatus.error} </span>}
-              <button onClick={onCheckEdit}>Check receipt</button>
-              <button disabled={!canPersist} onClick={onRetryEdit}>
+              {!checkingEdit && editStatus.error && (
+                <span class="inline-error">{editStatus.error} </span>
+              )}
+              <button disabled={checkingEdit} onClick={onCheckEdit}>
+                Check receipt
+              </button>
+              <button disabled={!canPersist || checkingEdit} onClick={onRetryEdit}>
                 Retry edit
               </button>
             </>

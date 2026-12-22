@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MessageEditing } from "../../../chat/message-editing/MessageEditing.ts";
+import { ReceiptRequests } from "../../../workspace/ReceiptRequests.ts";
+import { stubPageEvents } from "../../support/PageEvents.ts";
 import { newChat } from "../../../chat/ChatState.ts";
 import {
   decodeWorkspace,
@@ -100,7 +102,8 @@ function fixture() {
     setWritable: (value: boolean) => {
       writable = value;
     },
-    controller: () => new MessageEditing(client, access, () => {}),
+    controller: (receipts = new ReceiptRequests(() => {})) =>
+      new MessageEditing(client, access, receipts, () => {}),
   };
 }
 
@@ -228,7 +231,8 @@ void test("cancelling an unfinished message read aborts it without restoring the
   assert.equal(f.read().draft, "untouched composer draft");
 });
 
-void test("uncertain Save freezes text/model and reload reconciles its receipt without another edit", async () => {
+void test("uncertain Save freezes text/model and reload reconciles its receipt without another edit", async (t) => {
+  stubPageEvents(t);
   const f = fixture();
   let dispatched: MessageEditSubmission | undefined;
   let sends = 0;
@@ -257,14 +261,23 @@ void test("uncertain Save freezes text/model and reload reconciles its receipt w
     historyRevision: 4,
     executionId: "new-run",
   });
-  await f.controller().reconcile("session");
+  const journal = f.read().messageEdit;
+  const receipts = new ReceiptRequests(() => {});
+  const restored = f.controller(receipts);
+  const check = restored.reconcile("session");
+  assert.equal(f.read().messageEdit, journal, "receipt progress belongs outside the draft");
+  receipts.abortReads();
+  await check;
+  assert.equal(f.read().messageEdit, journal, "ignore a reply after cancellation");
+  await restored.reconcile("session");
   assert.equal(sends, 1);
   assert.equal(f.read().messageEdit, undefined);
   assert.equal(f.read().knownExecutionId, "new-run");
   assert.equal(f.read().draft, "untouched composer draft");
 });
 
-void test("failed journals dispatch nothing and an explicit retry reuses the original Save", async () => {
+void test("failed journals dispatch nothing and an explicit retry reuses the original Save", async (t) => {
+  stubPageEvents(t);
   const f = fixture();
   const controller = f.controller();
   await controller.open("session", target, facts);
@@ -295,7 +308,10 @@ void test("failed journals dispatch nothing and an explicit retry reuses the ori
   assert.equal(sends, 1);
   await controller.reconcile("session");
   assert.equal(f.read().messageEdit?.status, "uncertain");
-  await Promise.all([controller.reconcile("session", true), controller.reconcile("session", true)]);
+  await Promise.all([
+    controller.reconcile("session", "retry"),
+    controller.reconcile("session", "retry"),
+  ]);
   assert.equal(sends, 2);
   assert.equal(f.read().knownExecutionId, "new-run");
 });

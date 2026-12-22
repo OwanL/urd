@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "preact/hooks";
 import { BuildBanner } from "../build-management/BuildBanner.tsx";
 import { BuildsClient } from "../build-management/BuildsClient.ts";
 import { useBuilds } from "../build-management/useBuilds.ts";
@@ -13,11 +21,9 @@ import { useMotionPreference } from "../preferences/MotionPreference.ts";
 import { PreferencesContext, usePreferences } from "../preferences/usePreferences.ts";
 import type { SettingsTab } from "../settings/Settings.tsx";
 import { SessionClient } from "../sessions/SessionClient.ts";
-import { MessageEditing } from "../chat/message-editing/MessageEditing.ts";
 import { settleComposerHeight } from "../chat/composer/useComposerSizing.ts";
 import { WorkspacePersistence } from "./WorkspacePersistence.ts";
-import { emptyWorkspaceCommandState, WorkspaceCommands } from "./WorkspaceCommands.ts";
-import type { WorkspaceCommandState } from "./WorkspaceCommands.ts";
+import { WorkspaceCommands } from "./WorkspaceCommands.ts";
 import { ChatTabs } from "./tabs/ChatTabs.tsx";
 import { savedTabMoveAnchor } from "./tabs/TabOrder.ts";
 import { useCompactTabs } from "./tabs/useCompactTabs.ts";
@@ -108,9 +114,7 @@ export function Workspace({
   const newChat = useNewChatDraft(sessions, workspace.access, (id, operationId) =>
     setPromotedChat({ id, operationId }),
   );
-  const [commandState, setCommandState] = useState<WorkspaceCommandState>(
-    emptyWorkspaceCommandState,
-  );
+  const [, renderCommands] = useReducer((version: number, _: void) => version + 1, 0);
   const [refresh, setRefresh] = useState(0);
   const refreshSnapshot = useCallback(() => setRefresh((value) => value + 1), []);
   const [commands] = useState(
@@ -118,13 +122,10 @@ export function Workspace({
       new WorkspaceCommands(
         sessions,
         workspace.access,
-        setCommandState,
+        () => renderCommands(),
         refreshSnapshot,
         preferences.saveBlocks,
       ),
-  );
-  const [messageEditing] = useState(
-    () => new MessageEditing(sessions, workspace.access, refreshSnapshot),
   );
   const snoozed = useSnoozedChats(snoozeClient, setupComplete);
   const { chats: snoozedChats, isSnoozed, refresh: refreshSnoozed } = snoozed;
@@ -181,6 +182,7 @@ export function Workspace({
   const pinnedTabs = useMemo(() => new Set(layout?.tabs.slice(0, layout.pinnedCount)), [layout]);
   const tabsReady = navigation.ready && tabView !== null;
   // Keep the saved chat intact until closure is confirmed; only hide it from the live view.
+  const commandState = commands.status;
   const { closing, unconfirmedCloses } = commandState;
   const openTabs = useMemo(() => {
     if (!tabsReady) return noTabs;
@@ -353,13 +355,8 @@ export function Workspace({
   // Reconcile workspace journals on reconnect, including commands from views no longer mounted.
   useEffect(() => {
     if (!connected) return;
-    const stopEditWatch = messageEditing.watchPendingReceipts();
-    const stopCommandWatch = commands.watchPendingReceipts();
-    return () => {
-      stopEditWatch();
-      stopCommandWatch();
-    };
-  }, [commands, connected, messageEditing]);
+    return commands.watchPendingReceipts();
+  }, [commands, connected]);
   const canCheckFirstSend = connected && canPersist && newChat.view.storageIssue === null;
   const localDraft = newChat.draft;
   useEffect(() => {
@@ -718,15 +715,9 @@ export function Workspace({
                 pasteEnabled={!settingsOpen}
                 onDraftWorkPendingChange={onDraftWorkPendingChange}
                 commands={commands}
-                messageEditing={messageEditing}
-                stop={commandState.stopping[id]}
-                resuming={commandState.resuming[id]}
-                checking={commandState.checking[id] ?? false}
-                checkingContinuation={commandState.checkingContinuations[id] ?? false}
                 models={models}
                 preferences={preferences}
                 connected={connected}
-                closing={commandState.closing.has(id)}
                 providerHealth={id === activeId && !inspected ? providerHealth : noProviderHealth}
                 canPersist={canPersist}
                 questionsNotice={events.questionNotices[id] ?? null}

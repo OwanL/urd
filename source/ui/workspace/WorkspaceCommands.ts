@@ -3,11 +3,12 @@ import {
   PendingInputRemovalCommands,
   pendingInputRemovalKey,
 } from "./PendingInputRemovalCommands.ts";
-export { pendingInputRemovalKey } from "./PendingInputRemovalCommands.ts";
+import { ReceiptRequests } from "./ReceiptRequests.ts";
 import { SubmissionCommands } from "./SubmissionCommands.ts";
 import { PromptQueueCommands, type PromptQueueClient } from "./PromptQueueCommands.ts";
 import { RequestError } from "../http/RequestError.ts";
 import { errorMessage, requestErrorDescription } from "../http/ErrorMessages.ts";
+import { pendingCompactionId } from "../chat/ChatCommands.ts";
 import type {
   ChatCompactionState,
   ChatResumeState,
@@ -15,9 +16,9 @@ import type {
   PendingInputRemovalState,
   StartInterruptState,
 } from "../chat/ChatCommands.ts";
+import { MessageEditing, type MessageEditClient } from "../chat/message-editing/MessageEditing.ts";
 import type { MessageEditingAccess } from "../chat/message-editing/MessageEditingAccess.ts";
 import type { ChatState, PromptDraft } from "../chat/ChatState.ts";
-export type { PendingInputRemovalState } from "../chat/ChatCommands.ts";
 import type {
   SubagentProviderConnectionIds,
   SubagentProviders,
@@ -43,7 +44,6 @@ import type { WorkspaceState } from "./WorkspaceState.ts";
 import type { CloseTally, SessionClient } from "../sessions/SessionClient.ts";
 import { nextSnapshotOrder } from "../sessions/SessionSnapshot.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
-import type { UserMessageReceipt } from "../sessions/inputs/UserMessageSubmission.ts";
 
 export type WorkspaceStopState = ChatStopState & {
   readonly observeAfter: number;
@@ -65,8 +65,6 @@ interface CommandTables {
   readonly compactions: Readonly<Record<string, ChatCompactionState>>;
   readonly stopping: Readonly<Record<string, WorkspaceStopState>>;
   readonly resuming: Readonly<Record<string, ChatResumeState>>;
-  readonly checking: Readonly<Record<string, boolean>>;
-  readonly checkingContinuations: Readonly<Record<string, boolean>>;
   readonly pendingInputRemovals: Readonly<Record<string, PendingInputRemovalState>>;
   readonly queueHolds: Readonly<Record<string, { interruptId: string; observeAfter: number }>>;
   readonly startInterrupts: Readonly<Record<string, StartInterruptState>>;
@@ -82,7 +80,7 @@ export interface WorkspaceCommandAccess extends MessageEditingAccess {
   ): boolean;
 }
 
-export const emptyWorkspaceCommandState: WorkspaceCommandState = {
+const emptyWorkspaceCommandState: WorkspaceCommandState = {
   closing: new Set(),
   unconfirmedCloses: new Set(),
   closeError: null,
@@ -91,8 +89,6 @@ export const emptyWorkspaceCommandState: WorkspaceCommandState = {
   compactions: {},
   stopping: {},
   resuming: {},
-  checking: {},
-  checkingContinuations: {},
   pendingInputRemovals: {},
   queueHolds: {},
   startInterrupts: {},
@@ -116,10 +112,12 @@ type WorkspaceCommandClient = Pick<
   | "resumePromptQueue"
   | "getPromptQueueResumeReceipt"
 > &
-  PromptQueueClient;
+  PromptQueueClient &
+  MessageEditClient;
 
 // Coordinates durable workspace commands without retrying uncertain dispatches.
 export class WorkspaceCommands {
+  readonly messageEditing: MessageEditing;
   private readonly submissions: SubmissionCommands;
   private readonly promptQueue: PromptQueueCommands;
   private readonly compactions: CompactionCommands;
@@ -130,11 +128,7 @@ export class WorkspaceCommands {
   private readonly refreshSnapshot: () => void;
   private readonly preferenceSaveBlocks: (command: "execute") => boolean;
   private state = emptyWorkspaceCommandState;
-  private readonly receiptReads = new Map<string, AbortController | null>();
-  private readonly continuationChecks = new Map<
-    string,
-    { operationId: string; controller: AbortController | null }
-  >();
+  private readonly receipts = new ReceiptRequests(() => this.changed(this.state));
   private readonly stoppingRequests = new Set<string>();
   private readonly stopAdmissions = new Map<
     WorkspaceStopState,
@@ -155,6 +149,7 @@ export class WorkspaceCommands {
     this.changed = changed;
     this.refreshSnapshot = refreshSnapshot;
     this.preferenceSaveBlocks = preferenceSaveBlocks;
+    this.messageEditing = new MessageEditing(client, access, this.receipts, refreshSnapshot);
     this.removals = new PendingInputRemovalCommands(client, {
       get: (key) => this.state.pendingInputRemovals[key],
       set: (key, state) => this.setEntry("pendingInputRemovals", key, state),
@@ -167,38 +162,51 @@ export class WorkspaceCommands {
       set: (id, state) => this.setEntry("compactions", id, state),
       refreshSnapshot,
     });
-    this.promptQueue = new PromptQueueCommands(client, access, refreshSnapshot, (id, operationId) =>
-      this.clearQueueStart(id, operationId),
+    this.promptQueue = new PromptQueueCommands(
+      client,
+      access,
+      this.receipts,
+      refreshSnapshot,
+      (id, operationId) => this.clearQueueStart(id, operationId),
     );
     this.submissions = new SubmissionCommands(client, access, {
       executionSettingsSaving: (id) => this.executionSettingsSaving(id),
-      isCompacting: (id) => this.isCompacting(id),
+      isCompacting: (id) => pendingCompactionId(this.state.compactions[id]) !== null,
       isStopping: (id) => this.state.stopping[id]?.pending === true,
       hasPendingInputRemoval: (id) => this.hasPendingInputRemoval(id),
-      isChecking: (id) => this.receiptReads.has(id),
-      isCheckingContinuation: (id, operationId) =>
-        this.continuationChecks.get(id)?.operationId === operationId,
-      beginReceiptRead: (id, controller) => {
-        this.receiptReads.set(id, controller);
-        this.setEntry("checking", id, true);
-      },
-      endReceiptRead: (id) => {
-        this.receiptReads.delete(id);
-        this.setEntry("checking", id, null);
-      },
-      beginContinuationReceiptRead: (id, operationId, controller) => {
-        this.continuationChecks.set(id, { operationId, controller });
-        this.setEntry("checkingContinuations", id, true);
-      },
+      receipts: this.receipts,
       acceptContinuation: (id, operationId, receipt) =>
         this.acceptContinuation(id, operationId, receipt),
-      endContinuationReceiptRead: (id, operationId) => this.finishContinuation(id, operationId),
+      clearUnadmittedResume: (id, operationId) => this.clearUnadmittedResume(id, operationId),
       refreshSnapshot,
     });
   }
 
   get status(): WorkspaceCommandState {
     return this.state;
+  }
+
+  // Derive the view from current operations, never from a second set of UI flags.
+  forChat(id: string) {
+    const { subagentProviderError } = this.state;
+    return {
+      closing: this.state.closing.has(id),
+      savingSubagentProviders: this.state.savingSubagentProviders.has(id),
+      subagentProviderError:
+        subagentProviderError?.sessionId === id ? subagentProviderError.message : null,
+      compaction: this.state.compactions[id],
+      stop: this.state.stopping[id],
+      resuming: this.state.resuming[id],
+      startInterrupt: this.state.startInterrupts[id],
+      queueHold: this.state.queueHolds[id]?.interruptId,
+      removals: Object.values(this.state.pendingInputRemovals).filter(
+        (item) => item.sessionId === id,
+      ),
+      checking: this.receipts.busy(id, "message"),
+      checkingContinuation: this.receipts.busy(id, "continuation"),
+      checkingPrompt: this.receipts.busy(id, "prompt"),
+      checkingEdit: this.receipts.busy(id, "edit"),
+    };
   }
 
   pendingInputRemoval(
@@ -423,17 +431,20 @@ export class WorkspaceCommands {
     this.clearUnadmittedResume(id, operationId);
   }
 
-  checkReceipt(id: string): Promise<UserMessageReceipt | null> {
-    return this.submissions.checkReceipt(id);
+  checkReceipt(id: string) {
+    return this.submissions.reconcileMessage(id, "check");
   }
-  checkContinuationReceipt(id: string): Promise<ContinuationReceipt | null> {
-    return this.submissions.checkContinuationReceipt(id);
+
+  retryOriginalSubmission(id: string) {
+    return this.submissions.reconcileMessage(id, "retry");
   }
-  retryOriginalContinuation(id: string): Promise<ContinuationReceipt | null> {
-    return this.submissions.retryOriginalContinuation(id);
+
+  checkContinuationReceipt(id: string) {
+    return this.submissions.reconcileContinuation(id, "check");
   }
-  retryOriginalSubmission(id: string): Promise<UserMessageReceipt | null> {
-    return this.submissions.retryOriginalSubmission(id);
+
+  retryOriginalContinuation(id: string) {
+    return this.submissions.reconcileContinuation(id, "retry");
   }
 
   async compact(
@@ -477,13 +488,6 @@ export class WorkspaceCommands {
     )
       return Promise.resolve();
     return this.compactions.cancel(id, operationId);
-  }
-
-  private isCompacting(id: string): boolean {
-    const operation = this.state.compactions[id];
-    return (
-      operation?.phase === "starting" || (operation?.phase === "observing" && !operation.queued)
-    );
   }
 
   removePendingInput(id: string, executionId: string, submissionId: string): Promise<void> {
@@ -567,7 +571,7 @@ export class WorkspaceCommands {
             pendingContinuation: null,
             knownExecutionId: receipt.executionId ?? chat.knownExecutionId,
           }));
-        this.finishContinuation(id, operationId, true);
+        this.receipts.retireContinuation(id, operationId);
       }
     } else if (kind === "message" && receipt.status === "prevented") {
       if (this.access.read().chats[id]?.pending?.original.submissionId === operationId)
@@ -629,15 +633,16 @@ export class WorkspaceCommands {
     }
   }
 
-  async stop(id: string, snapshot: SessionSnapshot, stopId: string | undefined): Promise<void> {
+  async stop(id: string, snapshot: SessionSnapshot): Promise<void> {
     const executionId = snapshot.unsettledExecutionId;
+    const stopping = this.state.stopping[id];
     const resumeId = snapshot.pendingResumeOperationId ?? snapshot.activeResumeOperationId;
     const expectedAction = resumeId ? "interrupt" : snapshot.stopAction;
     if (
       !id ||
       !executionId ||
       !expectedAction ||
-      (stopId && !resumeId) ||
+      (stopping?.pending && stopping.executionId === executionId && !resumeId) ||
       this.state.closing.has(id)
     )
       return;
@@ -785,7 +790,7 @@ export class WorkspaceCommands {
         snapshot.lastSettlement?.executionId === executionId;
     if (!observed) return;
     this.acceptContinuation(id, operationId, { sessionId: id, operationId, executionId }, true);
-    this.finishContinuation(id, operationId, true);
+    this.receipts.retireContinuation(id, operationId);
   }
 
   private acceptContinuation(
@@ -1084,17 +1089,13 @@ export class WorkspaceCommands {
   }
 
   watchPendingReceipts(): () => void {
-    const abortReads = () => {
-      for (const controller of this.receiptReads.values()) controller?.abort();
-      for (const { controller } of this.continuationChecks.values()) controller?.abort();
-      this.promptQueue.abortReads();
-    };
     const checkPending = () => {
       if (document.hidden) {
-        abortReads();
+        this.receipts.abortReads();
         return;
       }
       for (const [id, chat] of Object.entries(this.access.read().chats)) {
+        if (chat.messageEdit?.status === "uncertain") void this.messageEditing.reconcile(id);
         if (chat.pending?.status === "uncertain") void this.checkReceipt(id);
         if (chat.pendingPrompt?.status === "uncertain") void this.checkPromptQueueReceipt(id);
         if (chat.pendingContinuation?.status === "uncertain")
@@ -1106,19 +1107,10 @@ export class WorkspaceCommands {
     window.addEventListener("focus", checkPending);
     document.addEventListener("visibilitychange", checkPending);
     return () => {
-      abortReads();
+      this.receipts.abortReads();
       window.removeEventListener("focus", checkPending);
       document.removeEventListener("visibilitychange", checkPending);
     };
-  }
-
-  private finishContinuation(id: string, operationId: string, cancel = false) {
-    const check = this.continuationChecks.get(id);
-    if (check?.operationId !== operationId) return;
-    if (cancel) check.controller?.abort();
-    this.continuationChecks.delete(id);
-    this.setEntry("checkingContinuations", id, null);
-    this.clearUnadmittedResume(id, operationId);
   }
 
   private clearQueueStart(id: string, operationId: string): void {

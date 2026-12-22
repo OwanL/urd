@@ -111,20 +111,11 @@ function update(changes: Partial<State>) {
       canContinue={state.canContinue}
       continuationAvailable={state.continuationAvailable}
       canStop={state.canStop}
-      executionId={state.executionId}
-      interruptId={state.interruptId}
-      pendingResumeOperationId={state.pendingResumeOperationId}
-      activeResumeOperationId={state.activeResumeOperationId}
-      resumeCheckpoint={state.resumeCheckpoint}
+      run={{ ...state, status: state.stopping ? "stopping" : null }}
       activityClient={activityClient}
       activitySessionId={state.activitySessionId}
-      working={state.working}
-      manualCompaction={state.manualCompaction}
       queueDraft={state.queueDraft}
-      stopping={state.stopping}
       starting={state.starting}
-      backgroundWork={state.backgroundWork}
-      backgroundTools={state.backgroundTools}
       onSend={() => calls.push("send")}
       onContinue={() => calls.push("continue")}
       onStop={() => calls.push("stop")}

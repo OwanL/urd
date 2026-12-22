@@ -62,7 +62,9 @@ become a store for every request lifecycle or feature state.
 | `WorkspaceTabSync` | Host-shared tab order and pins; reconcile local previews with host updates. |
 | `WorkspaceCommands`, `NewChatDraft`, `MessageEditing` | Separate exact-operation journals for existing-chat commands, first Send and message edits. |
 | `useSessionEvents` / `TranscriptSync` | Page event stream, session status and scoped transcript watches. |
-| `Chat` / `WorkspaceChatPane` | Compose the displayed transcript, status and composer from the applied workspace state. |
+| `WorkspaceCommands.forChat` | Current commands for one session, including in-flight receipt checks. Never persist these flags with the draft. |
+| [`deriveChatStatus`](../../source/ui/chat/ChatStatus.ts) | Combine the journal, session snapshot and commands into one run and model selection for the chat and composer. |
+| `Chat` / `WorkspaceChatPane` | Display the transcript, status and composer. Own local interactions such as focus and a draft waiting for uploads. |
 | `usePreferences` | Profile preference snapshot and saves shared across clients. |
 
 Keep responsibilities with their feature. Pass dependencies explicitly; do not add a global event bus
@@ -114,6 +116,10 @@ schema migrations.
   matching acceptance does. If the server already prepared the chat, keep its ID. Check live
   settings before a fresh Send, not before checking a possible dispatch or retrying its exact
   submission. Don't silently discard a damaged journal.
+- [ReceiptRequests](../../source/ui/workspace/ReceiptRequests.ts) tracks existing-chat Send,
+  Continue, edit and queued prompt requests. Hiding the page cancels receipt reads, never submissions.
+  Returning can start a fresh read before the cancelled request finishes. A late response must
+  neither update the journal nor retire the new read.
 - Exercise [failed reads and writes](../../source/ui/tests/workspace/WorkspacePersistence.test.ts),
   [first Send](../../source/ui/tests/workspace/NewChatDraft.test.ts) and
   [existing-chat recovery](../../source/ui/tests/workspace/WorkspaceSubmissionRecovery.test.ts)

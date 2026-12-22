@@ -194,6 +194,13 @@ export function emptyClient(
     },
     submitMessage,
     getMessageReceipt: async () => null,
+    getMessageContent: async () => {
+      throw new Error("Unexpected message read");
+    },
+    editMessage: async () => {
+      throw new Error("Unexpected edit");
+    },
+    getMessageEditReceipt: async () => null,
     enqueuePrompt: async () => {
       throw new Error("Unexpected queue submission");
     },

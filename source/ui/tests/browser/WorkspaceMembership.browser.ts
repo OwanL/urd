@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import type { Page } from "playwright";
 import type { BrowserPageCommand } from "../../chat/browser/BrowserPage.ts";
 import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import { decodeWorkspace } from "../../workspace/WorkspaceState.ts";
@@ -385,6 +386,15 @@ void test("compact tabs start at the original edges of wide and partially scroll
   }
 });
 
+// Tabs disappear optimistically, before the server has recorded the close.
+async function closeChat(page: Page, id: string, activate: () => Promise<void>) {
+  const [response] = await Promise.all([
+    page.waitForResponse(`**/api/sessions/${id}/close`),
+    activate(),
+  ]);
+  assert.equal(response.status(), 204);
+}
+
 void test("a press on a moving close button can complete or be cancelled", async (t) => {
   const { host, page, bar, resize } = await holdTabSwitches(t);
   const close = bar.getByRole("button", { name: "Close Chat 2" });
@@ -411,7 +421,7 @@ void test("a press on a moving close button can complete or be cancelled", async
 
   await resize("full");
   assert.notDeepEqual(await close.boundingBox(), full, "click before the switch finishes");
-  await close.click();
+  await closeChat(page, chatId(2), () => close.click());
   await bar.getByRole("tab", { name: /Chat 2/ }).waitFor({ state: "hidden" });
   assert.deepEqual(host.closed, [chatId(2)]);
 });
@@ -436,9 +446,10 @@ void test("a vertical drag on the shrinking selection does not reorder overlappi
 });
 
 void test("a touch tap reaches the close button during the switch to compact tabs", async (t) => {
-  const { host, bar, resize } = await holdTabSwitches(t, { mobile: true });
+  const { host, page, bar, resize } = await holdTabSwitches(t, { mobile: true });
   await resize("compact");
-  await bar.getByRole("button", { name: "Close Chat 2" }).tap();
+  const close = bar.getByRole("button", { name: "Close Chat 2" });
+  await closeChat(page, chatId(2), () => close.tap());
   await bar.getByRole("tab", { name: /Chat 2/ }).waitFor({ state: "hidden" });
   assert.deepEqual(host.closed, [chatId(2)]);
 });
@@ -562,7 +573,7 @@ void test("Open chats closes a row directly and stays open until the last chat",
   const title = await menu.getByRole("menuitem", { name: "Pinned Chat 1" }).boundingBox();
   assert.ok(target && title && target.width >= 44 && target.height >= 44);
   assert.ok(title.x + title.width <= target.x && target.x + target.width <= 320);
-  await closePin.tap();
+  await closeChat(page, pinned, () => closePin.tap());
   await closePin.waitFor({ state: "hidden" });
   assert.equal(await selected.innerText(), "Chat 2");
   assert.ok(
@@ -570,13 +581,11 @@ void test("Open chats closes a row directly and stays open until the last chat",
       .getByRole("menuitem", { name: "Chat 2" })
       .evaluate((el) => el === document.activeElement),
   );
-  await menu.getByLabel("Close Chat 2").tap();
+  await closeChat(page, active, () => menu.getByLabel("Close Chat 2").tap());
   await selected.getByText("Chat 3").waitFor();
   await page.keyboard.press("Tab");
   assert.ok(await menu.getByLabel("Close Chat 3").evaluate((el) => el === document.activeElement));
-  const closed = page.waitForResponse(`**/api/sessions/${next}/close`);
-  await page.keyboard.press("Enter");
-  await closed;
+  await closeChat(page, next, () => page.keyboard.press("Enter"));
   await menu.waitFor({ state: "hidden" });
   const newChat = page.getByRole("button", { name: "New chat" });
   assert.ok(await newChat.evaluate((el) => el === document.activeElement));
@@ -609,7 +618,8 @@ void test("mobile cycles working sessions and keeps the next idle chat on close"
   await active.press("ArrowLeft");
   await active.getByText("Chat 1").waitFor();
   assert.ok(await active.evaluate((el) => el === document.activeElement));
-  await page.getByRole("button", { name: "Close Chat 1" }).tap();
+  const close = page.getByRole("button", { name: "Close Chat 1" });
+  await closeChat(page, first, () => close.tap());
   await active.getByText("Chat 4").waitFor();
   assert.ok(await active.evaluate((el) => el === document.activeElement));
   assert.deepEqual(host.closed, [first]);

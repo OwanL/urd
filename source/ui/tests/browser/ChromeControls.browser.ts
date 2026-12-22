@@ -614,14 +614,14 @@ void describe("Browser chrome", { concurrency: 3 }, () => {
     await detail.waitFor({ state: "detached" });
 
     fail = true;
-    await page.clock.fastForward(1_200);
+    await page.clock.runFor(1_200);
     await summary.getByText("Agent time unavailable.").waitFor();
     assert.ok(reads >= 2);
     await page.keyboard.press("Escape");
     await summary.waitFor({ state: "detached" });
     assert.equal(await focused(time), true);
     const stopped = reads;
-    await page.clock.fastForward(1_500);
+    await page.clock.runFor(1_500);
     assert.equal(reads, stopped);
   });
 

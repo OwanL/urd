@@ -9,12 +9,15 @@ import { shareTranscriptServerProcess } from "../browser/TranscriptHost.ts";
 shareTranscriptServerProcess();
 
 const directory = fileURLToPath(new URL("../browser/", import.meta.url));
-// FirstSendFixture owns a module-level server and scripted replies. The npm
-// command gives each of its suites a separate Node process.
-const files = globSync("*.browser.ts", {
-  cwd: directory,
-  exclude: ["FirstSend*.browser.ts"],
-}).sort();
+// Start long serial suites first so the other workers aren't idle at the end.
+const longSuites = new Set([
+  "BrowserViewerGeometry.browser.ts",
+  "ChatSmoke.browser.ts",
+  "WorkspaceMembership.browser.ts",
+]);
+const files = globSync("*.browser.ts", { cwd: directory }).sort(
+  (a, b) => Number(longSuites.has(b)) - Number(longSuites.has(a)) || a.localeCompare(b),
+);
 if (!files.length) throw new Error("No Chromium tests found");
 
 // Run files in parallel, but keep each file's hooks and shared pages serial.

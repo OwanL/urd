@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 import { deferred } from "../support/Deferred.ts";
 import { afterPaint, recordTranscriptFrames, visibleTranscriptText } from "./TranscriptFrames.ts";
 
@@ -11,32 +10,14 @@ const prompt = Array.from({ length: 8 }, (_, i) =>
 ).join("\n");
 const answer = "The release notes match the changes.";
 const askRead = "**/api/sessions/session/tool-calls/request-12/call-12?**";
+const browser = viteBrowserFixture("TranscriptAgentExchangeFixture");
 
 void test("newer transcript work preserves the old agent exchange being read", async (t) => {
-  const server = await createServer({
-    configFile: false,
-    server: { port: 0, watch: null },
-    appType: "custom",
-  });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (!request.url?.startsWith("/transcript-agent-exchange")) return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/TranscriptAgentExchangeFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const url = `${server.resolvedUrls!.local[0]}transcript-agent-exchange`;
-
   for (const background of [true, false]) {
     await t.test(
       background ? "background ask settles" : "foreground answer stays inline",
       async (t) => {
-        const page = await browser.newPage();
-        t.after(() => page.close());
+        const page = await browser.newPage(t);
         page.setDefaultTimeout(5_000);
         let hold = false;
         const refresh = deferred<void>();
@@ -54,7 +35,7 @@ void test("newer transcript work preserves the old agent exchange being read", a
             },
           });
         });
-        await page.goto(`${url}${background ? "?background" : ""}`);
+        await page.goto(await browser.url(background ? "?background" : ""));
         const port = page.getByRole("region", { name: "Conversation" });
         const surface = port.locator(".transcript-surface:not(.transcript-stage)");
         await surface

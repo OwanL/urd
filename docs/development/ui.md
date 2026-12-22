@@ -193,8 +193,14 @@ npm test
 | `npm run build` | Build static assets into `source/ui/dist`; it does not start a server. |
 | `npm run test:integration` | Real test Server and owned loopback model fixture. Requires built UI assets and a Release `Urd.Backend.Tests.dll`; it does not use a personal profile. |
 
-`npm run test:browser` is the standard browser command. The optional shared Chromium runner can
-share one fixture server and browser across Node test workers:
+`npm run check` fails on warnings. [Oxlint](../../source/ui/.oxlintrc.json) selects checks for
+control flow, async work, hooks, list keys and accessibility. Review new rules against Preact
+and the test fixtures before enabling them across the UI.
+
+`npm run test:browser` discovers all `tests/browser/*.browser.ts` files. Suites share one
+Chromium process and a server that bundles each fixture on first use. Tests still own their
+browser contexts. For focused checks across separate Node test workers, share the browser
+and server with:
 
 ```sh
 node --test --test-global-setup=./tests/support/BrowserSuite.ts \

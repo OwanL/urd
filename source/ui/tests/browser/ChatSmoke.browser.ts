@@ -24,23 +24,25 @@ void test(
     await page.getByRole("textbox", { name: "Message" }).fill("New draft");
     const send = page.getByRole("button", { name: "Send", exact: true });
     await send.and(page.locator('[aria-disabled="false"]')).waitFor();
+    const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    // A second refresh can abort the first request. Fail reads until the UI offers a retry.
+    const preferences = "**/api/preferences";
+    await page.route(preferences, (route) => route.fulfill({ status: 503 }));
+    await focus();
+    const retry = page.getByRole("button", { name: "Retry defaults" });
+    await retry.waitFor();
+    assert.ok(await send.isDisabled(), "a failed refresh must not authorize stale defaults");
+
     const captured = deferred<void>();
     const release = deferred<void>();
     t.after(() => release.resolve());
-    await page.route("**/api/preferences", async (route) => {
+    await page.route(preferences, async (route) => {
       const response = await route.fetch();
       captured.resolve();
       await release.promise;
       await route.fulfill({ response });
     });
-    const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await page.route("**/api/preferences", (route) => route.fulfill({ status: 503 }), { times: 1 });
-    const failed = page.waitForResponse("**/api/preferences");
-    await focus();
-    assert.equal((await failed).status(), 503);
-    await afterPaint(page);
-    assert.ok(await send.isDisabled(), "a failed refresh must not authorize stale defaults");
-    await page.getByRole("button", { name: "Retry defaults" }).click();
+    await retry.click();
     await captured.promise;
     await new PreferencesClient(host.origin).setSubagentProviders([]);
     await focus();

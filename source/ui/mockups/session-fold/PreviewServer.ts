@@ -6,7 +6,7 @@ import {
 import {
   fetchFixtureSnapshot,
   FixtureTranscript,
-} from "../../tests/chat/transcript/FixtureTranscript.ts";
+} from "../../tests/support/fixtures/FixtureTranscript.ts";
 import type {
   MessageContentPage,
   TranscriptTextFacts,

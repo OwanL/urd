@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Page } from "playwright";
 import { viteBrowserFixture } from "../../../support/ViteBrowserFixture.ts";
-import { afterPaint } from "../TranscriptFrames.ts";
+import { afterPaint } from "../../../support/AfterPaint.ts";
 
 const fixture = viteBrowserFixture("TranscriptToolDraftVisibilityFixture");
 

@@ -13,7 +13,7 @@ import {
   snapshot,
 } from "./commands/WorkspaceCommandsFixture.ts";
 
-const fixture = viteBrowserFixture("PausedRunFixture");
+const fixture = viteBrowserFixture("WorkspaceSessionFixture");
 
 void test("rapid interrupt and Resume can be interrupted before Continue acknowledges", async (t) => {
   const page = await fixture.newPage(t);
@@ -135,7 +135,7 @@ void test("rapid interrupt and Resume can be interrupted before Continue acknowl
         return route.fulfill({ status: 404 });
     }
   });
-  await page.goto(await fixture.url());
+  await page.goto(await fixture.url("?running"));
   const draft = page.getByRole("textbox", { name: "Message" });
   const stop = page.getByRole("button", { name: "Stop", exact: true });
   const resume = page.getByRole("button", { name: "Resume", exact: true });
@@ -172,7 +172,7 @@ void test("rapid interrupt and Resume can be interrupted before Continue acknowl
   const resumeOperationId = continuations[0]!.operationId;
   assert.ok(resumeOperationId);
   current = snapshot({ ...running, pendingResumeOperationId: resumeOperationId });
-  await page.evaluate((id) => window.pausedRunFixture.notify(id, "running"), sessionId);
+  await page.evaluate((id) => window.workspaceSessionFixture.notify(id, "running"), sessionId);
   await stop.click();
   await resumeInterrupted.promise;
   await resume.waitFor();

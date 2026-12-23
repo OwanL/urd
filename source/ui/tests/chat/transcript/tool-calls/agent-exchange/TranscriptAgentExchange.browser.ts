@@ -2,11 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { viteBrowserFixture } from "../../../../support/ViteBrowserFixture.ts";
 import { deferred } from "../../../../support/Deferred.ts";
-import {
-  afterPaint,
-  recordTranscriptFrames,
-  visibleTranscriptText,
-} from "../../TranscriptFrames.ts";
+import { afterPaint } from "../../../../support/AfterPaint.ts";
+import { recordTranscriptFrames, visibleTranscriptText } from "../../TranscriptFrames.ts";
 
 const marker = "This is the line the reader was looking at.";
 const prompt = Array.from({ length: 8 }, (_, i) =>

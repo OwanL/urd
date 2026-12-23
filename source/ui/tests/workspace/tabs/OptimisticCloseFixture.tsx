@@ -3,7 +3,7 @@ import { ProviderClient } from "../../../src/providers/ProviderClient.ts";
 import { Workspace } from "../../../src/workspace/Workspace.tsx";
 import { deferred } from "../../support/Deferred.ts";
 import { sessionId, snapshot } from "../commands/WorkspaceCommandsFixture.ts";
-import { FixtureTranscript } from "../../chat/transcript/FixtureTranscript.ts";
+import { FixtureTranscript } from "../../support/fixtures/FixtureTranscript.ts";
 import "../../../src/base.css";
 
 const otherId = "10000000-0000-0000-0000-000000000002";

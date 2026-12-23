@@ -9,7 +9,7 @@ import {
 } from "../../workspace/commands/WorkspaceCommandsFixture.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
-const fixture = viteBrowserFixture("PausedRunFixture");
+const fixture = viteBrowserFixture("WorkspaceSessionFixture");
 
 void test("provider response warning follows the session snapshot without blocking chat", async (t) => {
   const page = await fixture.newPage(t);
@@ -62,7 +62,7 @@ void test("provider response warning follows the session snapshot without blocki
       return route.fulfill({ json: { sessionId, entries: [], held: false } });
     return route.fulfill({ status: 404 });
   });
-  await page.goto(await fixture.url());
+  await page.goto(await fixture.url("?running"));
   const warning = page.getByText(
     "Urd did not keep all provider response data. Parts of the response or follow-up context may be missing.",
   );
@@ -75,6 +75,6 @@ void test("provider response warning follows the session snapshot without blocki
   assert.equal(await warning.locator("xpath=ancestor::div[@aria-live='polite']").count(), 1);
   assert.equal(await page.getByRole("textbox", { name: "Message" }).isEnabled(), true);
   current = snapshot({ providerResponseWarning: null });
-  await page.evaluate((id) => window.pausedRunFixture.notify(id, "idle"), sessionId);
+  await page.evaluate((id) => window.workspaceSessionFixture.notify(id, "idle"), sessionId);
   await warning.waitFor({ state: "detached" });
 });

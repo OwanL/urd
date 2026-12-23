@@ -6,7 +6,7 @@ import type { UserMessageSubmission } from "../../src/sessions/inputs/UserMessag
 import { decodeWorkspace } from "../../src/workspace/WorkspaceState.ts";
 import { deferred } from "../support/Deferred.ts";
 import { selection } from "./commands/WorkspaceCommandsFixture.ts";
-import { afterPaint } from "../chat/transcript/TranscriptFrames.ts";
+import { afterPaint } from "../support/AfterPaint.ts";
 import { chatId, startMembershipHost } from "./WorkspaceMembershipHost.ts";
 
 void test(

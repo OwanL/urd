@@ -3,7 +3,7 @@ import test, { describe, type TestContext } from "node:test";
 import type { SubagentCall } from "../../../../../src/sessions/SubagentCall.ts";
 import { deferred } from "../../../../support/Deferred.ts";
 import { viteBrowserFixture } from "../../../../support/ViteBrowserFixture.ts";
-import { afterPaint } from "../../TranscriptFrames.ts";
+import { afterPaint } from "../../../../support/AfterPaint.ts";
 
 const fixture = viteBrowserFixture("SubagentTitleFixture");
 const callUrl = "**/api/sessions/parent/subagents/by-call/request/call";

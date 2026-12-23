@@ -1,11 +1,11 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
-import "../../../../src/base.css";
-import { ProviderClient } from "../../../../src/providers/ProviderClient.ts";
-import { ModelPicker } from "../../../../src/providers/models/ModelPicker.tsx";
-import { useModelOptions } from "../../../../src/providers/models/useModelOptions.ts";
-import { ProviderSettings } from "../../../../src/providers/settings/ProviderSettings.tsx";
-import { useProviderSettings } from "../../../../src/providers/settings/useProviderSettings.ts";
+import "../../../src/base.css";
+import { ProviderClient } from "../../../src/providers/ProviderClient.ts";
+import { ModelPicker } from "../../../src/providers/models/ModelPicker.tsx";
+import { useModelOptions } from "../../../src/providers/models/useModelOptions.ts";
+import { ProviderSettings } from "../../../src/providers/settings/ProviderSettings.tsx";
+import { useProviderSettings } from "../../../src/providers/settings/useProviderSettings.ts";
 
 const client = new ProviderClient(new URL(location.href));
 const refreshPreferences = async () => {};

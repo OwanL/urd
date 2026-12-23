@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { viteBrowserFixture } from "../../../support/ViteBrowserFixture.ts";
-import { afterPaint, assertStableRows, recordTranscriptFrames } from "../TranscriptFrames.ts";
+import { afterPaint } from "../../../support/AfterPaint.ts";
+import { assertStableRows, recordTranscriptFrames } from "../TranscriptFrames.ts";
 
 const fixture = viteBrowserFixture("TranscriptViewportFixture");
 

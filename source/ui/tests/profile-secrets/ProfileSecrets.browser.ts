@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
-import { deferred } from "../providers/settings/ProviderSettingsFixtures.ts";
+import { deferred } from "../support/Deferred.ts";
 const settings = viteBrowserFixture("ProviderCatalogFixture");
 const setup = viteBrowserFixture("SetupDirectoryFixture");
 const available = { state: "available", message: null };

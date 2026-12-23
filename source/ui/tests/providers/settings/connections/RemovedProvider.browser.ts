@@ -14,7 +14,7 @@ import {
   sessionId,
 } from "../../../workspace/commands/WorkspaceCommandsFixture.ts";
 
-const fixture = viteBrowserFixture("IdleWorkspaceFixture");
+const fixture = viteBrowserFixture("WorkspaceSessionFixture");
 
 void test("a removed connection cannot send until its same-label replacement is selected", async (t) => {
   const page = await fixture.newPage(t);

@@ -8,11 +8,8 @@ import type { TranscriptWatch } from "../../src/sessions/transcript/TranscriptPr
 import { emptyWorkspace, encodeWorkspace } from "../../src/workspace/WorkspaceState.ts";
 import { chromiumFixture } from "../support/ChromiumFixture.ts";
 import { deferred } from "../support/Deferred.ts";
-import {
-  afterPaint,
-  transcriptPort,
-  visibleTranscriptText,
-} from "./transcript/TranscriptFrames.ts";
+import { afterPaint } from "../support/AfterPaint.ts";
+import { transcriptPort, visibleTranscriptText } from "./transcript/TranscriptFrames.ts";
 import {
   startTranscriptHost,
   transcriptHostFixture,

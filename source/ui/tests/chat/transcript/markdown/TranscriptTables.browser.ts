@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { chromiumFixture } from "../../../support/ChromiumFixture.ts";
-import { afterPaint, transcriptPort } from "../TranscriptFrames.ts";
+import { afterPaint } from "../../../support/AfterPaint.ts";
+import { transcriptPort } from "../TranscriptFrames.ts";
 import { transcriptHostFixture, waitForRun } from "../TranscriptHost.ts";
 
 const chromium = chromiumFixture();

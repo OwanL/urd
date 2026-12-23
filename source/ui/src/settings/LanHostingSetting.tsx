@@ -155,8 +155,8 @@ export function LanHostingSetting() {
         </button>
       </div>
       <p id={disclaimerId}>
-        Only enable on a trusted network. Devices on this network can use Urd without signing in.
-        This setting stays on after restart.
+        Only enable on a trusted network. Anyone on it can use Urd, including saved browser logins,
+        without signing in. This setting stays on after restart.
       </p>
       {pending && <p role="status">Updating…</p>}
       {error && (

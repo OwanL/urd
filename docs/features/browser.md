@@ -99,19 +99,24 @@ controls still apply. This is one-way sound, not microphone access or recording.
 
 ## Saved logins
 
-The local Windows browser viewer offers **Save login?** after you submit a recognized sign-in
+The browser viewer offers **Save login?** after you submit a recognized sign-in
 form that has no saved login. The prompt names the site where you submitted the form, even
 if the page has redirected. Click a matching credential field on a site with a saved login to see
 **Use saved login?**. Filling does not submit the form. The key menu also supports manual
 save, fill and forget. Urd skips cross-origin, ambiguous and explicitly marked new-password
 forms; sites that sign in without submitting an HTML form may need a manual save.
 
-Windows Credential Manager holds one login per exact HTTPS origin and Urd data folder. It stays
-with the current Windows account on this computer, outside the portable folder. Agents can use
-`browser` with `action: fill_saved_login` and the exact site `origin` to sign in when the task
-calls for it. The action fills without submitting or returning credentials. Once filled, the
-page can read the values, just as if they had been typed. Urd does not have a saved-password
-store on Linux. An interactive sign-in can still persist in the Chromium profile.
+Urd stores one login per exact HTTPS origin and profile on the host. On Linux, the
+[profile key](profile-secrets.md) encrypts the username and password in `urd.sqlite`. If the
+key is unavailable, saved logins stay unavailable until credential storage recovers. Windows
+continues to use Windows Credential Manager under the current account, outside the portable
+folder. A site's session cookies are separate from its saved password.
+
+Local and LAN viewers share the same login controls. **Anyone with access to the LAN viewer
+can save, use or forget logins.** LAN access is plain HTTP without sign-in. Enable it only on
+a trusted network. Agents can use `browser` with `action: fill_saved_login` and the exact site
+`origin` when the task calls for sign-in. Filling does not submit the form or return credentials
+to the caller. Once filled, the page can read the values, just as if they had been typed.
 
 ## Agent tool
 

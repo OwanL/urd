@@ -7,6 +7,7 @@ using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
 using Urd.Core.Security;
 using Urd.Core.Storage;
+using Urd.Core.Tools;
 using Urd.Server;
 using Xunit;
 using static Urd.Backend.Tests.Support.TestAsync;
@@ -285,7 +286,8 @@ public sealed class ProfileSecretsLifecycleTests {
     var vault = new FakeVault();
     byte[]? master = null;
     var requested = new SystemdProfileCredential(true, "test.service", () => master?.ToArray());
-    byte[] ciphertext;
+    const string site = "https://login.example.test";
+    var login = new BrowserLogin("synthetic-user", "synthetic-password");
     using (var secrets = new ProfileSecrets(vault, Root(database), systemd: requested)) {
       using UrdStore store = OpenCurrentProfile(database, secrets);
       secrets.Start(store.ProfileSecrets);
@@ -297,7 +299,7 @@ public sealed class ProfileSecretsLifecycleTests {
       await secrets.WhenAvailable.WaitAsync(TestTimeout);
       Assert.Equal(ProfileKeyBackend.SystemdCredentialV1, store.ProfileSecrets.ReadKeyBinding()!.Backend);
       Assert.Contains("systemd service credential", secrets.Status.Message, StringComparison.Ordinal);
-      ciphertext = secrets.Protect([42], Purpose);
+      store.BrowserLogins.Save(site, login);
     }
 
     byte[] original = master;
@@ -308,12 +310,13 @@ public sealed class ProfileSecretsLifecycleTests {
     restarted.Start(reopened.ProfileSecrets);
     await WaitForStatusAsync(restarted, ProfileSecretsState.InvalidData);
     Assert.Null(restarted.Status.SetupCommand);
+    Assert.False(reopened.BrowserLogins.IsAvailable);
     master = original;
     restarted.Retry();
     await restarted.WhenAvailable.WaitAsync(TestTimeout);
     master = null;
     Assert.Equal(restarted.Status, restarted.Retry());
-    Assert.Equal(new byte[] { 42 }, restarted.Unprotect(ciphertext, Purpose));
+    Assert.Equal(login, reopened.BrowserLogins.Read(site));
     Assert.Empty(vault.Writes);
     Assert.Empty(vault.Reads);
   }

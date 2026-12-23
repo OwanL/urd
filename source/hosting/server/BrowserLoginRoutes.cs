@@ -6,18 +6,14 @@ using Urd.Core.Tools;
 namespace Urd.Server;
 
 internal static class BrowserLoginRoutes {
-  internal static void MapBrowserLogins(this IEndpointRouteBuilder app, SessionManager sessions,
-      Func<Uri?>? viewerOrigin, IBrowserLoginStore? store, BrowserLoginPrompts? prompts) {
-    BrowserLoginFill? fill = store is null ? null : new BrowserLoginFill(store);
+  internal static void MapBrowserLogins(this IEndpointRouteBuilder app, SessionManager sessions, BrowserLogins logins) {
     app.MapPost("/api/sessions/{primaryId:guid}/browser/{pageId:guid}/login", (HttpContext http, Guid primaryId, Guid pageId) =>
-        ChangeAsync(http, sessions, primaryId, pageId, viewerOrigin?.Invoke(), store, fill, prompts));
+        ChangeAsync(http, sessions, primaryId, pageId, logins));
   }
 
   private static async Task<IResult> ChangeAsync(HttpContext http, SessionManager sessions, Guid primaryId, Guid pageId,
-      Uri? viewerOrigin, IBrowserLoginStore? store, BrowserLoginFill? fill, BrowserLoginPrompts? prompts) {
-    if (!LanHostingRoutes.IsLocal(http, viewerOrigin))
-      return Results.StatusCode(StatusCodes.Status403Forbidden);
-    if (store is null || fill is null || sessions.BrowserHost is not { } host)
+      BrowserLogins logins) {
+    if (sessions.BrowserHost is not { } host)
       return Results.NotFound();
     CancellationToken cancellation = http.RequestAborted;
     IReadOnlyList<Guid>? owners = await sessions.BrowserViewerOwnersAsync(primaryId, cancellation);
@@ -38,10 +34,13 @@ internal static class BrowserLoginRoutes {
       return Results.BadRequest();
 
     cancellation.ThrowIfCancellationRequested();
+    if (!logins.IsAvailable)
+      return Status("unavailable");
+    BrowserLoginPrompts prompts = logins.Prompts;
     try {
       if (request.Action is "save-prompt" or "dismiss-prompt") {
         // The approved offer identifies the form's origin, even after sign-in redirects the tab.
-        if (request.PromptId is not { } promptId || prompts is null)
+        if (request.PromptId is not { } promptId)
           return Results.BadRequest();
         if (request.Action == "save-prompt")
           return Status(prompts.Save(page.Page, promptId, origin));
@@ -52,26 +51,15 @@ internal static class BrowserLoginRoutes {
       if (BrowserInteraction.For(page.Page).PendingDialog is not null)
         return Status("unavailable");
       if (request.Action is "fill" or "forget")
-        prompts?.DismissFill(page.Page, origin);
+        prompts.DismissFill(page.Page, origin);
       return Status(request.Action switch {
-        "save" => await SaveAsync(store, page.Page, origin, cancellation),
-        "fill" => await fill.FillAsync(page.Page, origin, cancellation),
-        _ => store.Forget(origin) ? "forgotten" : "not-saved"
+        "save" => await logins.SaveAsync(page.Page, origin, cancellation),
+        "fill" => await logins.FillAsync(page.Page, origin, cancellation),
+        _ => logins.Forget(origin)
       });
-    } catch (Exception error) when (BrowserLoginFill.IsUnavailable(error)) {
+    } catch (Exception error) when (BrowserLogins.IsUnavailable(error)) {
       return Status("unavailable");
     }
-  }
-
-  private static async Task<string> SaveAsync(IBrowserLoginStore store, IPage page, string origin, CancellationToken cancellation) {
-    BrowserLoginRead login = await BrowserLoginForm.ReadAsync(page, origin, cancellation);
-    if (login.Status != "saved")
-      return login.Status;
-    if (login is not { Username: { } username, Password: { } password })
-      return "unavailable";
-    cancellation.ThrowIfCancellationRequested();
-    store.Save(origin, new BrowserLogin(username, password));
-    return "saved";
   }
 
   private static IResult Status(string status) => Results.Ok(new { status });

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
+using Urd.Core.Tools;
 
 namespace Urd.Server;
 
@@ -11,7 +12,7 @@ internal sealed class WindowsBrowserLoginStore : IBrowserLoginStore {
   private const int GenericCredential = 1;
   private const int PersistLocalMachine = 2;
   private const int NotFound = 1168;
-  private const int MaxPasswordBytes = 2560;
+  private const int MaxPasswordBytes = BrowserLogin.MaximumPasswordLength * sizeof(char);
   private readonly string profileHash;
 
   internal WindowsBrowserLoginStore(string dataRoot) {
@@ -22,6 +23,8 @@ internal sealed class WindowsBrowserLoginStore : IBrowserLoginStore {
     string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataRoot)).ToUpperInvariant();
     profileHash = Hash(path);
   }
+
+  public bool IsAvailable => true;
 
   public BrowserLogin? Read(string origin) {
     string target = Target(origin);
@@ -51,12 +54,7 @@ internal sealed class WindowsBrowserLoginStore : IBrowserLoginStore {
   public void Save(string origin, BrowserLogin login) {
     string target = Target(origin);
     ArgumentNullException.ThrowIfNull(login);
-    ArgumentNullException.ThrowIfNull(login.Username);
-    ArgumentNullException.ThrowIfNull(login.Password);
-    if (login.Username.Length > 512 || login.Username.Contains('\0'))
-      throw new ArgumentException("Browser login username is invalid.", nameof(login));
-    if (login.Password.Length > MaxPasswordBytes / 2)
-      throw new ArgumentException("Browser login password is too long.", nameof(login));
+    login.Validate();
 
     byte[] password = MemoryMarshal.AsBytes(login.Password.AsSpan()).ToArray();
     IntPtr blob = IntPtr.Zero;

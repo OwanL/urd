@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using Urd.Backend.Tests.Support;
+using Urd.Core.Security;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.Tools;
@@ -42,7 +43,7 @@ public sealed class BrowserViewerRoutesTests {
       using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
       Assert.Equal(2, body.RootElement.EnumerateObject().Count());
       Assert.Empty(body.RootElement.GetProperty("pages").EnumerateArray());
-      Assert.Equal(OperatingSystem.IsWindows(), body.RootElement.GetProperty("savedLogins").GetBoolean());
+      Assert.True(body.RootElement.GetProperty("savedLogins").GetBoolean());
     }
     foreach (Guid id in new[] { child, Guid.NewGuid() }) {
       using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, $"/api/sessions/{id:D}/browser");
@@ -53,6 +54,21 @@ public sealed class BrowserViewerRoutesTests {
         $"/api/sessions/{primary:D}/browser", marker: false);
     Assert.Equal(HttpStatusCode.Forbidden, unmarked.StatusCode);
     AssertPrivateResponse(unmarked);
+  }
+
+  [Fact]
+  public async Task UnavailableProfileKeyDisablesOnlyProfileBackedLogins() {
+    using var database = new TemporaryDatabase();
+    Guid primary;
+    using (UrdStore store = TestStore.Open(database))
+      primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database),
+        testProfileProtector: UnavailableProfileSecretProtector.Instance);
+    await server.WaitForReadyAsync();
+    using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, $"/api/sessions/{primary:D}/browser");
+    response.EnsureSuccessStatusCode();
+    using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    Assert.Equal(OperatingSystem.IsWindows(), body.RootElement.GetProperty("savedLogins").GetBoolean());
   }
 
   [Fact]

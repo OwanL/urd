@@ -4,8 +4,9 @@ By default, Urd uses Latchkey's native OS vault backend to hold a random encrypt
 profile: Windows Credential Manager, macOS Keychain, or Linux Secret Service. An administrator
 can explicitly configure [a systemd service credential](#headless-linux-system-service) for an
 unbound Linux profile. There is no plaintext fallback. The profile key protects provider
-credentials in SQLite, Urd's browser session-cookie sidecar, and new MCP credential payloads.
-Authenticated MCP and saved browser password filling remain Windows-only.
+credentials in SQLite, Urd's browser session-cookie sidecar, [saved browser logins](browser.md#saved-logins)
+on Linux, and new MCP credential payloads. Windows keeps saved browser logins in Windows
+Credential Manager. Authenticated MCP remains Windows-only.
 
 This protects stored credential values, not the entire profile. Connection names, account
 registration metadata, model catalogs and chat history are not encrypted by this feature.
@@ -115,9 +116,11 @@ read never causes key replacement. This matters on Linux: a locked Secret Servic
 produce the same null result as a missing item.
 
 Encrypted payloads use .NET AES-GCM with a fresh nonce, a versioned envelope and authenticated
-profile/purpose context. Provider and MCP purposes also include the record identity. The
-binding is independent of the installation path, so ordinary upgrades and restarts reuse the
-same key.
+profile/purpose context. Provider and MCP purposes also include the record identity. For
+browser logins, the SHA-256 digest of the exact HTTPS origin is both the lookup key and part
+of the authenticated purpose. The digest does not hide which sites have saved logins from
+someone who guesses the origins. The binding is independent of the installation path, so
+ordinary upgrades and restarts reuse the same key.
 
 ## Migration and recovery limits
 

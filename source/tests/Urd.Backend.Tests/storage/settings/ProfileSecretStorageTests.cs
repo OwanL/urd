@@ -13,6 +13,37 @@ public sealed class ProfileSecretStorageTests {
   private const string LegacyJson = """{"ApiKey":"synthetic-legacy","Scopes":[]}""";
 
   [Fact]
+  public void Schema76UpgradeCanRetryWithoutLosingDataAndProtectsUnboundBrowserLogins() {
+    using var database = new TemporaryDatabase();
+    ProviderConnection connection = Connection(AuthenticationMethod.None);
+    database.Seed(store => store.Providers.Add(connection));
+    database.RecreateSchema(76, "CREATE VIEW browser_logins AS SELECT 1;");
+    database.AssertMigrationFails(76, "browser_logins");
+    Assert.Equal("view", database.SchemaObjectType("browser_logins"));
+    database.Execute("DROP VIEW browser_logins;");
+
+    using (UrdStore upgraded = database.OpenCurrent()) {
+      Assert.Equal(connection, upgraded.Providers.GetMetadata(connection.Id).Connection);
+      Assert.False(upgraded.ProfileSecrets.HasProtectedSecrets());
+      Assert.Contains("STRICT, WITHOUT ROWID", database.SchemaSql("browser_logins"), StringComparison.Ordinal);
+      database.Execute("INSERT INTO browser_logins (origin_hash, credentials_protected) VALUES (randomblob(32), x'01');");
+      Assert.True(upgraded.ProfileSecrets.HasProtectedSecrets());
+      Assert.Equal(ProfileSecretFailure.MissingKey, Assert.Throws<ProfileSecretException>(() =>
+          upgraded.ProfileSecrets.BindKey(Binding())).Failure);
+      Assert.Null(upgraded.ProfileSecrets.ReadKeyBinding());
+      database.AssertConstraintsReject(
+          "INSERT INTO browser_logins (origin_hash, credentials_protected) VALUES (zeroblob(31), x'01');",
+          "INSERT INTO browser_logins (origin_hash, credentials_protected) VALUES (zeroblob(32), x'');",
+          "INSERT INTO browser_logins (origin_hash, credentials_protected) VALUES (zeroblob(32), randomblob(16385));");
+    }
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.True(reopened.ProfileSecrets.HasProtectedSecrets());
+    Assert.Equal(1L, database.Scalar("SELECT count(*) FROM browser_logins;")); // raw-sql: ciphertext survives reopening without a binding
+    Assert.Equal(connection, reopened.Providers.GetMetadata(connection.Id).Connection);
+  }
+
+  [Fact]
   public void Schema70UpgradeCanRetryWithoutLosingLegacyData() {
     using var database = new TemporaryDatabase();
     ProviderConnection connection = Connection(AuthenticationMethod.ApiKey);

@@ -199,7 +199,8 @@ ignored.
 
 An opt-in LAN listener binds available private IPv4 addresses separately. It accepts private
 IPv4 peers and a matching bound Host. LAN access is plain HTTP without sign-in; use it only on a
-trusted network. `/api/hosting/lan` reports and changes the listener preference through the
+trusted network. Both listeners share the same browser pages, [saved logins](../features/browser.md#saved-logins)
+and prompts. `/api/hosting/lan` reports and changes the listener preference through the
 loopback origin. A failed automatic restore leaves the server local and reports the failure
 without clearing the saved choice.
 

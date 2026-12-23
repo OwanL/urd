@@ -27,7 +27,7 @@ internal sealed class BrowserLoginPrompts(IBrowserLoginStore store) {
   internal string Save(IPage page, Guid id, string origin) {
     if (!pages.TryGetValue(page, out PagePrompts? prompts) || prompts.Take(id, origin, saveOnly: true)?.Login is not { } login)
       return "prompt-expired";
-    if (store.Read(origin) is not null)
+    if (store.Contains(origin))
       return "unavailable";
     store.Save(origin, login);
     return "saved";
@@ -108,7 +108,7 @@ internal sealed class BrowserLoginPrompts(IBrowserLoginStore store) {
       bool submit = observed.Kind == "submit";
       DateTimeOffset now = DateTimeOffset.UtcNow;
       lock (gate) {
-        if (closed || watchers == 0)
+        if (closed || watchers == 0 || !store.IsAvailable)
           return;
         ref DateTimeOffset lastOffer = ref (submit ? ref lastSubmit : ref lastFocus);
         if (now - lastOffer < MinimumOfferInterval)
@@ -118,8 +118,8 @@ internal sealed class BrowserLoginPrompts(IBrowserLoginStore store) {
 
       bool saved;
       try {
-        saved = store.Read(observed.Origin) is not null;
-      } catch (Exception error) when (BrowserLoginFill.IsUnavailable(error)) {
+        saved = store.Contains(observed.Origin);
+      } catch (Exception error) when (BrowserLogins.IsUnavailable(error)) {
         return;
       }
       if (submit && saved) {

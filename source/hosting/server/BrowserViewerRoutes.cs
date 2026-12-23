@@ -9,24 +9,21 @@ namespace Urd.Server;
 internal static class BrowserViewerRoutes {
   private static readonly TimeSpan TitleTimeout = TimeSpan.FromSeconds(2);
 
-  internal static void MapBrowserViewer(this IEndpointRouteBuilder app, SessionManager sessions, Func<Uri?>? origin = null,
-      IBrowserLoginStore? logins = null) {
-    BrowserLoginPrompts? loginPrompts = logins is null ? null : new BrowserLoginPrompts(logins);
-    app.MapBrowserLogins(sessions, origin, logins, loginPrompts);
+  internal static void MapBrowserViewer(this IEndpointRouteBuilder app, SessionManager sessions, BrowserLogins? logins = null) {
+    if (logins is not null)
+      app.MapBrowserLogins(sessions, logins);
     app.MapGet("/api/sessions/{primaryId:guid}/browser", (HttpContext http, Guid primaryId) =>
-        ListAsync(http, sessions, primaryId, origin?.Invoke(), loginPrompts));
+        ListAsync(http, sessions, primaryId, logins));
     app.MapGet("/browser-view/{primaryId:guid}/{pageId:guid}", (HttpContext http, Guid primaryId, Guid pageId) =>
-        ViewAsync(http, sessions, primaryId, pageId, origin?.Invoke(), loginPrompts));
+        ViewAsync(http, sessions, primaryId, pageId, logins?.Prompts));
   }
 
-  private static async Task<IResult> ListAsync(HttpContext http, SessionManager sessions, Guid primaryId, Uri? origin,
-      BrowserLoginPrompts? loginPrompts) {
+  private static async Task<IResult> ListAsync(HttpContext http, SessionManager sessions, Guid primaryId, BrowserLogins? logins) {
     IReadOnlyList<Guid>? owners = await sessions.BrowserViewerOwnersAsync(primaryId, http.RequestAborted);
     if (owners is null)
       return Results.NotFound();
     BrowserHost? host = sessions.BrowserHost;
-    bool local = LanHostingRoutes.IsLocal(http, origin);
-    bool savedLogins = local && host is not null && loginPrompts is not null;
+    bool savedLogins = host is not null && logins is { IsAvailable: true };
     if (host is null)
       return Results.Ok(new { pages = Array.Empty<BrowserPageDto>(), savedLogins });
 
@@ -35,7 +32,7 @@ internal static class BrowserViewerRoutes {
       return host.Pages.List(owner).Select(page => (Page: page, Active: page.Id == selected));
     }).ToArray();
     BrowserPageDto?[] details = await Task.WhenAll(pages.Select(item =>
-        DescribeAsync(host, item.Page, item.Active, local ? loginPrompts : null, http.RequestAborted)));
+        DescribeAsync(host, item.Page, item.Active, logins?.Prompts, http.RequestAborted)));
     return Results.Ok(new { pages = details.OfType<BrowserPageDto>().ToArray(), savedLogins });
   }
 
@@ -58,7 +55,7 @@ internal static class BrowserViewerRoutes {
     }
   }
 
-  private static async Task ViewAsync(HttpContext http, SessionManager sessions, Guid primaryId, Guid pageId, Uri? origin,
+  private static async Task ViewAsync(HttpContext http, SessionManager sessions, Guid primaryId, Guid pageId,
       BrowserLoginPrompts? loginPrompts) {
     if (!http.WebSockets.IsWebSocketRequest) {
       http.Response.StatusCode = StatusCodes.Status400BadRequest;
@@ -73,7 +70,7 @@ internal static class BrowserViewerRoutes {
       return;
     }
     using WebSocket socket = await http.WebSockets.AcceptWebSocketAsync();
-    using IDisposable? watching = loginPrompts is not null && LanHostingRoutes.IsLocal(http, origin)
+    using IDisposable? watching = loginPrompts is not null
         ? await loginPrompts.WatchAsync(page.Page, () => host!.NotifyChanged(page.OwnerId), http.RequestAborted) : null;
     await BrowserViewerStreams.Shared.RunAsync(host!, page.OwnerId, page, socket, http.RequestAborted);
   }

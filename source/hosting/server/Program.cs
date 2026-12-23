@@ -173,8 +173,9 @@ internal static class Program {
         ReportToolRejection = diagnostics.Report,
         DispatchFailed = failure => errorLog.Write("prompt-dispatch-uncertain", failure)
       };
-      IBrowserLoginStore? logins = OperatingSystem.IsWindows() ? new WindowsBrowserLoginStore(options.DataRoot) : null;
-      manager.ConfigureBrowser(options.DataRoot, logins is null ? null : new BrowserLoginFill(logins), profileSecrets);
+      var logins = new BrowserLogins(OperatingSystem.IsWindows()
+          ? new WindowsBrowserLoginStore(options.DataRoot) : store.BrowserLogins);
+      manager.ConfigureBrowser(options.DataRoot, logins, profileSecrets);
       sessionMetrics = new SessionMetricsPublisher(store.Snapshots.ReadMetricsBatch, store.Usage.ReadLifetimeTotals,
           (session, cancellation) => session.ReadMetricsAsync(cancellation), id => store.ReadUsage(id, detail: false),
           (id, failure) => errorLog.Write("session-metrics-read", new { session = id, error = failure.GetType().Name }));
@@ -209,7 +210,7 @@ internal static class Program {
         try {
           mcpPause = mcp.PauseAgentToolsForLan();
           lanApp = CreateApplication(available, origin.Port, manager, providers, eventHub,
-              preferences, store, () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, buildManagement, lan: true);
+              preferences, store, () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, buildManagement, lan: true, logins);
           lanApp.MapProfileSecrets(profileSecrets, readOnly: true);
           await lanApp.StartAsync(stopping);
           return new LanListener(lanApp, mcpPause);
@@ -338,7 +339,7 @@ internal static class Program {
   private static WebApplication CreateApplication(IReadOnlyList<IPAddress> addresses, int port, SessionManager manager,
       ProviderManager providers, SessionEventHub eventHub, PreferenceManager preferences, UrdStore store,
       Func<Uri?> servedOrigin, LanAccess lanAccess, ServerErrorLog errorLog, BuildManagement buildManagement,
-      bool lan, IBrowserLoginStore? logins = null) {
+      bool lan, BrowserLogins logins) {
     // No default appsettings/environment/URL providers: Kestrel configuration can otherwise add listeners.
     WebApplicationBuilder builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions {
       ApplicationName = typeof(Program).Assembly.GetName().Name,
@@ -384,7 +385,7 @@ internal static class Program {
             ? Results.BadRequest() : Results.NoContent());
     app.MapSessions(manager);
     app.MapWorkspaceTabs(store, eventHub);
-    app.MapBrowserViewer(manager, servedOrigin, logins);
+    app.MapBrowserViewer(manager, logins);
     app.MapFiles();
     app.MapEvents(manager, eventHub);
     app.MapProviders(providers, preferences, store);

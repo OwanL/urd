@@ -91,7 +91,10 @@ export function useTabMotion({
 
   const reorder = pendingReorder.current;
   const committed = previous.current;
-  const moving = enabled && committed?.enabled && !dragging && !prefersReducedMotion();
+  // Selecting a chat (including cycling working sessions) is not a strip rearrangement.
+  const switching = committed?.activeId !== activeId && committed?.layout === layout;
+  const moving =
+    enabled && committed?.enabled && !switching && !dragging && !prefersReducedMotion();
   const workingChanged =
     !!committed && (committed.working !== working || committed.attached !== attached);
   const workingIds = new Set(working.split(","));
@@ -445,5 +448,5 @@ export function useTabMotion({
     }
   });
 
-  return { cancelMotion, captureReorder };
+  return { cancelMotion, captureReorder, animateChanges: moving };
 }

@@ -565,7 +565,6 @@ export function ChatTabs({
         key={id}
         data-tab-id={id}
         data-tab-group={arrangementGroup(tab)}
-        data-opening={openingHere || undefined}
         class={`chat-tab ${id === activeId ? "is-active" : ""} ${drag.draggedId === id ? "is-dragging" : ""} ${completed ? "has-unread" : ""} ${context?.id === id ? "is-context-target" : ""} ${pinned ? "is-pinned" : ""}`}
         onPointerEnter={!questionLabel ? hoverAgents : undefined}
         onPointerLeave={hoverAgents && !questionLabel ? subagents.leave : undefined}
@@ -670,6 +669,7 @@ export function ChatTabs({
   return (
     <div
       class={`chat-tab-bar${compact ? " is-compact" : ""}${launcherVisible ? " has-working-sessions" : ""}${attachedTab ? " has-working-tab" : ""}`}
+      data-animate={motion.animateChanges || undefined}
     >
       <div class="working-sessions-anchor">
         <WorkingSessionsMenu
@@ -698,7 +698,6 @@ export function ChatTabs({
       <div
         ref={tabList}
         class="chat-tab-list"
-        data-opening={(compact && openingIndex < 0 && !!openingId) || undefined}
         onPointerDownCapture={drag.resetClick}
         onClickCapture={drag.suppressClick}
         onKeyDown={navigateTabs}

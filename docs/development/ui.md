@@ -40,8 +40,9 @@ and detailed content is fetched on demand.
   only the primary chat can send, stop work or open model/reasoning pickers. Use the shared context
   severity: warning at 70%, critical at 85%, and no severity without a known capacity.
 - Host-shared tab order and pins are separate from browser-local active selection, drafts and
-  reading position. A tab change must keep the old transcript and composer together until the
-  destination window is ready; see [transcript architecture](../architecture/transcript.md).
+  reading position. Selecting an open tab switches the pane and composer immediately. Show cached
+  messages while refreshing, but gate commands on confirmed session facts; see
+  [transcript architecture](../architecture/transcript.md).
 
 For [inline editing](../features/transcript.md#work-and-replies), keep the edit draft separate
 from the composer and virtualized rows. Opening the editor doesn't stop work. A held Enter

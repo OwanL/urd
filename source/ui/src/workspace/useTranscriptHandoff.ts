@@ -12,7 +12,7 @@ export function conversationId(conversation: Conversation | null): string | null
   return conversation?.path.at(-1)?.id ?? conversation?.rootId ?? null;
 }
 
-// Navigation owns selection intent. The transcript pane owns when it can be revealed.
+// Tab selection is immediate. Inspections and draft promotions wait for a measured pane.
 export function useTranscriptHandoff(
   sync: TranscriptSync,
   selected: Conversation | null,
@@ -43,16 +43,18 @@ export function useTranscriptHandoff(
     [sync, stream, registered, visibleId, paused, visible],
   );
   const begin = useCallback(
-    (conversation: Conversation) => {
+    (conversation: Conversation, source?: "breadcrumb") => {
       const id = conversationId(conversation)!;
-      if (conversationId(wanted.current) === id) {
-        // Reselecting a failed destination retries it without disturbing the visible pane.
-        if (id !== visibleId && sync.read(id).error) sync.retry(id);
-        return;
+      if (conversationId(wanted.current) !== id) {
+        // Start against the still-visible pane, before the destination mounts.
+        wanted.current = conversation;
+        watch(conversation);
+      } else if (id !== visibleId && sync.read(id).error) {
+        sync.retry(id);
       }
-      // Start against the still-visible pane, before the destination mounts.
-      wanted.current = conversation;
-      watch(conversation);
+      // Switch the composer with the tab. Cached rows can display while the watch refreshes.
+      if (id !== visibleId && !conversation.path.length && source !== "breadcrumb")
+        setApplied(conversation);
     },
     [sync, visibleId, watch],
   );

@@ -62,10 +62,12 @@ require a fresh bounded watch. Slow subscribers reset rather than consuming a re
 
 ### Switching and scrolling
 
-A tab change or subagent inspection is a held switch: the previously applied pane, selected tab and
-composer target stay together until the destination viewport is measured and ready. This is distinct
-from local scrolling. The displayed pane scrolls in its native scrollport while a distant window is
-sought; its scrollbar represents a contiguous measured stretch, not the entire conversation. The
+Selecting an open chat switches the tab, pane and composer together without waiting for a watch
+response. A cold pane starts without messages. Subagent inspection and promotion of a new draft
+still hold the previous view until the destination viewport is measured and current.
+
+The displayed pane scrolls in its native scrollport while a distant window is sought; its
+scrollbar represents a contiguous measured stretch, not the entire conversation. The
 browser mounts a bounded row band and retains bounded height/source-anchor measurements for trimmed
 rows. Width, font, fold or history changes can invalidate those measurements. Source identity,
 UTF-8 offset and pixel offset preserve the reading point; browser scroll anchoring is disabled so the
@@ -107,11 +109,11 @@ requests coverage toward its measured shortfall, up to a separate 192-block safe
 that cannot fit the byte or memory budgets reports a limit instead of publishing a clipped board as
 complete, while keeping any usable board already on screen.
 
-On revisit the browser can measure a cached board at its saved anchor while awaiting the current
-watch. Keep it hidden: even a previously complete tail can have changed while away. The browser
-advertises up to 96 exact block IDs and stamps; the publisher sends bodies only for misses. If the
-watch confirms the measured board, reveal it without another layout pass. Otherwise measure the
-replacement before switching. A cached board alone cannot enable current-only actions or settle
+On a tab revisit the browser shows a cached board at its saved anchor while refreshing the watch.
+A previously complete tail may move as newer messages arrive. The browser advertises up to 96
+exact block IDs and stamps; the publisher sends bodies only for misses. If the watch confirms the
+measured board, reuse it without another layout pass. Otherwise measure the replacement before
+applying it. A cached board alone cannot enable current-only actions or settle
 input. A missing or invalid reference triggers one fresh watch without hints. Applied and in-flight
 block/height data share a 12 MiB estimate across the active board and at most three recent boards;
 hidden pages clear their watch and trim to 4 MiB. These are accounting limits, not resident-memory

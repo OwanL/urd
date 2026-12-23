@@ -529,9 +529,8 @@ void test("metadata can update an established transcript but cannot replace its 
   }
 });
 
-void test("transcript draft updates preserve omitted and null values but apply empty multipart drafts", () => {
-  const { sync, frame, apply } = fixture();
-  const draft = (callId: string): ToolDraft => ({
+function draft(callId: string): ToolDraft {
+  return {
     session: "chat",
     boot: "boot",
     version: 1,
@@ -545,7 +544,25 @@ void test("transcript draft updates preserve omitted and null values but apply e
     argumentBytes: 1,
     head: "{",
     tail: "",
-  });
+  };
+}
+
+void test("a tool draft does not hide cached messages or confirm a revisited chat", (t) => {
+  const { sync, frame, apply } = fixture();
+  t.after(() => sync.select({ session: null, stream: null }));
+  sync.select({ session: "chat", stream: "stream" });
+  sync.receive("transcriptSnapshot", { ...board(frame(1), body(1)), drafts: [draft("tool")] }, 100);
+  const cached = apply("chat");
+  sync.select({ session: "other", stream: "stream" });
+  sync.select({ session: "chat", stream: "stream" });
+  assert.equal(sync.canApply("chat", cached), true);
+  sync.apply("chat", cached);
+  assert.equal(sync.read("chat").sessionFacts, "unconfirmed");
+  assert.equal(sync.read("chat").current, false);
+});
+
+void test("transcript draft updates preserve omitted and null values but apply empty multipart drafts", () => {
+  const { sync, frame, apply } = fixture();
   const first = draft("first");
   const second = draft("second");
   try {

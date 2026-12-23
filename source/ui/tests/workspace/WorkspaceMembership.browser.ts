@@ -49,7 +49,9 @@ void test(
     try {
       await page.locator(`#tab-${second}`).click();
       await started.promise;
-      assert.equal(await firstPane.isVisible(), true, "the old pane stays visible during handoff");
+      assert.equal(await firstPane.isVisible(), false);
+      assert.equal(await secondPane.isVisible(), true, "a cold tab opens before its first read");
+      assert.equal(await secondPane.locator("[data-transcript]").count(), 0);
       await page.getByRole("button", { name: "New chat" }).click();
       await newChat.waitFor();
       cancelled = true;
@@ -69,25 +71,16 @@ void test(
       cancelled = false;
       await page.locator(`#tab-${second}`).click();
       await started.promise;
-      const candidate = page.locator(`.transcript-chat-candidate[data-chat-session="${second}"]`);
-      await candidate.waitFor({ state: "attached" });
-      const geometry = await candidate.evaluate((element) => ({
-        width: element.getBoundingClientRect().width,
-        height: element.getBoundingClientRect().height,
-        visibility: getComputedStyle(element).visibility,
-        inert: element.hasAttribute("inert"),
-      }));
-      assert.ok(geometry.width > 0 && geometry.height > 0);
-      assert.equal(geometry.visibility, "hidden");
-      assert.equal(geometry.inert, true);
+      assert.equal(await newChat.isVisible(), false);
+      await secondPane.getByRole("textbox", { name: "Message" }).fill("Keep this draft");
       gate.resolve();
-      await secondPane.waitFor();
+      await secondPane.locator("[data-transcript]").waitFor();
     } finally {
       gate.resolve();
     }
 
     const composer = page.getByRole("textbox", { name: "Message" });
-    await composer.fill("Keep this draft");
+    assert.equal(await composer.inputValue(), "Keep this draft");
     host.status(question, "waiting", true);
     await page.locator(`#tab-${question} .tab-question-marker`).waitFor();
     assert.deepEqual(
@@ -105,53 +98,70 @@ void test(
   },
 );
 
-void test("a cached chat stays hidden until its current scroll position is ready", async (t) => {
+void test("a tab shows cached messages and its draft before the current tail arrives", async (t) => {
   const first = chatId(1);
   const second = chatId(2);
   const host = await startMembershipHost(t, [first, second]);
   const { page, url } = await host.view(second);
   const firstPane = page.locator(`#chat-view[data-chat-session="${first}"]`);
   const secondPane = page.locator(`#chat-view[data-chat-session="${second}"]`);
-  const destination = page.locator(`[data-chat-session="${second}"] [data-transcript]`);
+  const destination = secondPane.locator("[data-transcript]");
+  const cached = destination.locator('[data-transcript-block="marker-3"]');
+  const composer = secondPane.getByRole("textbox", { name: "Message" });
+  const send = secondPane.getByRole("button", { name: "Send", exact: true });
+  const tab = page.locator(`#tab-${second}`);
+  host.transcriptSizes.set(second, 4);
   await page.goto(url);
-  await secondPane.waitFor();
+  await cached.waitFor();
+  await composer.fill("Second chat draft");
+  let refresh: Promise<void> | undefined;
+  await page.route("**/api/events/*/transcript", async (route) => {
+    if ((route.request().postDataJSON() as { session?: string }).session === second) await refresh;
+    await route.continue();
+  });
 
   // First confirm the exact cached window, then return after the chat grew offscreen.
-  for (const size of [0, 4, 40]) {
+  for (const size of [4, 40]) {
     await page.locator(`#tab-${first}`).click();
-    await firstPane.waitFor();
+    await firstPane.locator("[data-transcript]").waitFor();
     host.transcriptSizes.set(second, size);
     const gate = deferred<void>();
-    await page.route(
-      "**/api/events/*/transcript",
-      async (route) => {
-        await gate.promise;
-        await route.continue();
-      },
-      { times: 1 },
-    );
+    refresh = gate.promise;
     try {
-      await page.locator(`#tab-${second}`).click();
-      await destination.waitFor({ state: "attached" });
-      await afterPaint(page);
-      assert.equal(await firstPane.isVisible(), true, "measuring cached rows must not reveal them");
-      assert.equal(await destination.isVisible(), false);
-      assert.equal(await page.locator(`#tab-${second}`).getAttribute("aria-busy"), "true");
+      const firstFrame = await tab.evaluate(async (button: HTMLButtonElement) => {
+        button.click();
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        const slot = button.closest(".chat-tab")!;
+        return {
+          selected: button.getAttribute("aria-selected"),
+          messages: !!document.querySelector("#chat-view [data-transcript]"),
+          line: getComputedStyle(slot, "::after").content,
+          animations: slot.getAnimations().length,
+        };
+      });
+      assert.deepEqual(firstFrame, {
+        selected: "true",
+        messages: true,
+        line: "none",
+        animations: 0,
+      });
+      assert.equal(await firstPane.isVisible(), false);
+      assert.equal(await cached.isVisible(), true);
+      assert.equal(await composer.inputValue(), "Second chat draft");
+      assert.equal(await send.isDisabled(), true, "cached messages cannot authorize Send");
     } finally {
       gate.resolve();
     }
-    await secondPane.waitFor();
-    if (size) {
-      const position = await destination.evaluate((port) => {
-        const rows = port.querySelectorAll<HTMLElement>("[data-transcript-block]");
-        return {
-          last: rows[rows.length - 1]?.dataset.transcriptBlock,
-          gap: port.scrollHeight - port.clientHeight - port.scrollTop,
-        };
-      });
-      assert.equal(position.last, `marker-${size - 1}`);
-      assert.ok(Math.abs(position.gap) <= 1);
-    }
+    await send.and(page.locator(":enabled")).waitFor();
+    const position = await destination.evaluate((port) => {
+      const rows = port.querySelectorAll<HTMLElement>("[data-transcript-block]");
+      return {
+        last: rows[rows.length - 1]?.dataset.transcriptBlock,
+        gap: port.scrollHeight - port.clientHeight - port.scrollTop,
+      };
+    });
+    assert.equal(position.last, `marker-${size - 1}`);
+    assert.ok(Math.abs(position.gap) <= 1);
   }
 });
 
@@ -656,6 +666,11 @@ void test("mobile cycles working sessions and keeps the next idle chat on close"
   await active.getByText("Chat 1").waitFor();
   await launcher.tap();
   await active.getByText("Chat 2").waitFor();
+  assert.equal(
+    await active.evaluate((tab) => tab.closest(".working-tab-slot")!.getAnimations().length),
+    0,
+    "the selected working tab must not expand from a sliver",
+  );
   await active.tap();
   await active.getByText("Chat 3").waitFor();
   await active.press("ArrowDown");

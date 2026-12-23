@@ -1,6 +1,6 @@
 # Transcript
 
-The transcript is the readable history of a chat. It opens at your saved reading position, or at the latest exchange. When switching chats, the existing transcript and composer stay together until the destination is ready. A failed read reports the problem and offers Retry when available. Large replies still render as Markdown, though formatting a new long reply can take longer.
+The transcript is the readable history of a chat. It opens at your saved reading position, or at the latest exchange. Switching tabs shows the selected chat’s draft and cached messages immediately. If the chat changed while you were away, the view may shift as new messages arrive. A failed read reports the problem and offers Retry when available. Large replies still render as Markdown, though formatting a new long reply can take longer.
 
 ## Read and navigate
 

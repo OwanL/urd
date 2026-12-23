@@ -13,7 +13,7 @@ import type {
 } from "../../../sessions/transcript/TranscriptCoverage.ts";
 import { useTranscript } from "../../../sessions/transcript/useTranscript.ts";
 
-// A pane reveals only after it has measured the board it will display.
+// Only staged panes need a reveal signal. A selected tab is already visible.
 export function useTranscriptPane(
   sync: TranscriptSync,
   session: string,

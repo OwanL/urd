@@ -320,7 +320,7 @@ export function Workspace({
     // navigation that must first reconcile tab membership.
     const next = { rootId, path };
     const watching = openTabs.includes(rootId) && access.read().activeId === rootId;
-    if (watching) handoff.begin(next);
+    if (watching) handoff.begin(next, source);
     setInspection(path.length ? next : null);
     return watching;
   };

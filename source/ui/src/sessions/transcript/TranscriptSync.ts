@@ -478,7 +478,6 @@ export class TranscriptSync {
       this.watch?.explicit ||
       this.watch?.rejectedLayout ||
       this.deferred ||
-      retained.drafts.length ||
       retained.window.openWork !== view.openWork
     )
       return false;

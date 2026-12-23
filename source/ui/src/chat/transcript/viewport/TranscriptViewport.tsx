@@ -529,7 +529,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       setStaging(null);
       return;
     }
-    const yieldForHandoff = elapsed >= stageSliceMs;
+    // An already active tab has no outgoing surface to show while we yield.
+    // Commit its first measured rows before the browser paints a blank frame.
+    const yieldForHandoff = elapsed >= stageSliceMs && (!active || !cold);
     const promote = () => {
       if (validateViewport(proposed.window) === false || document.hidden) return;
       if (spacerPosition && !sameTarget(staging.target, spacerPosition.target)) return;

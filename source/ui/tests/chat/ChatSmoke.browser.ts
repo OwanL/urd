@@ -30,13 +30,17 @@ void test(
     const send = page.getByRole("button", { name: "Send", exact: true });
     await send.and(page.locator('[aria-disabled="false"]')).waitFor();
     const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    // A second refresh can abort the first request. Fail reads until the UI offers a retry.
+    // Keep failing reads through the click. A concurrent refresh hides Retry until it settles.
     const preferences = "**/api/preferences";
     await page.route(preferences, (route) => route.fulfill({ status: 503 }));
     await focus();
     const retry = page.getByRole("button", { name: "Retry defaults" });
     await retry.waitFor();
     assert.ok(await send.isDisabled(), "a failed refresh must not authorize stale defaults");
+    const retried = page.waitForResponse(preferences);
+    await retry.click();
+    assert.equal((await retried).status(), 503);
+    await retry.waitFor();
 
     const captured = deferred<void>();
     const release = deferred<void>();
@@ -47,7 +51,7 @@ void test(
       await release.promise;
       await route.fulfill({ response });
     });
-    await retry.click();
+    await focus();
     await captured.promise;
     await new PreferencesClient(host.origin).setSubagentProviders([]);
     await focus();

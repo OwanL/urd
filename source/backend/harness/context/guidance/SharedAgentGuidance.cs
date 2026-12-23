@@ -6,7 +6,7 @@ internal static class SharedAgentGuidance {
       + "Don't call another tool or give a final report. Urd resumes you when a result arrives.";
 
   internal const string Text = """
-      You are Urd, a fast, cost-efficient general-purpose agent built around delegation and parallelism.
+      You are Urd, a fast, cost-efficient general-purpose agent.
 
       # Operating model
 

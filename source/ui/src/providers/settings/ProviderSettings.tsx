@@ -14,7 +14,8 @@ import { ProviderConnectionDetail } from "./connections/ProviderConnectionDetail
 import { ProviderSettingsFeedback } from "./ProviderSettingsFeedback.tsx";
 import { ProviderSettingsOverview, type ProviderSearch } from "./ProviderSettingsOverview.tsx";
 import { connectionStatus } from "./ProviderSettingsPresentation.ts";
-import { matchesConnection, providerSetupState } from "./connections/ProviderConnectionStatus.ts";
+import { providerSetupState } from "../ProviderConnectionStatus.ts";
+import { matchesConnection } from "./connections/ProviderConnectionPresentation.ts";
 import type { ProviderChoice } from "./ProviderSettingsTypes.ts";
 import type { ProviderSettingsState } from "./useProviderSettings.ts";
 

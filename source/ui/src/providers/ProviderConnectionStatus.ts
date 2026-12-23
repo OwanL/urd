@@ -1,16 +1,16 @@
-import type { ProviderConnection } from "../../ProviderConnection.ts";
-import { providerLabel } from "../../ProviderLabel.ts";
-import type { ProviderCredentialStatus } from "../../ProviderCredentials.ts";
-import type { ProviderSignIn } from "../../ProviderSignIn.ts";
-import type { ProviderCredentialState } from "../ProviderSettingsTypes.ts";
+import type { ProviderConnection } from "./ProviderConnection.ts";
+import type { ProviderCredentialStatus } from "./ProviderCredentials.ts";
+import type { ProviderSignIn } from "./ProviderSignIn.ts";
 
-export function providerHostname(endpoint: string): string {
-  try {
-    return new URL(endpoint).hostname;
-  } catch {
-    return "";
-  }
-}
+export type ProviderCredentialState =
+  | "unknown"
+  | "disconnecting"
+  | "noAuthentication"
+  | "credentialsUnavailable"
+  | "noCredentials"
+  | "signInRequired"
+  | "planAccessMissing"
+  | "connected";
 
 export function signInPending(signIn: ProviderSignIn): boolean {
   return signIn.status === "pending" || signIn.status === "completing";
@@ -48,11 +48,4 @@ export function providerSetupState(
   if (connection.authentication === "none") return "complete";
   if (!status) return "unknown";
   return status.hasCredentials ? "complete" : "incomplete";
-}
-
-export function matchesConnection(connection: ProviderConnection, search: string): boolean {
-  const query = search.trim().toLocaleLowerCase();
-  return [providerLabel(connection), connection.name, connection.route, connection.endpoint].some(
-    (value) => value.toLocaleLowerCase().includes(query),
-  );
 }

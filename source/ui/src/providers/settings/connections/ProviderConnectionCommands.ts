@@ -1,6 +1,6 @@
 import type { ProviderConnection } from "../../ProviderConnection.ts";
 import { recordConnection, removeConnection } from "./ProviderConnectionRecords.ts";
-import { providerHostname } from "./ProviderConnectionStatus.ts";
+import { providerHostname } from "./ProviderConnectionPresentation.ts";
 import type { RunProviderCommand } from "../ProviderSettingsCommand.ts";
 import type {
   Confirmation,

@@ -1,7 +1,7 @@
 import type { ProviderConnection } from "../../ProviderConnection.ts";
 import type { ProviderCredentialStatus } from "../../ProviderCredentials.ts";
 import type { ProviderSignIn } from "../../ProviderSignIn.ts";
-import { credentialState, signInPending } from "./ProviderConnectionStatus.ts";
+import { credentialState, signInPending } from "../../ProviderConnectionStatus.ts";
 import type { RunProviderCommand } from "../ProviderSettingsCommand.ts";
 import type { ProviderSettingsClient, ProviderSettingsSnapshot } from "../ProviderSettingsTypes.ts";
 

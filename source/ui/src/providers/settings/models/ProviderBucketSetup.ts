@@ -1,27 +1,16 @@
 import { RequestError } from "../../../http/RequestError.ts";
 import type { BucketSuggestions } from "../../ProviderClient.ts";
-import type { ProviderConnection } from "../../ProviderConnection.ts";
+import { sameProviderConnection, type ProviderConnection } from "../../ProviderConnection.ts";
 import type { ProviderCredentialStatus } from "../../ProviderCredentials.ts";
-import { providerReady } from "../connections/ProviderConnectionStatus.ts";
+import { providerReady } from "../../ProviderConnectionStatus.ts";
 import type { BucketSetup } from "../ProviderSettingsTypes.ts";
-
-function sameConnection(first: ProviderConnection, second: ProviderConnection): boolean {
-  return (
-    first.id === second.id &&
-    first.name === second.name &&
-    first.route === second.route &&
-    first.endpoint === second.endpoint &&
-    first.api === second.api &&
-    first.authentication === second.authentication
-  );
-}
 
 export function canOfferBuckets(
   connection: ProviderConnection,
   saved: ProviderConnection | undefined,
   status: ProviderCredentialStatus | undefined,
 ): boolean {
-  return !!saved && sameConnection(saved, connection) && providerReady(connection, status);
+  return !!saved && sameProviderConnection(saved, connection) && providerReady(connection, status);
 }
 
 export async function offerBucketsAfterRefresh(
@@ -40,7 +29,7 @@ export async function offerBucketsAfterRefresh(
     }
     const proposal = await load();
     if (!isCurrent()) return;
-    if (sameConnection(proposal.connection, connection) && proposal.assignments.length)
+    if (sameProviderConnection(proposal.connection, connection) && proposal.assignments.length)
       publish({ phase: "offered", proposal });
     else publish(null);
   } catch {

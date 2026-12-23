@@ -1,9 +1,8 @@
 import "./provider-settings-feedback.css";
 import { ErrorRow } from "../../controls/ErrorRow.tsx";
 import { WarningRow } from "../../controls/WarningRow.tsx";
-import type { ProviderConnection } from "../ProviderConnection.ts";
+import { sameProviderConnection, type ProviderConnection } from "../ProviderConnection.ts";
 import type { ProviderSettingsState } from "./useProviderSettings.ts";
-import { sameProviderConnection } from "./connections/ProviderConnectionRecords.ts";
 import { noticeText, operationLabels } from "./ProviderSettingsPresentation.ts";
 
 export function ProviderSettingsFeedback({ state }: { state: ProviderSettingsState }) {

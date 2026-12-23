@@ -75,16 +75,6 @@ export type ProviderSettingsNotice =
       readonly httpStatus?: number;
     };
 
-export type ProviderCredentialState =
-  | "unknown"
-  | "disconnecting"
-  | "noAuthentication"
-  | "credentialsUnavailable"
-  | "noCredentials"
-  | "signInRequired"
-  | "planAccessMissing"
-  | "connected";
-
 export interface Confirmation {
   readonly kind: "binding" | "disconnect" | "remove";
   readonly connection: ProviderConnection;

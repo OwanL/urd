@@ -5,7 +5,7 @@ import {
   reconcileConnections,
   type ConnectionReadState,
 } from "./connections/ProviderConnectionRecords.ts";
-import { signInPending } from "./connections/ProviderConnectionStatus.ts";
+import { signInPending } from "../ProviderConnectionStatus.ts";
 import type { ProviderSettingsClient, ProviderSettingsSnapshot } from "./ProviderSettingsTypes.ts";
 
 type ReadClient = Pick<

@@ -1,13 +1,53 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  sameProviderConnection,
+  type ProviderConnection,
+} from "../../src/providers/ProviderConnection.ts";
+import {
   credentialState,
-  matchesConnection,
-  providerHostname,
   providerReady,
   providerSetupState,
-} from "../../../../src/providers/settings/connections/ProviderConnectionStatus.ts";
-import { connection, credential, flush, setup } from "../ProviderSettingsFixtures.ts";
+} from "../../src/providers/ProviderConnectionStatus.ts";
+import type { ProviderCredentialStatus } from "../../src/providers/ProviderCredentials.ts";
+
+const connection: ProviderConnection = {
+  id: "one",
+  name: "ChatGPT",
+  route: "chatGpt",
+  api: "openAIResponses",
+  endpoint: "https://api.openai.com/v1",
+  authentication: "oAuth",
+};
+
+const credential: ProviderCredentialStatus = {
+  connectionId: connection.id,
+  hasCredentials: false,
+  requiresSignIn: true,
+  accountLabel: null,
+  expiresAt: null,
+  planAccessGranted: null,
+  isDisconnecting: false,
+};
+
+void test("connection equality covers the full saved binding", () => {
+  assert.equal(sameProviderConnection(connection, { ...connection }), true);
+  assert.equal(sameProviderConnection(connection, { ...connection, id: "two" }), false);
+  assert.equal(sameProviderConnection(connection, { ...connection, name: "Other" }), false);
+  assert.equal(sameProviderConnection(connection, { ...connection, route: "openAI" }), false);
+  assert.equal(
+    sameProviderConnection(connection, { ...connection, api: "openAIChatCompletions" }),
+    false,
+  );
+  assert.equal(
+    sameProviderConnection(connection, { ...connection, endpoint: "https://other.example/v1" }),
+    false,
+  );
+  assert.equal(
+    sameProviderConnection(connection, { ...connection, authentication: "none" }),
+    false,
+  );
+});
 
 void test("readiness handles authentication, credential health and disconnects", () => {
   const anonymous = { ...connection, authentication: "none" } as const;
@@ -59,49 +99,6 @@ void test("setup membership uses saved credentials, not current provider health"
   );
 });
 
-void test("generic custom connections default to their hostname and keep explicit names on save", async () => {
-  assert.equal(
-    providerHostname("https://user:secret@API.Example:443/v1/?key=value"),
-    "api.example",
-  );
-  assert.equal(providerHostname("http://localhost:1234/v1/"), "localhost");
-  assert.equal(providerHostname("not a URL"), "");
-  const custom = { ...connection, route: "custom", authentication: "apiKey" } as const;
-  const names: string[] = [];
-  const { state } = setup({
-    list: async () => [custom],
-    createChatGpt: async (name) => {
-      names.push(name);
-      return connection;
-    },
-    createOpenAI: async (name) => {
-      names.push(name);
-      return connection;
-    },
-    createCustom: async (settings) => {
-      names.push(settings.name);
-      return { ...custom, ...settings };
-    },
-    updateCustom: async (_id, _expected, settings) => {
-      names.push(settings.name);
-      return { ...custom, ...settings };
-    },
-  });
-  state.setActivity(true, true);
-  await flush();
-  assert.equal(state.snapshot.connections[0]?.name, "Work");
-  await state.create();
-  state.chooseProvider("openAI");
-  await state.create();
-  state.chooseProvider("custom");
-  state.editAdd({ endpoint: "https://custom.example:1234/v1/" });
-  await state.create();
-  assert.equal(state.snapshot.connections[0]?.name, "Work");
-  await state.save(custom);
-  assert.deepEqual(names, ["api.openai.com", "api.openai.com", "custom.example", "Work"]);
-  state.setActivity(false, false);
-});
-
 void test("credential summaries distinguish missing and connected credentials", () => {
   assert.equal(credentialState(connection, undefined), "unknown");
   assert.equal(credentialState(connection, credential), "noCredentials");
@@ -109,7 +106,4 @@ void test("credential summaries distinguish missing and connected credentials", 
     credentialState(connection, { ...credential, hasCredentials: true, requiresSignIn: false }),
     "connected",
   );
-  assert.equal(matchesConnection(connection, "CHATGPT"), true);
-  assert.equal(matchesConnection(connection, "provider.example"), true);
-  assert.equal(matchesConnection(connection, "secret"), false);
 });

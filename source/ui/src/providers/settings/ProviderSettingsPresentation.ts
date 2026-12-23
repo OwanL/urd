@@ -4,12 +4,9 @@ import {
   credentialState,
   providerReady,
   signInPending,
-} from "./connections/ProviderConnectionStatus.ts";
-import type {
-  ProviderCredentialState,
-  ProviderSettingsNotice,
-  ProviderSettingsOperation,
-} from "./ProviderSettingsTypes.ts";
+  type ProviderCredentialState,
+} from "../ProviderConnectionStatus.ts";
+import type { ProviderSettingsNotice, ProviderSettingsOperation } from "./ProviderSettingsTypes.ts";
 import type { ProviderSettingsState } from "./useProviderSettings.ts";
 
 const copilotConfigurationMessage =

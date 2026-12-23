@@ -25,7 +25,7 @@ import {
   credentialState,
   providerReady,
   signInPending,
-} from "../providers/settings/connections/ProviderConnectionStatus.ts";
+} from "../providers/ProviderConnectionStatus.ts";
 import { useProviderSettings } from "../providers/settings/useProviderSettings.ts";
 import { SetupModels } from "./SetupModels.tsx";
 import {

@@ -17,20 +17,6 @@ export type ConnectionReadState = Pick<
   | "signIns"
 >;
 
-export function sameProviderConnection(
-  left: ProviderConnection,
-  right: ProviderConnection,
-): boolean {
-  return (
-    left.id === right.id &&
-    left.name === right.name &&
-    left.route === right.route &&
-    left.api === right.api &&
-    left.endpoint === right.endpoint &&
-    left.authentication === right.authentication
-  );
-}
-
 function draftOf(connection: ProviderConnection): ConnectionDraft {
   return {
     name: connection.name,

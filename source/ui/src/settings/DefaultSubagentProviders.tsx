@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
-import { providerReady } from "../providers/settings/connections/ProviderConnectionStatus.ts";
+import { providerReady } from "../providers/ProviderConnectionStatus.ts";
 import type { ProviderSettingsState } from "../providers/settings/useProviderSettings.ts";
 import { SubagentProviderFields } from "../providers/subagents/SubagentProviderFields.tsx";
 import type { SubagentProviders } from "../providers/subagents/SubagentProviderSelection.ts";

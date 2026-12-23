@@ -8,7 +8,7 @@ import {
 } from "./models/ProviderBucketSetup.ts";
 import { connectionCommands } from "./connections/ProviderConnectionCommands.ts";
 import { forgetConnectionStatus } from "./connections/ProviderConnectionRecords.ts";
-import { providerReady, signInPending } from "./connections/ProviderConnectionStatus.ts";
+import { providerReady, signInPending } from "../ProviderConnectionStatus.ts";
 import { credentialCommands } from "./connections/ProviderCredentialCommands.ts";
 import { modelCommands, type ModelSettingsEdit } from "./models/ProviderModelCommands.ts";
 import { commandFailureNotice, type RunProviderCommand } from "./ProviderSettingsCommand.ts";

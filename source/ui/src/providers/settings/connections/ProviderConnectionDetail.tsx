@@ -1,7 +1,7 @@
 import "./provider-connection-detail.css";
 import { useState } from "preact/hooks";
 import type { ProviderConnection } from "../../ProviderConnection.ts";
-import { providerReady, signInPending } from "./ProviderConnectionStatus.ts";
+import { providerReady, signInPending } from "../../ProviderConnectionStatus.ts";
 import { authorizationLink } from "./ProviderSignInTab.ts";
 import {
   copilotSignInError,

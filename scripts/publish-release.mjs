@@ -38,6 +38,25 @@ async function releaseDigests(directory, version, revision) {
   return digests;
 }
 
+function releaseNotes({ repo, version, tag, prerelease }) {
+  const url = `https://github.com/${repo}`;
+  const downloads = `${url}/releases/download/${tag}`;
+  const archive = target => `${downloads}/${archiveName(target, version)}`;
+  return `## Download Urd
+
+| Platform | Download | Launch |
+| --- | --- | --- |
+| Windows x64 | [Download .zip](${archive('win-x64')}) | \`Start.exe\` |
+| Linux x64 | [Download .tar.gz](${archive('linux-x64')}) | \`./Start.sh\` |
+| macOS (Apple Silicon) | [Download .tar.gz](${archive('osx-arm64')}) | \`./Start.sh\` |
+
+Extract the archive into a writable folder and run the launcher from there. Urd opens in your browser.
+
+${prerelease ? 'These preview builds' : 'These builds'} are unsigned.
+
+[Getting started](${url}/blob/${tag}/README.md) · [Report an issue](${url}/issues) · [Checksums](${downloads}/SHA256SUMS)`;
+}
+
 function json(run, args, root) {
   return JSON.parse(run('gh', args, root));
 }
@@ -83,8 +102,8 @@ export async function publishRelease(directory, { root = dirname(import.meta.dir
     // Creating the ref is atomic and binds the tag before the draft can be published.
     if (!existing)
       run('gh', ['api', '-X', 'POST', `repos/${repo}/git/refs`, '-f', `ref=refs/tags/${tag}`, '-f', `sha=${revision}`], root);
-    run('gh', ['release', 'create', tag, '--repo', repo, '--draft', ...(prerelease ? ['--prerelease'] : []), '--verify-tag', '--title', `Urd ${tag}`, '--notes',
-      'Portable builds for Windows x64, Linux x64 and Apple Silicon macOS. Unsigned archives; not an installer or Marketplace release. See SHA256SUMS for archive digests and REVISION for the source commit.'], root);
+    run('gh', ['release', 'create', tag, '--repo', repo, '--draft', ...(prerelease ? ['--prerelease'] : []),
+      '--verify-tag', '--title', `Urd ${tag}`, '--notes', releaseNotes({ repo, version, tag, prerelease })], root);
     run('gh', ['release', 'upload', tag, '--repo', repo, ...names.map(name => resolve(directory, name))], root);
     const release = releases(run, root, repo).find(item => item.tag_name === tag);
     if (!release || !release.draft || release.prerelease !== prerelease ||

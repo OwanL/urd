@@ -157,6 +157,10 @@ profiles, check PATH and remove the command. Unix uses `Start.sh`; Windows start
 Only the final job has release write access. After source tests and all three archive checks
 pass, it publishes the tested files without rebuilding. It doesn't publish a VSIX.
 
+The [publisher](../../scripts/publish-release.mjs) generates the download table, launch
+instructions and unsigned-build notice. Download, checksum and README links point to the
+release tag, so older releases keep their matching files and setup instructions.
+
 The stages can also be run independently; the first three need no GitHub credentials:
 
 | Stage | Command |

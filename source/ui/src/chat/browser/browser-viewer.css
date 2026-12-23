@@ -200,8 +200,6 @@
   z-index: 3;
   display: flex;
   flex: none;
-  align-items: center;
-  gap: 1px;
 }
 .browser-audio-controls .icon-button[aria-expanded="true"] {
   background: var(--surface-hover);
@@ -219,17 +217,15 @@
   white-space: nowrap;
 }
 .browser-audio-popover {
-  display: grid;
-  justify-items: center;
-  gap: 4px;
   margin-inline-start: -6px;
-  padding: 8px 5px 4px;
+  padding: 8px 5px;
   cursor: default;
 }
 .browser-audio-slider {
-  --track-direction: to right;
-  --track-size: 100% 2px;
-  inline-size: 82px;
+  display: block;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  inline-size: 112px;
   block-size: 28px;
   margin: 0;
   padding: 0;
@@ -239,16 +235,6 @@
   cursor: pointer;
   touch-action: none;
 }
-.browser-audio-controls > .browser-audio-slider {
-  margin-inline-end: 5px;
-}
-.browser-audio-popover .browser-audio-slider {
-  --track-direction: to top;
-  --track-size: 2px 100%;
-  writing-mode: vertical-lr;
-  direction: rtl;
-  inline-size: 112px;
-}
 @media (pointer: coarse) {
   .browser-audio-slider {
     block-size: 36px;
@@ -256,22 +242,17 @@
 }
 @media (forced-colors: none) {
   .browser-audio-slider {
-    --fill: var(--text-secondary);
     --track: color-mix(in srgb, var(--text-secondary) 55%, var(--surface-input));
     appearance: none;
     background: linear-gradient(
-        var(--track-direction),
-        var(--fill) var(--volume),
+        to top,
+        var(--text-secondary) var(--volume),
         var(--track) var(--volume)
       )
-      center / var(--track-size) no-repeat;
+      center / 2px 100% no-repeat;
     color: var(--accent);
   }
-  .browser-audio-controls:is([data-status="off"], [data-status="error"]) .browser-audio-slider {
-    --fill: color-mix(in srgb, var(--text-secondary) 65%, var(--surface-input));
-    color: var(--text-secondary);
-  }
-  .browser-audio-controls .browser-audio-slider:is(:hover, :focus-visible) {
+  .browser-audio-slider:is(:hover, :focus-visible) {
     color: var(--text-primary);
   }
   .browser-audio-slider::-webkit-slider-thumb {

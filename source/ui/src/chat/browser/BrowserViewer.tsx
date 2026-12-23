@@ -65,7 +65,6 @@ export function BrowserViewer({
     pendingLink.current = request;
     setLinkRevision((revision) => revision + 1);
   }, []);
-  const toggleAudio = useCallback(() => audioManager?.toggle(), [audioManager]);
   const setAudioVolume = useCallback(
     (volume: number) => audioManager?.setVolume(volume),
     [audioManager],
@@ -135,7 +134,7 @@ export function BrowserViewer({
   }, [audioManager]);
 
   const audioControl: BrowserAudioControlModel | null = audioManager
-    ? { ...audioState, toggle: toggleAudio, setVolume: setAudioVolume }
+    ? { ...audioState, setVolume: setAudioVolume }
     : null;
   const minimize = () => {
     finishLink();

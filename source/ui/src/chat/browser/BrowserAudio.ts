@@ -6,16 +6,14 @@ import {
 import type { BrowserPageStream } from "./BrowserPageStream.ts";
 
 export interface BrowserAudioState {
-  enabled: boolean;
   status: "off" | "starting" | "playing" | "waiting" | "error";
   volume: number;
   error: string | null;
 }
 
 export const initialAudioState: BrowserAudioState = {
-  enabled: false,
   status: "off",
-  volume: 0.8,
+  volume: 0,
   error: null,
 };
 
@@ -35,7 +33,6 @@ const muLawSamples = Float32Array.from({ length: 256 }, (_, byte) => {
 export class BrowserAudio {
   private readonly onChange: (state: BrowserAudioState) => void;
   private state = initialAudioState;
-  private lastVolume = initialAudioState.volume;
   private signal: Pick<BrowserPageStream, "send"> | null = null;
   private connected = false;
   private requestId = 0;
@@ -58,29 +55,37 @@ export class BrowserAudio {
     this.stopRequest(true);
     this.connected = false;
     this.signal = null;
-    if (this.state.enabled) this.update("waiting");
+    if (this.state.volume > 0) this.update("waiting");
   }
 
   connectionOpened(): void {
     this.connected = true;
-    if (this.state.enabled && this.activeRequestId === null) this.start();
+    if (this.state.volume > 0 && this.activeRequestId === null) this.start();
   }
 
   connectionClosed(): void {
     this.connected = false;
     this.stopRequest(false);
-    if (this.state.enabled) this.update("waiting");
+    if (this.state.volume > 0) this.update("waiting");
   }
 
-  toggle(): void {
-    if (this.state.enabled) {
+  setVolume(volume: number): void {
+    if (!Number.isFinite(volume)) return;
+    volume = Math.min(1, Math.max(0, volume));
+    if (volume === this.state.volume) return;
+    this.state = { ...this.state, volume };
+    if (volume === 0) {
       this.stopRequest(true);
       this.releaseAudioContext();
       this.update("off");
       return;
     }
+    if (this.gain) {
+      this.gain.gain.value = volume;
+      this.onChange(this.state);
+      return;
+    }
 
-    if (this.state.volume === 0) this.state = { ...this.state, volume: this.lastVolume };
     try {
       this.resumeAudio();
     } catch {
@@ -91,25 +96,12 @@ export class BrowserAudio {
     else this.update("waiting");
   }
 
-  setVolume(volume: number): void {
-    if (!Number.isFinite(volume)) return;
-    volume = Math.min(1, Math.max(0, volume));
-    const audible = volume > 0;
-    if (audible) this.lastVolume = volume;
-    this.state = { ...this.state, volume };
-    // A silent viewer shouldn't keep capturing audio. Start or stop on the input gesture.
-    if (this.state.enabled !== audible) return this.toggle();
-    if (this.gain) this.gain.gain.value = volume;
-    this.onChange(this.state);
-  }
-
   dispose(): void {
     this.stopRequest(true);
     this.signal = null;
     this.connected = false;
     this.releaseAudioContext();
     this.state = initialAudioState;
-    this.lastVolume = initialAudioState.volume;
   }
 
   receive({ requestId }: BrowserAudioReply): void {
@@ -146,7 +138,7 @@ export class BrowserAudio {
     }
     const context = this.context;
     void context.resume().catch(() => {
-      if (this.context === context && this.state.enabled)
+      if (this.context === context && this.state.volume > 0)
         this.fail("Could not start browser audio.");
     });
   }
@@ -237,8 +229,8 @@ export class BrowserAudio {
   }
 
   private update(status: BrowserAudioState["status"], error: string | null = null): void {
-    const enabled = status !== "off" && status !== "error";
-    this.state = { ...this.state, enabled, status, error };
+    const volume = status === "error" ? 0 : this.state.volume;
+    this.state = { volume, status, error };
     this.onChange(this.state);
   }
 }

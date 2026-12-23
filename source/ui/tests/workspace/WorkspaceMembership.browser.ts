@@ -202,7 +202,9 @@ void test(
     });
     await page.goto(url);
     await page.getByRole("button", { name: "Join browser" }).click();
-    await page.getByRole("button", { name: "Enable browser audio" }).click();
+    await page.getByRole("button", { name: "Browser audio volume" }).click();
+    await page.getByRole("slider", { name: "Browser audio volume" }).press("ArrowUp");
+    await page.keyboard.press("Escape");
     const canvas = page.locator(".browser-page-frame");
     await canvas.hover();
     await page.mouse.down();

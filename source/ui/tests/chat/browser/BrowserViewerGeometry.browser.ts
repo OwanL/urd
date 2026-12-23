@@ -281,16 +281,15 @@ void test("frame fits in narrow docked, maximized and restored layouts", async (
   await assertChatContentsFit(page);
 });
 
-void test("a narrow split keeps three tabs and controls on one row and collapses volume", async () => {
+void test("three tabs and the volume button stay on one row at every viewer width", async () => {
   const page = await newPage({ hasTouch: true, viewport: { width: 480, height: 800 } });
   await navigate(page, `${url}#saved-login-tabs`);
   await page.getByRole("button", { name: "Join browser" }).click();
+  const volume = page.getByRole("button", { name: "Browser audio volume" });
   const slider = page.getByRole("slider", { name: "Browser audio volume" });
-  await slider.waitFor();
+  await volume.waitFor();
   const fullHeight = (await rect(page, ".browser-viewer-header")).height;
   await snap(page, "right");
-  const volume = page.getByRole("button", { name: "Browser audio volume" });
-  await volume.waitFor();
   assert.equal(await slider.count(), 0);
   const header = await rect(page, ".browser-viewer-header");
   close(header.height, fullHeight, "header stays one row");
@@ -308,11 +307,16 @@ void test("a narrow split keeps three tabs and controls on one row and collapses
   }
   assert.ok(end <= header.x + header.width);
   await volume.tap();
-  await page.getByRole("dialog", { name: "Browser audio volume" }).waitFor();
+  await slider.waitFor();
   await page.setViewportSize({ width: 1200, height: 800 });
-  await volume.waitFor({ state: "detached" });
-  assert.equal(await page.getByRole("dialog", { name: "Browser audio volume" }).count(), 0);
-  assert.equal(await slider.getAttribute("aria-orientation"), "horizontal");
+  assert.equal(await slider.getAttribute("aria-orientation"), "vertical");
+  await volume.tap();
+  await slider.waitFor({ state: "detached" });
+  close(
+    (await rect(page, ".browser-viewer-header")).height,
+    fullHeight,
+    "wide header stays one row",
+  );
 });
 
 void test("viewer controls keep their glyphs and accessible names", async () => {

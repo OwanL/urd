@@ -19,7 +19,7 @@ function project(t: TestContext) {
   };
 }
 
-void test("the cap counts immediate files and directories at the root and inside features", (t) => {
+void test("more than 20 immediate entries warn without failing the check", (t) => {
   const ui = project(t);
   ui.put("node_modules/module/ignored.spec.js");
   ui.put("dist/ignored.test.ts");
@@ -28,13 +28,14 @@ void test("the cap counts immediate files and directories at the root and inside
     ui.put(`config-${i}`);
     ui.put(`src/chat/part-${i}.ts`);
   }
-  assert.deepEqual(ui.check(), []);
+  assert.deepEqual(ui.check(), { problems: [], warnings: [] });
   ui.put(".config");
   ui.put("src/chat/transcript/row.ts");
-  const errors = ui.check();
-  assert.equal(errors.length, 2);
-  assert.match(errors[0]!, /source\/ui: 21 entries/);
-  assert.match(errors[1]!, /chat: 21 entries \(19 files, 2 folders\)/);
+  const { problems, warnings } = ui.check();
+  assert.deepEqual(problems, []);
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0]!, /source\/ui: 21 entries/);
+  assert.match(warnings[1]!, /chat: 21 entries \(19 files, 2 folders\)/);
 });
 
 const example = `import { test as check } from "node:test";
@@ -45,13 +46,13 @@ void test("test-only behaviour groups are fine; parallel test-type trees and und
   ui.put("tests/chat/keyboard/Enter.browser.ts", example);
   ui.put("tests/chat/Enter.integration.ts", example);
   ui.put("tests/chat/Enter.test.ts", example);
-  assert.deepEqual(ui.check(), []);
+  assert.deepEqual(ui.check().problems, []);
   ui.put("tests/browser/chat/Enter.browser.ts", example);
   ui.put("src/chat/Hidden.test.ts");
   ui.put("tests/chat/NotRegistered.ts", example);
   ui.put("tests/chat/Old.cases.ts");
   ui.put("tests/chat/Submit.e2e.ts", 'it("submits", exercise);');
-  const errors = ui.check().join("\n");
+  const errors = ui.check().problems.join("\n");
   assert.match(errors, /tests\/browser: no matching/);
   assert.match(errors, /Hidden.test.ts: test outside/);
   assert.match(errors, /NotRegistered.ts:2:6: Undiscovered/);

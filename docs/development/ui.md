@@ -89,14 +89,15 @@ boundary.
 `source/ui/tests/` mirrors `src/` by feature. Keep unit, browser and integration tests with
 that feature's fixtures. For example, the tests for `src/chat/message-editing/` belong in
 `tests/chat/message-editing/`. Group tests further by behaviour when useful; don't reorganise
-production code just to match a test subfolder. Shared fixture servers and helpers live under
-`tests/support/`; use them instead of a personal profile or real provider account. Manual
-previews live in `mockups/`, outside the test tree.
+production code just to match a test subfolder. Keep fixtures used by several features in
+`tests/support/fixtures/` and shared test helpers and servers in `tests/support/`. Use them
+instead of a personal profile or real provider account. Manual previews live in `mockups/`,
+outside the test tree.
 
-Every directory, including `source/ui/` itself, has a **20-entry maximum**. Count immediate
-files and subdirectories together, including hidden files. Only the generated `dist/` and
-`node_modules/` at the project root are excluded. Split a cohesive responsibility, not an
-arbitrary batch of files; update imports and tests together.
+The UI check warns when a directory has more than 20 immediate entries, including hidden
+files and subdirectories. It excludes only the generated `dist/` and `node_modules/` at the
+project root. This is a prompt to review the grouping, not a limit. Keep cohesive directories
+intact. When splitting out a responsibility, update imports and tests together.
 
 ## Where to save state
 
@@ -202,9 +203,9 @@ npm test
 | `npm run build` | Build static assets into `source/ui/dist`; it does not start a server. |
 | `npm run test:integration` | Real test Server and owned loopback model fixture. Requires built UI assets and a Release `Urd.Backend.Tests.dll`; it does not use a personal profile. |
 
-`npm run check` fails on warnings. [Oxlint](../../source/ui/.oxlintrc.json) selects checks for
-control flow, async work, hooks, list keys and accessibility. Review new rules against Preact
-and the test fixtures before enabling them across the UI.
+`npm run check` fails on [Oxlint](../../source/ui/.oxlintrc.json) warnings, not directory
+size warnings. The rules cover control flow, async work, hooks, list keys and accessibility.
+Review new rules against Preact and the test fixtures before enabling them across the UI.
 
 Register cases directly with `node:test` in `*.test.ts` (Node), `*.browser.ts` (Chromium)
 or `*.integration.ts` (server). All three runners discover files recursively under `tests/`

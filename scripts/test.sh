@@ -38,6 +38,9 @@ run() {
   "$@" 9>&- >"$logs/$name.log" 2>&1 || result=$?
   local duration=$((SECONDS - began))
   printf '%d %s\n' "$duration" "$name" >>"$logs/stages"
+  if [[ $name == ui-check ]]; then
+    grep -m 10 '^UI warning: ' "$logs/$name.log" >&2 || true
+  fi
   if (( result == 0 )); then
     printf 'PASS %-17s %3ss\n' "$name" "$duration"
   else

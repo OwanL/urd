@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { testDeclarations } from "./TestDeclarations.ts";
 import { testKind } from "./TestFiles.ts";
 
-const limit = 20;
+const directoryWarningThreshold = 20;
 const generated = new Set(["dist", "node_modules"]);
 
 export function checkUi(root: string) {
   const problems: string[] = [];
+  const warnings: string[] = [];
   const source = readdirSync(join(root, "src"), { withFileTypes: true });
   const features = new Set(source.filter((item) => item.isDirectory()).map((item) => item.name));
 
@@ -36,10 +37,10 @@ export function checkUi(root: string) {
     const entries = readdirSync(join(root, folder), { withFileTypes: true }).filter(
       (entry) => folder || !generated.has(entry.name),
     );
-    if (entries.length > limit) {
+    if (entries.length > directoryWarningThreshold) {
       const folders = entries.filter((entry) => entry.isDirectory()).length;
-      problems.push(
-        `source/ui${folder ? `/${folder}` : ""}: ${entries.length} entries (${entries.length - folders} files, ${folders} folders); maximum ${limit}. Group related behaviour in named subfolders, mirror feature moves in tests and update imports. Don't merge unrelated files or create overflow folders.`,
+      warnings.push(
+        `source/ui${folder ? `/${folder}` : ""}: ${entries.length} entries (${entries.length - folders} files, ${folders} folders). Group related behaviour only if it makes the directory easier to navigate.`,
       );
     }
     for (const entry of entries) {
@@ -73,11 +74,13 @@ export function checkUi(root: string) {
     }
   }
   visit("");
-  return problems;
+  return { problems, warnings };
 }
 
 if (import.meta.main) {
-  for (const problem of checkUi(process.cwd())) {
+  const { problems, warnings } = checkUi(process.cwd());
+  for (const warning of warnings) console.warn(`UI warning: ${warning}`);
+  for (const problem of problems) {
     console.error(`UI: ${problem}`);
     process.exitCode = 1;
   }

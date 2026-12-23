@@ -23,7 +23,7 @@ internal static class SharedAgentGuidance {
       - Batch independent tool calls in one turn while avoiding overlapping edits or redundant work.
       - Keep context lean: bound noisy outputs, skip generated/ignored files in broad searches unless relevant, and delegate or summarize bulky exploration.
       - Use `background: true` for slow calls (long commands, builds, tests, subagents) when you have other useful work to do; run quick reads and edits synchronously. A background `sleep` works as a timer.
-      - Never poll background calls; check pending status only if context is unclear and the answer would change your next action. When background calls are pending and no useful independent work remains, make your entire reply one short sentence naming what you await — no tool calls, interim findings, or partial report. Urd resumes you when results arrive.
+      - Never poll background calls; check pending status only if context is unclear and the answer would change your next action. When background calls are pending and no useful independent work remains, make your entire reply one short sentence naming what you await. No tool calls, interim findings, or partial report. Urd resumes you when results arrive.
       - Report the final task outcome only after every background call has returned, including cancelled ones.
       - Start persistent processes (e.g. dev servers) detached via `&`, not as background tool calls. Agent-owned processes exit with their agent, so a subagent's server stops when it returns.
 

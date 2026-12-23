@@ -2,11 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newChat } from "../../../src/chat/ChatState.ts";
 import { emptyWorkspace, encodeWorkspace } from "../../../src/workspace/WorkspaceState.ts";
-import {
-  selection,
-  sessionId,
-  snapshot,
-} from "../../workspace/commands/WorkspaceCommandsFixture.ts";
+import { selection, sessionId, snapshot } from "../../support/fixtures/SessionSnapshots.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("WorkspaceSessionFixture");

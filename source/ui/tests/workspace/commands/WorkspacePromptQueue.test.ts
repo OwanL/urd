@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { flush } from "../../support/Deferred.ts";
+import { deferred, flush } from "../../support/Deferred.ts";
 import { stubPageEvents } from "../../support/PageEvents.ts";
 import { RequestError } from "../../../src/http/RequestError.ts";
 import { appendDraftImage, capturePromptDraft, editDraft } from "../../../src/chat/ChatState.ts";
@@ -9,15 +9,16 @@ import type { QueueResumeReceipt } from "../../../src/sessions/inputs/StartOpera
 import { nextSnapshotOrder } from "../../../src/sessions/SessionSnapshot.ts";
 import type { UserMessageSubmission } from "../../../src/sessions/inputs/UserMessageSubmission.ts";
 import {
-  commands,
-  receipt,
-  deferred,
-  emptyClient,
   firstExecutionId,
-  fixture,
   selection,
   sessionId,
   snapshot,
+} from "../../support/fixtures/SessionSnapshots.ts";
+import {
+  commands,
+  receipt,
+  emptyClient,
+  fixture,
   withVisibleDocument,
 } from "./WorkspaceCommandsFixture.ts";
 

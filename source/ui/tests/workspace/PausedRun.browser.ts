@@ -11,7 +11,7 @@ import {
   selection,
   sessionId,
   snapshot,
-} from "./commands/WorkspaceCommandsFixture.ts";
+} from "../support/fixtures/SessionSnapshots.ts";
 
 const fixture = viteBrowserFixture("WorkspaceSessionFixture");
 

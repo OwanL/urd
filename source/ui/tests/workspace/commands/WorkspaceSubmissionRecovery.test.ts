@@ -3,17 +3,19 @@ import test from "node:test";
 import { appendDraftImage, editDraft } from "../../../src/chat/ChatState.ts";
 import { RequestError } from "../../../src/http/RequestError.ts";
 import type { UserMessageSubmission } from "../../../src/sessions/inputs/UserMessageSubmission.ts";
+import { deferred } from "../../support/Deferred.ts";
 import {
-  commands,
-  deferred,
-  emptyClient,
   firstExecutionId,
-  fixture,
   nextExecutionId,
-  receipt,
   selection,
   sessionId,
   snapshot,
+} from "../../support/fixtures/SessionSnapshots.ts";
+import {
+  commands,
+  emptyClient,
+  fixture,
+  receipt,
   withPendingSubmission,
   withVisibleDocument,
 } from "./WorkspaceCommandsFixture.ts";

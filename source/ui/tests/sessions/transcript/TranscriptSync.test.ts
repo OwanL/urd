@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RequestError } from "../../../src/http/RequestError.ts";
-import { snapshot } from "../../workspace/commands/WorkspaceCommandsFixture.ts";
+import { snapshot } from "../../support/fixtures/SessionSnapshots.ts";
 import { followLatest } from "../../../src/sessions/transcript/TranscriptPosition.ts";
 import type {
   TranscriptFrame,

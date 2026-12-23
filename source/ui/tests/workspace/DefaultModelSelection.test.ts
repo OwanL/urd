@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultModelSelection } from "../../src/workspace/DefaultModelSelection.ts";
-import { selection } from "./commands/WorkspaceCommandsFixture.ts";
+import { selection } from "../support/fixtures/SessionSnapshots.ts";
 import { ModelOptions, type ModelOption } from "../../src/providers/models/ModelOptions.ts";
 import type { ProviderConnection } from "../../src/providers/ProviderConnection.ts";
 import { replaceProviderOptions } from "../../src/providers/models/useModelOptions.ts";

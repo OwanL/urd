@@ -11,7 +11,8 @@ import type {
 } from "../../../src/sessions/SessionPreparation.ts";
 import { NewChatDraft } from "../../../src/workspace/new-chat/NewChatDraft.ts";
 import { emptyNewChat, type NewChatState } from "../../../src/workspace/new-chat/NewChatState.ts";
-import { deferred, selection, snapshot } from "../commands/WorkspaceCommandsFixture.ts";
+import { deferred } from "../../support/Deferred.ts";
+import { selection, snapshot } from "../../support/fixtures/SessionSnapshots.ts";
 
 const settings = { workingDirectory: "/chosen", connectionIds: [] };
 const model = { ...selection, reasoningEffort: "low", supportsImages: true };

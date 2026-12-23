@@ -7,7 +7,7 @@ import {
   nextExecutionId,
   sessionId,
   snapshot,
-} from "../../workspace/commands/WorkspaceCommandsFixture.ts";
+} from "../../support/fixtures/SessionSnapshots.ts";
 
 const startedAt = "2026-12-17T02:32:10Z";
 function phase(part: WorkingTimePart | null, overrides?: Partial<SessionSnapshot>) {

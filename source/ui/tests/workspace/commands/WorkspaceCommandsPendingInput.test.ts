@@ -5,17 +5,14 @@ import type {
   ContinuationReceipt,
 } from "../../../src/sessions/inputs/Continuation.ts";
 import type { SessionSnapshot } from "../../../src/sessions/SessionSnapshot.ts";
+import { deferred } from "../../support/Deferred.ts";
 import {
-  sessionId,
-  firstExecutionId,
-  snapshot,
-  fixture,
-  commands,
   continuableSnapshot,
-  continuationReceipt,
-  emptyClient,
-  deferred,
-} from "./WorkspaceCommandsFixture.ts";
+  firstExecutionId,
+  sessionId,
+  snapshot,
+} from "../../support/fixtures/SessionSnapshots.ts";
+import { fixture, commands, continuationReceipt, emptyClient } from "./WorkspaceCommandsFixture.ts";
 
 void test("pending-input removal reports progress and reads the snapshot after a race", async () => {
   const workspace = fixture();

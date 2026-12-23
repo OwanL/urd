@@ -1,16 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { deferred } from "../../support/Deferred.ts";
 import {
-  sessionId,
-  snapshot,
-  fixture,
-  commands,
   continuableSnapshot,
   selection,
-  continuationReceipt,
-  emptyClient,
-  deferred,
-} from "./WorkspaceCommandsFixture.ts";
+  sessionId,
+  snapshot,
+} from "../../support/fixtures/SessionSnapshots.ts";
+import { fixture, commands, continuationReceipt, emptyClient } from "./WorkspaceCommandsFixture.ts";
 
 void test("Queue and Continue do not dispatch while this session's provider change is pending", async () => {
   const workspace = fixture();

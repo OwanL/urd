@@ -14,7 +14,7 @@ import type {
 import { startHttpServer, type HttpRequest } from "../support/HttpTestServer.ts";
 import { deferred } from "../support/Deferred.ts";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
-import { firstExecutionId, selection, snapshot } from "./commands/WorkspaceCommandsFixture.ts";
+import { firstExecutionId, selection, snapshot } from "../support/fixtures/SessionSnapshots.ts";
 
 const registrationLimit = 128;
 const pageSize = 60;

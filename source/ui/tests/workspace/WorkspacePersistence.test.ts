@@ -5,7 +5,8 @@ import { createPersistedWorkspace } from "../../src/workspace/usePersistedWorksp
 import { WorkspacePersistence } from "../../src/workspace/WorkspacePersistence.ts";
 import { appendDraftImage, editDraft, newChat } from "../../src/chat/ChatState.ts";
 import { emptyWorkspace, removeWorkspaceSessions } from "../../src/workspace/WorkspaceState.ts";
-import { selection, withPendingSubmission } from "./commands/WorkspaceCommandsFixture.ts";
+import { selection } from "../support/fixtures/SessionSnapshots.ts";
+import { withPendingSubmission } from "./commands/WorkspaceCommandsFixture.ts";
 import type { ChatState } from "../../src/chat/ChatState.ts";
 
 class MemoryStorage implements Storage {

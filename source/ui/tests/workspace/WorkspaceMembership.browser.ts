@@ -5,7 +5,7 @@ import type { BrowserPageCommand } from "../../src/chat/browser/BrowserPage.ts";
 import type { UserMessageSubmission } from "../../src/sessions/inputs/UserMessageSubmission.ts";
 import { decodeWorkspace } from "../../src/workspace/WorkspaceState.ts";
 import { deferred } from "../support/Deferred.ts";
-import { selection } from "./commands/WorkspaceCommandsFixture.ts";
+import { selection } from "../support/fixtures/SessionSnapshots.ts";
 import { afterPaint } from "../support/AfterPaint.ts";
 import { chatId, startMembershipHost } from "./WorkspaceMembershipHost.ts";
 

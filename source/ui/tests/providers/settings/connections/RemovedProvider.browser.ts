@@ -12,7 +12,7 @@ import {
   continuableSnapshot,
   selection,
   sessionId,
-} from "../../../workspace/commands/WorkspaceCommandsFixture.ts";
+} from "../../../support/fixtures/SessionSnapshots.ts";
 
 const fixture = viteBrowserFixture("WorkspaceSessionFixture");
 

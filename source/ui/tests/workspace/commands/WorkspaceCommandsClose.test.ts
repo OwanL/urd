@@ -7,14 +7,9 @@ import {
   type WorkspaceCommandState,
 } from "../../../src/workspace/commands/WorkspaceCommands.ts";
 import { removeWorkspaceSessions } from "../../../src/workspace/WorkspaceState.ts";
-import {
-  deferred,
-  emptyClient,
-  fixture,
-  sessionId,
-  snapshot,
-  withPendingSubmission,
-} from "./WorkspaceCommandsFixture.ts";
+import { deferred } from "../../support/Deferred.ts";
+import { sessionId, snapshot } from "../../support/fixtures/SessionSnapshots.ts";
+import { emptyClient, fixture, withPendingSubmission } from "./WorkspaceCommandsFixture.ts";
 
 const otherId = "10000000-0000-0000-0000-000000000002";
 

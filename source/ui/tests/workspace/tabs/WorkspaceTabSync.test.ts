@@ -8,7 +8,7 @@ import {
   changeTabLayout,
   orderedWorkspaceTabs,
 } from "../../../src/workspace/tabs/WorkspaceTabs.ts";
-import { deferred } from "../commands/WorkspaceCommandsFixture.ts";
+import { deferred } from "../../support/Deferred.ts";
 
 const initial = { revision: 0, tabs: ["a", "b", "c"], pinnedCount: 0 };
 const pinB = { sessionId: "b", pinned: true };

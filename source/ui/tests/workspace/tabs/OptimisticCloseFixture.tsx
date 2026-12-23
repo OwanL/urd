@@ -2,7 +2,7 @@ import { render } from "preact";
 import { ProviderClient } from "../../../src/providers/ProviderClient.ts";
 import { Workspace } from "../../../src/workspace/Workspace.tsx";
 import { deferred } from "../../support/Deferred.ts";
-import { sessionId, snapshot } from "../commands/WorkspaceCommandsFixture.ts";
+import { sessionId, snapshot } from "../../support/fixtures/SessionSnapshots.ts";
 import { FixtureTranscript } from "../../support/fixtures/FixtureTranscript.ts";
 import "../../../src/base.css";
 

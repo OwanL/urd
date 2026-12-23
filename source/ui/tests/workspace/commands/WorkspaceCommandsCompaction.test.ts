@@ -5,17 +5,14 @@ import type { CompactionReceipt } from "../../../src/sessions/inputs/Compaction.
 import { compactionAwaitingSnapshot, compactionStatus } from "../../../src/chat/ChatCommands.ts";
 import { deriveChatStatus } from "../../../src/chat/activity/ChatStatus.ts";
 import { editDraft } from "../../../src/chat/ChatState.ts";
+import { deferred } from "../../support/Deferred.ts";
 import {
-  sessionId,
   firstExecutionId,
-  snapshot,
   selection,
-  fixture,
-  commands,
-  compactionReceipt,
-  emptyClient,
-  deferred,
-} from "./WorkspaceCommandsFixture.ts";
+  sessionId,
+  snapshot,
+} from "../../support/fixtures/SessionSnapshots.ts";
+import { fixture, commands, compactionReceipt, emptyClient } from "./WorkspaceCommandsFixture.ts";
 
 void test("cancelling a snapshot queue is deduplicated and ignores stale snapshots", async () => {
   const workspace = fixture();

@@ -1,21 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { flush } from "../../support/Deferred.ts";
+import { deferred, flush } from "../../support/Deferred.ts";
 import { RequestError } from "../../../src/http/RequestError.ts";
 import { nextSnapshotOrder } from "../../../src/sessions/SessionSnapshot.ts";
 import type { StartInterruptReceipt } from "../../../src/sessions/inputs/StartOperation.ts";
 import type { StopReceipt } from "../../../src/sessions/inputs/Stop.ts";
 import type { ContinuationReceipt } from "../../../src/sessions/inputs/Continuation.ts";
 import {
-  sessionId,
   firstExecutionId,
   nextExecutionId,
+  sessionId,
   snapshot,
-  fixture,
-  commands,
-  emptyClient,
-  deferred,
-} from "./WorkspaceCommandsFixture.ts";
+} from "../../support/fixtures/SessionSnapshots.ts";
+import { fixture, commands, emptyClient } from "./WorkspaceCommandsFixture.ts";
 
 void test("a lost or mismatched start Interrupt acknowledgement remains uncertain and retryable", async () => {
   const workspace = fixture();

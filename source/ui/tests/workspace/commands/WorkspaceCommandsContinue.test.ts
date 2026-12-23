@@ -1,19 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { flush } from "../../support/Deferred.ts";
+import { deferred, flush } from "../../support/Deferred.ts";
 import { RequestError } from "../../../src/http/RequestError.ts";
 import { editDraft } from "../../../src/chat/ChatState.ts";
 import type { ContinuationSubmission } from "../../../src/sessions/inputs/Continuation.ts";
 import {
-  sessionId,
+  continuableSnapshot,
   firstExecutionId,
   nextExecutionId,
-  snapshot,
   selection,
+  sessionId,
+  snapshot,
+} from "../../support/fixtures/SessionSnapshots.ts";
+import {
   fixture,
   commands,
-  deferred,
-  continuableSnapshot,
   continuationReceipt,
   emptyClient,
   withVisibleDocument,

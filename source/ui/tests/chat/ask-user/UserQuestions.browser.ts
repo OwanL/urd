@@ -103,6 +103,28 @@ async function show(
 }
 
 void describe("user questions", { concurrency: true }, () => {
+  void test("choice, custom, keyboard, and draft paths work", async (t) => {
+    const page = await openFixture(t);
+    await show(page, [
+      { ...short, id: "choice", question: "Choose an answer", answers: ["Choice A", "Choice B"] },
+      { ...short, id: "custom", question: "Write an answer", answers: ["Suggested"] },
+    ]);
+    await page.getByRole("button", { name: "Next question" }).click();
+    await page.getByRole("button", { name: "Other answer" }).click();
+    const editor = page.getByRole("textbox", { name: "Custom answer" });
+    await editor.fill("preserved draft");
+    await page.getByRole("button", { name: "Previous question" }).click();
+    await page.getByRole("button", { name: "Next question" }).click();
+    assert.equal(await editor.inputValue(), "preserved draft");
+    await editor.press("Enter");
+    await page.waitForFunction(() => window.questionFixture.lastAnswerQuestionId === "custom");
+    assert.equal(await page.evaluate(() => window.questionFixture.lastAnswer), "preserved draft");
+
+    await page.getByRole("button", { name: "Choice A" }).click();
+    await page.waitForFunction(() => window.questionFixture.lastAnswerQuestionId === "choice");
+    assert.equal(await page.evaluate(() => window.questionFixture.lastAnswer), "Choice A");
+  });
+
   void test("renders Markdown in the pending question and context", async (t) => {
     const page = await openFixture(t);
     await show(page, [

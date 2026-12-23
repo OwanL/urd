@@ -2,27 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
-const fixture = viteBrowserFixture("QuestionCompactionFixture");
-
-void test("pending-question choice, custom, keyboard, and draft paths work", async (t) => {
-  const page = await fixture.newPage(t);
-  await page.goto(await fixture.url());
-  await page.getByRole("region", { name: "Pending questions" }).waitFor();
-  await page.getByRole("button", { name: "Next question" }).click();
-  await page.getByRole("button", { name: "Other answer" }).click();
-  const editor = page.getByRole("textbox", { name: "Custom answer" });
-  await editor.fill("preserved draft");
-  await page.getByRole("button", { name: "Previous question" }).click();
-  await page.getByRole("button", { name: "Next question" }).click();
-  assert.equal(await editor.inputValue(), "preserved draft");
-  await editor.press("Enter");
-  assert.equal(await page.getByLabel("Answers").innerText(), "custom:preserved draft");
-  await page.getByRole("button", { name: "Choice A" }).click();
-  assert.equal(
-    await page.getByLabel("Answers").innerText(),
-    "custom:preserved draft|choice:Choice A",
-  );
-});
+const fixture = viteBrowserFixture("CompactionMarkerFixture");
 
 void test("compaction disclosure loads and reveals its summary on demand", async (t) => {
   const page = await fixture.newPage(t);

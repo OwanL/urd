@@ -4,8 +4,9 @@ import { IconButton } from "../../controls/IconButton.tsx";
 import { Popover } from "../../controls/Popover.tsx";
 import type { BrowserAudioState } from "./BrowserAudio.ts";
 
-export interface BrowserAudioControlModel extends BrowserAudioState {
-  setVolume(volume: number): void;
+interface BrowserAudioControlProps {
+  state: BrowserAudioState;
+  onVolumeChange(volume: number): void;
 }
 
 function speaker({ status, error, volume }: BrowserAudioState): { icon: IconName; status: string } {
@@ -25,22 +26,22 @@ function speaker({ status, error, volume }: BrowserAudioState): { icon: IconName
 
 const volumeLabel = "Browser audio volume";
 
-export function BrowserAudioControl({ control }: { control: BrowserAudioControlModel }) {
+export function BrowserAudioControl({ state, onVolumeChange }: BrowserAudioControlProps) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const slider = useRef<HTMLInputElement>(null);
   const statusId = useId();
-  const { icon, status } = speaker(control);
-  const pending = control.status === "starting" || control.status === "waiting";
-  const percent = Math.round(control.volume * 100);
+  const { icon, status } = speaker(state);
+  const pending = state.status === "starting" || state.status === "waiting";
+  const percent = Math.round(state.volume * 100);
 
   return (
-    <div class="browser-audio-controls" data-status={control.status}>
+    <div class="browser-audio-controls" data-status={state.status}>
       <IconButton
         buttonRef={button}
         icon={icon}
         label={volumeLabel}
-        hint={pending || control.status === "error" ? status : undefined}
+        hint={pending || state.status === "error" ? status : undefined}
         aria-busy={pending}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -70,7 +71,7 @@ export function BrowserAudioControl({ control }: { control: BrowserAudioControlM
             aria-label={volumeLabel}
             aria-orientation="vertical"
             aria-valuetext={`${percent}%`}
-            onInput={(event) => control.setVolume(event.currentTarget.valueAsNumber / 100)}
+            onInput={(event) => onVolumeChange(event.currentTarget.valueAsNumber / 100)}
           />
         </Popover>
       )}

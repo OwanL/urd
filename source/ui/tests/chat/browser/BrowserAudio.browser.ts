@@ -28,10 +28,8 @@ interface AudioCommand {
 }
 
 interface AudioContextRecord {
-  currentTime: number;
   state: string;
   resumeCalls: number;
-  closeCalls: number;
   gain: { value: number } | null;
   buffers: Float32Array[];
   sampleRates: number[];
@@ -61,10 +59,8 @@ async function installAudioContextStub() {
 
       constructor() {
         this.record = {
-          currentTime: 0,
           state: this.state,
           resumeCalls: 0,
-          closeCalls: 0,
           gain: null,
           buffers: [],
           sampleRates: [],
@@ -110,7 +106,6 @@ async function installAudioContextStub() {
       close() {
         this.state = "closed";
         this.record.state = this.state;
-        this.record.closeCalls += 1;
         return Promise.resolve();
       }
     }
@@ -280,7 +275,7 @@ void test("the volume popup contains just a focused vertical slider", async () =
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "Browser audio volume" });
   const slider = dialog.getByRole("slider", { name: "Browser audio volume" });
-  assert.equal(await dialog.getByRole("button").count(), 0);
+  assert.equal(await dialog.locator("button, svg").count(), 0);
   const range = await slider.boundingBox();
   assert.ok(range && range.height > range.width);
   assert.equal(await slider.getAttribute("aria-orientation"), "vertical");
@@ -298,6 +293,33 @@ void test("the volume popup contains just a focused vertical slider", async () =
   assert.ok(await trigger.evaluate((element) => element === document.activeElement));
   await page.getByText("Browser audio is off.").waitFor();
   assert.equal((await requests()).length, 1);
+});
+
+void test("muting while disconnected prevents playback on reconnect", async () => {
+  await page.getByRole("button", { name: "Join browser" }).click();
+  const slider = await openVolume();
+  await slider.press("End");
+  const first = await currentRequest("first");
+  await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.close());
+  await page.getByText("Waiting for the browser connection.").waitFor();
+  await slider.press("Home");
+  await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.reopen());
+  await page.getByText("Browser audio is off.").waitFor();
+  assert.equal((await requests()).length, 1);
+
+  await slider.press("ArrowUp");
+  const next = await currentRequest("first");
+  assert.ok(next.requestId > first.requestId);
+  const contexts = await page.evaluate(() =>
+    (window as unknown as AudioTestWindow).browserAudioContexts.map(({ state, gain }) => [
+      state,
+      gain?.value,
+    ]),
+  );
+  assert.deepEqual(contexts, [
+    ["closed", 1],
+    ["running", 0.01],
+  ]);
 });
 
 void test("tab changes and reconnects stop old playback and resume with a fresh request", async () => {

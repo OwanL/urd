@@ -87,7 +87,7 @@ export class BrowserAudio {
     }
 
     try {
-      this.resumeAudio();
+      this.createAudioContext();
     } catch {
       this.fail("Browser audio is unavailable.");
       return;
@@ -128,18 +128,14 @@ export class BrowserAudio {
     if (this.state.status !== "playing") this.update("playing");
   }
 
-  private resumeAudio(): void {
-    if (typeof AudioContext === "undefined") throw new Error("AudioContext is unavailable.");
-    if (!this.context || this.context.state === "closed") {
-      this.context = new AudioContext();
-      this.gain = this.context.createGain();
-      this.gain.gain.value = this.state.volume;
-      this.gain.connect(this.context.destination);
-    }
-    const context = this.context;
+  private createAudioContext(): void {
+    const context = new AudioContext();
+    this.context = context;
+    this.gain = context.createGain();
+    this.gain.gain.value = this.state.volume;
+    this.gain.connect(context.destination);
     void context.resume().catch(() => {
-      if (this.context === context && this.state.volume > 0)
-        this.fail("Could not start browser audio.");
+      if (this.context === context) this.fail("Could not start browser audio.");
     });
   }
 

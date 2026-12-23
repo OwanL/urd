@@ -10,13 +10,11 @@ import {
 } from "preact/hooks";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { BrowserAudio, initialAudioState } from "./BrowserAudio.ts";
-import type { BrowserAudioState } from "./BrowserAudio.ts";
 import { pageTitle, readBrowserPages, type BrowserPage } from "./BrowserPage.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import { OpenBrowserPage, type BrowserLinkRequest } from "./BrowserLink.tsx";
 import { BrowserPageView } from "./BrowserPageView.tsx";
 import { BrowserAudioControl } from "./BrowserAudioControl.tsx";
-import type { BrowserAudioControlModel } from "./BrowserAudioControl.tsx";
 import { BrowserWindow } from "./BrowserWindow.tsx";
 import { SavedLogin } from "./SavedLogin.tsx";
 import "./browser-viewer.css";
@@ -46,7 +44,7 @@ export function BrowserViewer({
   const [open, setOpen] = useState(false);
   const [fromQuestion, setFromQuestion] = useState(false);
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
-  const [audioState, setAudioState] = useState<BrowserAudioState>(initialAudioState);
+  const [audioState, setAudioState] = useState(initialAudioState);
   const dismissedLoginPrompts = useRef(new Set<string>());
   const trigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<(() => void) | null>(null);
@@ -65,10 +63,6 @@ export function BrowserViewer({
     pendingLink.current = request;
     setLinkRevision((revision) => revision + 1);
   }, []);
-  const setAudioVolume = useCallback(
-    (volume: number) => audioManager?.setVolume(volume),
-    [audioManager],
-  );
 
   function finishLink(notice?: string) {
     pendingLink.current?.finish(notice);
@@ -133,9 +127,6 @@ export function BrowserViewer({
     return () => audioManager.dispose();
   }, [audioManager]);
 
-  const audioControl: BrowserAudioControlModel | null = audioManager
-    ? { ...audioState, setVolume: setAudioVolume }
-    : null;
   const minimize = () => {
     finishLink();
     returnFocus.current =
@@ -217,7 +208,14 @@ export function BrowserViewer({
         open={viewerOpen}
         pages={pages}
         selected={selected}
-        audioControl={audioControl ? <BrowserAudioControl control={audioControl} /> : null}
+        audioControl={
+          audioManager && (
+            <BrowserAudioControl
+              state={audioState}
+              onVolumeChange={(volume) => audioManager.setVolume(volume)}
+            />
+          )
+        }
         savedLoginControl={
           viewerOpen && savedLoginsAvailable && selected && (origin || validPrompt) ? (
             <SavedLogin

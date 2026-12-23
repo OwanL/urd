@@ -51,8 +51,11 @@ messages, choices and tool output don't activate browser links. A closed page is
   page opened by the user's input takes over the view. The window never opens itself and
   closes when no pages remain.
 - Float, drag the header to dock, resize the divider, maximize or minimize to the composer.
-  Each chat remembers window mode, size and position. On touch, tap to click and drag to
-  scroll. Phone input is best-effort; frames use one device pixel per CSS pixel.
+  Each chat remembers its layout in the current Urd tab across chat switches and reloads.
+  Restore returns to the previous floating window or docked split. Shrinking the workspace
+  temporarily fits the viewer without changing the saved layout.
+- On touch, tap to click and drag to scroll. Phone input is best-effort; frames use one device
+  pixel per CSS pixel.
 - Drag to select text. Ctrl/Cmd+C copies plain text to the requesting device, with
   selectable text as a fallback. Ctrl/Cmd+V inserts that device's clipboard text into the
   focused field. No background clipboard sync. Mouse side buttons go back/forward where

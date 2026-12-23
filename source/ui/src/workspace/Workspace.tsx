@@ -722,6 +722,7 @@ export function Workspace({
                 provisioning={id === activeId ? events.provisioning : null}
                 refresh={refresh}
                 browserRefresh={events.browserRefresh[id] ?? 0}
+                browserLayout={persistence.browserLayout(id)}
                 onRefresh={refreshSnapshot}
                 onSetUpProvider={() => openSettings("providers")}
                 onChooseModels={() => openSettings("model-buckets")}

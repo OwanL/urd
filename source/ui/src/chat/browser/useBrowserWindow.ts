@@ -1,16 +1,16 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import {
+  defaultBrowserLayout,
+  type BrowserLayout,
+  type BrowserLayoutStore,
+  type DockEdge,
+  type Rect,
+} from "./BrowserLayout.ts";
 
-type DockEdge = "top" | "bottom" | "left" | "right";
-type BrowserWindowMode = "floating" | DockEdge | "maximized";
+type BrowserWindowMode = BrowserLayout["mode"] | "maximized";
 export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 export const dividerEdge = { left: "e", right: "w", top: "s", bottom: "n" } as const;
 
-interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
 interface Gesture {
   id: number;
   x: number;
@@ -28,14 +28,14 @@ const sideways = (edge: DockEdge) => edge === "left" || edge === "right";
 const docked = (mode: BrowserWindowMode): mode is DockEdge =>
   mode !== "floating" && mode !== "maximized";
 
-function fit(rect: Rect, bounds: DOMRect): Rect {
-  const width = Math.min(rect.width, bounds.width);
-  const height = Math.min(rect.height, bounds.height);
+function fit(rect: Rect | null, bounds: DOMRect): Rect {
+  const width = clamp(rect?.width ?? 720, 240, bounds.width);
+  const height = clamp(rect?.height ?? 480, 160, bounds.height);
   return {
     width,
     height,
-    x: clamp(rect.x, 0, bounds.width - width),
-    y: clamp(rect.y, 0, bounds.height - height),
+    x: clamp(rect?.x ?? (bounds.width - width) / 2, 0, bounds.width - width),
+    y: clamp(rect?.y ?? (bounds.height - height) / 2, 0, bounds.height - height),
   };
 }
 
@@ -69,53 +69,48 @@ function snapEdge(x: number, y: number, bounds: DOMRect): DockEdge | null {
   return nearest[1] <= 24 ? nearest[0] : null;
 }
 
-export function useBrowserWindow(open: boolean) {
+export function useBrowserWindow(open: boolean, store: BrowserLayoutStore | undefined) {
   const panel = useRef<HTMLElement>(null);
   const gesture = useRef<Gesture | null>(null);
-  const [mode, setMode] = useState<BrowserWindowMode>("floating");
-  const [rect, setRect] = useState<Rect | null>(null);
-  const [preview, setPreview] = useState<DockEdge | null>(null);
-  const [split, setSplit] = useState(50);
+  const [layout, setLayout] = useState(() => store?.load() ?? defaultBrowserLayout);
+  const [dragging, setDragging] = useState<{
+    layout: BrowserLayout;
+    preview: DockEdge | null;
+  } | null>(null);
+  const [workspaceBounds, setWorkspaceBounds] = useState<DOMRect | null>(null);
+
+  // Fit the displayed window, never the saved placement, to the available space.
+  const current = dragging?.layout ?? layout;
+  const mode = current.maximized ? "maximized" : current.mode;
+  const split =
+    docked(mode) && workspaceBounds
+      ? fitSplit(current.split, mode, workspaceBounds)
+      : current.split;
+  const rect = workspaceBounds ? fit(current.rect, workspaceBounds) : null;
 
   useLayoutEffect(() => {
     const workspace = panel.current?.parentElement;
     if (!open || !workspace) {
       gesture.current = null;
-      setPreview(null);
+      setDragging(null);
       return;
     }
     const keepInBounds = () => {
       const bounds = workspace.getBoundingClientRect();
       if (!bounds.width || !bounds.height) return;
-      if (docked(mode)) setSplit((value) => fitSplit(value, mode, bounds));
-      setRect((current) => {
-        const next = fit(
-          current ?? {
-            x: (bounds.width - 720) / 2,
-            y: (bounds.height - 480) / 2,
-            width: 720,
-            height: 480,
-          },
-          bounds,
-        );
-        return current &&
-          next.x === current.x &&
-          next.y === current.y &&
-          next.width === current.width &&
-          next.height === current.height
-          ? current
-          : next;
-      });
+      setWorkspaceBounds((previous) =>
+        previous?.width === bounds.width && previous.height === bounds.height ? previous : bounds,
+      );
     };
     keepInBounds();
     const observer = new ResizeObserver(keepInBounds);
     observer.observe(workspace);
     return () => observer.disconnect();
-  }, [open, mode]);
+  }, [open]);
 
-  function place(next: BrowserWindowMode) {
-    if (docked(next)) setSplit(50);
-    setMode(next);
+  function commit(next: BrowserLayout) {
+    setLayout(next);
+    store?.save(next);
   }
 
   function start(event: PointerEvent, edge?: ResizeEdge) {
@@ -167,29 +162,36 @@ export function useBrowserWindow(open: boolean) {
       dy = event.clientY - drag.y;
     if (!drag.started && Math.hypot(dx, dy) < 5) return;
     drag.started = true;
+    let next: BrowserLayout;
+    let preview: DockEdge | null = null;
     if (!drag.edge) {
       const edge = snapEdge(event.clientX, event.clientY, bounds);
       // Allow direct drags along a workspace edge to a new dock. A short tug
       // should just restore the window, not immediately snap it back.
       if (!edge || Math.hypot(dx, dy) >= 48) drag.snapArmed = true;
-      const snap = drag.snapArmed ? edge : null;
-      setRect(fit({ ...drag.rect, x: drag.rect.x + dx, y: drag.rect.y + dy }, bounds));
-      place(release && snap ? snap : "floating");
-      setPreview(release ? null : snap);
+      preview = drag.snapArmed ? edge : null;
+      if (release && preview) {
+        commit({ ...layout, mode: preview, maximized: false, split: 50 });
+        return;
+      }
+      const rect = fit({ ...drag.rect, x: drag.rect.x + dx, y: drag.rect.y + dy }, bounds);
+      next = { ...layout, mode: "floating", maximized: false, rect };
     } else if (docked(drag.mode)) {
       const delta = sideways(drag.mode) ? dx / bounds.width : dy / bounds.height;
       const sign = drag.mode === "left" || drag.mode === "top" ? 1 : -1;
-      setSplit(fitSplit(drag.split + sign * delta * 100, drag.mode, bounds));
+      next = { ...layout, split: fitSplit(drag.split + sign * delta * 100, drag.mode, bounds) };
     } else {
-      setRect(resize(drag.rect, drag.edge, dx, dy, bounds));
+      next = { ...layout, rect: resize(drag.rect, drag.edge, dx, dy, bounds) };
     }
+    if (release) commit(next);
+    else setDragging({ layout: next, preview });
   }
 
   function end(event: PointerEvent) {
     if (gesture.current?.id !== event.pointerId) return;
     if (event.type === "pointerup") move(event, true);
     gesture.current = null;
-    setPreview(null);
+    setDragging(null);
   }
 
   function onDividerKeyDown(event: KeyboardEvent) {
@@ -200,16 +202,19 @@ export function useBrowserWindow(open: boolean) {
     if (event.key !== before && event.key !== after) return;
     event.preventDefault();
     const sign = mode === "left" || mode === "top" ? 1 : -1;
-    setSplit((value) => fitSplit(value + (event.key === after ? 5 : -5) * sign, mode, bounds));
+    commit({
+      ...layout,
+      split: fitSplit(split + (event.key === after ? 5 : -5) * sign, mode, bounds),
+    });
   }
 
   return {
     panel,
     mode,
-    place,
+    toggleMaximize: () => commit({ ...layout, maximized: !layout.maximized }),
     rect: mode === "floating" ? rect : null,
     split,
-    preview,
+    preview: dragging?.preview,
     onDividerKeyDown,
     onHeaderPointerDown: (event: PointerEvent) => start(event),
     onResizePointerDown: start,
@@ -219,5 +224,5 @@ export function useBrowserWindow(open: boolean) {
       onPointerCancel: end,
       onLostPointerCapture: end,
     },
-  };
+  } as const;
 }

@@ -3,12 +3,14 @@ import { useLayoutEffect } from "preact/hooks";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { IconButton } from "../../controls/IconButton.tsx";
 import type { BrowserIconName } from "./BrowserIconName.ts";
+import type { BrowserLayoutStore } from "./BrowserLayout.ts";
 import { pageTitle, type BrowserPage } from "./BrowserPage.ts";
 import { dividerEdge, useBrowserWindow, type ResizeEdge } from "./useBrowserWindow.ts";
 
 interface BrowserWindowProps {
   id: string;
   open: boolean;
+  layoutStore: BrowserLayoutStore | undefined;
   pages: readonly BrowserPage[];
   selected: BrowserPage | undefined;
   savedLoginControl: ComponentChildren;
@@ -23,6 +25,7 @@ const edges: ResizeEdge[] = ["n", "e", "s", "w", "ne", "se", "sw", "nw"];
 export function BrowserWindow({
   id,
   open,
+  layoutStore,
   pages,
   selected,
   savedLoginControl,
@@ -36,13 +39,13 @@ export function BrowserWindow({
     mode,
     rect,
     split,
-    place,
+    toggleMaximize,
     preview,
     onHeaderPointerDown,
     onResizePointerDown,
     onDividerKeyDown,
     pointerEvents,
-  } = useBrowserWindow(open);
+  } = useBrowserWindow(open, layoutStore);
   useLayoutEffect(() => {
     if (!open) return;
     const surface = panel.current?.querySelector<HTMLElement>(".browser-page-surface");
@@ -132,7 +135,7 @@ export function BrowserWindow({
           <IconButton
             icon={maximizeIcon}
             label={mode === "maximized" ? "Restore viewer" : "Maximize viewer"}
-            onClick={() => place(mode === "maximized" ? "floating" : "maximized")}
+            onClick={toggleMaximize}
           />
         </header>
         <div

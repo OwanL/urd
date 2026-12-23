@@ -16,6 +16,7 @@ import { OpenBrowserPage, type BrowserLinkRequest } from "./BrowserLink.tsx";
 import { BrowserPageView } from "./BrowserPageView.tsx";
 import { BrowserAudioControl } from "./BrowserAudioControl.tsx";
 import { BrowserWindow } from "./BrowserWindow.tsx";
+import type { BrowserLayoutStore } from "./BrowserLayout.ts";
 import { SavedLogin } from "./SavedLogin.tsx";
 import "./browser-viewer.css";
 
@@ -25,6 +26,7 @@ interface BrowserViewerProps {
   visible: boolean;
   refresh: number;
   browserRefresh: number;
+  layoutStore?: BrowserLayoutStore;
   onReturnToQuestion: (() => void) | undefined;
   children(launcher: ComponentChildren): ComponentChildren;
 }
@@ -35,6 +37,7 @@ export function BrowserViewer({
   visible,
   refresh,
   browserRefresh,
+  layoutStore,
   onReturnToQuestion,
   children,
 }: BrowserViewerProps) {
@@ -198,6 +201,7 @@ export function BrowserViewer({
       <BrowserWindow
         id={panelId}
         open={viewerOpen}
+        layoutStore={layoutStore}
         pages={pages}
         selected={selected}
         audioControl={

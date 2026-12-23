@@ -46,6 +46,7 @@ import {
 } from "./user-images/ImagePaste.ts";
 import { useImageUploads } from "./user-images/useImageUploads.ts";
 import { BrowserViewer } from "./browser/BrowserViewer.tsx";
+import type { BrowserLayoutStore } from "./browser/BrowserLayout.ts";
 import { useTranscriptPane } from "./transcript/viewport/useTranscriptPane.ts";
 import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import { TranscriptViewport } from "./transcript/viewport/TranscriptViewport.tsx";
@@ -86,6 +87,7 @@ interface ChatProps {
   canPersist: boolean;
   refresh: number;
   browserRefresh: number;
+  browserLayout: BrowserLayoutStore;
   questionsNotice: string | null;
   provisioning: string | null;
   onRefresh(): void;
@@ -122,6 +124,7 @@ export function Chat({
   canPersist,
   refresh,
   browserRefresh,
+  browserLayout,
   questionsNotice,
   provisioning,
   onRefresh,
@@ -845,6 +848,7 @@ export function Chat({
         visible={visible}
         refresh={refresh}
         browserRefresh={browserRefresh}
+        layoutStore={browserLayout}
         onReturnToQuestion={hasQuestion ? () => questionPanel.current?.focus() : undefined}
       >
         {renderChat}

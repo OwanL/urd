@@ -51,6 +51,47 @@ function persistence(storage: Storage): WorkspacePersistence {
   return new WorkspacePersistence(() => storage, key);
 }
 
+void test("browser layouts are independent of draft and journal storage", () => {
+  const storage = new MemoryStorage();
+  const saved = persistence(storage);
+  const state = emptyWorkspace();
+  state.chats[sessionId] = chat("keep me");
+  saved.save(state);
+  const layout = {
+    mode: "right" as const,
+    maximized: true,
+    split: 63.5,
+    rect: { x: 20, y: 45, width: 500, height: 320 },
+  };
+  const browser = saved.browserLayout(sessionId);
+  storage.writes.length = 0;
+  browser.save(layout);
+  assert.deepEqual(persistence(storage).browserLayout(sessionId).load(), layout);
+  assert.equal(saved.browserLayout(otherId).load(), null);
+  assert.equal(storage.writes.length, 1);
+  const layoutKey = storage.writes[0]!;
+  assert.notEqual(layoutKey, key);
+  for (const raw of [
+    "{",
+    JSON.stringify({ ...layout, mode: "bad" }),
+    JSON.stringify({ ...layout, split: 500 }),
+    JSON.stringify({ ...layout, rect: { ...layout.rect, width: -1 } }),
+  ]) {
+    storage.setItem(layoutKey, raw);
+    assert.equal(browser.load(), null);
+  }
+  assert.equal(saved.load().state.chats[sessionId]?.draft, "keep me");
+  browser.save(layout);
+  saved.save(emptyWorkspace(), new Set([sessionId]));
+  assert.equal(browser.load(), null);
+
+  const unavailable = new WorkspacePersistence(() => {
+    throw new Error("Storage unavailable");
+  }, key).browserLayout(sessionId);
+  assert.equal(unavailable.load(), null);
+  assert.doesNotThrow(() => unavailable.save(layout));
+});
+
 void test("image and text draft overlays reconcile independently", () => {
   const storage = new MemoryStorage();
   const saved = persistence(storage);
@@ -236,10 +277,12 @@ void test("a corrupt workspace root is discarded with its overlays", () => {
   const storage = new MemoryStorage();
   storage.values.set(key, "{");
   storage.values.set(`${key}.draft.${sessionId}`, "stale overlay");
+  storage.values.set(`${key}.browser.v1.${sessionId}`, "stale layout");
   const saved = persistence(storage);
   assert.deepEqual(saved.load(), { state: emptyWorkspace(), first: true, error: null });
   assert.equal(storage.getItem(key), null);
   assert.equal(storage.getItem(`${key}.draft.${sessionId}`), null);
+  assert.equal(storage.getItem(`${key}.browser.v1.${sessionId}`), null);
 });
 
 void test("a broken draft falls back to its snapshot without losing other edits or the journal", () => {

@@ -948,3 +948,59 @@ void test("queue journal contains the latest title before dispatch", async (t) =
   release.resolve();
   await response;
 });
+
+void test("viewer layout stays isolated per chat across switches and reloads", async (t) => {
+  const first = chatId(1);
+  const second = chatId(2);
+  const host = await startMembershipHost(t, [first, second]);
+  const { page, url } = await host.view(first);
+  await page.setViewportSize({ width: 1200, height: 800 });
+  for (const id of [first, second]) {
+    const pages = [{ id, ownerId: id, title: "Board", active: true, url: "https://example.org" }];
+    await page.route(`**/api/sessions/${id}/browser`, (route) =>
+      route.fulfill({ json: { pages } }),
+    );
+  }
+  await page.routeWebSocket("**/browser-view/**", () => {});
+  await page.goto(url);
+
+  const panel = page.locator(".browser-viewer-panel");
+  async function join(id: string, mode: string) {
+    const pane = page.locator(`#chat-view[data-chat-session="${id}"]`);
+    await pane.waitFor();
+    assert.equal(await panel.count(), 0, "restoring placement must not open the viewer");
+    await pane.getByRole("button", { name: "Join browser" }).click();
+    assert.equal(await panel.getAttribute("data-mode"), mode);
+  }
+  async function drag(selector: string, x: number, y: number) {
+    await page.locator(selector).hover();
+    await page.mouse.down();
+    await page.mouse.move(x, y);
+    await page.mouse.up();
+    await afterPaint(page);
+  }
+
+  await join(first, "floating");
+  await drag(".browser-viewer-grip", 1, 400);
+  await drag(".browser-divider", 700, 400);
+  const dock = await panel.boundingBox();
+  assert.ok(dock && dock.width > 650, "dragging the split divider resizes the dock");
+
+  await page.locator(`#tab-${second}`).click();
+  await join(second, "floating");
+  await drag(".browser-viewer-grip", 720, 230);
+  const floating = await panel.boundingBox();
+
+  await page.locator(`#tab-${first}`).click();
+  await join(first, "left");
+  assert.deepEqual(await panel.boundingBox(), dock);
+  await page.getByRole("button", { name: "Maximize viewer" }).click();
+  await page.reload();
+  await join(first, "maximized");
+  await page.getByRole("button", { name: "Restore viewer" }).click();
+  assert.deepEqual(await panel.boundingBox(), dock);
+
+  await page.locator(`#tab-${second}`).click();
+  await join(second, "floating");
+  assert.deepEqual(await panel.boundingBox(), floating);
+});

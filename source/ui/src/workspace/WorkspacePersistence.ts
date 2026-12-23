@@ -1,4 +1,5 @@
 import { isRecord, isUserImage } from "../chat/ChatState.ts";
+import { isBrowserLayout, type BrowserLayoutStore } from "../chat/browser/BrowserLayout.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
 import { decodeWorkspace, emptyWorkspace, encodeWorkspace } from "./WorkspaceState.ts";
 import { errorMessage } from "../http/ErrorMessages.ts";
@@ -116,6 +117,7 @@ export class WorkspacePersistence {
       if (Object.hasOwn(state.chats, id)) continue;
       try {
         storage.removeItem(this.draftKey(id));
+        storage.removeItem(this.browserLayoutKey(id));
       } catch (cause) {
         cleanupError = errorMessage(cause);
       }
@@ -138,14 +140,46 @@ export class WorkspacePersistence {
     this.storage().setItem(this.draftKey(id), JSON.stringify(draft));
   }
 
+  // Window placement is optional. Neither resizing nor a failed layout write should
+  // rewrite the workspace journal or block sending messages.
+  browserLayout(id: string): BrowserLayoutStore {
+    const key = this.browserLayoutKey(id);
+    return {
+      load: () => {
+        try {
+          const raw = this.storage().getItem(key);
+          if (!raw) return null;
+          const layout: unknown = JSON.parse(raw);
+          if (isBrowserLayout(layout)) return layout;
+        } catch {
+          // Unavailable or malformed placement falls back to the default window.
+        }
+        return null;
+      },
+      save: (layout) => {
+        try {
+          this.storage().setItem(key, JSON.stringify(layout));
+        } catch {
+          // The mounted viewer still owns its current layout.
+        }
+      },
+    };
+  }
+
+  private browserLayoutKey(id: string): string {
+    return `${this.key}.browser.v1.${encodeURIComponent(id)}`;
+  }
+
   private discard(storage: Storage): void {
     const draftPrefix = `${this.key}.draft.`;
-    const draftKeys: string[] = [];
+    const browserPrefix = `${this.key}.browser.`;
+    const overlays: string[] = [];
     for (let index = 0; index < storage.length; index++) {
       const candidate = storage.key(index);
-      if (candidate?.startsWith(draftPrefix)) draftKeys.push(candidate);
+      if (candidate?.startsWith(draftPrefix) || candidate?.startsWith(browserPrefix))
+        overlays.push(candidate);
     }
-    for (const draftKey of draftKeys) storage.removeItem(draftKey);
+    for (const key of overlays) storage.removeItem(key);
     storage.removeItem(this.key);
   }
 

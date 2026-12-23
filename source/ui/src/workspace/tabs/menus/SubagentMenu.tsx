@@ -1,11 +1,10 @@
 import type { RefObject } from "preact";
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import { formatLiveDuration } from "../../../chat/activity/LiveDuration.ts";
-import type { SubagentLink } from "../../../chat/subagents/SubagentNavigation.ts";
-import { modelDisplayName, uniqueModelNames } from "../../../chat/prepass/PrepassPresentation.ts";
+import type { SubagentLink, LiveSubagent } from "../../../sessions/SubagentCall.ts";
+import { modelDisplayName, uniqueModelNames } from "../../../providers/models/ModelPresentation.ts";
 import { shortSubagentModel, subagentCostLabel } from "../../../chat/subagents/SubagentMetrics.ts";
 import type { ModelOption } from "../../../providers/models/ModelOptions.ts";
-import type { LiveSubagent } from "../../../sessions/SubagentCall.ts";
 import { Popover } from "../../../controls/Popover.tsx";
 import { subagentPaths } from "./SubagentPaths.ts";
 import { useTabMenuHover } from "./useTabMenuHover.ts";

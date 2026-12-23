@@ -6,7 +6,7 @@ import type {
   ActivityNode,
   ActivityPhase,
 } from "../../../sessions/SessionActivity.ts";
-import { formatWorkingTime } from "../working-time/SessionWorkingTime.ts";
+import { formatWorkingTime } from "../../../sessions/SessionWorkingTime.ts";
 
 export type ActivityStopState = "requesting" | "requested" | "unavailable" | "uncertain";
 

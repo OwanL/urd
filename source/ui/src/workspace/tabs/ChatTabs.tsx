@@ -1,9 +1,8 @@
 import type { RefObject, TargetedKeyboardEvent, TargetedWheelEvent } from "preact";
 import type { WorkingSessionMetricsStore } from "../activity/WorkingSessionMetricsStore.ts";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
+import type { SubagentLink, LiveSubagent } from "../../sessions/SubagentCall.ts";
 import type { CloseTally } from "../../sessions/SessionClient.ts";
-import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
 import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
 import { sessionStatusLabels } from "../../sessions/SessionStatus.ts";
 import type { ModelOption } from "../../providers/models/ModelOptions.ts";
@@ -19,10 +18,7 @@ import { moveTab, tabGroup, type TabMoveAnchor } from "./TabOrder.ts";
 import { useTabCloseTally } from "./useTabCloseTally.ts";
 import { useTabDrag } from "./useTabDrag.ts";
 import { useTabMotion } from "./useTabMotion.ts";
-import {
-  WorkingSessionsMenu,
-  type WorkingSessionsMode,
-} from "./working-sessions/WorkingSessionsMenu.tsx";
+import { WorkingSessionsMenu, type WorkingSessionsMode } from "./menus/WorkingSessionsMenu.tsx";
 import "./chat-tabs.css";
 
 export interface ChatTab {

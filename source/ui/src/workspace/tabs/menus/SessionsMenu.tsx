@@ -3,7 +3,7 @@ import { Icon } from "../../../controls/Icon.tsx";
 import { IconButton } from "../../../controls/IconButton.tsx";
 import { Popover, type PopoverProps } from "../../../controls/Popover.tsx";
 import type { WorkingSessionMetricsStore } from "../../activity/WorkingSessionMetricsStore.ts";
-import { WorkingSessionMetrics } from "../working-sessions/WorkingSessionMetrics.tsx";
+import { WorkingSessionMetrics } from "./WorkingSessionMetrics.tsx";
 import "./sessions-menu.css";
 
 interface SessionMenuItem {

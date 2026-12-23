@@ -1,9 +1,6 @@
 import type { SessionMetricsValue } from "../../../sessions/SessionMetrics.ts";
 import { formatSummaryCost } from "../../../usage/UsagePresentation.ts";
-import {
-  formatWorkingTime,
-  workingMilliseconds,
-} from "../../../chat/composer/working-time/SessionWorkingTime.ts";
+import { formatWorkingTime, workingMilliseconds } from "../../../sessions/SessionWorkingTime.ts";
 
 export function workingSessionMetrics(value: SessionMetricsValue | null, now: number) {
   const snapshot = value?.metrics;

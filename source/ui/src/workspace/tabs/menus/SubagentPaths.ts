@@ -1,4 +1,4 @@
-import type { SubagentLink } from "../../../chat/subagents/SubagentNavigation.ts";
+import type { SubagentLink } from "../../../sessions/SubagentCall.ts";
 
 export function subagentPaths<T extends SubagentLink>(rootId: string, links: readonly T[]): T[][] {
   const paths: T[][] = [];

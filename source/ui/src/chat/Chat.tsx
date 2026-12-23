@@ -23,7 +23,7 @@ import { quietPhase, runActivity } from "./activity/RunActivity.ts";
 import { WarningRow } from "../controls/WarningRow.tsx";
 import { EmptyChatOverview } from "./EmptyChatOverview.tsx";
 import type { ResponseStatusContext } from "./prepass/PrepassRows.tsx";
-import { uniqueModelNames } from "./prepass/PrepassPresentation.ts";
+import { uniqueModelNames } from "../providers/models/ModelPresentation.ts";
 import { usePreparationDisclosure } from "./prepass/usePreparationDisclosure.ts";
 import {
   compactionAwaitingSnapshot,

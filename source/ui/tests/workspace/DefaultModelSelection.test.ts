@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultModelSelection } from "../../../src/workspace/new-chat/DefaultModelSelection.ts";
-import { selection } from "../commands/WorkspaceCommandsFixture.ts";
-import { ModelOptions, type ModelOption } from "../../../src/providers/models/ModelOptions.ts";
-import type { ProviderConnection } from "../../../src/providers/ProviderConnection.ts";
-import { replaceProviderOptions } from "../../../src/providers/models/useModelOptions.ts";
+import { defaultModelSelection } from "../../src/workspace/DefaultModelSelection.ts";
+import { selection } from "./commands/WorkspaceCommandsFixture.ts";
+import { ModelOptions, type ModelOption } from "../../src/providers/models/ModelOptions.ts";
+import type { ProviderConnection } from "../../src/providers/ProviderConnection.ts";
+import { replaceProviderOptions } from "../../src/providers/models/useModelOptions.ts";
 
 const first: ModelOption = {
   key: "first",

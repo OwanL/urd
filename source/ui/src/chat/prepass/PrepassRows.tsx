@@ -3,13 +3,13 @@ import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { PrepassSummary, ResponseHeaderInfo } from "../../sessions/transcript/Prepass.ts";
 import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
+import { modelDisplayName } from "../../providers/models/ModelPresentation.ts";
 import type { PreparationDisclosure } from "./usePreparationDisclosure.ts";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { Icon } from "../../controls/Icon.tsx";
 import { PrepassDetailsView } from "./PrepassDetails.tsx";
 import {
   effortLabel,
-  modelDisplayName,
   orderedPrepass,
   prepassRowModel,
   prepassOutcome,

@@ -9,7 +9,8 @@ import type { SubagentViewSnapshot } from "../../sessions/SessionSnapshot.ts";
 import { MessageEditingContext } from "../message-editing/EditableMessage.tsx";
 import { SubagentComposer } from "./SubagentComposer.tsx";
 import { quietPhase, runActivity } from "../activity/RunActivity.ts";
-import { SubagentNavigationContext, type SubagentLink } from "./SubagentNavigation.ts";
+import { SubagentNavigationContext } from "./SubagentNavigation.ts";
+import type { SubagentLink } from "../../sessions/SubagentCall.ts";
 import "./subagent-view.css";
 
 interface SubagentViewProps {

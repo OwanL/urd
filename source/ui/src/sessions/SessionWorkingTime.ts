@@ -1,4 +1,4 @@
-import type { SessionWorkingTime } from "../../../sessions/SessionSnapshot.ts";
+import type { SessionWorkingTime } from "./SessionSnapshot.ts";
 
 export function workingMilliseconds(time: SessionWorkingTime, now: number): number {
   const started = time.startedAt ? Date.parse(time.startedAt) : NaN;

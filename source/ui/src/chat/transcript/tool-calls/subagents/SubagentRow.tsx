@@ -10,7 +10,7 @@ import { toolCallIcons } from "../../../ToolCallIcons.ts";
 import { backgroundWaitLabel } from "../../../activity/RunActivity.ts";
 import { RunActivityIndicator } from "../../../activity/RunActivityLine.tsx";
 import { contextMeter } from "../../../TokenCountFormatting.ts";
-import { modelDisplayName } from "../../../prepass/PrepassPresentation.ts";
+import { modelDisplayName } from "../../../../providers/models/ModelPresentation.ts";
 import {
   shortSubagentModel,
   subagentCostLabel,

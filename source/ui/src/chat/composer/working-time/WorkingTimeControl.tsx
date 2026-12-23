@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { HoverPopover } from "../../../controls/HoverPopover.tsx";
 import type { SessionWorkingTime } from "../../../sessions/SessionSnapshot.ts";
-import { formatWorkingTime, workingMilliseconds } from "./SessionWorkingTime.ts";
+import { formatWorkingTime, workingMilliseconds } from "../../../sessions/SessionWorkingTime.ts";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import { WorkingTimePopover } from "./WorkingTimePopover.tsx";
 import "./working-time.css";

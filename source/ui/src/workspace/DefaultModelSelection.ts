@@ -1,5 +1,5 @@
-import type { LlmSelection } from "../../providers/LlmSelection.ts";
-import { selectModelOption, type ModelOption } from "../../providers/models/ModelOptions.ts";
+import type { LlmSelection } from "../providers/LlmSelection.ts";
+import { selectModelOption, type ModelOption } from "../providers/models/ModelOptions.ts";
 
 export function defaultModelSelection(
   options: readonly ModelOption[],

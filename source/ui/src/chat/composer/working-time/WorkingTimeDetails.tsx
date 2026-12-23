@@ -4,7 +4,7 @@ import { Icon } from "../../../controls/Icon.tsx";
 import { Popover } from "../../../controls/Popover.tsx";
 import { placePopover } from "../../../controls/PopoverGeometry.ts";
 import type { SessionWorkingTime } from "../../../sessions/SessionSnapshot.ts";
-import { formatWorkingTime } from "./SessionWorkingTime.ts";
+import { formatWorkingTime } from "../../../sessions/SessionWorkingTime.ts";
 import {
   formatWorkingTimeDetail,
   formatWorkingTimeRow,

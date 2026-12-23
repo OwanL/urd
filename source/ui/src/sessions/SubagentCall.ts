@@ -1,8 +1,13 @@
-import type { SubagentLink } from "../chat/subagents/SubagentNavigation.ts";
 import type { ModelBucket } from "../preferences/PreferencesClient.ts";
 import type { BackgroundTools, SessionContextUsage } from "./SessionSnapshot.ts";
 import type { ToolCallLabel } from "./transcript/Messages.ts";
 import type { TranscriptMarkdown } from "./transcript/TranscriptProtocol.ts";
+
+export interface SubagentLink {
+  readonly id: string;
+  readonly parentId: string;
+  readonly title: string;
+}
 
 export interface LiveSubagent extends SubagentLink {
   readonly modelId: string | null;

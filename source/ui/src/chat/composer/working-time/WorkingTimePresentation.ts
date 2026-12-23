@@ -1,5 +1,5 @@
 import type { SessionWorkingTime, WorkingTimeCategory } from "../../../sessions/SessionSnapshot.ts";
-import { formatWorkingTime } from "./SessionWorkingTime.ts";
+import { formatWorkingTime } from "../../../sessions/SessionWorkingTime.ts";
 
 type Breakdown = NonNullable<SessionWorkingTime["breakdown"]>;
 type Part = Breakdown["completed"][number];

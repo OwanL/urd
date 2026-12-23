@@ -3,8 +3,8 @@ import type { WorkingSessionMetricsStore } from "../../activity/WorkingSessionMe
 import { useId, useLayoutEffect, useRef } from "preact/hooks";
 import { Icon } from "../../../controls/Icon.tsx";
 import { Tooltip } from "../../../controls/Tooltip.tsx";
-import { SessionsMenu } from "../menus/SessionsMenu.tsx";
-import { useTabMenuHover } from "../menus/useTabMenuHover.ts";
+import { SessionsMenu } from "./SessionsMenu.tsx";
+import { useTabMenuHover } from "./useTabMenuHover.ts";
 import "./working-sessions.css";
 
 export type WorkingSessionsMode = "hover" | "explicit" | null;

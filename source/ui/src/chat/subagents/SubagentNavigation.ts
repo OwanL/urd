@@ -1,10 +1,5 @@
 import { createContext } from "preact";
-
-export interface SubagentLink {
-  readonly id: string;
-  readonly parentId: string;
-  readonly title: string;
-}
+import type { SubagentLink } from "../../sessions/SubagentCall.ts";
 
 export const SubagentNavigationContext = createContext<((child: SubagentLink) => void) | null>(
   null,

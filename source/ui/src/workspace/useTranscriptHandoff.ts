@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { SubagentLink } from "../chat/subagents/SubagentNavigation.ts";
+import type { SubagentLink } from "../sessions/SubagentCall.ts";
 import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import { markTranscript, markTranscriptPaint } from "../sessions/transcript/TranscriptTiming.ts";
 

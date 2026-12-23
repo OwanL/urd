@@ -29,14 +29,12 @@ import { savedTabMoveAnchor } from "./tabs/TabOrder.ts";
 import { useCompactTabs } from "./tabs/useCompactTabs.ts";
 import { WorkspaceChatPane } from "./WorkspaceChatPane.tsx";
 import { useWorkspaceViewport } from "./useWorkspaceViewport.ts";
-import {
-  SubagentNavigationContext,
-  type SubagentLink,
-} from "../chat/subagents/SubagentNavigation.ts";
+import { SubagentNavigationContext } from "../chat/subagents/SubagentNavigation.ts";
+import type { SubagentLink } from "../sessions/SubagentCall.ts";
 import { SubagentView } from "../chat/subagents/SubagentView.tsx";
 import { usePersistedWorkspace } from "./usePersistedWorkspace.ts";
 import { useModelOptions } from "../providers/models/useModelOptions.ts";
-import { defaultModelSelection } from "./new-chat/DefaultModelSelection.ts";
+import { defaultModelSelection } from "./DefaultModelSelection.ts";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation.ts";
 import { useNewChatDraft } from "./new-chat/useNewChatDraft.ts";
 import { WorkspaceNewChat } from "./new-chat/WorkspaceNewChat.tsx";

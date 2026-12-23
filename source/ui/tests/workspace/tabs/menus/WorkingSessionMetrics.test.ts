@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { SessionMetricsValue } from "../../../../src/sessions/SessionMetrics.ts";
 import { WorkingSessionMetricsStore } from "../../../../src/workspace/activity/WorkingSessionMetricsStore.ts";
-import { workingSessionMetrics } from "../../../../src/workspace/tabs/working-sessions/WorkingSessionMetricsPresentation.ts";
+import { workingSessionMetrics } from "../../../../src/workspace/tabs/menus/WorkingSessionMetricsPresentation.ts";
 
 function snapshot(fenced: boolean): NonNullable<SessionMetricsValue["metrics"]> {
   return {

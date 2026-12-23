@@ -49,12 +49,20 @@ function fixturePages() {
       active: true,
     },
   ];
-  if (hash === "#multiple-pages")
+  if (hash === "#multiple-pages" || hash === "#saved-login-tabs")
     pages.push({
       id: "second",
       ownerId: "owner",
       title: "Second page",
       url: "https://second.example",
+      active: false,
+    });
+  if (hash === "#saved-login-tabs")
+    pages.push({
+      id: "third",
+      ownerId: "owner",
+      title: "Third page with a very long title",
+      url: "https://third.example",
       active: false,
     });
   return pages;

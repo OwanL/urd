@@ -17,7 +17,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  await page.setViewportSize({ width: 360, height: 800 });
+  await page.setViewportSize({ width: 1200, height: 800 });
   await page.goto(url);
   await installAudioContextStub();
 });
@@ -168,8 +168,10 @@ async function currentRequest(pageId: string) {
 void test("audio starts on the viewer socket and decodes bounded 24 kHz playback", async () => {
   await page.getByRole("button", { name: "Join browser" }).click();
   const toggle = page.getByRole("button", { name: "Enable browser audio" });
+  const slider = page.getByRole("slider", { name: "Browser audio volume" });
   assert.equal(await toggle.getAttribute("aria-pressed"), "false");
-  assert.equal(await page.getByRole("button", { name: "Browser audio volume" }).count(), 1);
+  assert.equal(await slider.count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Browser audio volume" }).count(), 0);
   await toggle.click();
 
   const request = await currentRequest("first");
@@ -223,13 +225,12 @@ void test("audio starts on the viewer socket and decodes bounded 24 kHz playback
   assert.deepEqual(catchup.starts, [0.05, 0.09, 0.13, 0.05]);
   assert.equal(catchup.stops, 3);
 
-  await page.getByRole("button", { name: "Browser audio volume" }).click();
-  const slider = page.getByRole("slider", { name: "Browser audio volume" });
   await slider.evaluate((element: HTMLInputElement) => {
     element.value = "37";
     element.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await page.getByText("37%", { exact: true }).waitFor();
+  assert.equal(await slider.getAttribute("aria-valuetext"), "37%");
+  assert.equal(await page.getByText(/^\d+%$/).count(), 0);
   assert.equal(
     await page.evaluate(
       () => (window as unknown as AudioTestWindow).browserAudioContexts[0]!.gain!.value,
@@ -251,6 +252,69 @@ void test("audio starts on the viewer socket and decodes bounded 24 kHz playback
   });
   assert.equal(stopped.state, "closed");
   assert.ok(stopped.stops >= 4);
+});
+
+void test("volume enables, mutes and restores without moving the viewer", async () => {
+  await page.getByRole("button", { name: "Join browser" }).click();
+  const slider = page.getByRole("slider", { name: "Browser audio volume" });
+  await slider.waitFor();
+
+  const panel = page.locator(".browser-viewer-panel");
+  const before = await panel.boundingBox();
+  const range = await slider.boundingBox();
+  assert.ok(before && range);
+  const y = range.y + range.height / 2;
+  await page.mouse.move(range.x + range.width * 0.15, y);
+  await page.mouse.down();
+  await page.mouse.move(range.x + range.width * 0.6, y, { steps: 5 });
+  await page.mouse.up();
+  assert.deepEqual(await panel.boundingBox(), before);
+  const volume = Number(await slider.inputValue());
+  assert.ok(volume > 50 && volume < 70, "volume follows the drag");
+  assert.equal((await requests()).length, 1);
+  const first = await currentRequest("first");
+  await deliverAudio(first.requestId);
+  await page.getByText("Browser audio is on.").waitFor();
+
+  await slider.press("Home");
+  assert.equal(await slider.inputValue(), "0");
+  const stop = (await audioCommands()).at(-1)?.command;
+  assert.ok(stop?.type === "audio" && !stop.enabled);
+  await page.getByRole("button", { name: "Enable browser audio" }).click();
+  assert.ok((await currentRequest("first")).requestId > first.requestId);
+  assert.equal(Number(await slider.inputValue()), volume);
+  assert.equal(
+    await page.evaluate(
+      () => (window as unknown as AudioTestWindow).browserAudioContexts.at(-1)!.gain!.value,
+    ),
+    volume / 100,
+  );
+});
+
+void test("narrow audio controls use a focused vertical slider and mute button", async () => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.getByRole("button", { name: "Join browser" }).click();
+  const trigger = page.getByRole("button", { name: "Browser audio volume" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Browser audio volume" });
+  const slider = dialog.getByRole("slider", { name: "Browser audio volume" });
+  const range = await slider.boundingBox();
+  assert.ok(range && range.height > range.width);
+  assert.equal(await slider.getAttribute("aria-orientation"), "vertical");
+  assert.ok(await slider.evaluate((element) => element === document.activeElement));
+  assert.equal((await requests()).length, 0, "opening the popover leaves audio off");
+
+  const before = Number(await slider.inputValue());
+  await page.keyboard.press("ArrowUp");
+  assert.equal(Number(await slider.inputValue()), before + 1);
+  await deliverAudio((await currentRequest("first")).requestId);
+  await page.getByText("Browser audio is on.").waitFor();
+  await dialog.getByRole("button", { name: "Mute browser audio" }).click();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.ok(await trigger.evaluate((element) => element === document.activeElement));
+  await page.getByText("Browser audio is off.").waitFor();
+  assert.equal((await requests()).length, 1);
 });
 
 void test("tab changes and reconnects stop old playback and resume with a fresh request", async () => {

@@ -1,6 +1,7 @@
-import { useId, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { IconName } from "../../controls/Icon.tsx";
+import { IconButton } from "../../controls/IconButton.tsx";
 import { Popover } from "../../controls/Popover.tsx";
-import { Tooltip } from "../../controls/Tooltip.tsx";
 import type { BrowserAudioState } from "./BrowserAudio.ts";
 
 export interface BrowserAudioControlModel extends BrowserAudioState {
@@ -8,121 +9,103 @@ export interface BrowserAudioControlModel extends BrowserAudioState {
   setVolume(volume: number): void;
 }
 
-function statusText({ status, error }: BrowserAudioState): string {
+function speaker({ status, error, volume }: BrowserAudioState): { icon: IconName; status: string } {
   switch (status) {
     case "off":
-      return "Browser audio is off.";
+      return { icon: "volume-muted", status: "Browser audio is off." };
     case "starting":
-      return "Connecting browser audio.";
+      return { icon: "volume-pending", status: "Connecting browser audio." };
     case "playing":
-      return "Browser audio is on.";
+      return { icon: volume < 0.5 ? "volume-low" : "volume", status: "Browser audio is on." };
     case "waiting":
-      return "Waiting for the browser connection.";
+      return { icon: "volume-pending", status: "Waiting for the browser connection." };
     case "error":
-      return error ?? "Browser audio failed.";
+      return { icon: "volume-error", status: error ?? "Browser audio failed." };
   }
 }
 
-function Speaker({ muted }: { muted: boolean }) {
-  return (
-    <svg
-      class="browser-audio-speaker"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.8"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M4 9v6h4l5 4V5L8 9H4Z" />
-      {muted ? (
-        <path d="m17 9 4 6m0-6-4 6" />
-      ) : (
-        <path d="M16 9a5 5 0 0 1 0 6m2.5-9a9 9 0 0 1 0 12" />
-      )}
-    </svg>
-  );
-}
+const volumeLabel = "Browser audio volume";
 
 export function BrowserAudioControl({ control }: { control: BrowserAudioControlModel }) {
-  const [volumeOpen, setVolumeOpen] = useState(false);
-  const volumeButton = useRef<HTMLButtonElement>(null);
+  const [compact, setCompact] = useState(false);
+  const [open, setOpen] = useState(false);
+  const controls = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const slider = useRef<HTMLInputElement>(null);
   const statusId = useId();
-  const status = statusText(control);
+  const { icon, status } = speaker(control);
   const pending = control.status === "starting" || control.status === "waiting";
+  const toggleLabel = control.enabled ? "Mute browser audio" : "Enable browser audio";
+  const percent = Math.round(control.volume * 100);
 
+  // A docked or floating viewer can be narrow even on a wide desktop.
+  useLayoutEffect(() => {
+    const header = controls.current?.closest("header");
+    if (!header) return;
+    const layout = () => {
+      const narrow = header.clientWidth < 460;
+      if (compact === narrow) return;
+      if (controls.current?.contains(document.activeElement))
+        button.current?.focus({ preventScroll: true });
+      setOpen(false);
+      setCompact(narrow);
+    };
+    const observer = new ResizeObserver(layout);
+    observer.observe(header);
+    layout();
+    return () => observer.disconnect();
+  }, [compact]);
+
+  const range = (
+    <input
+      ref={slider}
+      class="browser-audio-slider"
+      type="range"
+      min="0"
+      max="100"
+      step="1"
+      value={percent}
+      style={{ "--volume": `${percent}%` }}
+      aria-label={volumeLabel}
+      aria-orientation={compact ? "vertical" : "horizontal"}
+      aria-valuetext={`${percent}%`}
+      onInput={(event) => control.setVolume(event.currentTarget.valueAsNumber / 100)}
+    />
+  );
   return (
-    <div class="browser-audio-controls">
-      <Tooltip content={status}>
-        <button
-          type="button"
-          class="browser-audio-toggle"
-          data-status={control.status}
-          aria-label={control.enabled ? "Mute browser audio" : "Enable browser audio"}
-          aria-pressed={control.enabled}
-          aria-busy={pending}
-          aria-describedby={statusId}
-          onClick={control.toggle}
-        >
-          <Speaker muted={!control.enabled} />
-        </button>
-      </Tooltip>
-      <button
-        ref={volumeButton}
-        type="button"
-        class="browser-audio-volume-trigger"
-        aria-label="Browser audio volume"
-        aria-expanded={volumeOpen}
-        onClick={() => setVolumeOpen((open) => !open)}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="m7 10 5 5 5-5" />
-        </svg>
-      </button>
-      <span id={statusId} class="browser-audio-status-accessible" role="status" aria-live="polite">
+    <div ref={controls} class="browser-audio-controls" data-status={control.status}>
+      <IconButton
+        buttonRef={button}
+        icon={icon}
+        label={compact ? volumeLabel : toggleLabel}
+        hint={pending || control.status === "error" ? status : undefined}
+        aria-pressed={compact ? undefined : control.enabled}
+        aria-busy={pending}
+        aria-expanded={compact ? open : undefined}
+        aria-haspopup={compact ? "dialog" : undefined}
+        aria-describedby={statusId}
+        onClick={compact ? () => setOpen(!open) : control.toggle}
+      />
+      <span id={statusId} class="browser-audio-status-accessible" role="status">
         {status}
       </span>
-      {(pending || control.status === "error") && (
-        <span
-          class={`browser-audio-state${control.status === "error" ? " is-error" : ""}`}
-          aria-hidden="true"
-          title={status}
-        >
-          {pending ? (control.status === "starting" ? "Connecting…" : "Waiting…") : "Audio failed"}
-        </span>
-      )}
-      {volumeOpen && (
+      {!compact && range}
+      {compact && open && (
         <Popover
-          anchor={volumeButton}
-          focusAnchor={volumeButton}
+          anchor={button}
           initialFocus={slider}
           class="browser-audio-popover"
-          role="dialog"
-          label="Browser audio volume"
-          placement="below"
-          onClose={(returnFocus) => {
-            setVolumeOpen(false);
-            if (returnFocus) volumeButton.current?.focus({ preventScroll: true });
-          }}
+          label={volumeLabel}
+          onClose={() => setOpen(false)}
         >
-          <label class="browser-audio-slider-label">
-            <span>Volume</span>
-            <output>{Math.round(control.volume * 100)}%</output>
-            <input
-              ref={slider}
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              value={Math.round(control.volume * 100)}
-              aria-label="Browser audio volume"
-              aria-valuetext={`${Math.round(control.volume * 100)}%`}
-              onInput={(event) => control.setVolume(event.currentTarget.valueAsNumber / 100)}
-            />
-          </label>
+          {range}
+          <IconButton
+            icon={icon}
+            label={toggleLabel}
+            aria-pressed={control.enabled}
+            aria-describedby={statusId}
+            onClick={control.toggle}
+          />
         </Popover>
       )}
     </div>

@@ -123,7 +123,11 @@ export function useBrowserWindow(open: boolean) {
     const bounds = box?.parentElement?.getBoundingClientRect();
     if (!box || !bounds || !rect || gesture.current || event.button !== 0 || !event.isPrimary)
       return;
-    if (!edge && event.target instanceof Element && event.target.closest("button, select, label"))
+    if (
+      !edge &&
+      event.target instanceof Element &&
+      event.target.closest("button, input, select, label, [popover]")
+    )
       return;
     const header = box.getBoundingClientRect();
     const pulledWidth = rect.width > bounds.width * 0.9 ? bounds.width * 0.85 : rect.width;

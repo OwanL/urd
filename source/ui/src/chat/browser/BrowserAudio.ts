@@ -35,6 +35,7 @@ const muLawSamples = Float32Array.from({ length: 256 }, (_, byte) => {
 export class BrowserAudio {
   private readonly onChange: (state: BrowserAudioState) => void;
   private state = initialAudioState;
+  private lastVolume = initialAudioState.volume;
   private signal: Pick<BrowserPageStream, "send"> | null = null;
   private connected = false;
   private requestId = 0;
@@ -79,6 +80,7 @@ export class BrowserAudio {
       return;
     }
 
+    if (this.state.volume === 0) this.state = { ...this.state, volume: this.lastVolume };
     try {
       this.resumeAudio();
     } catch {
@@ -92,8 +94,12 @@ export class BrowserAudio {
   setVolume(volume: number): void {
     if (!Number.isFinite(volume)) return;
     volume = Math.min(1, Math.max(0, volume));
-    if (this.gain) this.gain.gain.value = volume;
+    const audible = volume > 0;
+    if (audible) this.lastVolume = volume;
     this.state = { ...this.state, volume };
+    // A silent viewer shouldn't keep capturing audio. Start or stop on the input gesture.
+    if (this.state.enabled !== audible) return this.toggle();
+    if (this.gain) this.gain.gain.value = volume;
     this.onChange(this.state);
   }
 
@@ -103,6 +109,7 @@ export class BrowserAudio {
     this.connected = false;
     this.releaseAudioContext();
     this.state = initialAudioState;
+    this.lastVolume = initialAudioState.volume;
   }
 
   receive({ requestId }: BrowserAudioReply): void {

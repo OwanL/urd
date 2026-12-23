@@ -126,8 +126,8 @@ export function BrowserWindow({
             </span>
           )}
           <div class="browser-viewer-grip" aria-hidden="true" />
-          {savedLoginControl}
           {audioControl}
+          {savedLoginControl}
           <IconButton icon={minimizeIcon} label="Minimize viewer" onClick={onMinimize} />
           <IconButton
             icon={maximizeIcon}

@@ -67,7 +67,11 @@ messages, choices and tool output don't activate browser links. A closed page is
 
 ## Viewer audio
 
-Select the speaker in the viewer header to listen, or the adjacent arrow to adjust volume.
+Select the speaker in the viewer header to mute or restore sound, or drag the slider
+to adjust the volume. In narrow windows the speaker opens a vertical slider with a
+mute button. Setting a nonzero volume starts listening; setting it to zero stops
+listening. The speaker restores the last nonzero level.
+
 Sound follows the displayed tab. Hiding the Urd tab pauses audio without changing the
 listening choice. Minimizing the viewer or switching chats stops playback; reopening
 starts muted. Each viewer chooses independently. The site's own mute, volume and playback

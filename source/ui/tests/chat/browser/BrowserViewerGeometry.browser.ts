@@ -281,6 +281,40 @@ void test("frame fits in narrow docked, maximized and restored layouts", async (
   await assertChatContentsFit(page);
 });
 
+void test("a narrow split keeps three tabs and controls on one row and collapses volume", async () => {
+  const page = await newPage({ hasTouch: true, viewport: { width: 480, height: 800 } });
+  await navigate(page, `${url}#saved-login-tabs`);
+  await page.getByRole("button", { name: "Join browser" }).click();
+  const slider = page.getByRole("slider", { name: "Browser audio volume" });
+  await slider.waitFor();
+  const fullHeight = (await rect(page, ".browser-viewer-header")).height;
+  await snap(page, "right");
+  const volume = page.getByRole("button", { name: "Browser audio volume" });
+  await volume.waitFor();
+  assert.equal(await slider.count(), 0);
+  const header = await rect(page, ".browser-viewer-header");
+  close(header.height, fullHeight, "header stays one row");
+  const controls = await page.locator(".browser-viewer-header button").evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const { x, width } = button.getBoundingClientRect();
+      return { x, width };
+    }),
+  );
+  assert.equal(controls.length, 7);
+  let end = header.x;
+  for (const box of controls) {
+    assert.ok(box.x >= end && box.width >= 24, "all tabs and buttons stay reachable");
+    end = box.x + box.width;
+  }
+  assert.ok(end <= header.x + header.width);
+  await volume.tap();
+  await page.getByRole("dialog", { name: "Browser audio volume" }).waitFor();
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await volume.waitFor({ state: "detached" });
+  assert.equal(await page.getByRole("dialog", { name: "Browser audio volume" }).count(), 0);
+  assert.equal(await slider.getAttribute("aria-orientation"), "horizontal");
+});
+
 void test("viewer controls keep their glyphs and accessible names", async () => {
   const page = await newPage();
   await navigate(page, `${url}#saved-login`);

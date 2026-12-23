@@ -154,6 +154,9 @@ The upstream workflow tests and packages separate clean checkouts of that commit
 Linux x64, Windows x64 and Apple Silicon runners verify digests, extract and probe owned
 profiles, check PATH and remove the command. Unix uses `Start.sh`; Windows starts
 `app/Urd.Server.exe` directly and simulates launcher setup, **not** detached `Start.exe`.
+Only a disposable GitHub-hosted Windows runner tests automatic registration with the default
+profile. It refuses existing Urd data or registry state. Other Windows runs use a temporary
+profile without changing the user PATH.
 Only the final job has release write access. After source tests and all three archive checks
 pass, it publishes the tested files without rebuilding. It doesn't publish a VSIX.
 

@@ -13,6 +13,18 @@ export function nativeTarget(platform, arch) {
   return target;
 }
 
+// Only disposable Windows runners may exercise default-profile startup and change HKCU.
+export async function claimWindowsSmokeRoot(env, powershell) {
+  if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted') return;
+  const local = powershell(`if (Test-Path 'HKCU:\\Software\\Urd' -ErrorAction Stop) { throw 'Urd registry state already exists.' }
+    if (-not [Environment]::UserInteractive) { throw 'Automatic setup requires an interactive Windows session.' }
+    [Environment]::GetFolderPath('LocalApplicationData')`);
+  if (!path.isAbsolute(local)) throw Error('Windows local application data is unavailable.');
+  const root = path.join(local, 'Urd');
+  await mkdir(root); // Exclusive: never launch against or clean up an existing profile.
+  return root;
+}
+
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function smoke(directory) {
@@ -24,7 +36,7 @@ async function smoke(directory) {
   console.log(`Verified ${name} (${target}).`);
 
   const trial = await mkdtemp(path.join(tmpdir(), 'urd-smoke-'));
-  let child, exited = false, spawnError, log = '', cleanupSafe = true, interrupted;
+  let child, windowsRoot, removed = false, exited = false, spawnError, log = '', interrupted;
   const onInterrupt = signal => { interrupted = signal; if (child && !exited) child.kill('SIGTERM'); };
   const onSigint = () => onInterrupt('SIGINT');
   const onSigterm = () => onInterrupt('SIGTERM');
@@ -36,8 +48,7 @@ async function smoke(directory) {
     // Windows ZIPs are flat; Unix tarballs contain one directory named for the archive.
     const root = windows ? extraction : path.join(extraction, name.slice(0, -'.tar.gz'.length));
     const home = path.join(trial, 'home');
-    const profile = path.join(trial, 'profile');
-    await Promise.all([mkdir(extraction), mkdir(home), mkdir(profile)]);
+    await Promise.all([mkdir(extraction), mkdir(home)]);
     // System tar handles both tar.gz and zip (including Windows' built-in bsdtar).
     // Only extract release sets from a trusted source: checksums are not authentication.
     const tar = windows ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
@@ -46,26 +57,28 @@ async function smoke(directory) {
     // Start.sh execs the server in the foreground. Start.exe detaches its server;
     // use the owned packaged server on Windows instead to guarantee cleanup.
     const executable = windows ? path.join(root, 'app', 'Urd.Server.exe') : path.join(root, 'Start.sh');
-    const args = windows ? ['--data-root', profile, '--port', '0', '--no-tray'] : ['--no-open'];
-    const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_DATA_HOME: path.join(home, 'data'), XDG_CONFIG_HOME: path.join(home, 'config'), XDG_CACHE_HOME: path.join(home, 'cache'), LOCALAPPDATA: path.join(home, 'local'), APPDATA: path.join(home, 'roaming'), TMPDIR: trial, TEMP: trial, TMP: trial, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' };
-    // Unix startup files and the default profile are confined to our temporary HOME.
-    // Windows changes HKCU, so simulate launcher intent only on disposable hosted runners.
+    const env = { ...process.env, HOME: home, XDG_DATA_HOME: path.join(home, 'data'), XDG_CONFIG_HOME: path.join(home, 'config'),
+      XDG_CACHE_HOME: path.join(home, 'cache'), TMPDIR: trial, TEMP: trial, TMP: trial, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' };
     for (const key of Object.keys(env))
       if (key.startsWith('URD_') || key.startsWith('SUPERVISOR_') ||
           ['INVOCATION_ID', 'NOTIFY_SOCKET', 'SYSTEMD_EXEC_PID', 'WATCHDOG_PID', 'LISTEN_PID', 'CREDENTIALS_DIRECTORY'].includes(key)) delete env[key];
-    const hosted = env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted';
     const shell = process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash';
     const startup = path.join(home, shell.endsWith('zsh') ? '.zshrc' : '.bashrc');
     const run = (file, ...args) => execFileSync(file, args, { env, cwd: home, timeout: 30000, encoding: 'utf8' });
-    const userPath = () => run('powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
-      "[Environment]::GetEnvironmentVariable('Path', 'User')").trimEnd();
-    const before = windows ? (hosted ? userPath() : '') : '# test\n';
+    const powershell = script => run('powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script).trimEnd();
+    const userPath = () => powershell("[Environment]::GetEnvironmentVariable('Path', 'User')");
+    if (windows) windowsRoot = await claimWindowsSmokeRoot(env, powershell);
+    if (!windowsRoot)
+      Object.assign(env, { USERPROFILE: home, LOCALAPPDATA: path.join(home, 'local'), APPDATA: path.join(home, 'roaming') });
+    const profile = path.join(windowsRoot ?? trial, 'profile');
+    const args = windows ? ['--data-root', profile, '--port', '0', '--no-tray'] : ['--no-open'];
+    const before = windowsRoot ? userPath() : '# test\n';
     if (!windows) {
       env.SHELL = shell;
       env.PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
       delete env.ZDOTDIR;
       await writeFile(startup, before);
-    } else if (hosted) {
+    } else if (windowsRoot) {
       env.URD_PORTABLE_START = 'launcher';
       args.push('--portable');
     }
@@ -85,8 +98,9 @@ async function smoke(directory) {
       if (!origin) await pause(100);
     }
     if (!origin) throw Error(`Native process did not report readiness within 30s.\n${log}`);
-    if (!windows || hosted) {
+    if (!windows || windowsRoot) {
       const server = windows ? executable : path.join(root, 'app', 'Urd.Server');
+      let setupError;
       try {
         if (windows) {
           const key = Object.keys(env).find(name => name.toLowerCase() === 'path');
@@ -96,13 +110,19 @@ async function smoke(directory) {
         if (!output.includes('Usage: urd') || !output.includes('package [')) throw Error('Missing package command.');
         run(server, '--cli', 'setup');
       } catch (error) {
+        setupError = error;
         console.error(`Command setup failed: ${error.message}\n${log}`);
-        throw error;
-      } finally {
-        run(server, '--cli', 'remove');
       }
-      const after = windows ? userPath() : await readFile(startup, 'utf8');
-      if (after !== before) throw Error('Removal changed unrelated PATH settings.');
+      try {
+        run(server, '--cli', 'remove');
+        const after = windows ? userPath() : await readFile(startup, 'utf8');
+        if (after !== before) throw Error('Removal changed unrelated PATH settings.');
+        removed = true;
+      } catch (error) {
+        if (!setupError) throw error;
+        console.error(`Command removal also failed: ${error.message}`);
+      }
+      if (setupError) throw setupError;
       console.log('Automatic command setup, PATH lookup and removal OK.');
     }
     for (const route of ['/health', '/']) {
@@ -126,10 +146,14 @@ async function smoke(directory) {
         child.kill('SIGKILL');
         for (let i = 0; i < 50 && !exited; i++) await pause(100);
       }
-      if (!exited) { cleanupSafe = false; console.error(`Process did not exit; retained ${trial} for inspection.`); }
+      if (!exited) throw Error(`Could not confirm native process shutdown; retained ${trial} for inspection.`);
     }
-    if (cleanupSafe) await rm(trial, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    else throw Error('Could not confirm native process shutdown.');
+    if (windowsRoot && !removed) {
+      console.error(`Command removal not confirmed; retaining ${windowsRoot} and ${trial} until runner teardown.`);
+    } else {
+      const cleanup = directory => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      await Promise.all([cleanup(trial), windowsRoot && cleanup(windowsRoot)]);
+    }
   }
 }
 

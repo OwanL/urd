@@ -136,11 +136,6 @@
   }
 }
 
-.chat-pending-input button:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: 1px;
-}
-
 @media (hover: hover) and (pointer: fine) {
   .chat-pending-input-actions {
     opacity: 0;
@@ -233,11 +228,6 @@
 .chat-working-directory-edit[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
-}
-
-.chat-working-directory-edit:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: 2px;
 }
 
 .chat-working-directory-feedback {

@@ -122,10 +122,6 @@
   background: var(--text-primary);
 }
 
-.snooze-footer .snooze-confirm:focus-visible {
-  outline-color: var(--focus-on-accent);
-}
-
 .snoozed-chats {
   width: 310px;
   padding: 10px;

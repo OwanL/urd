@@ -126,11 +126,6 @@ button.tool-row-icon:hover {
   background: #292929;
 }
 
-.tool-row-icon:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: 1px;
-}
-
 .tool-row.is-call-row.is-drafting .tool-row-icon {
   opacity: 0.6;
 }

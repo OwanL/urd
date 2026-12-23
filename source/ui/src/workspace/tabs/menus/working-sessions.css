@@ -112,11 +112,6 @@
   flex: 1;
 }
 
-.working-tab-slot [role="tab"]:focus-visible,
-.working-sessions-toggle:focus-visible {
-  outline-offset: -2px;
-}
-
 .working-tab-slot .tab-label {
   overflow: hidden;
 }

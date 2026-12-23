@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import type { BrowserContextOptions, Page } from "playwright";
+import { afterPaint } from "../../support/AfterPaint.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("BrowserViewerGeometryFixture", { mobileViewport: true });
@@ -52,6 +53,36 @@ async function openViewer(width = 1200, height = 800): Promise<Page> {
   await page.waitForFunction(() => document.querySelector("canvas")?.width === 1280);
   return page;
 }
+
+void test("one composer edge follows the launcher, resizing and multiline drafts", async (t) => {
+  const page = await fixture.newPage(t, {
+    viewport: { width: 539, height: 421 },
+    deviceScaleFactor: 1.5,
+    reducedMotion: "reduce",
+  });
+  await page.goto(url);
+  await page.getByRole("button", { name: "Join browser" }).waitFor();
+  const checkEdge = async (shoulder: number) => {
+    await afterPaint(page);
+    const composer = await rect(page, ".composer");
+    const edge = await rect(page, ".composer-edge path");
+    close(edge.x, composer.x, "left");
+    close(edge.y, composer.y - shoulder, "top");
+    close(edge.x + edge.width, composer.x + composer.width, "right");
+    close(edge.y + edge.height, composer.y + composer.height, "bottom");
+  };
+  await checkEdge(24);
+  await page.setViewportSize({ width: 391, height: 421 });
+  await page.getByRole("textbox", { name: "Message" }).fill("one\ntwo\nthree");
+  await checkEdge(24);
+  await page.evaluate(() => {
+    document.body.style.zoom = "1.25";
+  });
+  await checkEdge(30);
+  await page.evaluate(() => (location.hash = "no-pages"));
+  await page.locator(".browser-launcher").waitFor({ state: "detached" });
+  await checkEdge(0);
+});
 
 for (const hasTouch of [false, true]) {
   void test(`browser tabs can come and go without resizing the transcript (${hasTouch ? "touch" : "desktop"})`, async () => {

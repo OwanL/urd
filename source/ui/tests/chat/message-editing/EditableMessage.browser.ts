@@ -105,17 +105,35 @@ void test("the prompt opens editing without a floating action on mouse, touch or
 
   await page.getByRole("button", { name: "Toggle row" }).press("Tab");
   assert.ok(await edit.evaluate((button) => button === document.activeElement));
-  const outlined = (node: Element) => getComputedStyle(node).outlineStyle !== "none";
-  assert.ok(await prompt.evaluate(outlined));
+  const noOutline = (node: Element) => getComputedStyle(node).outlineStyle === "none";
+  const hasFocusMark = (node: Element) => getComputedStyle(node).backgroundSize === "14px 2px";
+  assert.equal(await prompt.evaluate(noOutline), true);
+  assert.equal(await prompt.evaluate(hasFocusMark), true, "the bubble marks keyboard focus");
+  await page.emulateMedia({ forcedColors: "active" });
+  assert.equal(
+    await prompt.evaluate(noOutline),
+    false,
+    "the hidden edit action needs a visible cue",
+  );
+  await page.emulateMedia({ forcedColors: "none" });
   assert.deepEqual(await prompt.boundingBox(), bubble);
   await page.keyboard.press("Space");
   await editor.waitFor();
   const surface = page.locator("[data-message-editor]");
-  assert.ok(await surface.evaluate(outlined), "field focus outlines the whole message");
-  assert.equal(await editor.evaluate(outlined), false);
+  assert.equal(
+    await editor.evaluate((node) => node === document.activeElement),
+    true,
+    "keyboard activation must focus the edit field",
+  );
+  assert.equal(await surface.evaluate(noOutline), true);
+  assert.equal(await surface.evaluate(hasFocusMark), false);
+  assert.equal(await editor.evaluate(noOutline), true);
+  assert.equal(await editor.evaluate(hasFocusMark), false, "the caret is the text-field cue");
   await page.keyboard.press("Tab");
-  assert.ok(await page.getByRole("button", { name: "Cancel" }).evaluate(outlined));
-  assert.equal(await surface.evaluate(outlined), false);
+  const cancel = page.getByRole("button", { name: "Cancel" });
+  assert.equal(await cancel.evaluate(noOutline), true);
+  assert.equal(await cancel.evaluate(hasFocusMark), true, "buttons keep a compact cue");
+  assert.equal(await surface.evaluate(noOutline), true);
   await page.getByRole("button", { name: "Toggle row" }).click();
   await page.getByRole("textbox", { name: "Outside editor" }).focus();
   await page.evaluate(() => document.querySelector<HTMLButtonElement>("button")!.click());

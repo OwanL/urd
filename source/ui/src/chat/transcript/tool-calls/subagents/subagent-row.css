@@ -116,14 +116,6 @@ button.subagent-title:hover .subagent-title-text {
   text-decoration-color: #555;
 }
 
-.subagent-call-icon:focus-visible,
-.subagent-title:focus-visible,
-.subagent-metric-control:focus-visible,
-.subagent-report-action:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: -1px;
-}
-
 .subagent-model,
 .subagent-context,
 .subagent-elapsed,

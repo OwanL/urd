@@ -131,11 +131,6 @@
   opacity: 1;
 }
 
-.user-question-form textarea:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: -1px;
-}
-
 .user-question-context {
   max-width: 80ch;
   color: var(--text-secondary);

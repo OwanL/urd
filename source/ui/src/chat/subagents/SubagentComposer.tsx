@@ -2,6 +2,7 @@ import { useCallback, useRef } from "preact/hooks";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { ComposerActionGlyph } from "../composer/ComposerActionGlyph.tsx";
 import { ComposerControls } from "../composer/ComposerControls.tsx";
+import { ComposerEdge } from "../composer/ComposerEdge.tsx";
 import { effortLabel } from "../composer/ReasoningPicker.tsx";
 import { usePromptCache } from "../composer/prompt-cache/usePromptCache.ts";
 import { SessionIndicators } from "../composer/SessionIndicators.tsx";
@@ -30,6 +31,7 @@ export function SubagentComposer({
   const effort = snapshot?.reasoningEffort;
   return (
     <section ref={panel} tabIndex={-1} class="composer" aria-label="Subagent session details">
+      <ComposerEdge />
       <textarea
         class="composer-input"
         aria-label="Message"

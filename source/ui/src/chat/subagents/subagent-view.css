@@ -45,11 +45,6 @@
   text-decoration: underline;
 }
 
-.subagent-breadcrumb button:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: 2px;
-}
-
 .subagent-view-status {
   flex: none;
   margin: 4px 16px;

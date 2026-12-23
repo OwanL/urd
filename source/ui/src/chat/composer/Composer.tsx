@@ -11,6 +11,7 @@ import type { LlmSelection } from "../../providers/LlmSelection.ts";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import { ComposerControls } from "./ComposerControls.tsx";
+import { ComposerEdge } from "./ComposerEdge.tsx";
 import { ReasoningPicker } from "./ReasoningPicker.tsx";
 import { useComposerSizing } from "./useComposerSizing.ts";
 
@@ -169,6 +170,7 @@ export function Composer({
         if (canSubmit) submit();
       }}
     >
+      <ComposerEdge launcher={Boolean(browserLauncher)} />
       {browserLauncher && <div class="browser-launcher-slot">{browserLauncher}</div>}
       {submissionNotice !== undefined && (
         <div class="composer-submission-notice" role="status" data-transcript-send-ack>

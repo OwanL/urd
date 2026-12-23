@@ -280,10 +280,6 @@
 .tool-inspection-more:hover {
   color: var(--text-primary);
 }
-.tool-inspection-raw-toggle:focus-visible,
-.tool-inspection-more:focus-visible {
-  outline: var(--focus-outline);
-}
 .tool-inspection-chevron {
   display: inline-block;
   transition: transform 0.15s;

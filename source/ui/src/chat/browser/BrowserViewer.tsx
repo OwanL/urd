@@ -185,14 +185,6 @@ export function BrowserViewer({
           }
         }}
       >
-        <svg
-          class="browser-launcher-contour"
-          viewBox="0 0 47 44"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <path d="M0 29.5C4.7 29.5 8.5 25.7 8.5 21V12A6.5 6.5 0 0 1 15 5.5H31A6.5 6.5 0 0 1 37.5 12V22.5C37.5 26.5 38.3 28 41.2 29.5C44.6 31.3 46.5 34 46.5 38.5V44" />
-        </svg>
         <Icon name="browser" />
       </button>
     </Tooltip>

@@ -4,9 +4,6 @@
   background: transparent;
   font-size: 13px;
 }
-.file-tree-branch {
-  outline: none;
-}
 .file-tree-row {
   display: flex;
   align-items: center;
@@ -26,9 +23,16 @@
 .file-tree-branch[aria-selected="true"] > .file-tree-row {
   box-shadow: inset 2px 0 var(--accent);
 }
-.file-tree-branch:focus-visible > .file-tree-row {
-  outline: var(--focus-outline);
-  outline-offset: -2px;
+/* The branch wraps its children. Mark just its own row. */
+.file-tree .file-tree-branch:focus-visible {
+  outline: none;
+  background-image: none;
+}
+.file-tree .file-tree-branch:focus-visible > .file-tree-row {
+  background-image: linear-gradient(currentColor 0 0);
+  background-position: center bottom;
+  background-repeat: no-repeat;
+  background-size: 14px 2px;
 }
 .file-tree .file-tree-disclosure {
   display: grid;
@@ -99,6 +103,11 @@
   .file-tree-branch[aria-selected="true"] > .file-tree-row {
     border-inline-start: 2px solid Highlight;
     padding-inline-start: calc(4px + min((var(--depth) - 1) * 20px, 42%));
+  }
+
+  .file-tree .file-tree-branch:focus-visible > .file-tree-row {
+    outline: var(--focus-outline);
+    outline-offset: -2px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

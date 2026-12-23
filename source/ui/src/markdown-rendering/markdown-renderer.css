@@ -105,11 +105,6 @@
   color: inherit;
   text-underline-offset: 3px;
 }
-.markdown-renderer a:focus-visible,
-.markdown-renderer :is(pre, .markdown-renderer-table):focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: 2px;
-}
 
 .markdown-renderer hr {
   border: 0;

@@ -42,12 +42,6 @@
   pointer-events: none;
 }
 
-.popover:focus-visible,
-.popover :focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: -2px;
-}
-
 .popover[role="menu"] {
   padding: 4px;
 }

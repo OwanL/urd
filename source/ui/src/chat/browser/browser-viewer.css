@@ -31,17 +31,6 @@
   background: transparent;
   color: color-mix(in srgb, var(--text-secondary) 90%, var(--surface-input));
 }
-/* The shoulders continue the composer border, outside the button's hit target. */
-.browser-launcher-contour {
-  position: absolute;
-  right: -9px;
-  bottom: -14px;
-  width: 47px;
-  height: 44px;
-  pointer-events: none;
-  fill: var(--surface-input);
-  stroke: var(--composer-edge);
-}
 .browser-launcher .icon {
   position: absolute;
   right: 8px;
@@ -52,22 +41,6 @@
 }
 .browser-launcher:is(:hover, :focus-visible, [aria-expanded="true"]) {
   color: var(--text-primary);
-}
-.browser-launcher:focus-visible {
-  outline: none;
-}
-.browser-launcher:focus-visible .browser-launcher-contour {
-  stroke: currentColor;
-  stroke-width: 2px;
-}
-@media (forced-colors: active) {
-  .browser-launcher-contour {
-    fill: Canvas;
-    stroke: ButtonText;
-  }
-  .browser-launcher:focus-visible {
-    outline: var(--focus-outline);
-  }
 }
 .browser-viewer-panel {
   container-type: inline-size;
@@ -271,9 +244,15 @@
     background: currentColor;
   }
 }
-.browser-page-surface:has(.browser-page-input-bridge:focus-visible) {
-  outline: var(--focus-outline);
-  outline-offset: -2px;
+/* The page's own keyboard target is an invisible textarea. */
+.browser-viewer-panel:has(.browser-page-input-bridge:focus-visible) .browser-viewer-grip {
+  background: linear-gradient(var(--accent) 0 0) center bottom / 14px 2px no-repeat;
+}
+@media (forced-colors: active) {
+  .browser-page-surface:has(.browser-page-input-bridge:focus-visible) {
+    outline: var(--focus-outline);
+    outline-offset: -2px;
+  }
 }
 .browser-snap-preview {
   position: absolute;

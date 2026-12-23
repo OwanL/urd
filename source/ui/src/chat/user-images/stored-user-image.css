@@ -50,9 +50,16 @@
   height: 100%;
 }
 
-.transcript-image [tabindex="-1"]:focus-visible,
-.transcript-image > a:focus-visible {
-  outline-offset: -2px;
+/* A full-bleed image hides the link's background. */
+.transcript-image:has(> :focus-visible)::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  width: 14px;
+  height: 2px;
+  background: var(--text-primary);
+  box-shadow: 0 0 2px 1px #000;
+  pointer-events: none;
 }
 
 .transcript-image-action {

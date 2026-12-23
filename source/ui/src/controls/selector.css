@@ -23,9 +23,6 @@
   color: var(--text-primary);
   background: var(--surface-hover);
 }
-.selector:focus-visible {
-  outline-offset: -1px;
-}
 .reasoning-picker {
   flex: none;
   min-width: 0;

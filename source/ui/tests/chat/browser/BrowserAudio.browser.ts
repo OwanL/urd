@@ -285,6 +285,11 @@ void test("the volume popup contains just a focused vertical slider", async () =
   const before = Number(await slider.inputValue());
   await page.keyboard.press("ArrowUp");
   assert.equal(Number(await slider.inputValue()), before + 1);
+  assert.equal(
+    await slider.evaluate((element) => getComputedStyle(element).backgroundSize),
+    "2px 100%",
+    "the keyboard focus cue must not replace the volume track",
+  );
   await deliverAudio((await currentRequest("first")).requestId);
   await page.getByText("Browser audio is on.").waitFor();
   await page.keyboard.press("Home");

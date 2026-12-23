@@ -15,15 +15,16 @@
 .settings-slider input:disabled {
   cursor: default;
 }
-.settings-slider input:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: 2px;
-}
 .settings-slider-value {
   min-width: 12ch;
   color: var(--text-secondary);
   text-align: end;
   font-variant-numeric: tabular-nums;
+}
+.settings-slider input:focus-visible + .settings-slider-value {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .settings-slider .general-settings-feedback {
   grid-column: 1 / -1;

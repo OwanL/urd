@@ -46,9 +46,6 @@
   cursor: default;
   opacity: 0.5;
 }
-.build-actions :focus-visible {
-  outline-offset: 2px;
-}
 .build-meta,
 .build-note {
   color: var(--text-secondary);

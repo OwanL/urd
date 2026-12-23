@@ -31,7 +31,6 @@
 }
 .folder-picker-initial {
   flex: none;
-  outline: none;
 }
 .folder-picker-path {
   display: flex;
@@ -51,7 +50,6 @@
   border-radius: var(--radius-5);
 }
 .folder-picker-path input:hover,
-.folder-picker-path input:focus-visible,
 .folder-branch-filter input {
   background: var(--surface-input);
   border-color: var(--border-subtle);
@@ -143,9 +141,6 @@
 .folder-picker .folder-picker-actions .folder-picker-save:hover:not([aria-disabled="true"]) {
   background: var(--accent);
   border-color: var(--accent);
-}
-.folder-picker-save:focus-visible {
-  outline-color: var(--focus-on-accent);
 }
 .folder-picker-inline .folder-picker-actions {
   margin-inline: -20px;

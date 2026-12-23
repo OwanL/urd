@@ -33,10 +33,6 @@
   opacity: 0.5;
   cursor: default;
 }
-.mcp-settings :where(button, input, select, a, h3):focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: 2px;
-}
 .mcp-heading,
 .mcp-actions {
   display: flex;

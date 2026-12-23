@@ -29,7 +29,6 @@
   --radius-14: calc(14 * var(--corner-unit));
   --accent: #c6c6c6;
   --focus-outline: 1px solid #858585;
-  --focus-on-accent: var(--surface-input);
   --danger: #e4a099;
   --warning: #d5b77d;
   --font-sans: Inter, system-ui, sans-serif;
@@ -105,14 +104,31 @@ button:disabled {
   opacity: 0.4;
 }
 
-:where(button, input, textarea, select, a, summary, [tabindex]):focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: -2px;
+@media (forced-colors: none) {
+  :focus-visible {
+    outline: none;
+  }
+
+  /* Text fields have a caret. Leave slider tracks and native toggles intact. */
+  :focus-visible:read-only:not([type="range"], [type="checkbox"], [type="radio"]) {
+    background-image: linear-gradient(currentColor 0 0);
+    background-position: center bottom;
+    background-repeat: no-repeat;
+    background-size: 14px 2px;
+  }
+
+  input:is([type="checkbox"], [type="radio"]):focus-visible {
+    transform: scale(1.12);
+  }
 }
 
 @media (forced-colors: active) {
   :root {
     --focus-outline: 2px solid Highlight;
-    --focus-on-accent: Highlight;
+  }
+
+  :focus-visible {
+    outline: var(--focus-outline);
+    outline-offset: -2px;
   }
 }

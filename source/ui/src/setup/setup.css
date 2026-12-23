@@ -35,10 +35,6 @@
   font-weight: 600;
 }
 
-.setup-header h2:focus-visible {
-  outline: none;
-}
-
 .setup-progress {
   flex: none;
   display: flex;
@@ -158,8 +154,4 @@
   color: #111;
   background: var(--text-primary);
   border-color: var(--text-primary);
-}
-
-.setup-actions button.setup-primary:focus-visible {
-  outline-color: var(--focus-on-accent);
 }

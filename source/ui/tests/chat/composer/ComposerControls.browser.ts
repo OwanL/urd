@@ -241,7 +241,7 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     assert.ok(inset > 1, `first line is ${inset}px from the outer edge`);
   });
 
-  void test("composer grows to a cap and keeps keyboard focus visible without reflow", async (t) => {
+  void test("composer grows to a cap without changing the edge on focus", async (t) => {
     const page = await composerSizing.newPage(t, {
       viewport: { width: 600, height: 600 },
       reducedMotion: "reduce",
@@ -251,12 +251,20 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     const composer = page.locator(".composer");
     const height = async () => (await input.boundingBox())!.height;
     const blank = await height();
-    const border = () => composer.evaluate((element) => getComputedStyle(element).borderColor);
+    const border = () =>
+      composer.locator(".composer-edge path").evaluate((path) => getComputedStyle(path).stroke);
     const before = await composer.boundingBox();
     const unfocused = await border();
     await page.keyboard.press("Tab");
     assert.equal(await input.evaluate((element) => element.matches(":focus-visible")), true);
-    assert.notEqual(await border(), unfocused);
+    assert.equal(await border(), unfocused);
+    assert.deepEqual(
+      await input.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return [style.outlineStyle, style.boxShadow, style.backgroundImage];
+      }),
+      ["none", "none", "none"],
+    );
     assert.deepEqual(await composer.boundingBox(), before);
 
     await input.fill("one");
@@ -280,13 +288,17 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     await input.fill("");
     assert.equal(await height(), blank);
 
-    // Forced colors replace the normal ring with the system highlight, with no layout shift.
+    // Forced colors still use the system highlight, with no layout shift.
     const action = page.locator(".composer-action");
     await input.fill("draft");
     await page.keyboard.press("Tab");
     await action.focus();
     assert.equal(await action.evaluate((element) => element.matches(":focus-visible")), true);
     const actionBox = await action.boundingBox();
+    assert.equal(
+      await action.evaluate((element) => getComputedStyle(element).outlineStyle),
+      "none",
+    );
     await page.emulateMedia({ forcedColors: "active" });
     assert.deepEqual(
       await action.evaluate((element) => {

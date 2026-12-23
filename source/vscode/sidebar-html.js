@@ -30,7 +30,9 @@ function webviewHtml(content, frameOrigin) {
   main { padding: 12px; }
   p { margin: 0 0 12px; }
   a { display: inline-block; margin: 0 8px 8px 0; color: var(--vscode-textLink-foreground); }
-  a:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 3px; }
+  @media (forced-colors: none) {
+    :is(a, summary):focus-visible { outline: none; text-decoration: underline 2px; text-underline-offset: 3px; }
+  }
   code { display: block; overflow-wrap: anywhere; color: var(--vscode-descriptionForeground); }
   .error { color: var(--vscode-errorForeground); }
   iframe { display: block; width: 100%; height: 100%; border: 0; }

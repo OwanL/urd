@@ -44,7 +44,3 @@
   margin: 0;
   accent-color: var(--accent);
 }
-.subagent-provider-option input:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: 2px;
-}

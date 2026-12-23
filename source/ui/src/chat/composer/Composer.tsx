@@ -158,7 +158,8 @@ export function Composer({
   function send(event: TargetedKeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== "Enter" || event.shiftKey || isComposing(event)) return;
     event.preventDefault();
-    if (canSubmit) submit();
+    // Answering a question can return focus here before Enter is released.
+    if (!event.repeat && canSubmit) submit();
   }
 
   return (

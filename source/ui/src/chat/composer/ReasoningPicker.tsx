@@ -111,11 +111,6 @@ export function ReasoningPicker({
           aria-expanded={expanded}
           aria-controls={expanded ? id : undefined}
           onClick={() => (expanded ? setOpen(false) : show())}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-            event.preventDefault();
-            show();
-          }}
         >
           <span>{effortLabel(effort)}</span>
           <Icon name="chevron" />

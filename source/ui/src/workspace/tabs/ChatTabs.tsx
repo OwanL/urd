@@ -151,11 +151,9 @@ export function ChatTabs({
       lastAttachment.current.exitWidth = departingWidth;
   }, [attachedTab, departingWidth]);
   const stripTabs = attachedTab ? tabs.filter((tab) => tab !== attachedTab) : tabs;
-  // Compact layouts keep the full menu order for keyboard navigation, but mount just one tab.
   const slots = compact ? stripTabs.filter(({ id }) => id === activeId) : stripTabs;
   const stripIds = slots.map((tab) => tab.id);
   const renderedTabs = attachedTab ? [attachedTab, ...slots] : slots;
-  const tabOrder = compact ? tabs : renderedTabs;
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [workingMenu, setWorkingMenu] = useState<WorkingSessionsMode>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -170,7 +168,7 @@ export function ChatTabs({
         motion.captureReorder(id)?.(stripIds);
         return;
       }
-      reorder(id, drop.beforeId, true);
+      reorder(id, drop.beforeId);
       focusTab(id);
     },
     canArrange && !compact,
@@ -354,9 +352,8 @@ export function ChatTabs({
     return () => observer.disconnect();
   }, [activeId, activeTitle, attachedTab?.id, drag.strip]);
 
-  function reorder(id: string, beforeId: string | null, fromDrag = false) {
+  function reorder(id: string, beforeId: string | null) {
     const next = moveTab(stripTabs, id, beforeId);
-    if (next === stripTabs && !fromDrag) return;
     const settle = motion.captureReorder(id);
     if (next === stripTabs) {
       // Let edge pressure release even if the user drops back in the starting slot.
@@ -377,7 +374,7 @@ export function ChatTabs({
     if (anchor && onReorder(id, anchor)) {
       settle?.(next.map((tab) => tab.id));
       setAnnouncement(`${moved.title}, position ${index + 1} of ${next.length}`);
-    } else if (fromDrag) settle?.(stripIds);
+    } else settle?.(stripIds);
   }
 
   function renderTab(tab: ChatTab, attached = false) {
@@ -390,10 +387,6 @@ export function ChatTabs({
         : questionStatus === "last-known"
           ? "Updates paused; last observed answer needed"
           : "Answer needed";
-    const shortcuts = canArrange && !attached ? ["Alt+Shift+ArrowLeft Alt+Shift+ArrowRight"] : []; // gitleaks:allow -- public keyboard shortcuts, not a credential
-    if (attached || compact) shortcuts.push("ArrowDown");
-    if (closeAvailable) shortcuts.push("Delete");
-    shortcuts.push("Shift+F10");
     const pausedBusy = status === "updates-paused" && isBusySessionStatus(knownStatus);
     const hasActivitySlot = !!questionLabel || busy || pausedBusy;
     const completed = !questionLabel && status === "idle" && unread.has(id) && id !== activeId;
@@ -463,7 +456,6 @@ export function ChatTabs({
         aria-controls="chat-view"
         aria-haspopup="menu"
         aria-expanded={context?.id === id || (compact && !attached && switcherOpen)}
-        aria-keyshortcuts={shortcuts.join(" ")}
         tabIndex={id === (activeId ?? tabs[0]?.id) ? 0 : -1}
         onPointerDown={(event) => {
           if (event.button === 0) closeMenu();
@@ -503,20 +495,6 @@ export function ChatTabs({
           if (dragging) return;
           event.preventDefault();
           openTabMenu(id, event.currentTarget);
-        }}
-        onKeyDown={(event) => {
-          if (dragging) return;
-          if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-            event.preventDefault();
-            if (!event.repeat) openTabMenu(id, event.currentTarget);
-          } else if ((attached || compact) && event.key === "ArrowDown") {
-            event.preventDefault();
-            if (attached) setWorkingMenu("explicit");
-            else setSwitcherOpen(true);
-          } else if (event.key === "Delete" && !event.repeat) {
-            event.preventDefault();
-            if (closeAvailable) void closeTab(id);
-          }
         }}
       >
         <span
@@ -608,15 +586,11 @@ export function ChatTabs({
               label={closing ? "Closing chat…" : `Close ${title}`}
               disabled={!closeAvailable}
               hint={
-                closing ? (
-                  "Closing chat…"
-                ) : closeAvailable ? (
-                  <>
-                    Close chat permanently <kbd>Delete</kbd>
-                  </>
-                ) : (
-                  "Close unavailable"
-                )
+                closing
+                  ? "Closing chat…"
+                  : closeAvailable
+                    ? "Close chat permanently"
+                    : "Close unavailable"
               }
               placement="below"
               onClick={() => void closeTab(id)}
@@ -630,39 +604,23 @@ export function ChatTabs({
   function navigateTabs(event: TargetedKeyboardEvent<HTMLDivElement>) {
     if (dragging || !(event.target instanceof HTMLElement) || !event.target.matches('[role="tab"]'))
       return;
-    const focused = event.target.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId;
-    if (event.altKey && event.shiftKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
-      event.preventDefault();
-      if (!canArrange) return;
-      const from = stripTabs.findIndex((tab) => tab.id === focused);
-      const to = from + (event.key === "ArrowLeft" ? -1 : 1);
-      if (
-        from >= 0 &&
-        to >= 0 &&
-        to < stripTabs.length &&
-        arrangementGroup(stripTabs[from]!) === arrangementGroup(stripTabs[to]!)
-      ) {
-        reorder(
-          focused!,
-          event.key === "ArrowLeft" ? stripTabs[to]!.id : (stripTabs[to + 1]?.id ?? null),
-        );
-        focusTab(focused!);
-      }
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (renderedTabs.length < 2 || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
       return;
-    }
-    if (!tabOrder.length || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const index = tabOrder.findIndex((tab) => tab.id === (focused ?? activeId));
+    const focused = event.target.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId;
+    const index = renderedTabs.findIndex((tab) => tab.id === (focused ?? activeId));
     const next =
       event.key === "Home"
         ? 0
         : event.key === "End"
-          ? tabOrder.length - 1
-          : (index + (event.key === "ArrowLeft" ? -1 : 1) + tabOrder.length) % tabOrder.length;
-    const id = tabOrder[next]!.id;
-    tabFocusRequest.current = compact && id !== activeId ? id : null;
+          ? renderedTabs.length - 1
+          : (index + (event.key === "ArrowLeft" ? -1 : 1) + renderedTabs.length) %
+            renderedTabs.length;
+    const id = renderedTabs[next]!.id;
+    tabFocusRequest.current = null;
     onOpen(id);
-    if (!compact) focusTab(id);
+    focusTab(id);
   }
 
   const launcherVisible = workingTabs.length > 0;

@@ -69,6 +69,17 @@ void describe("model picker", { concurrency: false }, () => {
     page = await context.newPage();
   });
   afterEach(async () => context.close());
+  void test("arrow keys don't open the picker and Home and End edit the search", async () => {
+    await page.goto(await url());
+    await trigger().press("ArrowDown");
+    assert.equal(await search().count(), 0);
+    await trigger().click();
+    await search().fill("Model");
+    await search().press("Home");
+    await search().press("Shift+End");
+    await page.keyboard.insertText("Another");
+    assert.equal(await search().inputValue(), "Another");
+  });
   void test("hides one connection's model, synchronizes tabs and restores after reload", async () => {
     await page.goto(await url("?second-picker"));
     await trigger().click();

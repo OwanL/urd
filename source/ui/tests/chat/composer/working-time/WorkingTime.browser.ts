@@ -42,8 +42,10 @@ void describe("Working time", { concurrency: 3 }, () => {
     assert.equal(await summary.isVisible(), true);
     assert.equal(await focused(tools), true);
     await tools.press("ArrowRight");
+    assert.equal(await detail.isVisible(), false);
+    await tools.press("Enter");
     await detail.waitFor();
-    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Escape");
     await detail.waitFor({ state: "detached" });
 
     fail = true;

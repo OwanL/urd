@@ -130,7 +130,7 @@ export function QuestionPrompt({
               if (isComposing(event)) return;
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                submitDraft();
+                if (!event.repeat) submitDraft();
               } else if (event.key === "Escape" && hasChoices) {
                 event.stopPropagation();
                 setEditing(false);

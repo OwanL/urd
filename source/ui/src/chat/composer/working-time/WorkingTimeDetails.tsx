@@ -186,11 +186,6 @@ export function WorkingTimeDetails({
                     onPointerLeave={() => clearTimeout(hoverTimer.current)}
                     onFocus={() => reveal(section, group.key, false)}
                     onClick={() => reveal(section, group.key, true)}
-                    onKeyDown={(event) => {
-                      if (event.key !== "ArrowRight") return;
-                      event.preventDefault();
-                      reveal(section, group.key, true);
-                    }}
                   >
                     {content}
                     <span class="working-time-chevron">
@@ -214,19 +209,7 @@ export function WorkingTimeDetails({
   }
 
   return (
-    <div
-      ref={shell}
-      style={{ "--working-time-detail-width": `${detailWidth}px` }}
-      onKeyDown={(event) => {
-        if (
-          event.key !== "ArrowLeft" ||
-          !document.getElementById(id)?.contains(event.target as Node)
-        )
-          return;
-        event.preventDefault();
-        closeDetail(true);
-      }}
-    >
+    <div ref={shell} style={{ "--working-time-detail-width": `${detailWidth}px` }}>
       <div class="working-time-summary">
         {renderSection("wall", agentTime ? "Wall time" : "Working time", value, groups, incomplete)}
         {agentTimeUnavailable && (

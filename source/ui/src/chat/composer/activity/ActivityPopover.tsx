@@ -1,4 +1,4 @@
-import type { RefObject, TargetedKeyboardEvent } from "preact";
+import type { RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Popover } from "../../../controls/Popover.tsx";
 import { RequestError } from "../../../http/RequestError.ts";
@@ -10,7 +10,6 @@ import {
   activityCallKey,
   activityCalls,
   ActivityRows,
-  tabbableActivityCall,
   type ActivityStopState,
 } from "./ActivityRows.tsx";
 import "./activity.css";
@@ -25,7 +24,6 @@ interface ActivityPopoverProps {
   fallback: string;
   backgroundTools: BackgroundTools | null;
   allowStop: boolean;
-  entry: { edge: "first" | "last" } | null;
   onClose: () => void;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
@@ -121,19 +119,18 @@ export function ActivityPopover(props: ActivityPopoverProps) {
       label="Activity"
       placement="above-end"
       autoFocus={false}
+      followAnchorTabOrder
       onClose={onClose}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
     >
       <ActivityContent
-        anchor={anchor}
         client={client}
         rootId={rootId}
         executionId={executionId}
         fallback={props.fallback}
         backgroundTools={props.backgroundTools}
         allowStop={props.allowStop}
-        entry={props.entry}
         stops={stops}
         stopStates={stopStates}
         stopError={stopError}
@@ -146,14 +143,7 @@ export function ActivityPopover(props: ActivityPopoverProps) {
 
 interface ActivityContentProps extends Pick<
   ActivityPopoverProps,
-  | "anchor"
-  | "client"
-  | "rootId"
-  | "executionId"
-  | "fallback"
-  | "backgroundTools"
-  | "allowStop"
-  | "entry"
+  "client" | "rootId" | "executionId" | "fallback" | "backgroundTools" | "allowStop"
 > {
   stops: RefObject<StopStates>;
   stopStates: StopStates;
@@ -162,34 +152,13 @@ interface ActivityContentProps extends Pick<
   onStop: (node: ActivityNode, call: ActivityCall) => void;
 }
 
-function stopButtons(element: HTMLElement) {
-  return [...element.querySelectorAll<HTMLButtonElement>("[data-activity-stop]")];
-}
-
-function canStopCall(button: HTMLButtonElement) {
-  return button.getAttribute("aria-disabled") === "false";
-}
-
-function focusItem(button: HTMLButtonElement) {
-  button.focus({ preventScroll: true });
-  const surface = button.closest(".activity-popover");
-  if (!surface) return;
-  const row =
-    button.closest(".activity-row")?.getBoundingClientRect() ?? button.getBoundingClientRect();
-  const bounds = surface.getBoundingClientRect();
-  if (row.top < bounds.top) surface.scrollTop -= bounds.top - row.top;
-  else if (row.bottom > bounds.bottom) surface.scrollTop += row.bottom - bounds.bottom;
-}
-
 function ActivityContent({
-  anchor,
   client,
   rootId,
   executionId,
   fallback,
   backgroundTools,
   allowStop,
-  entry,
   stops,
   stopStates,
   stopError,
@@ -200,8 +169,6 @@ function ActivityContent({
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(Date.now);
   const content = useRef<HTMLDivElement>(null);
-  const [focusedCall, setFocusedCall] = useState<string>();
-  const handledEntry = useRef<typeof entry>(null);
   const snapshot = useRef(onSnapshot);
   snapshot.current = onSnapshot;
   const canRead = !!(client && rootId && executionId);
@@ -245,57 +212,22 @@ function ActivityContent({
     if (hasActivity) return subscribeToToolRowClock(setNow);
   }, [hasActivity]);
 
-  const tabKey = canStop ? tabbableActivityCall(node, stopStates, focusedCall) : undefined;
+  // If a poll removes the focused button, don't target another stop action.
+  const hadFocus = content.current?.contains(document.activeElement);
   useLayoutEffect(() => {
-    const element = content.current;
-    if (!element) return;
-    if (entry && handledEntry.current !== entry) {
-      const focused = document.activeElement;
-      if (focused !== anchor.current && focused !== element) return;
-      const buttons = stopButtons(element).filter(canStopCall);
-      const next = entry.edge === "first" ? buttons[0] : buttons.at(-1);
-      if (next) {
-        handledEntry.current = entry;
-        focusItem(next);
-      } else if (focused !== element) element.focus({ preventScroll: true });
-      return;
-    }
-    if (!focusedCall || document.activeElement !== document.body) return;
-    const buttons = stopButtons(element);
-    if (buttons.some((button) => button.dataset.activityStop === focusedCall)) return;
-    const first = buttons.find(canStopCall);
-    if (first) focusItem(first);
-    else {
-      setFocusedCall(undefined);
-      element.focus({ preventScroll: true });
-    }
-  }, [anchor, entry, focusedCall, node, tabKey]);
-
-  function navigate(event: TargetedKeyboardEvent<HTMLDivElement>) {
-    const { key, currentTarget } = event;
-    if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
-    event.preventDefault();
-    const buttons = stopButtons(currentTarget);
-    if (key === "ArrowUp" || key === "End") buttons.reverse();
-    const start =
-      key === "Home" || key === "End"
-        ? 0
-        : buttons.findIndex((button) => button === document.activeElement) + 1;
-    const next = buttons.slice(start).find(canStopCall) ?? buttons.find(canStopCall);
-    if (next) focusItem(next);
-  }
+    if (hadFocus && document.activeElement === document.body)
+      content.current?.focus({ preventScroll: true });
+  });
 
   return (
-    <div class="activity-content" ref={content} tabIndex={-1} onKeyDown={navigate}>
+    <div class="activity-content" ref={content} tabIndex={-1}>
       <div class="activity-heading">Activity</div>
       {hasActivity && node ? (
         <ActivityRows
           node={node}
           now={now}
           stopStates={stopStates}
-          tabKey={tabKey}
           canStop={canStop}
-          onFocusCall={setFocusedCall}
           onStop={onStop}
         />
       ) : (

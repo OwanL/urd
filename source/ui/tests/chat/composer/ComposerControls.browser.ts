@@ -78,8 +78,10 @@ void describe("Composer controls", { concurrency: 3 }, () => {
       }),
       ["12px", "300", "lowercase"],
     );
-    await reasoning.press("ArrowDown");
     const menu = page.getByRole("listbox", { name: "Reasoning effort" });
+    await reasoning.press("ArrowDown");
+    assert.equal(await menu.isVisible(), false);
+    await reasoning.click();
     await menu.getByRole("option", { name: "Low", exact: true }).click();
     assert.equal(await reasoning.getAttribute("aria-label"), "Reasoning effort: Low");
     assert.equal(await focused(reasoning), true);
@@ -138,6 +140,8 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     await draft.dispatchEvent("compositionstart");
     await draft.press("Enter");
     await draft.dispatchEvent("compositionend");
+    await draft.dispatchEvent("keydown", { key: "Enter", repeat: true });
+    assert.deepEqual(await calls(), ["send", "continue", "stop"]);
     await draft.press("Shift+Enter");
     assert.match(await draft.inputValue(), /\n/);
     await draft.press("Enter");
@@ -148,6 +152,7 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     const page = await composerActions.newPage(t);
     const oldStarted = deferred<void>();
     const release = deferred<void>();
+    let currentActivity: ActivityNode = activity;
     await page.route("**/api/sessions/*/activity?*", async (route) => {
       if (new URL(route.request().url()).searchParams.get("executionId") === "execution-old") {
         oldStarted.resolve();
@@ -155,7 +160,7 @@ void describe("Composer controls", { concurrency: 3 }, () => {
         await route.fulfill({ json: null }).catch(() => {});
         return;
       }
-      return route.fulfill({ json: activity });
+      return route.fulfill({ json: currentActivity });
     });
     await page.route("**/api/sessions/*/activity/cancel", (route) =>
       route.fulfill({ json: { requested: true } }),
@@ -179,17 +184,25 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     } finally {
       release.resolve();
     }
+    const build = dialog.getByRole("button", { name: "Stop build" });
+    const worker = dialog.getByRole("button", { name: "Stop worker" });
     const child = dialog.getByRole("button", { name: "Stop server" });
     await child.waitFor();
     await page.keyboard.press("ArrowDown");
+    assert.equal(await focused(action), true);
+    await page.keyboard.press("Tab");
     await page.keyboard.press("End");
+    assert.equal(await focused(build), true);
+    await page.keyboard.press("Tab");
+    assert.equal(await focused(worker), true);
+    await page.keyboard.press("Tab");
     assert.equal(await focused(child), true);
-    const stop = page.waitForRequest("**/api/sessions/*/activity/cancel");
+    const childStop = page.waitForRequest("**/api/sessions/*/activity/cancel");
     await page.keyboard.press("Enter");
-    const request = await stop;
-    assert.equal(new URL(request.url()).pathname, "/api/sessions/session-a/activity/cancel");
-    assert.equal(request.method(), "POST");
-    assert.deepEqual(request.postDataJSON(), {
+    const childRequest = await childStop;
+    assert.equal(new URL(childRequest.url()).pathname, "/api/sessions/session-a/activity/cancel");
+    assert.equal(childRequest.method(), "POST");
+    assert.deepEqual(childRequest.postDataJSON(), {
       rootExecutionId: "execution-a",
       sessionId: "session-child",
       executionId: "execution-child",
@@ -198,7 +211,21 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     });
     await dialog.getByText("Stopping…", { exact: true }).waitFor();
     assert.equal(await child.isDisabled(), true);
-    assert.equal(await dialog.getByRole("button", { name: "Stop build" }).isEnabled(), true);
+    assert.equal(await build.isEnabled(), true);
+    await dialog.locator(".activity-row").filter({ hasText: "build" }).hover();
+    const buildStop = page.waitForRequest("**/api/sessions/*/activity/cancel");
+    await build.click();
+    assert.deepEqual((await buildStop).postDataJSON(), {
+      rootExecutionId: "execution-a",
+      sessionId: "session-a",
+      executionId: "execution-a",
+      requestId: "request-a",
+      callId: "call-a",
+    });
+    currentActivity = { ...activity, calls: activity.calls.slice(1) };
+    await build.waitFor({ state: "detached" });
+    assert.equal(await worker.isEnabled(), true);
+    assert.equal(await focused(dialog.locator(".activity-content")), true);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await focused(action), true);

@@ -66,9 +66,7 @@ interface ActivityRowsProps {
   nested?: boolean;
   now: number;
   stopStates: ReadonlyMap<string, ActivityStopState>;
-  tabKey: string | undefined;
   canStop: boolean;
-  onFocusCall: (key: string) => void;
   onStop: (node: ActivityNode, call: ActivityCall) => void;
 }
 
@@ -97,11 +95,8 @@ export function ActivityRows({ node, nested, ...props }: ActivityRowsProps) {
                   <button
                     type="button"
                     class="activity-stop"
-                    data-activity-stop={key}
                     aria-label={`Stop ${label || call.name}`}
                     aria-disabled={disabled}
-                    tabIndex={key === props.tabKey ? 0 : -1}
-                    onFocus={() => props.onFocusCall(key)}
                     onKeyDown={(event) => {
                       if (event.repeat && (event.key === " " || event.key === "Enter"))
                         event.preventDefault();
@@ -141,29 +136,4 @@ export function ActivityRows({ node, nested, ...props }: ActivityRowsProps) {
       {Boolean(node.additionalCount) && <li class="activity-note">+{node.additionalCount} more</li>}
     </ul>
   );
-}
-
-export function tabbableActivityCall(
-  node: ActivityNode | null | undefined,
-  stopStates: ReadonlyMap<string, ActivityStopState>,
-  preferred: string | undefined,
-): string | undefined {
-  let first: string | undefined;
-  function findPreferred(branch: ActivityNode): boolean {
-    for (const call of branch.calls) {
-      const key = activityCallKey(branch, call);
-      const state = stopStates.get(key);
-      if (
-        call.canCancel !== false &&
-        !call.stopping &&
-        (state === undefined || state === "uncertain")
-      ) {
-        first ??= key;
-        if (preferred === undefined || key === preferred) return true;
-      }
-      if (call.agent && findPreferred(call.agent)) return true;
-    }
-    return false;
-  }
-  return node && findPreferred(node) ? (preferred ?? first) : first;
 }

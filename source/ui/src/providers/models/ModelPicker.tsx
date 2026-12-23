@@ -9,7 +9,7 @@ import {
   useState,
 } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
-import { isOptionNavigationKey, nextOptionIndex } from "../../controls/OptionNavigation.ts";
+import { nextOptionIndex } from "../../controls/OptionNavigation.ts";
 import { Popover, scrollOptionIntoView } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { PreferencesContext } from "../../preferences/usePreferences.ts";
@@ -277,15 +277,9 @@ export function ModelPicker({
         showContext(model, event.currentTarget);
       },
       onKeyDown: (event) => {
-        if (hidden && (event.key === "Enter" || event.key === " ")) {
-          event.preventDefault();
-          choose(model.key);
-          return;
-        }
-        if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+        if (!hidden || (event.key !== "Enter" && event.key !== " ")) return;
         event.preventDefault();
-        event.stopPropagation();
-        showContext(model, event.currentTarget);
+        choose(model.key);
       },
       onClick: () => {
         if (suppressClick.current) {
@@ -364,18 +358,12 @@ export function ModelPicker({
 
   function navigate(event: TargetedKeyboardEvent<HTMLInputElement>) {
     if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (activeModel && activeRow.current) showContext(activeModel, activeRow.current);
-      return;
-    }
     if (event.key === "Enter") {
       event.preventDefault();
       if (activeModel) choose(activeModel.key);
       return;
     }
-    if (!isOptionNavigationKey(event.key)) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
     const model = options[nextOptionIndex(event.key, activeIndex, options.length)];
     if (!model) return;
@@ -428,12 +416,6 @@ export function ModelPicker({
           aria-expanded={expanded}
           aria-controls={expanded ? `${id}-popover` : undefined}
           onClick={() => (expanded ? close(false) : show())}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              show();
-            }
-          }}
         >
           <span class="model-picker-label" ref={label}>
             {triggerLabel}
@@ -459,7 +441,7 @@ export function ModelPicker({
               type="search"
               placeholder="Search models"
               aria-label="Search models"
-              aria-description="Arrow keys show details. Right-click or press Shift+F10 for actions; touch and hold for actions."
+              aria-description="Right-click or touch and hold a model for actions."
               role="combobox"
               list={undefined}
               aria-autocomplete="list"
@@ -477,6 +459,13 @@ export function ModelPicker({
                 setActiveKey(null);
               }}
               onKeyDown={navigate}
+              onContextMenu={(event) => {
+                // A keyboard context menu targets the active option. Keep the input's
+                // native edit menu for pointer and touch interactions.
+                if (event.button !== -1 || !activeModel || !activeRow.current) return;
+                event.preventDefault();
+                showContext(activeModel, activeRow.current);
+              }}
             />
           </div>
           <div
@@ -537,7 +526,6 @@ export function ModelPicker({
                         role="button"
                         aria-label={`${model.modelLabel}, ${model.providerLabel}/${model.modelId}`}
                         aria-pressed={model.key === modelKey}
-                        aria-description="Select model. Press Shift+F10 for actions."
                         aria-describedby={details?.key === model.key ? `${id}-details` : undefined}
                         {...rowEvents(model, true)}
                       >

@@ -74,11 +74,6 @@ export function ChatSwitcher({
         aria-controls={open ? menuId : undefined}
         aria-busy={!!openingId && !openingFailed}
         onClick={() => setOpen(!open)}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowDown") return;
-          event.preventDefault();
-          setOpen(true);
-        }}
       />
       {backgroundQuestion || unread.size > 0 ? (
         <span class="chat-switcher-badge" aria-hidden="true">

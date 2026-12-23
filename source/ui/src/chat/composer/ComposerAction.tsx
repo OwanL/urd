@@ -68,7 +68,6 @@ export function ComposerAction({
   const id = useId();
   const [open, setOpen] = useState(false);
   const [explicit, setExplicit] = useState(false);
-  const [entry, setEntry] = useState<{ edge: "first" | "last" } | null>(null);
   const enterTimer = useRef<number | undefined>(undefined);
   const leaveTimer = useRef<number | undefined>(undefined);
   const available = activityEnabled && state !== "idle";
@@ -83,7 +82,6 @@ export function ComposerAction({
     if (!available) {
       setOpen(false);
       setExplicit(false);
-      setEntry(null);
     }
     return () => {
       window.clearTimeout(enterTimer.current);
@@ -96,7 +94,6 @@ export function ComposerAction({
     window.clearTimeout(leaveTimer.current);
     setOpen(false);
     setExplicit(false);
-    setEntry(null);
   }
 
   function closeAfterGap() {
@@ -126,7 +123,6 @@ export function ComposerAction({
             else {
               window.clearTimeout(enterTimer.current);
               window.clearTimeout(leaveTimer.current);
-              setEntry(null);
               setExplicit(true);
               setOpen(true);
             }
@@ -168,13 +164,6 @@ export function ComposerAction({
             pressedAction.current = null;
           }}
           onKeyDown={(event) => {
-            if (available && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-              event.preventDefault();
-              window.clearTimeout(leaveTimer.current);
-              window.clearTimeout(enterTimer.current);
-              setEntry({ edge: event.key === "ArrowDown" ? "first" : "last" });
-              setOpen(true);
-            }
             if (event.key !== "Enter" && event.key !== " ") return;
             if (event.repeat) event.preventDefault();
             else pressedAction.current = actionIdentity;
@@ -220,7 +209,6 @@ export function ComposerAction({
           }
           backgroundTools={state === "background" ? (run?.backgroundTools ?? null) : null}
           allowStop={action === "stop"}
-          entry={entry}
           onClose={close}
           onPointerEnter={() => window.clearTimeout(leaveTimer.current)}
           onPointerLeave={closeAfterGap}

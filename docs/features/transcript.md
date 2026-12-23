@@ -5,7 +5,7 @@ The transcript is the readable history of a chat. It opens at your saved reading
 ## Read and navigate
 
 - Scroll with a mouse, keyboard, touch, or the native scrollbar. The scrollbar covers measured history, not the whole conversation. As you scroll into older messages, that range extends upward; rows you've already passed keep their space when unloaded. Dragging back into that space reloads its messages. If a read is pending, the transcript shows loading when needed and offers Retry if the read fails. Home and End stay within the measured range. **Jump to latest** explicitly goes to the true tail and follows new output. Sending also returns you to the tail. Resizing or receiving new output does not deliberately change the place you were reading.
-- Reading position, active tab and drafts stay with the browser tab. Shared tab order and pins follow the host. Right-click or press Shift+F10 on a tab to pin or unpin it. Closing the selected tab does not open a working chat hidden in the dropdown.
+- Reading position, active tab and drafts stay with the browser tab. Shared tab order and pins follow the host. Use a tab’s context menu to pin or unpin it. Closing the selected tab does not open a working chat hidden in the dropdown.
 - Select and copy rendered text normally. Browser Find can search only what is mounted; there is no full-history search. Links open only when activated. Inline Markdown includes code, tables and lists; standard GFM table pipe escaping applies.
 - Wide tables in replies scroll sideways without moving the rest of the chat. Swipe across the table, or focus it with Tab and use the left and right arrow keys. Long tables rendered in parts keep equal column widths so rows line up.
 
@@ -19,9 +19,9 @@ Hover anywhere on a saved tool row, focus it with the keyboard, or tap it on a t
 
 Selecting a subagent title opens its conversation; breadcrumbs return to the parent. Its elapsed-time control can show its report without opening the child. The transcript does not reconstruct provider data that was never recorded.
 
-A compaction marker opens the supplied summary; earlier entries remain readable. Pending questions can be answered from their choices or with custom text without clearing the composer draft. The original question and answer remain inspectable in the transcript. Pending input appears separately until it is placed in history. Retry, stop and failure remove provisional output without treating draft arguments as durable tool calls.
+A compaction marker opens the supplied summary; earlier entries remain readable. Pending questions can be answered from their choices or with custom text without clearing the composer draft. In both the composer and custom answers, Enter sends and Shift+Enter adds a line. The original question and answer remain inspectable in the transcript. Pending input appears separately until it is placed in history. Retry, stop and failure remove provisional output without treating draft arguments as durable tool calls.
 
-Click or tap your message to edit it. With a keyboard, Tab until the message is outlined, then press Enter or Space. Press Enter again or choose **Send** to replace the message and all later history and start a new reply. Shift+Enter adds a line. Escape or **Cancel** leaves the history alone. Following a link, dragging to select text or opening an image does not start an edit. If the result is uncertain, you can check the receipt or retry the original edit. There is no undo for a committed edit.
+Click or tap your message to edit it. With a keyboard, Tab to the message and press Enter or Space. Press Enter again or choose **Send** to replace the message and all later history and start a new reply. Shift+Enter adds a line. Escape or **Cancel** leaves the history alone. Following a link, dragging to select text or opening an image does not start an edit. If the result is uncertain, you can check the receipt or retry the original edit. There is no undo for a committed edit.
 
 ## Images
 

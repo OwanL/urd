@@ -44,9 +44,7 @@ render(
     node={node}
     now={Date.now()}
     stopStates={new Map()}
-    tabKey={undefined}
     canStop={false}
-    onFocusCall={() => {}}
     onStop={() => {}}
   />,
   document.body,

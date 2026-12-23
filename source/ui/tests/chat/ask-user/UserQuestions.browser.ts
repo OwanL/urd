@@ -116,9 +116,27 @@ void describe("user questions", { concurrency: true }, () => {
     await page.getByRole("button", { name: "Previous question" }).click();
     await page.getByRole("button", { name: "Next question" }).click();
     assert.equal(await editor.inputValue(), "preserved draft");
+    await editor.press("End");
+    assert.deepEqual(
+      await editor.evaluate((field) => {
+        const style = getComputedStyle(field);
+        return [style.outlineStyle, style.boxShadow, style.backgroundImage];
+      }),
+      ["none", "none", "none"],
+    );
+    await editor.press("Shift+Enter");
+    await page.keyboard.insertText("second line");
+    await editor.dispatchEvent("compositionstart");
+    await editor.dispatchEvent("keydown", { key: "Enter" });
+    await editor.dispatchEvent("compositionend");
+    await editor.dispatchEvent("keydown", { key: "Enter", repeat: true });
+    assert.equal(await page.evaluate(() => window.questionFixture.lastAnswer), undefined);
     await editor.press("Enter");
     await page.waitForFunction(() => window.questionFixture.lastAnswerQuestionId === "custom");
-    assert.equal(await page.evaluate(() => window.questionFixture.lastAnswer), "preserved draft");
+    assert.equal(
+      await page.evaluate(() => window.questionFixture.lastAnswer),
+      "preserved draft\nsecond line",
+    );
 
     await page.getByRole("button", { name: "Choice A" }).click();
     await page.waitForFunction(() => window.questionFixture.lastAnswerQuestionId === "choice");

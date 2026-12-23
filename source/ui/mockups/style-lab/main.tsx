@@ -87,12 +87,12 @@ function turn(id: string, prompt: string, answer: string): Turn {
 
 const sample = {
   id: "7c5a8a11-765d-4e45-a912-000000000003",
-  title: "Keyboard shortcuts",
+  title: "Organizing chats",
   turns: [
     turn(
       "switch",
-      "How can I rearrange my chats without a mouse?",
-      "Focus a tab, then hold Alt and Shift and press the left or right arrow. Each press moves the tab one place. The chat stays open while you move it.",
+      "How can I rearrange my chats?",
+      "Drag a tab left or right and drop it where you want it. The chat stays open while you move it.",
     ),
     turn(
       "draft",
@@ -100,9 +100,9 @@ const sample = {
       "The draft stays with its chat. You can switch tabs, look something up and come back without losing what you typed.",
     ),
     turn(
-      "focus",
-      "Can we make it easier to tell which tab has focus?",
-      "I’d give the focused tab a thin outline and keep the active tab filled. That way you can see where the keyboard will act without losing track of the conversation you’re reading.",
+      "pin",
+      "Can I keep one chat at the front?",
+      "Right-click the tab and choose **Pin tab**. You can unpin it from the same menu.",
     ),
   ],
 };

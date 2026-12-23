@@ -7,7 +7,7 @@ const tabScroll = viteBrowserFixture("ChatTabsScrollFixture", { mobileViewport: 
 const optimisticClose = viteBrowserFixture("OptimisticCloseFixture");
 
 void describe("Chat tabs", { concurrency: 3 }, () => {
-  void test("touch and wheel scroll wide-layout tabs without activation; drag cancellation leaves keyboard reorder usable", async (t) => {
+  void test("touch and wheel scrolling preserve selection; drag cancellation and modifier shortcuts do not disrupt tabs", async (t) => {
     const page = await tabScroll.newPage(t, {
       viewport: { width: 768, height: 300 },
       hasTouch: true,
@@ -71,10 +71,19 @@ void describe("Chat tabs", { concurrency: 3 }, () => {
     await drag();
     await page.mouse.up();
     assert.deepEqual(await order(), ["tab-chat-1", "tab-chat-0"]);
+    assert.equal(await reorders.textContent(), "1");
+    assert.equal(await first.getAttribute("aria-keyshortcuts"), null);
+
     await first.press("Alt+Shift+ArrowLeft");
-    assert.deepEqual(await order(), ["tab-chat-0", "tab-chat-1"]);
-    assert.equal(await reorders.textContent(), "2");
+    await first.press("Alt+Shift+ArrowRight");
+    assert.deepEqual(await order(), ["tab-chat-1", "tab-chat-0"]);
+    assert.equal(await first.getAttribute("aria-selected"), "true");
     assert.equal(await focused(first), true);
+
+    await first.press("ArrowLeft");
+    assert.deepEqual(await order(), ["tab-chat-1", "tab-chat-0"]);
+    assert.equal(await second.getAttribute("aria-selected"), "true");
+    assert.equal(await focused(second), true);
   });
 
   void test("closing a chat moves focus immediately, restores drafts on rejection, and only announces confirmed closes", async (t) => {
@@ -109,6 +118,9 @@ void describe("Chat tabs", { concurrency: 3 }, () => {
     await menu.waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "tab");
     await first.press("Delete");
+    assert.equal(await page.evaluate(() => window.optimisticClose.closePending), 0);
+    assert.equal(await first.count(), 1);
+    await page.getByRole("button", { name: "Close First chat" }).click();
     await page.waitForFunction(() => window.optimisticClose.closePending === 1);
     await first.waitFor({ state: "detached" });
     await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -130,9 +142,9 @@ void describe("Chat tabs", { concurrency: 3 }, () => {
     assert.equal(await draft.inputValue(), "Restore this draft");
     const firstId = (await first.getAttribute("id"))!.slice("tab-".length);
     const secondId = (await second.getAttribute("id"))!.slice("tab-".length);
-    await first.press("Delete");
+    await page.getByRole("button", { name: "Close First chat" }).click();
     await second.and(page.locator('[aria-selected="true"]')).waitFor();
-    await second.press("Delete");
+    await page.getByRole("button", { name: "Close Second chat" }).click();
     await page.waitForFunction(() => window.optimisticClose.closePending === 2);
     await settle(204, 7, secondId);
     await page.waitForFunction(

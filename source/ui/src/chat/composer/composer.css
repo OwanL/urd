@@ -79,6 +79,11 @@
   color: var(--text-secondary);
   opacity: 1;
 }
+@media not (prefers-contrast: more) {
+  .composer-input:enabled::placeholder {
+    color: #505050;
+  }
+}
 @supports (field-sizing: content) {
   .composer-input {
     field-sizing: content;

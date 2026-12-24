@@ -11,6 +11,37 @@
   <a href="docs/README.md">Documentation</a>
 </p>
 
+<table>
+  <tr>
+    <th width="33%">Steer parallel work</th>
+    <th width="33%">Share the browser</th>
+    <th width="33%">Track time and cost</th>
+  </tr>
+  <tr>
+    <td valign="top">
+      <!-- Demo: hover a busy tab to show the agent tree, then ask the waiting main agent a question. -->
+      Hover over a busy tab to see which agents are working. Ask a follow-up in the main
+      chat while subagents keep going.
+    </td>
+    <td valign="top">
+      <!-- Demo: fill a saved login, switch chats, return to a sign-in question and dock the browser. -->
+      Open the agent’s live page, dock it beside the chat and finish signing in. Tell
+      the agent when to take over again.
+    </td>
+    <td valign="top">
+      <!-- Demo: hover over active tasks, subagents, context, working time and provider costs. -->
+      Check active tasks, context usage and working time. Hover over a provider to see
+      <a href="docs/features/usage.md">estimated API costs</a> by model.
+    </td>
+  </tr>
+</table>
+
+Urd is a local-first workspace for software development. Ask it to reproduce a bug in the
+browser, trace it through your code and test a fix. Like [Pi](https://pi.dev/), Urd lets
+you teach the agent new workflows with [skills](docs/architecture/context.md#starting-context).
+You can also [edit and rebuild Urd itself](docs/releases/customization.md) from the source
+included in every download.
+
 ## Getting started
 
 1. [Download Urd](https://github.com/OwanL/urd/releases) for Windows x64, Linux x64 or

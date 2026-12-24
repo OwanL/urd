@@ -2,6 +2,17 @@
 
 The transcript is the readable history of a chat. It opens at your saved reading position, or at the latest exchange. Switching tabs shows the selected chat’s draft and cached messages immediately. If the chat changed while you were away, the view may shift as new messages arrive. A failed read reports the problem and offers Retry when available. Large replies still render as Markdown, though formatting a new long reply can take longer.
 
+## Chat basics
+
+Choose a model and send text or images. Send a follow-up to steer work in progress, or
+select **Stop**. When the agent opens a page, select the globe beside the composer to
+[join the live browser](browser.md#handoff). Enter secrets on the page, not in chat.
+
+- **Snooze** keeps a chat for later. Reopening it doesn’t replay its tools.
+- **Close** on an idle chat permanently deletes its conversation and tool history.
+  Closing the browser or quitting Urd doesn’t delete chats.
+- **Editing a message** replaces later history. It doesn’t undo changes to files or other tool effects.
+
 ## Read and navigate
 
 - Scroll with a mouse, keyboard, touch, or the native scrollbar. The scrollbar covers measured history, not the whole conversation. As you scroll into older messages, that range extends upward; rows you've already passed keep their space when unloaded. Dragging back into that space reloads its messages. If a read is pending, the transcript shows loading when needed and offers Retry if the read fails. Home and End stay within the measured range. **Jump to latest** explicitly goes to the true tail and follows new output. Sending also returns you to the tail. Resizing or receiving new output does not deliberately change the place you were reading.

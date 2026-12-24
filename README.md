@@ -38,70 +38,87 @@ you teach the agent new workflows with [skills](docs/architecture/context.md#sta
 You can also [edit and rebuild Urd itself](docs/releases/customization.md) from the source
 included in every download.
 
-## Getting started
+## Running Urd
 
-1. [Download the archive for your platform](#download-urd) and extract it to a writable folder.
-   [v0.1.0-preview.7](https://github.com/OwanL/urd/releases/tag/v0.1.0-preview.7) is unsigned.
-   Windows and Linux builds are x64. The macOS build requires Apple silicon.
-2. Run `Start.exe` on Windows or `./Start.sh` on Linux and macOS. Urd opens in your browser.
-3. Choose a project folder and [connect a provider](docs/features/providers.md): ChatGPT,
-   GitHub Copilot, the OpenAI API or an OpenAI-compatible server such as Ollama. You can
-   assign the same model to all three sizes.
+[Download Urd](#download-urd) and extract the archive to a writable folder.
+[v0.1.0-preview.7](https://github.com/OwanL/urd/releases/tag/v0.1.0-preview.7) is unsigned.
+
+- **Windows x64:** Double-click `Start.exe`.
+- **Linux x64 or macOS (Apple silicon):** Run `./Start.sh` from the extracted folder.
+  Keep the terminal open. Press Ctrl+C to stop Urd.
+
+Urd opens in your browser. Choose a project folder and [connect a provider](docs/features/providers.md):
+ChatGPT, GitHub Copilot, the OpenAI API or an OpenAI-compatible server such as Ollama.
+You can assign the same model to all three sizes.
 
 **Try it:** “Trace a request through this project. In parallel, have a subagent find the
 tests that cover it. Link me to the relevant files.”
 
 **The project folder is not a sandbox.** Agents can edit files and run shell commands on
-the machine running Urd. Urd listens on loopback by default. Optional LAN access is plain
-HTTP with no sign-in; use it only on a trusted network.
+the machine running Urd.
+
+### Other setups
 
 <details>
-<summary>Profiles and command-line setup</summary>
+<summary>Use VS Code on Windows</summary>
 
-A normal launch uses the **same per-user profile across copies**. For a fresh trial,
-pass `--isolated-profile`. Don't run two hosts on the same profile.
-
-The launcher normally adds `urd` to PATH. In a fresh terminal:
-
-```sh
-urd --help
-urd status --verbose
-```
-
-Without PATH setup, use `./app/Urd.Server --cli --help` (`.\app\Urd.Server.exe --cli --help`
-on Windows). See [profile setup](docs/development/server.md#configure-a-profile) for providers,
-models and settings, or [build from source](docs/releases/guide.md#build-and-package-editable-source)
-if you have a checkout rather than a runnable copy.
+Run `Start.exe` with the default profile. From Urd’s system tray menu, choose
+[Open in VS Code](docs/releases/guide.md#windows-trial). Urd installs the bundled
+extension if needed and opens the sidebar in VS Code.
 
 </details>
 
-## Work in a chat
+<details>
+<summary>Connect from another device on your network</summary>
 
-Choose a model and send text or images. You can steer while work runs, use Stop or expand
-work to inspect tool calls. Reopening a chat doesn't replay its tools.
-When an agent has browser pages open, select the globe beside the composer to
-[join the live browser](docs/features/browser.md#handoff). Enter secrets on the page, not in chat.
+**Use only on a trusted network.** [LAN access](docs/development/server.md#http-and-local-access)
+uses plain HTTP without sign-in. Anyone on the network can use Urd and its saved browser logins.
 
-- **Snooze** keeps the chat for later. Closing the browser or quitting Urd doesn't delete chats.
-- **Close** on an idle chat permanently deletes its conversation and tool history.
-- **Editing a message** replaces later history. It does not undo tool effects.
+On the machine running Urd, enable LAN access under **Settings → General**. Open the
+displayed address on the other device. The setting stays on after restart.
 
-## Develop Urd
+</details>
 
-Start with [AGENTS.md](AGENTS.md) and the [documentation map](docs/README.md). To investigate
-a session or tool call, use the [Urd skill](source/backend/harness/context/skills/urd/SKILL.md).
+<details>
+<summary>Run on a Linux server over SSH</summary>
 
-| From a source checkout | What happens |
-| --- | --- |
-| [`urd test`](docs/development/testing.md#verification) | Runs local verification on Linux x64 with installed dependencies. |
-| [`urd build`](docs/releases/guide.md) | Stages local edits without changing the running build. |
-| [`urd package`](docs/releases/guide.md#build-a-maintainer-release-set) | Archives a clean Git commit, not a staged build. |
+Run `./Start.sh --no-open` on the server and leave it running. On your computer, forward
+the port in the printed URL. For example, if Urd prints `http://127.0.0.1:43210`, run:
 
-Releases include [editable source](docs/releases/customization.md). Use owned test profiles
-and fake providers. [Schema upgrades](docs/development/backend.md#storage-and-migration) must be
-recoverable from schema 36 onward. Keep behavior consistent across Windows, macOS and Linux;
-cross-publishing doesn't qualify native behavior. See the [architecture overview](docs/architecture/overview.md)
-for system boundaries and [testing](docs/development/testing.md#test-scope-and-budget) for the
-hard limit on test and helper size.
+```sh
+ssh -N -L 127.0.0.1:43210:127.0.0.1:43210 user@server
+```
+
+Use the printed port on both sides and replace `user@server` with your SSH login.
+Keep the tunnel open and visit the printed URL locally. LAN access can stay off.
+If the server has no desktop keyring, see [Linux credential storage](docs/features/profile-secrets.md#headless-linux-system-service).
+
+</details>
+
+<details>
+<summary>Use a separate profile</summary>
+
+By default, all copies share your chats and settings. For a fresh temporary profile, run
+`Start.exe --isolated-profile` on Windows or `./Start.sh --isolated-profile` on Linux and macOS.
+To reuse a separate profile, pass `--data-root <absolute-path>` instead. Only one host can
+use a [profile](docs/releases/guide.md#profiles-and-activation) at a time.
+
+</details>
+
+<details>
+<summary>Build from source</summary>
+
+From the repository root, run `urd build`. If you don’t have the CLI yet, run
+`.\scripts\build.cmd` on Windows or `bash scripts/build.sh` on Linux and macOS.
+Run `Start.exe` or `./Start.sh` from the [build folder](docs/releases/guide.md#build-and-package-editable-source)
+printed at the end, not from the repository root.
+
+</details>
+
+## Documentation
+
+[Working in a chat](docs/features/transcript.md#chat-basics) · [Browser](docs/features/browser.md) ·
+[Providers](docs/features/providers.md) · [Command line](docs/development/server.md#local-cli) ·
+[Customization](docs/releases/customization.md) · [Development](docs/README.md)
 
 [GNU AGPL v3](LICENSE)

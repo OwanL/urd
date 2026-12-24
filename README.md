@@ -5,8 +5,17 @@
 
 <p align="center">A customizable AI agent with first-class parallelism and an integrated browser.</p>
 
+<h2 align="center">Download Urd</h2>
+
 <p align="center">
-  <strong><a href="https://github.com/OwanL/urd/releases">Download the latest preview</a></strong> ·
+  <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-win-x64-0.1.0-preview.7.zip">Windows&nbsp;x64&nbsp;(.zip)</a></strong> &nbsp;&nbsp;
+  <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-linux-x64-0.1.0-preview.7.tar.gz">Linux&nbsp;x64&nbsp;(.tar.gz)</a></strong> &nbsp;&nbsp;
+  <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-osx-arm64-0.1.0-preview.7.tar.gz">macOS&nbsp;Apple&nbsp;Silicon&nbsp;(.tar.gz)</a></strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/OwanL/urd/releases/tag/v0.1.0-preview.7">v0.1.0-preview.7</a> (unsigned) ·
+  <a href="https://github.com/OwanL/urd/releases">All releases</a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="docs/README.md">Documentation</a>
 </p>
@@ -42,10 +51,8 @@ included in every download.
 
 ## Getting started
 
-1. [Download Urd](https://github.com/OwanL/urd/releases) for Windows x64, Linux x64 or
-   macOS (Apple Silicon). Preview builds are unsigned.
-2. Extract the archive to a writable folder. Run `Start.exe` on Windows or `./Start.sh`
-   on Linux and macOS. Urd opens in your browser.
+1. [Download the archive for your platform](#download-urd) and extract it to a writable folder.
+2. Run `Start.exe` on Windows or `./Start.sh` on Linux and macOS. Urd opens in your browser.
 3. Choose a project folder and [connect a provider](docs/features/providers.md): ChatGPT,
    GitHub Copilot, the OpenAI API or an OpenAI-compatible server such as Ollama. You can
    assign the same model to all three sizes.

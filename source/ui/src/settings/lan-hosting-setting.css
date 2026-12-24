@@ -10,8 +10,11 @@
   gap: 8px;
   min-width: 0;
 }
-.lan-hosting-heading {
+.lan-hosting-label {
+  display: flex;
+  align-items: baseline;
   flex-wrap: wrap;
+  gap: 0 10px;
 }
 .lan-hosting-title {
   font-weight: 500;
@@ -101,32 +104,4 @@
 
 .lan-hosting-switch:hover:not(:disabled) .lan-hosting-switch-track {
   border-color: var(--text-secondary);
-}
-.lan-sharing-confirmation {
-  width: min(390px, calc(100vw - 24px));
-  padding: 18px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-10);
-  color: var(--text-primary);
-  background: var(--surface-popover);
-}
-.lan-sharing-confirmation::backdrop {
-  background: rgb(0 0 0 / 55%);
-}
-.lan-sharing-confirmation h3 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-}
-.lan-sharing-confirmation p {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--text-primary);
-}
-.lan-sharing-confirmation footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: end;
-  gap: 8px;
-  margin-top: 16px;
 }

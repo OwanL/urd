@@ -20,17 +20,15 @@
   <tr>
     <td valign="top">
       <!-- Demo: hover a busy tab to show the agent tree, then ask the waiting main agent a question. -->
-      Hover over a busy tab to see which agents are working. Ask a follow-up in the main
-      chat while subagents keep going.
+      Hover over a busy tab to see active agents. Ask a follow-up while they work.
     </td>
     <td valign="top">
       <!-- Demo: fill a saved login, switch chats, return to a sign-in question and dock the browser. -->
-      Open the agent’s live page, dock it beside the chat and finish signing in. Tell
-      the agent when to take over again.
+      Dock the live page beside your chat, sign in and hand it back to the agent.
     </td>
     <td valign="top">
       <!-- Demo: hover over active tasks, subagents, context, working time and provider costs. -->
-      Check active tasks, context usage and working time. Hover over a provider to see
+      Check context and working time. Hover over a provider for
       <a href="docs/features/usage.md">estimated API costs</a> by model.
     </td>
   </tr>

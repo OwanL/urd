@@ -212,7 +212,7 @@ export function createPreferenceStore(client: PreferencesClient, notify: () => v
       defaultsReady: () =>
         !!defaults && !readError && !read && !refreshAfterSave && defaults === preferences,
       ui: {
-        alwaysAnimate: pending?.ui?.alwaysAnimate ?? preferences?.ui?.alwaysAnimate ?? false,
+        alwaysAnimate: pending?.ui?.alwaysAnimate ?? preferences?.ui?.alwaysAnimate ?? true,
         attentionSounds: pending?.ui?.attentionSounds ?? preferences?.ui?.attentionSounds ?? true,
       },
       loaded: preferences !== null,

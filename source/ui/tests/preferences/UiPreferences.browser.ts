@@ -7,7 +7,7 @@ import { mockPreferences } from "../support/ChromeControlsSupport.ts";
 const attention = viteBrowserFixture("AttentionSoundsFixture");
 
 void describe("UI preferences", { concurrency: 3 }, () => {
-  void test("motion rolls back a failed save and syncs successful saves across tabs", async (t) => {
+  void test("Always animate defaults on, rolls back failed saves and syncs across tabs", async (t) => {
     const context = await attention.newContext(t, { reducedMotion: "reduce" });
     const mock = await mockPreferences(context);
     const page = await context.newPage();
@@ -15,26 +15,27 @@ void describe("UI preferences", { concurrency: 3 }, () => {
     const peer = await context.newPage();
     await Promise.all([page.goto(url), peer.goto(url)]);
     const motion = page.getByRole("checkbox", { name: "Always animate" });
-    assert.equal(await motion.isChecked(), false);
-    await page.locator("html[data-reduced-motion] > body").waitFor();
+    await page.locator("input:enabled").first().waitFor();
+    assert.equal(await motion.isChecked(), true);
+    await page.locator("html[data-reduced-motion] > body").waitFor({ state: "hidden" });
 
     await peer.locator("input:enabled").first().waitFor();
     const failure = deferred<void>();
     mock.nextFailure = failure.promise;
     try {
-      await motion.check();
-      await page.locator("html[data-reduced-motion] > body").waitFor({ state: "hidden" });
+      await motion.uncheck();
+      await page.locator("html[data-reduced-motion] > body").waitFor();
       assert.equal(await motion.isDisabled(), true);
     } finally {
       failure.resolve();
     }
     await page.getByRole("alert").waitFor();
-    assert.equal(await motion.isChecked(), false);
-    await page.locator("html[data-reduced-motion] > body").waitFor();
+    assert.equal(await motion.isChecked(), true);
+    await page.locator("html[data-reduced-motion] > body").waitFor({ state: "hidden" });
 
-    await motion.check();
-    await peer.locator("html[data-reduced-motion] > body").waitFor({ state: "hidden" });
+    await motion.uncheck();
+    await peer.locator("html[data-reduced-motion] > body").waitFor();
     const peerMotion = peer.getByRole("checkbox", { name: "Always animate" });
-    assert.equal(await peerMotion.isChecked(), true);
+    assert.equal(await peerMotion.isChecked(), false);
   });
 });

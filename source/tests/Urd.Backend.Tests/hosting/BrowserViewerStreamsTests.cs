@@ -32,6 +32,36 @@ public sealed class BrowserViewerStreamsTests {
   }
 
   [Fact]
+  public async Task WheelBurstsKeepTheViewerConnectedAndPreserveInputOrder() {
+    await using var browser = new ViewerPage();
+    var stalled = Signal();
+    browser.OnInput = command => command == "ClickAsync" ? stalled.Task : Task.CompletedTask;
+    using var socket = new ViewerSocket();
+    using var end = new CancellationTokenSource();
+    Task watching = browser.WatchAsync(socket, end.Token);
+    try {
+      await browser.ExpectAsync("Page.startScreencast");
+      socket.SendText("""{"type":"click","x":1,"y":2}""");
+      await browser.ExpectAsync("ClickAsync");
+      for (int y = 1; y <= 200; y++)
+        socket.SendText(JsonSerializer.Serialize(new { type = "wheel", x = 20, y, dx = -2, dy = 3 }));
+      socket.SendText("""{"type":"text","text":"between"}""");
+      socket.SendText("""{"type":"wheel","x":10,"y":30,"dx":8000,"dy":-6000}""");
+      socket.SendText("""{"type":"wheel","x":10,"y":30,"dx":4000,"dy":-6000}""");
+      await socket.DrainReceivedAsync();
+      stalled.TrySetResult();
+      await browser.ExpectAsync("MoveAsync:20,200");
+      await browser.ExpectAsync("WheelAsync:-400,600");
+      await browser.ExpectAsync("InsertTextAsync:between");
+      await browser.ExpectAsync("MoveAsync:10,30");
+      await browser.ExpectAsync("WheelAsync:10000,-10000");
+    } finally {
+      stalled.TrySetResult();
+      await CancelAndDrainAsync(end, watching);
+    }
+  }
+
+  [Fact]
   public async Task PointerMoveBurstsStayBoundedAndOnlyTheOwnerCanEndTheGesture() {
     await using var browser = new ViewerPage();
     var pressed = Signal();
@@ -783,7 +813,9 @@ public sealed class BrowserViewerStreamsTests {
         Interlocked.Increment(ref sessionCount);
         return Task.FromResult(devTools);
       });
-      IMouse mouse = Proxy<IMouse>((method, _) => RecordInput(method.Name));
+      IMouse mouse = Proxy<IMouse>((method, args) => method.Name is "MoveAsync" or "WheelAsync"
+          ? RecordInput(string.Create(CultureInfo.InvariantCulture, $"{method.Name}:{args[0]},{args[1]}"))
+          : RecordInput(method.Name));
       IKeyboard keyboard = Proxy<IKeyboard>((method, args) => RecordInput(method.Name, args[0]));
       IPage page = Proxy<IPage>((method, args) => method.Name switch {
         "get_IsClosed" => false,
@@ -899,7 +931,8 @@ public sealed class BrowserViewerStreamsTests {
     public async Task DrainReceivedAsync() {
       var drained = Signal();
       incoming.Writer.TryWrite(new([], WebSocketMessageType.Text, drained));
-      await drained.Task.WaitAsync(TestTimeout);
+      await Task.WhenAny(drained.Task, ServerClosing.Task).WaitAsync(TestTimeout);
+      Assert.Null(CloseStatus);
     }
     public override void Abort() => state = WebSocketState.Aborted;
     public override void Dispose() => state = WebSocketState.Closed;

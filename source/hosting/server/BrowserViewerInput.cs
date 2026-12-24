@@ -9,6 +9,21 @@ internal sealed record BrowserViewerInput(BrowserViewerInputKind Kind, float X =
   private const int MinViewport = 240;
   internal const int MaxViewport = 3840;
 
+  internal BrowserViewerInput? Coalesce(BrowserViewerInput next) {
+    if (Kind != next.Kind)
+      return null;
+    return Kind switch {
+      BrowserViewerInputKind.PointerMove or BrowserViewerInputKind.Resize => next,
+      // Wheel and touch scroll samples are relative. Keep the latest pointer position
+      // but accumulate travel within the same bounds as a single wheel command.
+      BrowserViewerInputKind.Wheel => next with {
+        Dx = Math.Clamp(Dx + next.Dx, -MaxWheelDelta, MaxWheelDelta),
+        Dy = Math.Clamp(Dy + next.Dy, -MaxWheelDelta, MaxWheelDelta)
+      },
+      _ => null
+    };
+  }
+
   // Null means malformed JSON/envelope; unsupported or incomplete commands are ignored.
   internal static BrowserViewerInput? Parse(ReadOnlyMemory<byte> json) {
     try {

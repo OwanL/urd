@@ -917,12 +917,10 @@ internal sealed class BrowserViewerStreams {
 
     public bool TryWrite(QueuedBrowserViewerInput queued) {
       lock (gate) {
-        // Keep adjacent, unread moves (or resizes) coalesced in their original place. A
-        // transition, copy or modal boundary must not be skipped or reordered around a move.
-        InputKind kind = queued.Input.Kind;
-        if (kind is InputKind.PointerMove or InputKind.Resize && last is { } tail
-            && tail.Queued.Input.Kind == kind && tail.Queued.DialogOpened == queued.DialogOpened) {
-          tail.Queued = queued;
+        // Only merge adjacent, unread samples. Never cross a command or modal boundary.
+        if (last is { } tail && tail.Queued.DialogOpened == queued.DialogOpened
+            && tail.Queued.Input.Coalesce(queued.Input) is { } merged) {
+          tail.Queued = new(merged, queued.DialogOpened);
           return true;
         }
         var next = new PendingInput(queued);

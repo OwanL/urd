@@ -242,6 +242,17 @@ public sealed class BrowserViewerLoopbackTests {
       await page.WaitForFunctionAsync("click => document.querySelector('#target').dataset.click === click", $"{x},{y}", new() { Timeout = 10000 });
     }
 
+    await page.EvaluateAsync("""
+      () => {
+        window.scrolled = 0;
+        addEventListener('wheel', event => { window.scrolled += event.deltaY; });
+      }
+      """);
+    for (int x = 10; x < 210; x++)
+      await SendAsync($"{{\"type\":\"wheel\",\"x\":{x},\"y\":220,\"dx\":0,\"dy\":2}}");
+    await ExpectCopyAsync(6, null);
+    await page.WaitForFunctionAsync("window.scrolled === 400", null, new() { Timeout = 3000 });
+
     await page.Locator("#input").FocusAsync();
     await SendAsync("{\"type\":\"text\",\"text\":\"viewer input\"}");
     await page.WaitForFunctionAsync("document.querySelector('#input').value === 'viewer input'", null, new() { Timeout = 10000 });
@@ -340,6 +351,7 @@ public sealed class BrowserViewerLoopbackTests {
       await SendAsync($"{{\"type\":\"copy\",\"requestId\":{requestId}}}");
       using var copyDeadline = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
       copyDeadline.CancelAfter(TimeSpan.FromSeconds(10));
+      Assert.True(await copies.Reader.WaitToReadAsync(copyDeadline.Token), $"Viewer closed: {socket.CloseStatus} {socket.CloseStatusDescription}");
       JsonElement reply = await copies.Reader.ReadAsync(copyDeadline.Token);
       Assert.Equal("copy", reply.GetProperty("type").GetString());
       Assert.Equal(requestId, reply.GetProperty("requestId").GetInt32());

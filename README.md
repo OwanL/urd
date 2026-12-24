@@ -6,19 +6,35 @@
 <p align="center">A customizable AI agent with first-class parallelism and an integrated browser.</p>
 
 <p align="center">
-  <strong><a href="https://github.com/OwanL/urd/releases">Download Urd</a></strong> ·
+  <strong><a href="https://github.com/OwanL/urd/releases">Download the latest preview</a></strong> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="docs/README.md">Documentation</a>
 </p>
 
 ## Getting started
 
-Extract to a writable folder. Launch `Start.exe` on Windows or `./Start.sh` on Linux and
-macOS. A normal launch uses the **same per-user profile across copies**. For a fresh trial,
-pass `--isolated-profile`. Don't run two hosts on the same profile. Urd listens on loopback
-by default; optional LAN access is plain HTTP with no sign-in. Use it only on a trusted network.
+1. [Download Urd](https://github.com/OwanL/urd/releases) for Windows x64, Linux x64 or
+   macOS (Apple Silicon). Preview builds are unsigned.
+2. Extract the archive to a writable folder. Run `Start.exe` on Windows or `./Start.sh`
+   on Linux and macOS. Urd opens in your browser.
+3. Choose a project folder and [connect a provider](docs/features/providers.md): ChatGPT,
+   GitHub Copilot, the OpenAI API or an OpenAI-compatible server such as Ollama. You can
+   assign the same model to all three sizes.
 
-A normal launch registers `urd` on PATH when needed. In a fresh terminal:
+**Try it:** “Trace a request through this project. In parallel, have a subagent find the
+tests that cover it. Link me to the relevant files.”
+
+**The project folder is not a sandbox.** Agents can edit files and run shell commands on
+the machine running Urd. Urd listens on loopback by default. Optional LAN access is plain
+HTTP with no sign-in; use it only on a trusted network.
+
+<details>
+<summary>Profiles and command-line setup</summary>
+
+A normal launch uses the **same per-user profile across copies**. For a fresh trial,
+pass `--isolated-profile`. Don't run two hosts on the same profile.
+
+The launcher normally adds `urd` to PATH. In a fresh terminal:
 
 ```sh
 urd --help
@@ -29,6 +45,8 @@ Without PATH setup, use `./app/Urd.Server --cli --help` (`.\app\Urd.Server.exe -
 on Windows). See [profile setup](docs/development/server.md#configure-a-profile) for providers,
 models and settings, or [build from source](docs/releases/guide.md#build-and-package-editable-source)
 if you have a checkout rather than a runnable copy.
+
+</details>
 
 ## Work in a chat
 

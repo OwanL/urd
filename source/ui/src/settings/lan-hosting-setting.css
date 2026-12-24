@@ -14,7 +14,7 @@
   flex-wrap: wrap;
 }
 .lan-hosting-title {
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
 }
 .lan-hosting-setting p {
@@ -37,19 +37,18 @@
   font: inherit;
   cursor: pointer;
 }
-.lan-hosting-setting button:hover:not(:disabled) {
+.lan-hosting-setting button:not(.lan-hosting-switch):hover:not(:disabled) {
   background: var(--surface-hover);
 }
 .lan-hosting-setting .lan-hosting-switch {
   display: inline-flex;
   align-items: center;
-  justify-self: end;
   gap: 7px;
   min-height: 34px;
   margin-left: auto;
-  padding: 4px 9px 4px 6px;
-  border-radius: 999px;
-  corner-shape: round;
+  padding: 4px;
+  margin-right: -4px;
+  border: 0;
   white-space: nowrap;
 }
 .lan-hosting-switch-track {
@@ -98,4 +97,36 @@
 .lan-hosting-address span {
   color: var(--text-secondary);
   font-size: 12px;
+}
+
+.lan-hosting-switch:hover:not(:disabled) .lan-hosting-switch-track {
+  border-color: var(--text-secondary);
+}
+.lan-sharing-confirmation {
+  width: min(390px, calc(100vw - 24px));
+  padding: 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-10);
+  color: var(--text-primary);
+  background: var(--surface-popover);
+}
+.lan-sharing-confirmation::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.lan-sharing-confirmation h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.lan-sharing-confirmation p {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.lan-sharing-confirmation footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 8px;
+  margin-top: 16px;
 }

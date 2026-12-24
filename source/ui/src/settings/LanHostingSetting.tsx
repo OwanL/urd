@@ -20,11 +20,13 @@ function message(error: unknown): string {
     typeof error.responseBody.error === "string"
   )
     return error.responseBody.error;
-  return "Could not update or read LAN hosting. Check the connection and try again.";
+  return "Could not update or read LAN sharing. Check the connection and try again.";
 }
 
 export function LanHostingSetting() {
-  const disclaimerId = useId();
+  const confirmation = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const warningId = useId();
   const [display, setDisplay] = useState<HostingDisplay>({ status: null, error: null });
   const { status, error } = display;
   const [pending, setPending] = useState(false);
@@ -135,18 +137,21 @@ export function LanHostingSetting() {
   };
 
   return (
-    <section class="lan-hosting-setting" aria-label="LAN hosting" aria-busy={pending}>
+    <section class="lan-hosting-setting" aria-label="LAN sharing" aria-busy={pending}>
       <div class="lan-hosting-heading">
-        <span class="lan-hosting-title">LAN hosting</span>
+        <span class="lan-hosting-title">LAN sharing</span>
         <button
           class="lan-hosting-switch"
           type="button"
           role="switch"
-          aria-label="LAN hosting"
-          aria-describedby={disclaimerId}
+          aria-label="LAN sharing"
+          aria-haspopup={status && !status.enabled ? "dialog" : undefined}
           aria-checked={status?.enabled ?? false}
           disabled={!status || pending}
-          onClick={() => void change(!status?.enabled)}
+          onClick={() => {
+            if (status?.enabled) void change(false);
+            else confirmation.current?.showModal();
+          }}
         >
           <span class="lan-hosting-switch-track" aria-hidden="true">
             <span class="lan-hosting-switch-thumb" />
@@ -154,10 +159,41 @@ export function LanHostingSetting() {
           <span>{status ? (status.enabled ? "On" : "Off") : error ? "Unknown" : "Checking…"}</span>
         </button>
       </div>
-      <p id={disclaimerId}>
-        Only enable on a trusted network. Anyone on it can use Urd, including saved browser logins,
-        without signing in. This setting stays on after restart.
-      </p>
+      {status && !status.enabled && !pending && (
+        <dialog
+          ref={confirmation}
+          class="lan-sharing-confirmation"
+          aria-labelledby={titleId}
+          aria-describedby={warningId}
+          onKeyDown={(event) => {
+            // Let Escape dismiss the dialog without also closing Settings.
+            if (event.key === "Escape") event.stopPropagation();
+          }}
+        >
+          <h3 id={titleId}>Enable LAN sharing?</h3>
+          <div id={warningId}>
+            <p>
+              Only share on a trusted network. Anyone on it can use Urd and your saved browser
+              logins without signing in.
+            </p>
+            <p>Traffic is unencrypted. Sharing stays on after restart.</p>
+          </div>
+          <footer>
+            <button type="button" onClick={() => confirmation.current?.close()}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                confirmation.current?.close();
+                void change(true);
+              }}
+            >
+              Enable sharing
+            </button>
+          </footer>
+        </dialog>
+      )}
       {pending && <p role="status">Updating…</p>}
       {error && (
         <p class="lan-hosting-error" role="alert">

@@ -37,6 +37,7 @@ export function GeneralSettings({
       aria-label="General"
       aria-busy={state.loading || state.pending}
     >
+      {location.hostname === "127.0.0.1" && <LanHostingSetting />}
       <WorkingDirectorySetting state={state} buttonRef={buttonRef} />
       <CompactionSetting {...compactionTrigger} />
       <UiPreferenceCheckbox
@@ -50,7 +51,6 @@ export function GeneralSettings({
         <DefaultSubagentProviders providers={providers} state={state} />
       </section>
       <SourceSettings active={active} profileConfigurationRevision={profileConfigurationRevision} />
-      {location.hostname === "127.0.0.1" && <LanHostingSetting />}
       <UiPreferenceCheckbox state={state} preference="alwaysAnimate" label="Always animate" />
     </section>
   );

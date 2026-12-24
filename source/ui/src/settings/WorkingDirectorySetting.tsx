@@ -1,5 +1,6 @@
 import type { RefObject } from "preact";
 import { useState } from "preact/hooks";
+import { Icon } from "../controls/Icon.tsx";
 import { FolderPicker } from "../folder-browser/FolderPicker.tsx";
 import { WorkingDirectoryConflict } from "../preferences/WorkingDirectoryConflict.tsx";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
@@ -24,26 +25,24 @@ export function WorkingDirectorySetting({
 
   return (
     <>
-      <div class="working-directory-setting">
-        <div class="general-settings-field">
-          <span>Working directory for new chats</span>
-          <code class="general-settings-path">{workingDirectory ?? "…"}</code>
-        </div>
-        <div class="general-settings-actions">
-          <button
-            ref={buttonRef}
-            type="button"
-            disabled={state.pending || !state.loaded}
-            onClick={() => {
-              state.clearError();
-              directoryDraft.setExpected(state.preferences?.savedWorkingDirectory ?? null);
-              setPickerOpen(true);
-            }}
-          >
-            {workingDirectory === null ? "Choose…" : "Edit…"}
-          </button>
-        </div>
-      </div>
+      <button
+        ref={buttonRef}
+        type="button"
+        class="working-directory-setting"
+        aria-haspopup="dialog"
+        disabled={state.pending || !state.loaded}
+        onClick={() => {
+          state.clearError();
+          directoryDraft.setExpected(state.preferences?.savedWorkingDirectory ?? null);
+          setPickerOpen(true);
+        }}
+      >
+        <span>Working directory for new chats</span>
+        <code class="general-settings-path">
+          {workingDirectory ?? (state.loaded ? "Choose…" : "…")}
+        </code>
+        <Icon name="chevron" />
+      </button>
       {!pickerOpen && (
         <div class="general-settings-feedback" aria-live="polite" aria-atomic="true">
           {state.pendingFor === "workingDirectory" && <p>Saving…</p>}

@@ -13,7 +13,7 @@ void test("working directory reset is available in the picker and can recover fr
   await page.route("**/api/files/directories**", (route) => route.fulfill({ json: empty }));
   await page.goto(await url());
   const general = page.getByRole("region", { name: "General" });
-  const edit = general.getByRole("button", { name: "Edit…" });
+  const edit = general.getByRole("button", { name: /Working directory for new chats/ });
   assert.equal(await general.getByRole("button", { name: "Reset to root" }).count(), 0);
   await edit.click();
   const picker = page.getByRole("dialog", { name: "Default working directory" });
@@ -49,7 +49,7 @@ void test("folder drafts keep their original expected path across a preference r
   );
   await page.goto(await url());
   const general = page.getByRole("region", { name: "General" });
-  await general.getByRole("button", { name: "Edit…" }).click();
+  await general.getByRole("button", { name: /Working directory for new chats/ }).click();
   const picker = page.getByRole("dialog", { name: "Default working directory" });
   const child = picker.getByRole("treeitem", { name: "child", exact: true });
   await child.waitFor();
@@ -93,7 +93,7 @@ void test("settings and chat pickers trap Tab and return focus on Escape or Canc
   });
   await page.goto(await url());
   const general = page.getByRole("region", { name: "General" });
-  const settingsTrigger = general.getByRole("button", { name: "Edit…" });
+  const settingsTrigger = general.getByRole("button", { name: /Working directory for new chats/ });
   const chatTrigger = page.getByRole("button", { name: "Edit chat directory" });
   await settingsTrigger.click();
   const settings = page.getByRole("dialog", { name: "Default working directory" });

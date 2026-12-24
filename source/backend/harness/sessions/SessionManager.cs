@@ -39,7 +39,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     if (BrowserHost is not null)
       throw new InvalidOperationException("Browser is already configured.");
     BrowserHost = new BrowserHost(dataRoot, sessionId => HasPendingUserQuestionAsync(sessionId),
-        savedLoginFill: savedLoginFill, secretProtector: secretProtector);
+        savedLoginFill: savedLoginFill, secretProtector: secretProtector, sites: store.BrowserSites);
     BrowserHost.Changed += OnBrowserChanged;
   }
 

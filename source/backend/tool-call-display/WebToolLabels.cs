@@ -8,7 +8,7 @@ internal static class WebToolLabels {
     // Display only recognized actions, never arbitrary strings from browser arguments.
     if (action is not ("navigate" or "snapshot" or "click" or "type" or "fill_form" or "hover" or "press" or
         "select" or "back" or "tabs" or "screenshot" or "click_at" or "wait" or "upload" or "dialog" or
-        "evaluate" or "fill_saved_login"))
+        "evaluate" or "fill_saved_login" or "saved_sites"))
       action = "";
     string? host = action == "navigate" ? Host(arguments) : null;
     string title = action == "navigate" && host is not null ? $"navigate to {host}" : action.Replace('_', ' ');

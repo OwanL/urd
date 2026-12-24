@@ -71,10 +71,26 @@ internal static class PreviousToolDeclarations {
     }
     """));
 
+  // Both pre-discovery declarations used the same actions. Only the origin wording differed.
+  private static readonly AIFunctionDeclaration browser = PreviousBrowser(httpsOnly: false);
+  private static readonly AIFunctionDeclaration httpsBrowser = PreviousBrowser(httpsOnly: true);
+
+  private static AIFunctionDeclaration PreviousBrowser(bool httpsOnly) {
+    string schema = BrowserTool.Schema.Replace(", \"saved_sites\"", "", StringComparison.Ordinal);
+    string description = BrowserTool.PageInstructions;
+    if (httpsOnly) {
+      schema = schema.Replace("HTTP or HTTPS origin", "https origin", StringComparison.Ordinal);
+      description = description.Replace("HTTP or HTTPS origin", "https origin", StringComparison.Ordinal);
+    }
+    return AgentToolDeclaration.WithBackground("browser", description, ToolSchema.Parse(schema));
+  }
+
   internal static bool Matches(AgentTool tool, AIFunctionDeclaration saved) {
     if (tool is BashTool)
       return BashTool.HasPreviousSchema(saved.JsonSchema);
     if (For(tool) is { } previous && AgentToolDeclaration.Matches(previous, saved))
+      return true;
+    if (tool is BrowserTool && AgentToolDeclaration.Matches(httpsBrowser, saved))
       return true;
     if (tool is ListPendingCallsTool && (AgentToolDeclaration.Matches(listWithStartTimes, saved)
         || AgentToolDeclaration.Matches(directListWithStartTimes, saved)))
@@ -90,6 +106,7 @@ internal static class PreviousToolDeclarations {
     ListPendingCallsTool => list,
     CancelPendingCallsTool => cancel,
     AskAgentTool => askAgent,
+    BrowserTool => browser,
     WebReadTool => webRead,
     WebSearchTool => webSearch,
     _ => null

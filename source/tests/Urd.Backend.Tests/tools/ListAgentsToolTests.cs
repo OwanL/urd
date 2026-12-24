@@ -41,6 +41,7 @@ public sealed class ListAgentsToolTests {
 
   private sealed class Listing(IReadOnlyList<LiveAgent> agents) : IHarnessSessionServices {
     public SessionRecord? Read(Guid sessionId) => throw new NotSupportedException();
+    public Guid? ReadOriginatingInput(Guid requestId) => throw new NotSupportedException();
     public Task<IReadOnlyList<LiveAgent>> ListLiveAgentsAsync(CancellationToken cancellation) => Task.FromResult(agents);
     public Task<SubagentRunResult> RunSubagentAsync(HarnessToolContext caller, SubagentRunRequest request,
         CancellationToken cancellation) => throw new NotSupportedException();

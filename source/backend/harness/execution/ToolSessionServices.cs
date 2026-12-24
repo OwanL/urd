@@ -9,6 +9,7 @@ namespace Urd.Core.Execution;
 internal sealed class ToolSessionServices(SessionStorage sessions, ISubagentRunner? subagents = null,
     IAgentQuestions? questions = null) : IHarnessSessionServices {
   public SessionRecord? Read(Guid sessionId) => sessions.Read(sessionId);
+  public Guid? ReadOriginatingInput(Guid requestId) => sessions.ReadOriginatingInput(requestId);
 
   public Task<IReadOnlyList<LiveAgent>> ListLiveAgentsAsync(CancellationToken cancellation) =>
       subagents?.ListLiveAgentsAsync(cancellation)

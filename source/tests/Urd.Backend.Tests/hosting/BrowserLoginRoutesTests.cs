@@ -84,7 +84,9 @@ public sealed class BrowserLoginRoutesTests {
     await Check(lan, "fill", "site-changed", otherScheme);
     await Check(lan, "forget", "site-changed", otherScheme);
     Assert.Null(store.BrowserLogins.Read(site));
+    Assert.Empty(store.BrowserSites.List());
     await Check(lan, "save", "saved");
+    Assert.Equal(new SavedSite(site, null), Assert.Single(store.BrowserSites.List()));
     Assert.Equal(saved, store.BrowserLogins.Read(site));
 
     await page.GotoAsync("https://other.example.test/login").WaitAsync(cancellation);
@@ -119,14 +121,17 @@ public sealed class BrowserLoginRoutesTests {
       """, landing).WaitAsync(cancellation);
     await user.FillAsync(saved.Username).WaitAsync(cancellation);
     await password.FillAsync(saved.Password).WaitAsync(cancellation);
+    Task redirected = page.WaitForURLAsync(landing, new() { WaitUntil = WaitUntilState.Commit });
     await page.GetByRole(AriaRole.Button, new() { Name = "Sign in" }).ClickAsync().WaitAsync(cancellation);
-    await page.WaitForURLAsync(landing).WaitAsync(cancellation);
+    await redirected.WaitAsync(cancellation);
 
     Guid saveOffer = await PromptAsync(lan, "save");
     Assert.Equal(saveOffer, await PromptAsync(local, "save"));
     Assert.Null(store.BrowserLogins.Read(site));
     await Check(lan, "save-prompt", "prompt-expired", "https://landing.example.test", saveOffer);
+    store.BrowserSites.Observe(otherScheme, null, SiteEvidence.SavedLogin, null);
     await Check(lan, "save-prompt", "saved", promptId: saveOffer);
+    Assert.Equal([site, otherScheme], store.BrowserSites.List().Select(hint => hint.Origin));
     await Check(local, "save-prompt", "prompt-expired", promptId: saveOffer);
     Assert.Equal(saved, store.BrowserLogins.Read(site));
     Assert.Null(store.BrowserLogins.Read("https://landing.example.test"));

@@ -1,5 +1,6 @@
 using Microsoft.Playwright;
 using Urd.Core.Security;
+using Urd.Core.Storage;
 
 namespace Urd.Core.Tools;
 
@@ -35,7 +36,7 @@ internal sealed partial class BrowserHost : IAsyncDisposable {
 
   internal BrowserHost(string dataRoot, Func<Guid, Task<bool>> hasPendingQuestion, string? browserCache = null,
       IBrowserLoginFill? savedLoginFill = null, IProfileSecretProtector? secretProtector = null,
-      IBrowserLaunchSource? launchSource = null) {
+      IBrowserLaunchSource? launchSource = null, BrowserSiteStorage? sites = null) {
     ArgumentNullException.ThrowIfNull(hasPendingQuestion);
     string root = Path.GetFullPath(dataRoot);
     this.launchSource = launchSource;
@@ -46,12 +47,14 @@ internal sealed partial class BrowserHost : IAsyncDisposable {
     downloadRoot = Path.Combine(Path.GetTempPath(), "urd-browser-downloads");
     this.hasPendingQuestion = hasPendingQuestion;
     SavedLoginFill = savedLoginFill;
+    Sites = sites;
     sweeper = SweepAsync();
   }
 
   // The registry behind OpenAsync; selection and listing belong to the tool and viewer.
   internal BrowserPages<IPage> Pages => pages;
   internal IBrowserLoginFill? SavedLoginFill { get; }
+  internal BrowserSiteStorage? Sites { get; }
   internal event Action<Guid>? Changed;
 
   internal void NotifyChanged(Guid owner) {

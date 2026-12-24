@@ -141,6 +141,34 @@ internal sealed partial class SessionStorage(Database database, Action<Guid> chi
 
   private static string? SerializeProviders(IReadOnlyList<Guid>? ids) => ids is null ? null : JsonSerializer.Serialize(ids);
 
+  // A helper belongs to the request that launched it, not the latest turn in its parent.
+  // Follow continuations back to the last human input claimed by that point in the run.
+  internal Guid? ReadOriginatingInput(Guid requestId) => database.Read(transaction =>
+      database.QuerySingleOrDefault<Guid?>(transaction, """
+          WITH RECURSIVE owners(request_id) AS (
+            SELECT $request
+            UNION
+            SELECT s.owning_request_id FROM owners o
+            JOIN execution_requests q ON q.request_id = o.request_id
+            JOIN execution_runs r ON r.run_id = q.run_id
+            JOIN sessions s ON s.session_id = r.session_id WHERE s.owning_request_id IS NOT NULL
+          ), runs(run_id, last_index) AS (
+            SELECT r.run_id, q.request_index FROM owners o
+            JOIN execution_requests q ON q.request_id = o.request_id
+            JOIN execution_runs r ON r.run_id = q.run_id
+            JOIN sessions s ON s.session_id = r.session_id WHERE s.kind = $primary
+            UNION
+            SELECT r.continuation_expected_last_execution_id, NULL FROM runs
+            JOIN execution_runs r USING (run_id) WHERE r.continuation_expected_last_execution_id IS NOT NULL
+          )
+          -- Start from these runs, never scan all input history for a late background call.
+          SELECT i.input_id FROM runs CROSS JOIN execution_requests q USING (run_id)
+          CROSS JOIN execution_inputs i INDEXED BY execution_inputs_request_order ON i.request_id = q.request_id
+          WHERE i.provenance = $human AND (last_index IS NULL OR q.request_index <= last_index)
+          ORDER BY i.ordinal DESC LIMIT 1;
+          """, row => row.Guid("input_id"), ("$request", requestId), ("$primary", (int)SessionKind.Primary),
+          ("$human", (int)InputProvenance.Human)));
+
   // Resolve only the ancestry of an attributed request; no sessions are opened by this read.
   internal (Guid Id, string? Title)? ReadOwningChat(Guid agentId) => database.Read(transaction =>
       database.QuerySingleOrDefault<(Guid, string?)?>(transaction, """

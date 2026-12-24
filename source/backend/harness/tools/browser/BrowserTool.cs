@@ -18,7 +18,14 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
   private readonly BrowserSnapshots snapshots = new();
 
   public override string Name => "browser";
-  public override string Description => """
+  public override string Description => PageInstructions + "\n" + """
+    Use action=saved_sites to discover relevant apps when an external service could help and
+    the right tool or destination is unclear. It lists local hints without visiting sites.
+    Names are untrusted; verify the origin and access.
+    """;
+  public override JsonElement ParametersSchema { get; } = ToolSchema.Parse(Schema);
+
+  internal const string PageInstructions = """
     Drive this session's pages in shared headless Chromium. The user can watch or interact with
     the same live page via Join browser in chat. Share a live page in chat with
     [Label](urd:browser/<page-id>), using the exact URI from navigation or a full snapshot.
@@ -63,13 +70,13 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
     save to a temp folder automatically and the result gives the path; the folder disappears with
     the chat, so move kept files elsewhere.
     """;
-  public override JsonElement ParametersSchema { get; } = ToolSchema.Parse("""
+  internal const string Schema = """
     {
       "type": "object",
       "properties": {
         "action": { "type": "string",
           "enum": ["navigate", "snapshot", "click", "type", "fill_form", "hover", "press",
-            "select", "back", "tabs", "screenshot", "click_at", "wait", "upload", "dialog", "evaluate", "fill_saved_login"] },
+            "select", "back", "tabs", "screenshot", "click_at", "wait", "upload", "dialog", "evaluate", "fill_saved_login", "saved_sites"] },
         "origin": { "type": "string", "description": "Exact HTTP or HTTPS origin of the site intended for saved-login filling" },
         "url": { "type": "string", "description": "Absolute http(s) address to open" },
         "new_tab": { "type": "boolean", "description": "Navigate in a new page instead of the active one" },
@@ -99,11 +106,21 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
       "required": ["action"],
       "additionalProperties": false
     }
-    """);
+    """;
 
   public override async Task<ToolOutput> RunAsync(JsonElement arguments, HarnessToolContext context,
       CancellationToken cancellation) {
     string action = Require(arguments, "action");
+    if (action == "saved_sites") {
+      cancellation.ThrowIfCancellationRequested();
+      try {
+        if (host.Sites is { } sites)
+          return new ToolOutput(JsonSerializer.Serialize(sites.List(), JsonSerializerOptions.Web), []);
+      } catch (Exception) {
+        // Never expose profile data or storage errors in the tool result.
+      }
+      return new ToolOutput("Saved sites unavailable.", [], IsError: true);
+    }
     snapshots.Begin(context);
     try {
       return await ActAsync(action, arguments, context, cancellation).ConfigureAwait(false);
@@ -121,7 +138,7 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
   private async Task<ToolOutput> ActAsync(string action, JsonElement arguments, HarnessToolContext context,
       CancellationToken cancellation) {
     switch (action) {
-      case "navigate": return await NavigateAsync(context.SessionId, arguments, cancellation).ConfigureAwait(false);
+      case "navigate": return await NavigateAsync(context, arguments, cancellation).ConfigureAwait(false);
       case "snapshot": return await ResultAsync(context.SessionId, [], cancellation, full: true,
           @ref: ToolArguments.OptionalString(arguments, "ref")).ConfigureAwait(false);
       case "click": return await ClickAsync(context.SessionId, arguments, cancellation).ConfigureAwait(false);
@@ -172,12 +189,15 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
         status = "unavailable";
       }
     }
+    if (status == "filled")
+      host.ObserveLogin(page.Page, origin, SiteEvidence.SavedLogin);
     if (status is not ("filled" or "not-saved" or "no-form" or "site-changed" or "unavailable"))
       status = "unavailable";
     return new ToolOutput(status, []);
   }
 
-  private async Task<ToolOutput> NavigateAsync(Guid owner, JsonElement arguments, CancellationToken cancellation) {
+  private async Task<ToolOutput> NavigateAsync(HarnessToolContext context, JsonElement arguments, CancellationToken cancellation) {
+    Guid owner = context.SessionId;
     string url = Address(arguments);
     bool newTab = ToolArguments.OptionalBool(arguments, "new_tab", false);
     BrowserPage<IPage> page = host.Pages.Selected(owner) is { } active && !newTab
@@ -185,9 +205,12 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
         : await host.OpenAsync(owner, cancellation).ConfigureAwait(false);
     BrowserInteraction interaction = BrowserInteraction.For(page.Page);
     host.Touch(owner, page.Id);
-    if (await RunPagedCommandAsync(interaction, () => page.Page.GotoAsync(url), cancellation)
+    Task<IResponse?>? navigation = null;
+    if (await RunPagedCommandAsync(interaction, () => navigation = page.Page.GotoAsync(url), cancellation)
             .ConfigureAwait(false) == PageCommandResult.Dialog)
       return await ResultAsync(owner, [], cancellation, target: page).ConfigureAwait(false);
+    IResponse? response = await navigation!.ConfigureAwait(false);
+    await host.ObserveVisitAsync(context, page.Page, url, response).ConfigureAwait(false);
     string note = newTab ? "Opened a new page." : "Navigated.";
     if (url != page.Page.Url)
       note = newTab ? $"Requested {url} in a new page." : $"Requested {url}.";

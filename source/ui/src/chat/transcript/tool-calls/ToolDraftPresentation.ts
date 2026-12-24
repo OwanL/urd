@@ -186,6 +186,7 @@ const browserActions = new Set([
   "dialog",
   "evaluate",
   "fill_saved_login",
+  "saved_sites",
 ]);
 
 // An accepted update replaces only its call's event object. Equal versions can

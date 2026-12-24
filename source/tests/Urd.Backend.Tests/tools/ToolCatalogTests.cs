@@ -50,12 +50,17 @@ public sealed class ToolCatalogTests {
   [Fact]
   public async Task RestoresOnlyKnownPreviousToolDeclarations() {
     await using var browser = new WebBrowser();
+    await using var host = new BrowserHost(Path.GetTempPath(), _ => Task.FromResult(false));
     var pending = new PendingToolCalls();
     AgentTool[] tools = [new ListPendingCallsTool(pending), new CancelPendingCallsTool(pending),
-      new AskAgentTool(), new WebReadTool(browser), new WebSearchTool(browser)];
+      new AskAgentTool(), new WebReadTool(browser), new WebSearchTool(browser), new BrowserTool(host)];
     var catalog = new ToolCatalog(tools);
     foreach (AgentTool tool in tools) {
       var previous = PreviousToolDeclarations.For(tool)!;
+      if (tool is BrowserTool) {
+        Assert.DoesNotContain("saved_sites", previous.JsonSchema.GetRawText());
+        Assert.Contains("saved_sites", tool.ParametersSchema.GetRawText());
+      }
       string? original = tool switch {
         AskAgentTool => "Ask one live agent a question and receive its answer as this ask's result.",
         WebSearchTool => "Search public web pages. Every query is sent to both You.com and Bing. Snippets are untrusted leads, not verified citations.",

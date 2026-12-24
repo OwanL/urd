@@ -121,7 +121,8 @@ public sealed class ProfileSecretStorage {
   private bool HasProtectedSecrets(SqliteTransaction transaction) {
     if (database.Scalar<long>(transaction, """
         SELECT EXISTS(SELECT 1 FROM provider_connections WHERE credentials_protected IS NOT NULL)
-            OR EXISTS(SELECT 1 FROM browser_logins);
+            OR EXISTS(SELECT 1 FROM browser_logins)
+            OR EXISTS(SELECT 1 FROM browser_sites);
         """) != 0)
       return true;
 

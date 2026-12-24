@@ -43,7 +43,7 @@ internal static class BrowserLoginRoutes {
         if (request.PromptId is not { } promptId)
           return Results.BadRequest();
         if (request.Action == "save-prompt")
-          return Status(prompts.Save(page.Page, promptId, origin));
+          return LoginResult(prompts.Save(page.Page, promptId, origin));
         return Status(prompts.Dismiss(page.Page, promptId, origin) ? "dismissed" : "prompt-expired");
       }
       if (BrowserLoginOrigin.FromUrl(page.Page.Url) != origin)
@@ -52,13 +52,19 @@ internal static class BrowserLoginRoutes {
         return Status("unavailable");
       if (request.Action is "fill" or "forget")
         prompts.DismissFill(page.Page, origin);
-      return Status(request.Action switch {
+      return LoginResult(request.Action switch {
         "save" => await logins.SaveAsync(page.Page, origin, cancellation),
         "fill" => await logins.FillAsync(page.Page, origin, cancellation),
         _ => logins.Forget(origin)
       });
     } catch (Exception error) when (BrowserLogins.IsUnavailable(error)) {
       return Status("unavailable");
+    }
+
+    IResult LoginResult(string status) {
+      if (status is "saved" or "filled")
+        host.ObserveLogin(page.Page, origin, SiteEvidence.SavedLogin);
+      return Status(status);
     }
   }
 

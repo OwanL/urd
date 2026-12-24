@@ -52,6 +52,7 @@ void test("browser drafts keep their glyph but never repeat typed text or privat
   for (const [argumentText, title, detail] of [
     ['{"action":"navig', "", null],
     ['{"action":"not_an_action"}', "", null],
+    ['{"action":"saved_sites"}', "saved sites", null],
     [
       '{"action":"navigate","url":"https://user:secret@example.com:8443/path?token=secret#fragment"',
       "navigate to example.com:8443",

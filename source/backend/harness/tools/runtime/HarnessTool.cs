@@ -33,6 +33,7 @@ internal sealed record HarnessToolContext(Guid SessionId, Guid ExecutionId, stri
 // session management to tools.
 internal interface IHarnessSessionServices {
   SessionRecord? Read(Guid sessionId);
+  Guid? ReadOriginatingInput(Guid requestId);
   Task<IReadOnlyList<LiveAgent>> ListLiveAgentsAsync(CancellationToken cancellation);
 
   // Runs one child to its final report under the invoking session model. The caller context

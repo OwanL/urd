@@ -8,8 +8,9 @@ namespace Urd.Server;
 internal sealed class BrowserLoginPrompts(IBrowserLoginStore store) {
   private readonly ConditionalWeakTable<IPage, PagePrompts> pages = new();
 
-  internal async Task<IDisposable> WatchAsync(IPage page, Action changed, CancellationToken cancellation) {
-    PagePrompts prompts = pages.GetValue(page, _ => new PagePrompts(store, changed));
+  internal async Task<IDisposable> WatchAsync(IPage page, Action changed, Action<string> submitted,
+      CancellationToken cancellation) {
+    PagePrompts prompts = pages.GetValue(page, _ => new PagePrompts(store, changed, submitted));
     return await prompts.WatchAsync(page, cancellation);
   }
 
@@ -37,7 +38,7 @@ internal sealed class BrowserLoginPrompts(IBrowserLoginStore store) {
 
   private sealed record Pending(Offer Offer, BrowserLogin? Login, DateTimeOffset Until);
 
-  private sealed class PagePrompts(IBrowserLoginStore store, Action changed) {
+  private sealed class PagePrompts(IBrowserLoginStore store, Action changed, Action<string> submitted) {
     private static readonly TimeSpan SaveLifetime = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan FillLifetime = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MinimumOfferInterval = TimeSpan.FromMilliseconds(250);
@@ -122,6 +123,8 @@ internal sealed class BrowserLoginPrompts(IBrowserLoginStore store) {
       } catch (Exception error) when (BrowserLogins.IsUnavailable(error)) {
         return;
       }
+      if (submit)
+        submitted(observed.Origin);
       if (submit && saved) {
         ClearFill(observed.Origin);
         return;

@@ -71,7 +71,8 @@ internal static class BrowserViewerRoutes {
     }
     using WebSocket socket = await http.WebSockets.AcceptWebSocketAsync();
     using IDisposable? watching = loginPrompts is not null
-        ? await loginPrompts.WatchAsync(page.Page, () => host!.NotifyChanged(page.OwnerId), http.RequestAborted) : null;
+        ? await loginPrompts.WatchAsync(page.Page, () => host!.NotifyChanged(page.OwnerId),
+            origin => host!.ObserveLogin(page.Page, origin, SiteEvidence.SignIn), http.RequestAborted) : null;
     await BrowserViewerStreams.Shared.RunAsync(host!, page.OwnerId, page, socket, http.RequestAborted);
   }
 

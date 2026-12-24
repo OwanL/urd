@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 public static class DatabaseSchema {
-  public const int CurrentVersion = 77;
+  public const int CurrentVersion = 78;
   private const int SchemaVersion = CurrentVersion;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
@@ -156,6 +156,13 @@ public static class DatabaseSchema {
           origin_hash BLOB PRIMARY KEY NOT NULL CHECK (length(origin_hash) = 32),
           credentials_protected BLOB NOT NULL CHECK (length(credentials_protected) BETWEEN 1 AND 16384)
       ) STRICT, WITHOUT ROWID;
+      """;
+
+  private const string BrowserSitesTable = """
+      CREATE TABLE browser_sites (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+          sites_protected BLOB NOT NULL CHECK (length(sites_protected) BETWEEN 1 AND 131072)
+      ) STRICT;
       """;
 
   private const string McpServersTable = """
@@ -474,7 +481,8 @@ public static class DatabaseSchema {
     [73] = [TranscriptFoldPositions.ReindexQuestions],
     [74] = [PauseStreamTimeoutColumn],
     [75] = [BackgroundCallsSchema, BackfillBackgroundNumbers],
-    [76] = [BrowserLoginsTable]
+    [76] = [BrowserLoginsTable],
+    [77] = [BrowserSitesTable]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -949,6 +957,7 @@ public static class DatabaseSchema {
       {{ProfileKeyBindingTable}}
       {{ProfileKeyBackendColumn}}
       {{BrowserLoginsTable}}
+      {{BrowserSitesTable}}
       CREATE TABLE model_settings (
           connection_id TEXT NOT NULL REFERENCES provider_connections(connection_id) ON DELETE CASCADE,
           model_id TEXT NOT NULL,

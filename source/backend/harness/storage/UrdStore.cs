@@ -58,6 +58,7 @@ public sealed partial class UrdStore : IDisposable {
     NotSentInputs = new(database);
     ProfileSecrets = new(database);
     BrowserLogins = new(database, protector);
+    BrowserSites = new(database, protector);
     McpServers = new(database);
     ModelSettings = new(database);
     Preferences = new(database);
@@ -69,6 +70,7 @@ public sealed partial class UrdStore : IDisposable {
   internal ProviderStorage Providers { get; }
   public ProfileSecretStorage ProfileSecrets { get; }
   internal BrowserLoginStorage BrowserLogins { get; }
+  internal BrowserSiteStorage BrowserSites { get; }
   public McpServerStorage McpServers { get; }
   internal ModelSettingsStorage ModelSettings { get; }
   internal PreferencesStorage Preferences { get; }

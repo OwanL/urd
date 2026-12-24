@@ -100,6 +100,23 @@ controls still apply. This is one-way sound, not microphone access or recording.
   is requested through `tabCapture`. One capture serves all listeners to that tab and closes
   when the last listener leaves.
 
+## Saved sites
+
+`browser` with `action: saved_sites` lists up to 20 recently used HTTP(S) origins across
+chats, most recent first. Reading the list doesn't start Chromium, contact sites or change
+the order. A site may supply an application name. Neither the name nor inclusion on the list
+proves that a site is trustworthy, that you're signed in or that an agent may access it.
+
+Saving or filling a login adds its exact origin immediately. Otherwise Urd looks for successful
+direct `navigate` visits from three separate user requests. A recognized sign-in submission
+while you're viewing the page can reduce that to a visit and a later return. Repeated calls
+and helpers on the same request count once. Redirects, frames, errors and loopback previews
+don't count. Urd starts from new activity, not a scan of history or saved credentials.
+
+The [profile key](profile-secrets.md) protects the list and a bounded set of pending origin
+fingerprints and request IDs. The list doesn't store page titles, paths, account details or
+credentials. It's separate from saved logins: forgetting a password doesn't remove a site hint.
+
 ## Saved logins
 
 The browser viewer offers **Save login?** after you submit a recognized sign-in

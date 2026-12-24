@@ -97,6 +97,7 @@ public sealed class ToolCallLabelsTests {
   [InlineData("browser", "{\"action\":\"fill_form\",\"form\":[{\"value\":\"secret\"}]}",
     ToolCallIcon.Browser, "fill form", null)]
   [InlineData("browser", "{\"action\":\"not_an_action\",\"text\":\"secret\"}", ToolCallIcon.Browser, "", null)]
+  [InlineData("browser", "{\"action\":\"saved_sites\"}", ToolCallIcon.Browser, "saved sites", null)]
   [InlineData("browser", "{malformed", ToolCallIcon.Browser, "", null)]
   [InlineData("web_read", "{\"url\":\"https://example.com/page\"}", ToolCallIcon.WebRead, "example.com", null)]
   [InlineData("web_search", "{\"query\":\"tool icons\"}", ToolCallIcon.WebSearch, "tool icons", null)]

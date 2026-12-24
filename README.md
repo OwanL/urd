@@ -1,11 +1,17 @@
-# Urd
+<h1 align="center">
+  <img src="source/vscode/icon.png" width="56" alt=""><br>
+  Urd
+</h1>
 
-Urd is a local-first, single-user agent workspace for software development. A C# backend
-runs sessions and tools, stores history in SQLite and serves the same Preact workspace to
-the browser and Windows VS Code sidebar. Agents can edit files, run shell commands,
-delegate work and use the web **on the backend machine**.
+<p align="center">A customizable AI agent with first-class parallelism and an integrated browser.</p>
 
-## Run a portable copy
+<p align="center">
+  <strong><a href="https://github.com/OwanL/urd/releases">Download Urd</a></strong> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="docs/README.md">Documentation</a>
+</p>
+
+## Getting started
 
 Extract to a writable folder. Launch `Start.exe` on Windows or `./Start.sh` on Linux and
 macOS. A normal launch uses the **same per-user profile across copies**. For a fresh trial,

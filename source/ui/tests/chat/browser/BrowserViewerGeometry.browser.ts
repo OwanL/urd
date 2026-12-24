@@ -410,18 +410,60 @@ void test("a save prompt follows navigation and sends the prompt origin and id",
   ]);
 });
 
-void test("a fill prompt for a stale origin is not exposed for the selected page", async () => {
+void test("HTTP saved-login actions preserve the exact origin and port", async () => {
   const page = await newPage();
-  await navigate(page, `${url}#login-prompt-stale`);
+  await navigate(page, `${url}#saved-login-http`);
+  await page.getByRole("button", { name: "Join browser" }).click();
+  await page.getByRole("button", { name: "Saved login" }).click();
+  await page.getByRole("button", { name: "Fill login" }).click();
+  await page.getByRole("status").filter({ hasText: "Login filled." }).waitFor();
+  const requests = await page.evaluate(
+    () => (window as unknown as { loginRequests: unknown[] }).loginRequests,
+  );
+  assert.deepEqual(requests, [
+    {
+      url: `${new URL(page.url()).origin}/api/sessions/session/browser/page/login`,
+      method: "POST",
+      body: { action: "fill", origin: "http://example.com:8080" },
+    },
+  ]);
+});
+
+void test("an HTTP fill prompt is accepted only for its exact origin and port", async () => {
+  const page = await newPage();
+  await navigate(page, `${url}#login-prompt-http`);
   await page.getByRole("button", { name: "Join browser" }).click();
   await page.getByRole("tab", { name: "Target" }).click();
-  assert.equal(await page.getByRole("group", { name: "Save login?" }).count(), 0);
-  assert.equal(await page.getByRole("group", { name: "Use saved login?" }).count(), 0);
-  assert.equal(await page.getByRole("button", { name: "Saved login" }).count(), 1);
-  assert.equal(
-    await page.evaluate(
-      () => (window as unknown as { loginRequests?: unknown[] }).loginRequests?.length ?? 0,
-    ),
-    0,
+  const prompt = page.getByRole("group", { name: "Use saved login?" });
+  await prompt.waitFor();
+  assert.equal(await prompt.getByText("http://target.example:8080").count(), 1);
+  await prompt.getByRole("button", { name: "Fill", exact: true }).click();
+  const requests = await page.evaluate(
+    () => (window as unknown as { loginRequests: unknown[] }).loginRequests,
   );
+  assert.deepEqual(requests, [
+    {
+      url: `${new URL(page.url()).origin}/api/sessions/session/browser/target/login`,
+      method: "POST",
+      body: { action: "fill", origin: "http://target.example:8080" },
+    },
+  ]);
+});
+
+void test("a fill prompt must match the scheme, host and port of the selected page", async () => {
+  const page = await newPage();
+  for (const mismatch of ["stale", "http-wrong-port", "http-wrong-scheme"]) {
+    await navigate(page, `${url}#login-prompt-${mismatch}`);
+    await page.getByRole("button", { name: "Join browser" }).click();
+    await page.getByRole("tab", { name: "Target" }).click();
+    assert.equal(await page.getByRole("group", { name: "Save login?" }).count(), 0);
+    assert.equal(await page.getByRole("group", { name: "Use saved login?" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Saved login" }).count(), 1);
+    assert.equal(
+      await page.evaluate(
+        () => (window as unknown as { loginRequests?: unknown[] }).loginRequests?.length ?? 0,
+      ),
+      0,
+    );
+  }
 });

@@ -81,7 +81,7 @@ internal static class BrowserLoginForm {
       const send = payload => { try { window[binding](payload).catch(() => {}); } catch {} };
       document.addEventListener('click', e => {
         try {
-          if (!e.isTrusted || location.protocol !== 'https:' || window.origin !== location.origin) return;
+          if (!e.isTrusted || (location.protocol !== 'http:' && location.protocol !== 'https:') || window.origin !== location.origin) return;
           if (!(e.target instanceof HTMLInputElement) || !['text', 'email', 'password'].includes(e.target.type)) return;
           const fields = select();
           if (fields && (e.target === fields.name || e.target === fields.secret))
@@ -90,7 +90,7 @@ internal static class BrowserLoginForm {
       }, true);
       document.addEventListener('submit', e => {
         try {
-          if (!e.isTrusted || location.protocol !== 'https:' || window.origin !== location.origin) return;
+          if (!e.isTrusted || (location.protocol !== 'http:' && location.protocol !== 'https:') || window.origin !== location.origin) return;
           const fields = select();
           if (!fields || e.target !== fields.form) return;
           const { value: username } = fields.name;

@@ -14,12 +14,13 @@ public sealed class BrowserLoginWatchTests(BrowserLoginFormFixture browser) : IA
   async Task IAsyncLifetime.InitializeAsync() => context = await browser.NewContextAsync();
   Task IAsyncLifetime.DisposeAsync() => context?.CloseAsync() ?? Task.CompletedTask;
 
-  private const string Origin = "https://login.example.test";
-
   [Theory]
-  [InlineData(true, true)]
-  [InlineData(false, false)]
-  public async Task ObservesFocusAndTrustedSubmissionWithoutSubmittingTheForm(bool preventNavigation, bool submitWithEnter) {
+  [InlineData("https", true, true)]
+  [InlineData("https", false, false)]
+  [InlineData("http", true, true)]
+  [InlineData("http", false, false)]
+  public async Task ObservesFocusAndTrustedSubmissionWithoutSubmittingTheForm(string scheme, bool preventNavigation,
+      bool submitWithEnter) {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;
     IPage page = await context.NewPageAsync().WaitAsync(cancellation);
@@ -31,6 +32,7 @@ public sealed class BrowserLoginWatchTests(BrowserLoginFormFixture browser) : IA
       if (observed.Kind == "submit")
         submit.TrySetResult(observed);
     });
+    string origin = $"{scheme}://login.example.test";
     string html = $"""
       <form action="/done" method="get" {(preventNavigation ? "onsubmit=\"event.preventDefault()\"" : "")}>
         <input name="user" autocomplete="username">
@@ -41,31 +43,31 @@ public sealed class BrowserLoginWatchTests(BrowserLoginFormFixture browser) : IA
     await page.RouteAsync("**/*", route => route.FulfillAsync(new() {
       Status = 200, ContentType = "text/html", Body = route.Request.Url.Contains("/done", StringComparison.Ordinal) ? "done" : html
     }));
-    await page.GotoAsync(Origin + "/").WaitAsync(cancellation);
+    await page.GotoAsync(origin + "/").WaitAsync(cancellation);
     await page.Locator("[name=user]").ClickAsync().WaitAsync(cancellation);
     BrowserLoginEvent focused = await focus.Task.WaitAsync(cancellation);
-    Assert.Equal(Origin, focused.Origin);
+    Assert.Equal(origin, focused.Origin);
     Assert.Null(focused.Username);
     Assert.Null(focused.Password);
     await page.Locator("[name=user]").FillAsync("alice").WaitAsync(cancellation);
     await page.Locator("[name=password]").FillAsync("secret").WaitAsync(cancellation);
-    Assert.Equal(Origin + "/", page.Url);
+    Assert.Equal(origin + "/", page.Url);
 
     Task navigation = preventNavigation ? Task.CompletedTask :
-        page.WaitForURLAsync(url => new Uri(url).GetLeftPart(UriPartial.Path) == Origin + "/done");
+        page.WaitForURLAsync(url => new Uri(url).GetLeftPart(UriPartial.Path) == origin + "/done");
     if (submitWithEnter)
       await page.Locator("[name=password]").PressAsync("Enter").WaitAsync(cancellation);
     else
       await page.Locator("button").ClickAsync().WaitAsync(cancellation);
     BrowserLoginEvent submitted = await submit.Task.WaitAsync(cancellation);
-    Assert.Equal(Origin, submitted.Origin);
+    Assert.Equal(origin, submitted.Origin);
     Assert.Equal("alice", submitted.Username);
     Assert.Equal("secret", submitted.Password);
     Assert.DoesNotContain("alice", submitted.ToString(), StringComparison.Ordinal);
     Assert.DoesNotContain("secret", submitted.ToString(), StringComparison.Ordinal);
     await navigation.WaitAsync(cancellation);
     if (preventNavigation)
-      Assert.Equal(Origin + "/", page.Url);
+      Assert.Equal(origin + "/", page.Url);
   }
 
   [Theory]
@@ -74,6 +76,7 @@ public sealed class BrowserLoginWatchTests(BrowserLoginFormFixture browser) : IA
   [InlineData("<form onsubmit='event.preventDefault()'><input name=user><input name=other><input name=password type=password><button>Sign in</button></form>")]
   [InlineData("<form onsubmit='event.preventDefault()'><input name=user><input name=password type=password><button formaction='https://other.example.test/'>Sign in</button></form>")]
   public async Task DoesNotObserveUnsafeForms(string html) {
+    const string origin = "https://login.example.test";
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;
     IPage page = await context.NewPageAsync().WaitAsync(cancellation);
@@ -82,7 +85,7 @@ public sealed class BrowserLoginWatchTests(BrowserLoginFormFixture browser) : IA
     await page.RouteAsync("**/*", route => route.FulfillAsync(new() {
       Status = 200, ContentType = "text/html", Body = html
     }));
-    await page.GotoAsync(Origin + "/").WaitAsync(cancellation);
+    await page.GotoAsync(origin + "/").WaitAsync(cancellation);
     await page.Locator("[name=user]").ClickAsync().WaitAsync(cancellation);
     await page.Locator("[name=user]").FillAsync("alice").WaitAsync(cancellation);
     await page.Locator("[name=password]").FillAsync("secret").WaitAsync(cancellation);

@@ -117,8 +117,8 @@ produce the same null result as a missing item.
 
 Encrypted payloads use .NET AES-GCM with a fresh nonce, a versioned envelope and authenticated
 profile/purpose context. Provider and MCP purposes also include the record identity. For
-browser logins, the SHA-256 digest of the exact HTTPS origin is both the lookup key and part
-of the authenticated purpose. The digest does not hide which sites have saved logins from
+browser logins, the SHA-256 digest of the exact HTTP or HTTPS origin is both the lookup key
+and part of the authenticated purpose. The digest does not hide which sites have saved logins from
 someone who guesses the origins. The binding is independent of the installation path, so
 ordinary upgrades and restarts reuse the same key.
 

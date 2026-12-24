@@ -94,7 +94,7 @@ internal sealed class WindowsBrowserLoginStore : IBrowserLoginStore {
   private string Target(string origin) {
     ArgumentNullException.ThrowIfNull(origin);
     if (origin.Length > 2048 || !Uri.TryCreate(origin, UriKind.Absolute, out Uri? uri) ||
-        uri.Scheme != Uri.UriSchemeHttps ||
+        uri.Scheme is not ("http" or "https") ||
         uri.Host.Length == 0 || uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" ||
         uri.Query.Length != 0 || uri.Fragment.Length != 0)
       throw new ArgumentException("Browser login origin is invalid.", nameof(origin));

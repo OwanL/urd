@@ -17,9 +17,10 @@ namespace Urd.Backend.Tests.Hosting;
 
 [Trait("Category", "BrowserToolLoopback")]
 public sealed class BrowserLoginRoutesTests {
-  [Fact]
-  public async Task LocalAndLanListenersShareEncryptedLoginsAndPromptIdentity() {
-    const string site = "https://login.example.test";
+  [Theory]
+  [InlineData("https://login.example.test", "http://login.example.test")]
+  [InlineData("http://login.example.test", "https://login.example.test")]
+  public async Task LocalAndLanListenersShareEncryptedLoginsAndPromptIdentity(string site, string otherScheme) {
     const string lanHost = "192.168.1.3";
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
     CancellationToken cancellation = deadline.Token;
@@ -62,6 +63,8 @@ public sealed class BrowserLoginRoutesTests {
       Assert.Equal(tab.Id, Assert.Single(list.GetProperty("pages").EnumerateArray()).GetProperty("id").GetGuid());
     }
 
+    var separate = new BrowserLogin("other-scheme-user", "other-scheme-password");
+    store.BrowserLogins.Save(otherScheme, separate);
     var saved = new BrowserLogin("dummy-viewer-user", "dummy-viewer-password");
     ILocator user = page.Locator("[name=user]");
     ILocator password = page.Locator("[name=pass]");
@@ -72,11 +75,14 @@ public sealed class BrowserLoginRoutesTests {
       Assert.Equal(HttpStatusCode.Forbidden, foreign.StatusCode);
     using (HttpResponseMessage wrongPage = await Send(lan, other, "save", site))
       Assert.Equal(HttpStatusCode.NotFound, wrongPage.StatusCode);
-    using (HttpResponseMessage invalid = await Send(lan, owner, "save", "http://login.example.test"))
+    using (HttpResponseMessage invalid = await Send(lan, owner, "save", "ftp://login.example.test"))
       Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
     using (HttpResponseMessage missingPrompt = await Send(lan, owner, "save-prompt", site))
       Assert.Equal(HttpStatusCode.BadRequest, missingPrompt.StatusCode);
     await Check(lan, "save", "site-changed", site + ":444");
+    await Check(local, "save", "site-changed", otherScheme);
+    await Check(lan, "fill", "site-changed", otherScheme);
+    await Check(lan, "forget", "site-changed", otherScheme);
     Assert.Null(store.BrowserLogins.Read(site));
     await Check(lan, "save", "saved");
     Assert.Equal(saved, store.BrowserLogins.Read(site));
@@ -91,6 +97,7 @@ public sealed class BrowserLoginRoutesTests {
     Assert.Equal(saved.Password, await password.InputValueAsync().WaitAsync(cancellation));
     Assert.False(await page.EvaluateAsync<bool>("() => !!window.submitted").WaitAsync(cancellation));
     await Check(lan, "forget", "forgotten");
+    Assert.Equal(separate, store.BrowserLogins.Read(otherScheme));
     await Check(local, "fill", "not-saved");
 
     using var viewer = new ClientWebSocket();
@@ -187,8 +194,8 @@ public sealed class BrowserLoginRoutesTests {
       return await client.SendAsync(request, cancellation);
     }
 
-    async Task Check(HttpClient client, string action, string expected, string origin = site, Guid? promptId = null) {
-      using HttpResponseMessage response = await Send(client, owner, action, origin, promptId);
+    async Task Check(HttpClient client, string action, string expected, string? origin = null, Guid? promptId = null) {
+      using HttpResponseMessage response = await Send(client, owner, action, origin ?? site, promptId);
       response.EnsureSuccessStatusCode();
       using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
       JsonProperty status = Assert.Single(payload.RootElement.EnumerateObject());

@@ -31,6 +31,16 @@ interface BrowserViewerProps {
   children(launcher: ComponentChildren): ComponentChildren;
 }
 
+function loginOrigin(address: string): string | null {
+  try {
+    const url = new URL(address);
+    if (url.username || url.password) return null;
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export function BrowserViewer({
   sessionId,
   active,
@@ -139,26 +149,12 @@ export function BrowserViewer({
     setOpen(false);
   };
   const selected = pages.find((page) => page.id === selectedPageId) ?? pages[0];
-  let origin: string | null = null;
-  try {
-    const url = new URL(selected?.url ?? "");
-    if (url.protocol === "https:") origin = url.origin;
-  } catch {
-    // Pages without a valid HTTPS URL cannot use saved logins.
-  }
+  const origin = selected ? loginOrigin(selected.url) : null;
   const prompt = selected?.loginPrompt;
-  let validPrompt = false;
-  if (prompt) {
-    try {
-      const url = new URL(prompt.origin);
-      validPrompt =
-        url.protocol === "https:" &&
-        url.origin === prompt.origin &&
-        (prompt.kind === "save" || (prompt.kind === "fill" && prompt.origin === origin));
-    } catch {
-      // Ignore invalid prompt origins.
-    }
-  }
+  const validPrompt =
+    prompt?.origin &&
+    loginOrigin(prompt.origin) === prompt.origin &&
+    (prompt.kind === "save" || (prompt.kind === "fill" && prompt.origin === origin));
   const launcher = active && hasPages && (
     <Tooltip
       content={

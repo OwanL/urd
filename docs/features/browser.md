@@ -23,7 +23,7 @@ for a LAN user; a remote viewer can interact with the signed-in page.
 
 ## Handoff
 
-1. For sign-in, use `fill_saved_login` with the exact HTTPS origin when available.
+1. For sign-in, use `fill_saved_login` with the exact HTTP or HTTPS origin when available.
    This fills without submitting. Never inspect passwords, one-time codes or tokens in
    the page, cookies or browser storage without permission.
 2. If filling is unavailable or the site needs MFA or CAPTCHA, the primary agent uses
@@ -109,11 +109,14 @@ if the page has redirected. Click a matching credential field on a site with a s
 save, fill and forget. Urd skips cross-origin, ambiguous and explicitly marked new-password
 forms; sites that sign in without submitting an HTML form may need a manual save.
 
-Urd stores one login per exact HTTPS origin and profile on the host. On Linux, the
-[profile key](profile-secrets.md) encrypts the username and password in `urd.sqlite`. If the
-key is unavailable, saved logins stay unavailable until credential storage recovers. Windows
-continues to use Windows Credential Manager under the current account, outside the portable
-folder. A site's session cookies are separate from its saved password.
+Urd stores one login per HTTP or HTTPS origin in each profile. The scheme, host and port
+must all match: `http://example.com` and `https://example.com` never share a login.
+HTTP does not protect the page or submitted credentials from interception or tampering.
+
+On Linux, the [profile key](profile-secrets.md) encrypts the username and password in
+`urd.sqlite`. If the key is unavailable, saved logins stay unavailable until credential storage
+recovers. Windows uses Windows Credential Manager under the current account, outside the
+portable folder. A site's session cookies are separate from its saved password.
 
 Local and LAN viewers share the same login controls. **Anyone with access to the LAN viewer
 can save, use or forget logins.** LAN access is plain HTTP without sign-in. Enable it only on

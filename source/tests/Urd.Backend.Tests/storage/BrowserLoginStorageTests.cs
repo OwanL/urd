@@ -9,7 +9,9 @@ namespace Urd.Backend.Tests.Storage;
 
 public sealed class BrowserLoginStorageTests {
   private const string Site = "https://login.example.test";
+  private const string HttpSite = "http://login.example.test";
   private const string OtherPort = Site + ":8443";
+  private const string HttpOtherPort = HttpSite + ":8443";
   private static readonly BrowserLogin Login = new("synthetic-user", "synthetic-password");
 
   [Fact]
@@ -37,6 +39,29 @@ public sealed class BrowserLoginStorageTests {
     }
     using UrdStore cleared = TestProfileSecrets.Open(database.Path);
     Assert.Null(cleared.BrowserLogins.Read(Site));
+  }
+
+  [Fact]
+  public void HttpAndHttpsLoginsCoexistWithoutCrossingOrigins() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
+    var httpsLogin = new BrowserLogin("https-user", "https-password");
+    var httpLogin = new BrowserLogin("http-user", "http-password");
+    var httpsPortLogin = new BrowserLogin("https-port-user", "https-port-password");
+    var httpPortLogin = new BrowserLogin("http-port-user", "http-port-password");
+
+    store.BrowserLogins.Save(Site, httpsLogin);
+    store.BrowserLogins.Save(HttpSite, httpLogin);
+    store.BrowserLogins.Save(OtherPort, httpsPortLogin);
+    store.BrowserLogins.Save(HttpOtherPort, httpPortLogin);
+
+    Assert.Equal(httpsLogin, store.BrowserLogins.Read(Site));
+    Assert.Equal(httpLogin, store.BrowserLogins.Read(HttpSite));
+    Assert.Equal(httpsPortLogin, store.BrowserLogins.Read(OtherPort));
+    Assert.Equal(httpPortLogin, store.BrowserLogins.Read(HttpOtherPort));
+    Assert.True(store.BrowserLogins.Forget(HttpSite));
+    Assert.Null(store.BrowserLogins.Read(HttpSite));
+    Assert.Equal(httpsLogin, store.BrowserLogins.Read(Site));
   }
 
   [Fact]
@@ -68,7 +93,8 @@ public sealed class BrowserLoginStorageTests {
   }
 
   [Theory]
-  [InlineData("http://login.example.test")]
+  [InlineData("ftp://login.example.test")]
+  [InlineData("file:///tmp/login")]
   [InlineData("https://login.example.test/path")]
   [InlineData("https://user@login.example.test")]
   public void RejectsNonOrigins(string invalid) {

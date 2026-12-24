@@ -7,15 +7,17 @@ namespace Urd.Backend.Tests.Tools;
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Pages))]
 public sealed class BrowserToolSavedLoginLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
-  [Fact]
-  public async Task FillSavedLoginUsesTheSelectedOwnersPageAndCanonicalHttpsOrigin() {
+  [Theory]
+  [InlineData("http", 80)]
+  [InlineData("https", 443)]
+  public async Task FillSavedLoginUsesTheSelectedOwnersPageAndCanonicalOrigin(string scheme, int defaultPort) {
     var fill = new RecordingLoginFill("filled");
     SetSavedLoginFill(fill);
     Guid otherOwner = Guid.NewGuid();
-    const string origin = "https://login.example.test";
-    const string loginUrl = origin + ":443/sign-in";
-    IPage page = await NavigateToHttpsAsync(loginUrl);
-    IPage otherPage = await NavigateToHttpsAsync("https://other.example.test/sign-in", pageOwner: otherOwner);
+    string origin = $"{scheme}://login.example.test";
+    string loginUrl = $"{origin}:{defaultPort}/sign-in";
+    IPage page = await NavigateToAsync(loginUrl);
+    IPage otherPage = await NavigateToAsync($"{scheme}://other.example.test/sign-in", pageOwner: otherOwner);
 
     ToolOutput result = await CallAsync("fill_saved_login", ("origin", origin));
 
@@ -44,7 +46,7 @@ public sealed class BrowserToolSavedLoginLoopbackTests(BrowserTestDriver driver)
     var fill = new RecordingLoginFill("filled", (page, site, cancellation) =>
         BrowserLoginForm.FillAsync(page, site, username, password, cancellation));
     SetSavedLoginFill(fill);
-    IPage page = await NavigateToHttpsAsync(origin + "/sign-in", """
+    IPage page = await NavigateToAsync(origin + "/sign-in", """
       <form>
         <input autocomplete="username" aria-label="User name">
         <input id="secret" type="password" role="textbox" aria-label="Account password">
@@ -64,17 +66,29 @@ public sealed class BrowserToolSavedLoginLoopbackTests(BrowserTestDriver driver)
     Assert.Equal(password, await page.Locator("#secret").InputValueAsync());
   }
 
-  [Fact]
-  public async Task FillSavedLoginRejectsMismatchedOriginWithoutCallingTheFillService() {
+  [Theory]
+  [InlineData("https://login.example.test", "https://other.example.test")]
+  [InlineData("http://login.example.test", "http://login.example.test:8080")]
+  [InlineData("http://login.example.test:8080", "https://login.example.test:8080")]
+  [InlineData("https://login.example.test", "http://login.example.test")]
+  public async Task FillSavedLoginRejectsMismatchedOriginWithoutCallingTheFillService(string pageOrigin, string savedOrigin) {
     var fill = new RecordingLoginFill("filled");
     SetSavedLoginFill(fill);
-    await NavigateToHttpsAsync("https://login.example.test/sign-in");
+    await NavigateToAsync(pageOrigin + "/sign-in");
 
-    ToolOutput result = await CallAsync("fill_saved_login", ("origin", "https://other.example.test"));
+    ToolOutput result = await CallAsync("fill_saved_login", ("origin", savedOrigin));
 
     Assert.Equal("site-changed", result.Text);
     Assert.Empty(fill.Pages);
     Assert.Empty(fill.Origins);
+  }
+
+  [Theory]
+  [InlineData("ftp://login.example.test")]
+  [InlineData("http://login.example.test/path")]
+  [InlineData("http://user@login.example.test")]
+  public async Task FillSavedLoginRequiresAnExactWebOrigin(string origin) {
+    await Assert.ThrowsAsync<ArgumentException>(() => CallAsync("fill_saved_login", ("origin", origin)));
   }
 
   private sealed class RecordingLoginFill(string status,

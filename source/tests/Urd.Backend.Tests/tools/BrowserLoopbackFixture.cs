@@ -181,7 +181,7 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime, IClassFixture<Bro
     return WithinStepAsync(Host.OpenAsync(target, CancellationToken.None));
   }
 
-  private protected async Task<IPage> NavigateToHttpsAsync(string url, string html = "<h1>sign-in page marker</h1>",
+  private protected async Task<IPage> NavigateToAsync(string url, string html = "<h1>sign-in page marker</h1>",
       Guid? pageOwner = null) {
     Guid target = pageOwner ?? owner;
     IPage page = (await OpenPageAsync(target)).Page;

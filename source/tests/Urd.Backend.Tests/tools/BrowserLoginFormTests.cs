@@ -12,8 +12,10 @@ public sealed class BrowserLoginFormTests(BrowserLoginFormFixture browser) : IAs
   async Task IAsyncLifetime.InitializeAsync() => context = await browser.NewContextAsync();
   Task IAsyncLifetime.DisposeAsync() => context?.CloseAsync() ?? Task.CompletedTask;
 
-  [Fact]
-  public async Task ReadsAndFillsOnlyAnUnambiguousSameOriginLogin() {
+  [Theory]
+  [InlineData("http")]
+  [InlineData("https")]
+  public async Task ReadsAndFillsOnlyAnUnambiguousSameOriginLogin(string scheme) {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;
     IPage page = await context.NewPageAsync().WaitAsync(cancellation);
@@ -24,10 +26,11 @@ public sealed class BrowserLoginFormTests(BrowserLoginFormFixture browser) : IAs
 
     async Task Load(string body) {
       html = body;
-      await page.GotoAsync("https://login.example.test/").WaitAsync(cancellation);
+      await page.GotoAsync($"{scheme}://login.example.test/").WaitAsync(cancellation);
     }
 
-    const string origin = "https://login.example.test";
+    string origin = $"{scheme}://login.example.test";
+    string otherSchemeOrigin = $"{(scheme == "https" ? "http" : "https")}://login.example.test";
     await Load("""
       <form action="/login" onsubmit="window.submitted = true; return false">
         <input type="text" name="other">
@@ -55,8 +58,10 @@ public sealed class BrowserLoginFormTests(BrowserLoginFormFixture browser) : IAs
         await page.EvaluateAsync<string[]>("() => window.events").WaitAsync(cancellation));
     Assert.False(await page.EvaluateAsync<bool>("() => !!window.submitted").WaitAsync(cancellation));
 
-    Assert.Equal("site-changed", (await BrowserLoginForm.ReadAsync(page, "https://other.example.test", cancellation)).Status);
-    Assert.Equal("site-changed", await BrowserLoginForm.FillAsync(page, "https://other.example.test", "bad", "bad", cancellation));
+    foreach (string mismatch in new[] { otherSchemeOrigin, $"{scheme}://other.example.test" }) {
+      Assert.Equal("site-changed", (await BrowserLoginForm.ReadAsync(page, mismatch, cancellation)).Status);
+      Assert.Equal("site-changed", await BrowserLoginForm.FillAsync(page, mismatch, "bad", "bad", cancellation));
+    }
     Assert.Equal("alice", (await BrowserLoginForm.ReadAsync(page, origin, cancellation)).Username);
 
     await page.EvaluateAsync("() => document.querySelector('[name=user]').value = 'x'.repeat(513)").WaitAsync(cancellation);
@@ -75,6 +80,7 @@ public sealed class BrowserLoginFormTests(BrowserLoginFormFixture browser) : IAs
       "<form><input><input type=password autocomplete=new-password></form>",
       "<form><input><input><input type=password></form>",
       "<form action='https://other.example.test/login'><input><input type=password></form>",
+      $"<form action='{otherSchemeOrigin}/login'><input><input type=password></form>",
       "<form id=login><input><input type=password></form><button form=login formaction='//other.example.test/login'>Submit</button>",
       "<form id=login><input><input type=password></form><input hidden type=password form=login>",
       "<input><input type=password>",

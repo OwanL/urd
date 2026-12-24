@@ -16,9 +16,13 @@ function fixturePages() {
   const hash = location.hash;
   if (hash === "#no-pages") return [];
   if (hash.startsWith("#login-prompt")) {
-    const kind = hash === "#login-prompt-fill" || hash === "#login-prompt-stale" ? "fill" : "save";
-    const targetOrigin =
-      hash === "#login-prompt-stale" ? "https://stale.example" : "https://target.example";
+    const kind = hash.startsWith("#login-prompt-save") ? "save" : "fill";
+    const targetOrigin = kind === "save" ? "https://target.example" : "http://target.example:8080";
+    const staleOrigins: Record<string, string> = {
+      "#login-prompt-stale": "http://stale.example:8080",
+      "#login-prompt-http-wrong-port": "http://target.example:8081",
+      "#login-prompt-http-wrong-scheme": "https://target.example:8080",
+    };
     return [
       {
         id: "first",
@@ -31,12 +35,12 @@ function fixturePages() {
         id: "target",
         ownerId: "owner",
         title: "Target",
-        url: hash === "#login-prompt-save" ? "https://redirect.example" : "https://target.example",
+        url: hash === "#login-prompt-save" ? "https://redirect.example" : `${targetOrigin}/path`,
         active: false,
         loginPrompt:
           hash === "#login-prompt-save-before"
             ? null
-            : { id: "prompt-1", kind, origin: targetOrigin },
+            : { id: "prompt-1", kind, origin: staleOrigins[hash] ?? targetOrigin },
       },
     ];
   }
@@ -45,7 +49,7 @@ function fixturePages() {
       id: "page",
       ownerId: "owner",
       title: "Example",
-      url: "https://example.com",
+      url: hash === "#saved-login-http" ? "http://example.com:8080/path" : "https://example.com",
       active: true,
     },
   ];

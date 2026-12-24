@@ -26,7 +26,7 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
     The viewer shows web content and Urd's own saved-login prompts where supported, not native
     browser or OS popups. Only hand off steps the user can complete on the page. For passkeys or
     Windows Hello, look for another sign-in method.
-    When the task calls for sign-in, use fill_saved_login with the exact https origin of the
+    When the task calls for sign-in, use fill_saved_login with the exact HTTP or HTTPS origin of the
     intended site on the selected page. It fills without submitting; click sign-in separately
     if appropriate. Do not use evaluate or other browser actions to read or copy passwords,
     one-time codes, or session tokens from form fields, cookies, or browser storage without
@@ -70,7 +70,7 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
         "action": { "type": "string",
           "enum": ["navigate", "snapshot", "click", "type", "fill_form", "hover", "press",
             "select", "back", "tabs", "screenshot", "click_at", "wait", "upload", "dialog", "evaluate", "fill_saved_login"] },
-        "origin": { "type": "string", "description": "Exact https origin of the site intended for saved-login filling" },
+        "origin": { "type": "string", "description": "Exact HTTP or HTTPS origin of the site intended for saved-login filling" },
         "url": { "type": "string", "description": "Absolute http(s) address to open" },
         "new_tab": { "type": "boolean", "description": "Navigate in a new page instead of the active one" },
         "ref": { "type": "string", "description": "Element identifier [ref=eN] from a snapshot or diff; optional subtree root for snapshot" },
@@ -154,7 +154,7 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
     cancellation.ThrowIfCancellationRequested();
     string origin = Require(arguments, "origin");
     if (BrowserLoginOrigin.FromUrl(origin) != origin)
-      throw new ArgumentException("origin must be an exact https origin (without a path, query or fragment).");
+      throw new ArgumentException("origin must be an exact HTTP or HTTPS origin (without a path, query or fragment).");
     (BrowserPage<IPage> page, BrowserInteraction interaction) = Current(owner);
     host.Touch(owner, page.Id);
     string status;

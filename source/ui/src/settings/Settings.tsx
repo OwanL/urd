@@ -1,6 +1,6 @@
 import type { TargetedKeyboardEvent } from "preact";
 import type { RefObject } from "preact";
-import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef } from "preact/hooks";
 import { BuildsSettings } from "../build-management/BuildsSettings.tsx";
 import type { BuildsState } from "../build-management/useBuilds.ts";
 import { McpSettings } from "../mcp/McpSettings.tsx";
@@ -76,10 +76,8 @@ export function Settings({
     true,
     profileConfigurationRevision,
   );
-  const [search, setSearch] = useState("");
   const compactionTrigger = useCompactionTrigger(preferences);
   const maxSubagentDepth = useMaxSubagentDepth(preferences);
-  const searchInput = useRef<HTMLInputElement>(null);
   const workingDirectoryButton = useRef<HTMLButtonElement>(null);
   const tabButtons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
   const id = useId();
@@ -89,7 +87,6 @@ export function Settings({
   if (!open) return null;
 
   const close = (returnFocus: boolean) => {
-    setSearch("");
     if (returnFocus) anchor.current?.focus({ preventScroll: true });
     onClose(returnFocus);
   };
@@ -115,44 +112,38 @@ export function Settings({
       placement="below"
       initialFocus={{
         get current() {
-          const field =
-            tab === "providers"
-              ? searchInput.current
-              : tab === "general"
-                ? workingDirectoryButton.current
-                : null;
+          const field = tab === "general" ? workingDirectoryButton.current : null;
           return field ?? tabButtons.current[tab] ?? null;
         },
       }}
       onClose={close}
     >
-      <header class="settings-heading">
-        <h2>Settings</h2>
+      <div class="settings-navigation">
+        <div
+          class="settings-tabs"
+          role="tablist"
+          aria-label="Settings categories"
+          onKeyDown={navigateTabs}
+        >
+          {tabs.map((category) => (
+            <button
+              key={category}
+              ref={(button) => {
+                tabButtons.current[category] = button;
+              }}
+              type="button"
+              id={`${id}-${category}-tab`}
+              role="tab"
+              aria-selected={tab === category}
+              aria-controls={`${id}-${category}-panel`}
+              tabIndex={tab === category ? 0 : -1}
+              onClick={() => onTabChange(category)}
+            >
+              {tabLabels[category]}
+            </button>
+          ))}
+        </div>
         <IconButton icon="close" label="Close settings" onClick={() => close(true)} />
-      </header>
-      <div
-        class="settings-tabs"
-        role="tablist"
-        aria-label="Settings categories"
-        onKeyDown={navigateTabs}
-      >
-        {tabs.map((category) => (
-          <button
-            key={category}
-            ref={(button) => {
-              tabButtons.current[category] = button;
-            }}
-            type="button"
-            id={`${id}-${category}-tab`}
-            role="tab"
-            aria-selected={tab === category}
-            aria-controls={`${id}-${category}-panel`}
-            tabIndex={tab === category ? 0 : -1}
-            onClick={() => onTabChange(category)}
-          >
-            {tabLabels[category]}
-          </button>
-        ))}
       </div>
       <section
         class="settings-page"
@@ -179,12 +170,7 @@ export function Settings({
         aria-labelledby={`${id}-providers-tab`}
         hidden={tab !== "providers"}
       >
-        {tab === "providers" && (
-          <ProviderSettings
-            state={state}
-            search={{ value: search, onChange: setSearch, inputRef: searchInput }}
-          />
-        )}
+        {tab === "providers" && <ProviderSettings state={state} />}
       </section>
       <section
         class="settings-page"

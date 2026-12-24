@@ -1,21 +1,12 @@
 import "./provider-settings-overview.css";
-import type { RefObject } from "preact";
 import { Icon } from "../../controls/Icon.tsx";
 import type { ProviderConnection } from "../ProviderConnection.ts";
 import { providerLabel } from "../ProviderLabel.ts";
 import type { ProviderSettingsState } from "./useProviderSettings.ts";
 import { connectionAttention } from "./ProviderSettingsPresentation.ts";
 
-export interface ProviderSearch {
-  value: string;
-  onChange(value: string): void;
-  inputRef: RefObject<HTMLInputElement | null>;
-}
-
 export function ProviderSettingsOverview({
   state,
-  search,
-  visible,
   complete,
   unknown,
   canEdit,
@@ -26,8 +17,6 @@ export function ProviderSettingsOverview({
   onOpenConnection,
 }: {
   state: ProviderSettingsState;
-  search: ProviderSearch | undefined;
-  visible: readonly ProviderConnection[];
   complete: readonly ProviderConnection[];
   unknown: readonly ProviderConnection[];
   canEdit: boolean;
@@ -39,30 +28,6 @@ export function ProviderSettingsOverview({
 }) {
   return (
     <>
-      <div class="provider-settings-overview-controls">
-        {search && (
-          <label class="provider-settings-search">
-            <Icon name="search" />
-            <input
-              ref={search.inputRef}
-              type="search"
-              aria-label="Search providers"
-              placeholder="Search providers…"
-              value={search.value}
-              onInput={(event) => search.onChange(event.currentTarget.value)}
-            />
-          </label>
-        )}
-        <button
-          ref={returnId && visible.some(({ id }) => id === returnId) ? null : overviewControl}
-          type="button"
-          class="provider-settings-add"
-          disabled={!canEdit}
-          onClick={onAddProvider}
-        >
-          <span aria-hidden="true">+</span> Add provider
-        </button>
-      </div>
       {(!state.loaded || !!unknown.length) && (
         <p class="provider-settings-secondary">
           {unknown.some((item) => state.errors[`credentials:${item.id}`])
@@ -75,11 +40,20 @@ export function ProviderSettingsOverview({
       {state.loaded && !state.errors.connections && !unknown.length && !complete.length && (
         <p class="provider-settings-secondary">No providers set up.</p>
       )}
-      {state.loaded && !!complete.length && !visible.length && (
-        <p class="provider-settings-secondary">No matching providers.</p>
-      )}
-      <ul class="provider-settings-connections" aria-label="Set-up providers">
-        {visible.map((item) => {
+      <ul class="provider-settings-connections" aria-label="Provider connections">
+        <li>
+          <button
+            ref={returnId && complete.some(({ id }) => id === returnId) ? null : overviewControl}
+            type="button"
+            class="provider-settings-connection provider-settings-add"
+            disabled={!canEdit}
+            onClick={onAddProvider}
+          >
+            <strong>Add provider</strong>
+            <Icon name="plus" />
+          </button>
+        </li>
+        {complete.map((item) => {
           const attention =
             connectionAttention(state, item) ??
             (state.discovery.get(item.id)?.phase === "failed" ? "Could not refresh models" : null);

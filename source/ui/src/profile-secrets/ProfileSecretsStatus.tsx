@@ -6,23 +6,16 @@ export function ProfileSecretsStatus({
   view,
   noticeRef,
   setup = false,
-  showAvailable = false,
   onRetry,
   onCopied,
 }: {
   view: ProfileSecretsView;
   noticeRef: RefObject<HTMLDivElement | null>;
   setup?: boolean;
-  showAvailable?: boolean;
   onRetry: () => void;
   onCopied: () => void;
 }) {
-  if (view.state === "available")
-    return showAvailable && view.message ? (
-      <p class="provider-settings-secondary" role="status">
-        {view.message}
-      </p>
-    ) : null;
+  if (view.state === "available") return null;
   if (view.state === "unavailable" && "setupCommand" in view && view.setupCommand)
     return (
       <SetupNotice

@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  matchesConnection,
-  providerHostname,
-} from "../../../../src/providers/settings/connections/ProviderConnectionPresentation.ts";
+import { providerHostname } from "../../../../src/providers/settings/connections/ProviderConnectionPresentation.ts";
 import { connection, flush, setup } from "../ProviderSettingsFixtures.ts";
 
 void test("generic custom connections default to their hostname and keep explicit names on save", async () => {
@@ -47,10 +44,4 @@ void test("generic custom connections default to their hostname and keep explici
   await state.save(custom);
   assert.deepEqual(names, ["api.openai.com", "api.openai.com", "custom.example", "Work"]);
   state.setActivity(false, false);
-});
-
-void test("provider search matches details but omits secrets", () => {
-  assert.equal(matchesConnection(connection, "CHATGPT"), true);
-  assert.equal(matchesConnection(connection, "provider.example"), true);
-  assert.equal(matchesConnection(connection, "secret"), false);
 });

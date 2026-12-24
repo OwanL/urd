@@ -59,7 +59,7 @@ void test("ordinary vault issues show the server message and retry refreshes Set
   gate.resolve();
   await refreshed;
   await page.getByText("Retrying credential storage…").waitFor({ state: "detached" });
-  await page.getByText("Credential storage: systemd service credential.").waitFor();
+  assert.equal(await page.getByText("Credential storage: systemd service credential.").count(), 0);
 });
 
 async function onboardingPage(t: TestContext) {

@@ -8,26 +8,20 @@
   gap: 6px;
   overflow: hidden;
 }
-.settings-heading {
+.settings-navigation {
   display: flex;
-  flex: 0 0 auto;
   align-items: center;
-  justify-content: space-between;
-  min-height: 24px;
+  gap: 8px;
 }
-.settings-heading h2 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-.settings-heading .icon-button {
+.settings-navigation .icon-button {
   width: 26px;
   height: 26px;
 }
 .settings-tabs {
   display: grid;
   grid-template-columns: repeat(6, minmax(max-content, 1fr));
-  flex: 0 0 auto;
+  flex: 1;
+  min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;

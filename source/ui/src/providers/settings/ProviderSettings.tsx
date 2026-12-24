@@ -12,10 +12,9 @@ import { ProviderChooser } from "./ProviderChooser.tsx";
 import { ProviderConnectionConfirmation } from "./connections/ProviderConnectionConfirmation.tsx";
 import { ProviderConnectionDetail } from "./connections/ProviderConnectionDetail.tsx";
 import { ProviderSettingsFeedback } from "./ProviderSettingsFeedback.tsx";
-import { ProviderSettingsOverview, type ProviderSearch } from "./ProviderSettingsOverview.tsx";
+import { ProviderSettingsOverview } from "./ProviderSettingsOverview.tsx";
 import { connectionStatus } from "./ProviderSettingsPresentation.ts";
 import { providerSetupState } from "../ProviderConnectionStatus.ts";
-import { matchesConnection } from "./connections/ProviderConnectionPresentation.ts";
 import type { ProviderChoice } from "./ProviderSettingsTypes.ts";
 import type { ProviderSettingsState } from "./useProviderSettings.ts";
 
@@ -34,7 +33,6 @@ const presentations = new WeakMap<ProviderSettingsState["actions"], Presentation
 
 export function ProviderSettings({
   state,
-  search,
   initialScreen = "overview",
   onboarding = false,
   renderLayout,
@@ -109,7 +107,6 @@ export function ProviderSettings({
   for (const item of state.connections)
     groups[providerSetupState(item, state.credentials[item.id])].push(item);
   const { complete, incomplete: unfinished, unknown } = groups;
-  const visible = complete.filter((item) => matchesConnection(item, search?.value ?? ""));
   const setup = connection && providerSetupState(connection, state.credentials[connection.id]);
   const bucketSetup = presentation.setup ? state.bucketSetup : null;
   const reviewingBuckets = bucketSetup !== null && bucketSetup.phase !== "finished";
@@ -161,7 +158,6 @@ export function ProviderSettings({
       view={secrets.view}
       noticeRef={secretNotice}
       setup={credentialSetup}
-      showAvailable={screen === "overview"}
       onRetry={() => {
         restoreNoticeFocus();
         secrets.retry();
@@ -210,8 +206,6 @@ export function ProviderSettings({
       {screen === "overview" ? (
         <ProviderSettingsOverview
           state={state}
-          search={search}
-          visible={visible}
           complete={complete}
           unknown={unknown}
           canEdit={canEdit}
@@ -342,7 +336,6 @@ export interface ProviderCredentialAction {
 
 interface ProviderSettingsProps {
   state: ProviderSettingsState;
-  search?: ProviderSearch;
   initialScreen?: "overview" | "chooser";
   onboarding?: boolean;
   renderLayout?: (

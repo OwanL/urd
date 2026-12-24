@@ -1,24 +1,13 @@
-<h1 align="center">
-  <img src="source/vscode/icon.png" width="56" alt=""><br>
-  Urd
-</h1>
-
-<p align="center">A customizable AI agent with first-class parallelism and an integrated browser.</p>
-
-<h2 align="center">Download Urd</h2>
+<h1 align="center"><img src="source/vscode/icon.png" width="40" align="top" alt=""> Urd</h1>
 
 <p align="center">
+  <a name="download-urd"></a>
   <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-win-x64-0.1.0-preview.7.zip">Windows&nbsp;x64&nbsp;(.zip)</a></strong> &nbsp;&nbsp;
   <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-linux-x64-0.1.0-preview.7.tar.gz">Linux&nbsp;x64&nbsp;(.tar.gz)</a></strong> &nbsp;&nbsp;
   <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-osx-arm64-0.1.0-preview.7.tar.gz">macOS&nbsp;Apple&nbsp;Silicon&nbsp;(.tar.gz)</a></strong>
 </p>
 
-<p align="center">
-  <a href="https://github.com/OwanL/urd/releases/tag/v0.1.0-preview.7">v0.1.0-preview.7</a> (unsigned) ·
-  <a href="https://github.com/OwanL/urd/releases">All releases</a> ·
-  <a href="#getting-started">Getting started</a> ·
-  <a href="docs/README.md">Documentation</a>
-</p>
+<p align="center">A customizable AI agent with first-class parallelism and an integrated browser.</p>
 
 <table>
   <tr>
@@ -52,6 +41,7 @@ included in every download.
 ## Getting started
 
 1. [Download the archive for your platform](#download-urd) and extract it to a writable folder.
+   [v0.1.0-preview.7](https://github.com/OwanL/urd/releases/tag/v0.1.0-preview.7) is unsigned.
 2. Run `Start.exe` on Windows or `./Start.sh` on Linux and macOS. Urd opens in your browser.
 3. Choose a project folder and [connect a provider](docs/features/providers.md): ChatGPT,
    GitHub Copilot, the OpenAI API or an OpenAI-compatible server such as Ollama. You can

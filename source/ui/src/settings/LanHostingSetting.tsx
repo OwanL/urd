@@ -9,6 +9,7 @@ import {
   type HostingDisplay,
   type HostingStatus,
 } from "./LanHostingReconciliation.ts";
+import { LanAddress } from "./LanAddress.tsx";
 import "./lan-hosting-setting.css";
 
 function message(error: unknown): string {
@@ -28,7 +29,6 @@ export function LanHostingSetting() {
   const [display, setDisplay] = useState<HostingDisplay>({ status: null, error: null });
   const { status, error } = display;
   const [pending, setPending] = useState(false);
-  const [copied, setCopied] = useState<string | null>(null);
   const sequence = useRef(0);
   const busy = useRef(false);
   const commandFailed = useRef(false);
@@ -100,7 +100,6 @@ export function LanHostingSetting() {
     commandFailed.current = false;
     const current = ++sequence.current;
     setPending(true);
-    setCopied(null);
     // A new command supersedes a remembered lost acknowledgement.
     setDisplay((previous) => ({ ...previous, error: null }));
     try {
@@ -122,15 +121,6 @@ export function LanHostingSetting() {
       if (acknowledged(current, sequence.current)) setPending(false);
       // Reconcile the acknowledgement with tray changes made while the request was in flight.
       refreshStatus.current();
-    }
-  };
-
-  const copy = async (origin: string) => {
-    try {
-      await navigator.clipboard.writeText(origin);
-      setCopied(origin);
-    } catch {
-      setDisplay((previous) => ({ ...previous, error: "Could not copy the address." }));
     }
   };
 
@@ -173,16 +163,13 @@ export function LanHostingSetting() {
           Cancel saved restart
         </button>
       )}
-      {status?.enabled &&
-        status.origins.map((origin) => (
-          <div class="lan-hosting-address" key={origin}>
-            <code>{origin}</code>
-            <button type="button" onClick={() => void copy(origin)}>
-              Copy
-            </button>
-            {copied === origin && <span role="status">Copied</span>}
-          </div>
-        ))}
+      {status?.enabled && (
+        <div class="lan-hosting-addresses">
+          {status.origins.map((origin) => (
+            <LanAddress key={origin} origin={origin} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

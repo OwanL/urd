@@ -12,6 +12,8 @@ export type IconName =
   | "settings"
   | "refresh"
   | "check"
+  | "copy"
+  | "qr-code"
   | "search"
   | "arrow-down"
   | "terminal"
@@ -60,6 +62,8 @@ const paths: Record<IconName, string> = {
     "M9.5 3 9 5 7.5 6 5.5 5.5 3 10.5 4.5 12 3 13.5 5.5 18.5 7.5 18 9 19 9.5 21h5l.5-2 1.5-1 2 .5 2.5-5-1.5-1.5 1.5-1.5-2.5-5-2 .5-1.5-1-.5-2ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   refresh: "M20 7v5h-5M4 17v-5h5M6.1 6.1A8 8 0 0 1 20 12M4 12a8 8 0 0 0 13.9 5.9",
   check: "m5 12 4 4L19 6",
+  copy: "M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2",
+  "qr-code": "M3 3h6v6H3ZM15 3h6v6h-6ZM3 15h6v6H3ZM14 14h3v3h-3ZM21 14v3M14 21h3M21 21h.01",
   search: "M19 10a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-2.5 6.5L22 22",
   "arrow-down": "M12 4v16m-7-7 7 7 7-7",
   terminal: "m4 17 6-6-6-6M12 19h8",

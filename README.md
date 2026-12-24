@@ -1,13 +1,13 @@
 <h1 align="center"><img src="source/vscode/icon.png" width="40" align="top" alt=""> Urd</h1>
 
+<p align="center">A customizable AI agent with first-class parallelism and an integrated browser.</p>
+
 <p align="center">
   <a name="download-urd"></a>
   <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-win-x64-0.1.0-preview.7.zip">Windows&nbsp;x64&nbsp;(.zip)</a></strong> &nbsp;&nbsp;
   <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-linux-x64-0.1.0-preview.7.tar.gz">Linux&nbsp;x64&nbsp;(.tar.gz)</a></strong> &nbsp;&nbsp;
   <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-osx-arm64-0.1.0-preview.7.tar.gz">macOS&nbsp;Apple&nbsp;Silicon&nbsp;(.tar.gz)</a></strong>
 </p>
-
-<p align="center">A customizable AI agent with first-class parallelism and an integrated browser.</p>
 
 <table>
   <tr>

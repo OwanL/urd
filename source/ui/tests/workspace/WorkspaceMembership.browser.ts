@@ -726,7 +726,8 @@ void test("narrow Settings keeps one scrollable row and reveals the selected cat
       return new Set(tops).size === 1 && el.scrollWidth > el.clientWidth;
     }),
   );
-  await row.getByRole("tab", { name: "Providers" }).press("End");
+  await row.getByRole("tab", { name: "General", selected: true }).press("ArrowRight");
+  await row.getByRole("tab", { name: "Providers", selected: true }).press("End");
   await page.getByRole("button", { name: "Close settings" }).click();
   await settings.click();
   const builds = row.getByRole("tab", { name: "Builds", selected: true });

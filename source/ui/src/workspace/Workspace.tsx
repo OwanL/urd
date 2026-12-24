@@ -158,7 +158,7 @@ export function Workspace({
   }, [access, isClosed, navigation.ready, snoozed.chats, workspace.state]);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("providers");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const builds = useBuilds(buildsClient);
   const refreshBuilds = builds.refresh;
   useEffect(() => {

@@ -18,19 +18,19 @@ import { ModelPreferencesSettings } from "./ModelPreferencesSettings.tsx";
 import { ProtectedResourcesSettings } from "./ProtectedResourcesSettings.tsx";
 import "./settings.css";
 
-export type SettingsTab = "providers" | "general" | "model-buckets" | "prepass" | "mcp" | "builds";
+export type SettingsTab = "general" | "providers" | "model-buckets" | "prepass" | "mcp" | "builds";
 
 const tabs: readonly SettingsTab[] = [
-  "providers",
   "general",
+  "providers",
   "model-buckets",
   "prepass",
   "mcp",
   "builds",
 ];
 const tabLabels: Record<SettingsTab, string> = {
-  providers: "Providers",
   general: "General",
+  providers: "Providers",
   "model-buckets": "Model buckets",
   prepass: "Prepass",
   mcp: "MCP",
@@ -98,10 +98,10 @@ export function Settings({
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
       const direction = event.key === "ArrowRight" ? 1 : -1;
-      focusTab(tabs[(tabs.indexOf(tab) + direction + tabs.length) % tabs.length] ?? "providers");
+      focusTab(tabs[(tabs.indexOf(tab) + direction + tabs.length) % tabs.length] ?? "general");
     } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
-      focusTab(event.key === "Home" ? "providers" : (tabs[tabs.length - 1] ?? "providers"));
+      focusTab(event.key === "Home" ? "general" : (tabs[tabs.length - 1] ?? "general"));
     }
   };
   return (

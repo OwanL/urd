@@ -33,37 +33,18 @@
   opacity: 0.5;
   cursor: default;
 }
-.mcp-heading,
 .mcp-actions {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.mcp-heading {
-  justify-content: space-between;
-}
 .mcp-back {
   justify-self: start;
 }
-.mcp-servers {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.mcp-tool-count {
+  font-size: 12px;
+  color: var(--text-secondary);
 }
-.mcp-servers button {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 12px;
-  align-items: center;
-  width: 100%;
-  text-align: left;
-  border-color: transparent;
-  background: transparent;
-  overflow-wrap: anywhere;
-}
-.mcp-servers span,
 .mcp-detail p {
   color: var(--text-secondary);
 }

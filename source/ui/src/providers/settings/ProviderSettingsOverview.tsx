@@ -1,4 +1,3 @@
-import "./provider-settings-overview.css";
 import { Icon } from "../../controls/Icon.tsx";
 import type { ProviderConnection } from "../ProviderConnection.ts";
 import { providerLabel } from "../ProviderLabel.ts";
@@ -40,12 +39,12 @@ export function ProviderSettingsOverview({
       {state.loaded && !state.errors.connections && !unknown.length && !complete.length && (
         <p class="provider-settings-secondary">No providers set up.</p>
       )}
-      <ul class="provider-settings-connections" aria-label="Provider connections">
+      <ul class="connection-list" aria-label="Provider connections">
         <li>
           <button
             ref={returnId && complete.some(({ id }) => id === returnId) ? null : overviewControl}
             type="button"
-            class="provider-settings-connection provider-settings-add"
+            class="connection-row connection-add"
             disabled={!canEdit}
             onClick={onAddProvider}
           >
@@ -62,7 +61,7 @@ export function ProviderSettingsOverview({
               <button
                 ref={returnId === item.id ? overviewControl : null}
                 type="button"
-                class="provider-settings-connection"
+                class="connection-row"
                 disabled={!canNavigate}
                 onClick={() => onOpenConnection(item)}
               >

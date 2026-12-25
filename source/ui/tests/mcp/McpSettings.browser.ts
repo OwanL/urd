@@ -34,3 +34,36 @@ void test("Stop tracking detaches the poll without cancelling the connection", a
   assert.deepEqual(operations, ["GET"]);
   assert.deepEqual(errors, []);
 });
+
+void test("MCP lists discovered tool counts and returns focus to the opened server", async (t) => {
+  const page = await fixture.newPage(t);
+  page.setDefaultTimeout(5000);
+  const server = {
+    id: "one",
+    name: "Docs",
+    url: "https://docs.example",
+    authentication: "automatic",
+    tools: ["search"],
+  };
+  await page.route("**/api/mcp-servers", (route) =>
+    route.fulfill({
+      json: [server, { ...server, id: "two", name: "Files", tools: ["read", "list"] }],
+    }),
+  );
+  await page.goto(await fixture.url());
+  const list = page.getByRole("list", { name: "MCP servers" });
+  await list.getByRole("button", { name: "Files 2 tools" }).waitFor();
+  const add = list.getByRole("button").first();
+  assert.equal(await add.innerText(), "Add MCP server");
+  const docs = list.getByRole("button", { name: "Docs 1 tool" });
+  await docs.press("Enter");
+  await page.getByText("Previously verified · Current status unknown").waitFor();
+  const back = page.getByRole("button", { name: /Back to servers/ });
+  await back.click();
+  await page.waitForSelector(".connection-row:focus");
+  assert.ok(await docs.evaluate((el) => el === document.activeElement));
+  await add.click();
+  await back.click();
+  await page.waitForSelector(".connection-row:focus");
+  assert.ok(await add.evaluate((el) => el === document.activeElement));
+});

@@ -59,12 +59,12 @@ export function ProviderChooser({
     : choices;
   return (
     <>
-      <ul class="provider-settings-connections" aria-label="Choose a provider">
+      <ul class="connection-list" aria-label="Choose a provider">
         {availableChoices.map(({ choice, label, hint }) => (
           <li key={choice}>
             <button
               type="button"
-              class="provider-settings-connection provider-choice"
+              class="connection-row provider-choice"
               disabled={!canEdit}
               onClick={() => onChoose(choice)}
             >
@@ -85,12 +85,12 @@ export function ProviderChooser({
           items.length ? (
             <section class="provider-settings-group" aria-label={title} key={title}>
               <h4>{title}</h4>
-              <ul class="provider-settings-connections">
+              <ul class="connection-list">
                 {items.map((item) => (
                   <li key={item.id} class="provider-settings-setup-row">
                     <button
                       type="button"
-                      class="provider-settings-connection"
+                      class="connection-row"
                       disabled={!canNavigate}
                       onClick={() => onOpenConnection(item, true)}
                     >

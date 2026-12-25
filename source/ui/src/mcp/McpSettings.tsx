@@ -2,9 +2,13 @@ import { useRef } from "preact/hooks";
 import type { McpAuthentication } from "./McpServer.ts";
 import type { McpConnectProblem } from "./McpConnectRequest.ts";
 import type { McpSettingsState } from "./useMcpSettings.ts";
+import { Icon } from "../controls/Icon.tsx";
+import "../controls/connection-list.css";
 import "./mcp-settings.css";
 
 export function McpSettings({ state }: { state: McpSettingsState }) {
+  const addButton = useRef<HTMLButtonElement>(null);
+  const serverButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const urlInput = useRef<HTMLInputElement>(null);
   const headerInput = useRef<HTMLInputElement>(null);
@@ -18,7 +22,11 @@ export function McpSettings({ state }: { state: McpSettingsState }) {
   };
   const go = (screen: "list" | "add" | "detail") => {
     state.actions.show(screen);
-    requestAnimationFrame(() => heading.current?.focus());
+    requestAnimationFrame(() => {
+      if (screen !== "list") heading.current?.focus();
+      else if (state.screen === "detail" && serverButton.current) serverButton.current.focus();
+      else addButton.current?.focus();
+    });
   };
   const submit = (event: Event) => {
     event.preventDefault();
@@ -33,50 +41,54 @@ export function McpSettings({ state }: { state: McpSettingsState }) {
   }
   return (
     <div class="mcp-settings">
-      {state.screen !== "list" && (
-        <button type="button" class="mcp-back" onClick={() => go("list")}>
-          ‹ Back to servers
-        </button>
-      )}
-      <header class="mcp-heading">
-        <h3 ref={heading} tabIndex={-1}>
-          {state.screen === "list"
-            ? "Servers"
-            : state.screen === "add"
-              ? "Add MCP"
-              : (server?.name ?? "Server unavailable")}
-        </h3>
-        {state.screen === "list" && (
-          <button type="button" onClick={() => go("add")}>
-            + Add MCP
-          </button>
-        )}
-      </header>
-      {state.screen === "list" && (
+      {state.screen === "list" ? (
         <>
+          <ul class="connection-list" aria-label="MCP servers">
+            <li>
+              <button
+                ref={addButton}
+                type="button"
+                class="connection-row connection-add"
+                onClick={() => go("add")}
+              >
+                <strong>Add MCP server</strong>
+                <Icon name="plus" />
+              </button>
+            </li>
+            {state.servers?.map((item) => (
+              <li key={item.id}>
+                <button
+                  ref={item.id === server?.id ? serverButton : null}
+                  type="button"
+                  class="connection-row"
+                  onClick={() => {
+                    state.actions.select(item.id);
+                    go("detail");
+                  }}
+                >
+                  <strong>{item.name}</strong>
+                  <span class="mcp-tool-count">
+                    {item.tools.length} {item.tools.length === 1 ? "tool" : "tools"}
+                  </span>
+                  <Icon name="chevron" />
+                </button>
+              </li>
+            ))}
+          </ul>
           {state.servers === null ? (
             <p>{state.loadError ? "Servers unavailable." : "Loading servers…"}</p>
           ) : state.servers.length === 0 ? (
             <p>No servers added.</p>
-          ) : (
-            <ul class="mcp-servers">
-              {state.servers.map((item) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      state.actions.select(item.id);
-                      go("detail");
-                    }}
-                  >
-                    <strong>{item.name}</strong>
-                    <span>Previously verified</span>
-                    <span aria-hidden="true">›</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          ) : null}
+        </>
+      ) : (
+        <>
+          <button type="button" class="mcp-back" onClick={() => go("list")}>
+            ‹ Back to servers
+          </button>
+          <h3 ref={heading} tabIndex={-1}>
+            {state.screen === "add" ? "Add MCP" : (server?.name ?? "Server unavailable")}
+          </h3>
         </>
       )}
       {state.screen === "add" && (

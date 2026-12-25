@@ -1,0 +1,53 @@
+.connection-list {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connection-list > li {
+  min-width: 0;
+}
+
+.connection-list:empty {
+  display: none;
+}
+
+.connection-list .connection-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 16px;
+  align-items: center;
+  gap: 6px 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 8px;
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.connection-list .connection-row strong {
+  min-width: 0;
+  font-weight: 500;
+}
+
+.connection-list .connection-row > .icon {
+  grid-column: 3;
+  grid-row: 1;
+  width: 16px;
+  height: 16px;
+  color: var(--text-secondary);
+  transform: rotate(-90deg);
+}
+
+.connection-list .connection-add {
+  background: color-mix(in srgb, var(--surface-hover) 65%, var(--surface-popover));
+}
+
+.connection-list .connection-add > .icon {
+  color: var(--text-primary);
+  transform: none;
+}

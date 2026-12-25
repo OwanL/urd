@@ -1,3 +1,4 @@
+import "../../controls/connection-list.css";
 import "./provider-settings.css";
 import type { ComponentChildren, RefObject } from "preact";
 import { useCallback, useLayoutEffect, useRef, useState } from "preact/hooks";

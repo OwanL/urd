@@ -1,8 +1,0 @@
-.provider-settings .provider-settings-add {
-  background: color-mix(in srgb, var(--surface-hover) 65%, var(--surface-popover));
-}
-
-.provider-settings .provider-settings-add > .icon {
-  color: var(--text-primary);
-  transform: none;
-}

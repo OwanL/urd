@@ -28,8 +28,7 @@
 .lan-hosting-setting .lan-hosting-error {
   color: var(--danger);
 }
-.lan-hosting-setting > button,
-.lan-hosting-heading button {
+.lan-hosting-setting > button {
   justify-self: start;
   min-height: 34px;
   padding: 6px 12px;
@@ -42,55 +41,6 @@
 }
 .lan-hosting-setting > button:hover:not(:disabled) {
   background: var(--surface-hover);
-}
-.lan-hosting-setting .lan-hosting-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 34px;
-  margin-left: auto;
-  padding: 4px;
-  margin-right: -4px;
-  border: 0;
-  white-space: nowrap;
-}
-.lan-hosting-switch-track {
-  position: relative;
-  width: 32px;
-  height: 18px;
-  flex: none;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--surface-hover);
-  transition: background-color 140ms ease;
-}
-.lan-hosting-switch[aria-checked="true"] .lan-hosting-switch-track {
-  border-color: var(--accent);
-  background: var(--accent);
-}
-.lan-hosting-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  corner-shape: round;
-  background: var(--text-secondary);
-  transition:
-    transform 140ms ease,
-    background-color 140ms ease;
-}
-.lan-hosting-switch[aria-checked="true"] .lan-hosting-switch-thumb {
-  transform: translateX(14px);
-  background: var(--surface-input);
-}
-:where(:root[data-reduced-motion]) {
-  .lan-hosting-switch-track,
-  .lan-hosting-switch-thumb {
-    transition: none;
-  }
 }
 .lan-hosting-addresses {
   display: grid;
@@ -126,7 +76,4 @@
 }
 .lan-address-qr code {
   font-size: 12px;
-}
-.lan-hosting-switch:hover:not(:disabled) .lan-hosting-switch-track {
-  border-color: var(--text-secondary);
 }

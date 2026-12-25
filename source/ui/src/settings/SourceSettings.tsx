@@ -1,4 +1,5 @@
 import { useState } from "preact/hooks";
+import { Icon } from "../controls/Icon.tsx";
 import { SourceIgnorePicker } from "../setup/SourceIgnorePicker.tsx";
 
 export function SourceSettings({
@@ -12,11 +13,11 @@ export function SourceSettings({
   const showPicker = active && expanded;
 
   return (
-    <details
-      class="settings-disclosure"
-      onToggle={(event) => setExpanded(event.currentTarget.open)}
-    >
-      <summary>Instruction &amp; skill sources</summary>
+    <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary class="general-settings-row">
+        <span>Instruction &amp; skill sources</span>
+        <Icon name="chevron" />
+      </summary>
       <div class="settings-disclosure-body">
         <SourceIgnorePicker
           active={showPicker}

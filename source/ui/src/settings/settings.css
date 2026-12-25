@@ -73,18 +73,13 @@
   color: var(--text-primary);
   font-size: 13px;
 }
-.general-settings-checkbox {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 34px;
-  cursor: pointer;
+.general-preferences {
+  gap: 6px;
 }
-.general-settings-checkbox input {
-  margin: 0;
-  accent-color: var(--accent);
+.general-preferences > details {
+  min-width: 0;
 }
-.working-directory-setting {
+.general-settings-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) 16px;
   align-items: center;
@@ -100,10 +95,10 @@
   text-align: left;
   cursor: pointer;
 }
-.working-directory-setting:hover:not(:disabled) {
+.general-settings-row:hover:not(:disabled) {
   background: var(--surface-hover);
 }
-.working-directory-setting > span {
+.general-settings-row > span:first-child {
   font-weight: 500;
 }
 .general-settings-path {
@@ -111,11 +106,16 @@
   text-align: right;
   overflow-wrap: anywhere;
 }
-.working-directory-setting .icon {
-  width: 16px;
-  height: 16px;
+.general-settings-row .icon {
+  grid-column: -2;
   color: var(--text-secondary);
   transform: rotate(-90deg);
+}
+details[open] > .general-settings-row .icon {
+  transform: none;
+}
+.general-settings-row::-webkit-details-marker {
+  display: none;
 }
 @media (max-width: 490px) {
   .working-directory-setting {
@@ -128,18 +128,6 @@
     grid-column: 2;
     grid-row: 1 / 3;
   }
-}
-.general-settings-group {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-}
-.general-settings-group > h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
 }
 .settings-disclosure {
   min-width: 0;
@@ -302,10 +290,25 @@
 .model-bucket-members .icon-button[aria-disabled="true"] {
   opacity: 0.5;
 }
-.default-subagent-providers h4 {
+.default-subagent-providers h4,
+.default-subagent-providers legend {
   margin: 0;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
+}
+.default-subagent-providers .subagent-provider-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+}
+.default-subagent-providers .subagent-provider-mode {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.default-subagent-providers .subagent-provider-option {
+  min-width: 0;
 }
 .preference-model-resolution {
   min-width: 0;

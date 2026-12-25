@@ -1,0 +1,82 @@
+.settings-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  min-height: 34px;
+  margin-left: auto;
+  margin-right: -4px;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings-switch:hover:not(:disabled) .settings-switch-track {
+  border-color: var(--text-secondary);
+}
+.settings-switch:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: -1px;
+}
+.settings-switch-track {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  flex: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--surface-hover);
+  transition: background-color 140ms ease;
+}
+.settings-switch[aria-checked="true"] .settings-switch-track {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.settings-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--text-secondary);
+  transition:
+    transform 140ms ease,
+    background-color 140ms ease;
+}
+.settings-switch[aria-checked="true"] .settings-switch-thumb {
+  transform: translateX(14px);
+  background: var(--surface-input);
+}
+.settings-switch-value {
+  display: inline-block;
+  min-width: 1.5em;
+  text-align: left;
+}
+.ui-preference-setting {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ui-preference-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  min-width: 0;
+}
+.ui-preference-label {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+:where(:root[data-reduced-motion]) {
+  .settings-switch-track,
+  .settings-switch-thumb {
+    transition: none;
+  }
+}

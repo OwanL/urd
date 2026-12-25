@@ -45,13 +45,15 @@ void describe("Attention sounds", { concurrency: 3 }, () => {
     await page.evaluate(() => window.attentionFixture.setHidden(false));
     await page.waitForFunction(() => window.attentionFixture.registrations.length === 3);
     assert.equal(await page.evaluate(() => window.attentionFixture.streamCount), 1);
-    const sounds = page.getByRole("checkbox", { name: "Sounds" });
-    await sounds.uncheck();
+    const sounds = page.getByRole("switch", { name: "Question and completion sounds" });
+    await sounds.click();
     await send("question");
     await flushEvents("muted");
     assert.deepEqual(await page.evaluate(() => window.attentionFixture.frequencies), notes);
-    await page.locator("input:enabled").first().waitFor();
-    assert.equal(await sounds.isChecked(), false);
+    await page
+      .getByRole("switch", { name: "Question and completion sounds", disabled: false })
+      .waitFor();
+    assert.equal(await sounds.getAttribute("aria-checked"), "false");
   });
 
   void test("closing a chat discards browser refresh hints, including late arrivals", async (t) => {

@@ -14,28 +14,29 @@ void describe("UI preferences", { concurrency: 3 }, () => {
     const url = await attention.url();
     const peer = await context.newPage();
     await Promise.all([page.goto(url), peer.goto(url)]);
-    const motion = page.getByRole("checkbox", { name: "Always animate" });
-    await page.locator("input:enabled").first().waitFor();
-    assert.equal(await motion.isChecked(), true);
+    const motion = page.getByRole("switch", { name: "Always animate" });
+    await page.getByRole("switch", { name: "Always animate", disabled: false }).waitFor();
+    assert.equal(await motion.getAttribute("aria-checked"), "true");
     await page.locator("html[data-reduced-motion] > body").waitFor({ state: "hidden" });
 
-    await peer.locator("input:enabled").first().waitFor();
+    await peer.getByRole("switch", { name: "Always animate", disabled: false }).waitFor();
     const failure = deferred<void>();
     mock.nextFailure = failure.promise;
     try {
-      await motion.uncheck();
+      await motion.click();
       await page.locator("html[data-reduced-motion] > body").waitFor();
       assert.equal(await motion.isDisabled(), true);
+      assert.equal(await motion.getAttribute("aria-busy"), "true");
     } finally {
       failure.resolve();
     }
     await page.getByRole("alert").waitFor();
-    assert.equal(await motion.isChecked(), true);
+    assert.equal(await motion.getAttribute("aria-checked"), "true");
     await page.locator("html[data-reduced-motion] > body").waitFor({ state: "hidden" });
 
-    await motion.uncheck();
+    await motion.click();
     await peer.locator("html[data-reduced-motion] > body").waitFor();
-    const peerMotion = peer.getByRole("checkbox", { name: "Always animate" });
-    assert.equal(await peerMotion.isChecked(), false);
+    const peerMotion = peer.getByRole("switch", { name: "Always animate" });
+    assert.equal(await peerMotion.getAttribute("aria-checked"), "false");
   });
 });

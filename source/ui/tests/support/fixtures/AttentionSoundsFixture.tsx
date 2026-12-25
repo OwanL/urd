@@ -6,7 +6,7 @@ import {
 } from "../../../src/preferences/MotionPreference.ts";
 import { PreferencesClient } from "../../../src/preferences/PreferencesClient.ts";
 import { usePreferences } from "../../../src/preferences/usePreferences.ts";
-import { UiPreferenceCheckbox } from "../../../src/settings/UiPreferenceCheckbox.tsx";
+import { UiPreferenceSwitch } from "../../../src/settings/UiPreferenceSwitch.tsx";
 import { useAttentionSounds } from "../../../src/workspace/activity/useAttentionSounds.ts";
 import { useSessionEvents } from "../../../src/workspace/activity/useSessionEvents.ts";
 
@@ -72,8 +72,12 @@ function Fixture() {
   return (
     <>
       <button type="button">Use Urd</button>
-      <UiPreferenceCheckbox state={state} preference="attentionSounds" label="Sounds" />
-      <UiPreferenceCheckbox state={state} preference="alwaysAnimate" label="Always animate" />
+      <UiPreferenceSwitch
+        state={state}
+        preference="attentionSounds"
+        label="Question and completion sounds"
+      />
+      <UiPreferenceSwitch state={state} preference="alwaysAnimate" label="Always animate" />
       <button type="button" onClick={() => setTabs([])}>
         Close chat
       </button>

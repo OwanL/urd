@@ -28,7 +28,7 @@ export function WorkingDirectorySetting({
       <button
         ref={buttonRef}
         type="button"
-        class="working-directory-setting"
+        class="general-settings-row working-directory-setting"
         aria-haspopup="dialog"
         disabled={state.pending || !state.loaded}
         onClick={() => {

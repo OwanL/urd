@@ -37,6 +37,7 @@ export function LanAddress({ origin }: { origin: string }) {
         icon="qr-code"
         label={`Show QR code for ${origin}`}
         hint="Show QR code"
+        placement="beside"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(!open)}

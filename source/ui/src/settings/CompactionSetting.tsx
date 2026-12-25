@@ -1,4 +1,8 @@
-import { compactionSlider, compactionSliderPosition } from "../preferences/CompactionTrigger.ts";
+import {
+  compactionSlider,
+  compactionSliderPosition,
+  defaultCompactionTriggerTokenCount,
+} from "../preferences/CompactionTrigger.ts";
 import type { CompactionTrigger } from "../preferences/useCompactionTrigger.ts";
 import { SettingsSlider } from "./SettingsSlider.tsx";
 
@@ -9,6 +13,7 @@ export function CompactionSetting({ tokens, ...controls }: CompactionTrigger) {
   return (
     <SettingsSlider
       label="Compaction trigger"
+      description={`Default: ${describeTokens(defaultCompactionTriggerTokenCount)}. Smaller context windows may trigger compaction earlier.`}
       {...compactionSlider}
       position={compactionSliderPosition(tokens)}
       valueText={describeTokens(tokens)}

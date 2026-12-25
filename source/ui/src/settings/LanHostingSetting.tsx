@@ -10,6 +10,7 @@ import {
   type HostingStatus,
 } from "./LanHostingReconciliation.ts";
 import { LanAddress } from "./LanAddress.tsx";
+import { SettingsSwitch } from "./SettingsSwitch.tsx";
 import "./lan-hosting-setting.css";
 
 function message(error: unknown): string {
@@ -26,6 +27,8 @@ function message(error: unknown): string {
 
 export function LanHostingSetting() {
   const warningId = useId();
+  const errorId = useId();
+  const startupErrorId = useId();
   const [display, setDisplay] = useState<HostingDisplay>({ status: null, error: null });
   const { status, error } = display;
   const [pending, setPending] = useState(false);
@@ -131,30 +134,30 @@ export function LanHostingSetting() {
           <span class="lan-hosting-title">LAN sharing</span>
           <p id={warningId}>Only use on trusted networks</p>
         </div>
-        <button
-          class="lan-hosting-switch"
-          type="button"
-          role="switch"
-          aria-label="LAN sharing"
-          aria-describedby={warningId}
-          aria-checked={status?.enabled ?? false}
+        <SettingsSwitch
+          label="LAN sharing"
+          checked={status?.enabled ?? false}
+          valueLabel={status ? undefined : error ? "Unknown" : "Checking…"}
+          describedBy={[
+            warningId,
+            error ? errorId : null,
+            status?.startupError ? startupErrorId : null,
+          ]
+            .filter(Boolean)
+            .join(" ")}
           disabled={!status || pending}
-          onClick={() => void change(!status?.enabled)}
-        >
-          <span class="lan-hosting-switch-track" aria-hidden="true">
-            <span class="lan-hosting-switch-thumb" />
-          </span>
-          <span>{status ? (status.enabled ? "On" : "Off") : error ? "Unknown" : "Checking…"}</span>
-        </button>
+          busy={pending || (!status && !error)}
+          onToggle={() => void change(!status?.enabled)}
+        />
       </div>
       {pending && <p role="status">Updating…</p>}
       {error && (
-        <p class="lan-hosting-error" role="alert">
+        <p id={errorId} class="lan-hosting-error" role="alert">
           {error}
         </p>
       )}
       {status?.startupError && (
-        <p class="lan-hosting-error" role="alert">
+        <p id={startupErrorId} class="lan-hosting-error" role="alert">
           {status.startupError}
         </p>
       )}

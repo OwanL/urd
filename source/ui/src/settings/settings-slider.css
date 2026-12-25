@@ -1,9 +1,13 @@
 .settings-slider {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  grid-template-columns: 10.75em minmax(0, 1fr) max-content;
   align-items: center;
   gap: 4px 12px;
   min-width: 0;
+  min-height: 42px;
+}
+.settings-slider label {
+  font-weight: 500;
 }
 .settings-slider input {
   width: 100%;

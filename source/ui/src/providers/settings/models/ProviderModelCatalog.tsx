@@ -1,5 +1,6 @@
 import "./provider-model-catalog.css";
 import { useState } from "preact/hooks";
+import { Icon } from "../../../controls/Icon.tsx";
 import type { ProviderConnection } from "../../ProviderConnection.ts";
 import type { ProviderSettingsState } from "../useProviderSettings.ts";
 import { ProviderModelFamily } from "./ProviderModelFamily.tsx";
@@ -18,11 +19,10 @@ export function ProviderModelCatalog({
   const catalog = state.catalogs[connection.id];
   const records = state.modelSettings[connection.id];
   const drafts = state.modelDrafts[connection.id] ?? [];
-  const savedByModel = new Map(records?.map((item) => [item.modelId, item]));
-  const draftsByModel = new Map(drafts.map((item) => [item.modelId, item]));
+  const savedByModel = expanded ? new Map(records?.map((item) => [item.modelId, item])) : null;
+  const draftsByModel = expanded ? new Map(drafts.map((item) => [item.modelId, item])) : null;
   return (
-    <div class="provider-settings-group">
-      <h4>Models</h4>
+    <>
       {state.errors[`models:${connection.id}`] && (
         <p class="provider-settings-error">{state.errors[`models:${connection.id}`]}</p>
       )}
@@ -37,15 +37,20 @@ export function ProviderModelCatalog({
         <p class="provider-settings-secondary">No models available.</p>
       )}
       {catalog?.refreshedAt && catalog.models.length > 0 && (
-        <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+        <details
+          class="provider-settings-disclosure"
+          onToggle={(event) => setExpanded(event.currentTarget.open)}
+        >
           <summary>
-            {catalog.models.length} saved {catalog.models.length === 1 ? "model" : "models"}
+            <span>Models</span>
+            <span class="provider-settings-secondary">{catalog.models.length} saved</span>
+            <Icon name="chevron" />
           </summary>
           {expanded && (
             <ul class="provider-settings-models">
               {catalog.models.map((model) => {
-                const saved = savedByModel.get(model.id);
-                const draft = draftsByModel.get(model.id);
+                const saved = savedByModel?.get(model.id);
+                const draft = draftsByModel?.get(model.id);
                 const imagesProhibited = model.imagesProhibited === true;
                 const settings: ModelSettings = draft ??
                   saved ?? {
@@ -146,6 +151,6 @@ export function ProviderModelCatalog({
           )}
         </details>
       )}
-    </div>
+    </>
   );
 }

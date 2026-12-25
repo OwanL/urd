@@ -202,8 +202,7 @@
   color: var(--text-secondary);
 }
 
-.provider-settings .provider-settings-form-options,
-.provider-settings .provider-settings-advanced-content {
+.provider-settings .provider-settings-form-options {
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -215,10 +214,6 @@
   min-width: 0;
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
-}
-
-.provider-settings .provider-settings-group.provider-settings-actions {
-  display: flex;
 }
 
 .provider-settings .provider-settings-auth,

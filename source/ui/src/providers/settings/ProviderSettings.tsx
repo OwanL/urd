@@ -10,6 +10,7 @@ import { ConnectionForm } from "./connections/ConnectionForm.tsx";
 import { ProviderBucketSuggestions } from "./models/ProviderBucketSuggestions.tsx";
 import { ProviderChooser } from "./ProviderChooser.tsx";
 import { ProviderConnectionConfirmation } from "./connections/ProviderConnectionConfirmation.tsx";
+import { ProviderConnectionMenu } from "./connections/ProviderConnectionMenu.tsx";
 import { ProviderConnectionDetail } from "./connections/ProviderConnectionDetail.tsx";
 import { ProviderSettingsFeedback } from "./ProviderSettingsFeedback.tsx";
 import { ProviderSettingsOverview } from "./ProviderSettingsOverview.tsx";
@@ -222,7 +223,14 @@ export function ProviderSettings({
               {panelTitle}
             </h3>
             {connection && (
-              <p class="provider-settings-secondary">{connectionStatus(state, connection)}</p>
+              <p class="provider-settings-secondary">
+                {connectionStatus(state, connection)}
+                {connection.authentication === "apiKey" && " · API key"}
+                {connection.route === "chatGpt" && " · ChatGPT"}
+              </p>
+            )}
+            {connection && !reviewingBuckets && (
+              <ProviderConnectionMenu state={state} connection={connection} disabled={!canEdit} />
             )}
           </header>
           {storageNotice}

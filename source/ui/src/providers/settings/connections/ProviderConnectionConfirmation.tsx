@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "preact/hooks";
 import { providerLabel } from "../../ProviderLabel.ts";
 import type { ProviderSettingsState } from "../useProviderSettings.ts";
 import { confirmationText } from "../ProviderSettingsPresentation.ts";
@@ -10,6 +11,8 @@ export function ProviderConnectionConfirmation({
   incompleteSetup?: boolean;
 }) {
   const confirmation = state.confirmation;
+  const keep = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => keep.current?.focus(), []);
   if (!confirmation) return null;
   const { connection } = confirmation;
   const unavailable =
@@ -40,7 +43,7 @@ export function ProviderConnectionConfirmation({
                 : "local removal"
               : "disconnect"}
         </button>
-        <button type="button" onClick={() => state.actions.dismissConfirmation()}>
+        <button ref={keep} type="button" onClick={() => state.actions.dismissConfirmation()}>
           Keep connection
         </button>
       </div>

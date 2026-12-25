@@ -78,7 +78,7 @@ export const operationLabels: Record<ProviderSettingsOperation, string> = {
   changeBinding: "Change connection binding",
   remove: "Remove local connection",
   disconnect: "Disconnect",
-  replaceApiKey: "Replace API key",
+  replaceApiKey: "Save API key",
   beginSignIn: "Begin sign-in",
   cancelSignIn: "Cancel sign-in",
   saveModelSettings: "Save model settings",

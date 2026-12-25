@@ -1,5 +1,5 @@
 import "./provider-connection-detail.css";
-import { useState } from "preact/hooks";
+import { Icon } from "../../../controls/Icon.tsx";
 import type { ProviderConnection } from "../../ProviderConnection.ts";
 import { providerReady, signInPending } from "../../ProviderConnectionStatus.ts";
 import { authorizationLink } from "./ProviderSignInTab.ts";
@@ -26,7 +26,6 @@ export function ProviderConnectionDetail({
   inSetup: boolean;
 }) {
   const { actions } = state;
-  const [advanced, setAdvanced] = useState(false);
   const credential = state.credentials[connection.id];
   const signIn = state.signIns[connection.id];
   const pendingSignIn = !!signIn && signInPending(signIn);
@@ -35,22 +34,12 @@ export function ProviderConnectionDetail({
   const missingPlanAccess = credential?.planAccessGranted === false;
   const connected =
     !unavailable && hasCredentials && !credential.requiresSignIn && !missingPlanAccess;
-  const showDisconnect = hasCredentials || !!credential?.isDisconnecting;
   const copilot = connection.route === "gitHubCopilot";
   const oauth = copilot || connection.route === "chatGpt";
   const url = authorizationLink(signIn?.authorizationUrl ?? null);
   const signInError = copilot ? copilotSignInError(signIn?.error ?? null) : signIn?.error;
   const ready = providerReady(connection, credential) && !pendingSignIn;
   const discovery = state.discovery.get(connection.id);
-  const disconnect = (
-    <button
-      type="button"
-      disabled={disabled || unavailable}
-      onClick={() => actions.requestConfirmation("disconnect", connection)}
-    >
-      Disconnect
-    </button>
-  );
 
   return (
     <>
@@ -62,25 +51,16 @@ export function ProviderConnectionDetail({
       )}
       {!unavailable &&
         connection.authentication === "apiKey" &&
+        credentialsReady &&
         credential &&
-        (hasCredentials ? (
-          <div class="provider-settings-auth">
-            {disconnect}
-            {credentialsReady && (
-              <details class="provider-settings-details">
-                <summary>Change API key</summary>
-                <ProviderApiKeyForm state={state} connection={connection} disabled={disabled} />
-              </details>
-            )}
-          </div>
-        ) : credentialsReady ? (
+        !hasCredentials && (
           <ProviderApiKeyForm
             state={state}
             connection={connection}
             disabled={disabled}
             inSetup={inSetup}
           />
-        ) : null)}
+        )}
       {!unavailable && oauth && credential && (
         <div class="provider-settings-auth">
           {signInError && <p class="provider-settings-error">{signInError}</p>}
@@ -162,20 +142,8 @@ export function ProviderConnectionDetail({
               </button>
             )
           )}
-          {showDisconnect && disconnect}
         </div>
       )}
-      {unavailable && showDisconnect && disconnect}
-      {!unavailable &&
-        connection.authentication !== "apiKey" &&
-        !oauth &&
-        showDisconnect &&
-        disconnect}
-      {!unavailable &&
-        connection.authentication === "apiKey" &&
-        !hasCredentials &&
-        showDisconnect &&
-        disconnect}
       {discovery?.phase === "refreshing" && (
         <p role="status" class="provider-settings-secondary">
           Refreshing models…
@@ -205,47 +173,35 @@ export function ProviderConnectionDetail({
         </div>
       )}
 
-      <details
-        class="provider-settings-details provider-settings-advanced"
-        onToggle={(event) => setAdvanced(event.currentTarget.open)}
-      >
-        <summary>Advanced</summary>
-        {advanced && (
-          <div class="provider-settings-advanced-content">
-            {connection.route === "custom" && (
-              <details class="provider-settings-details">
-                <summary>Edit connection</summary>
-                <ConnectionForm
-                  state={state}
-                  connection={connection}
-                  disabled={disabled || unavailable}
-                />
-              </details>
+      {connection.route === "custom" && (
+        <details class="provider-settings-disclosure">
+          <summary>
+            <span>Edit connection</span>
+            <Icon name="chevron" />
+          </summary>
+          <ConnectionForm
+            state={state}
+            connection={connection}
+            disabled={disabled || unavailable}
+          />
+        </details>
+      )}
+      {(credential?.accountLabel || credential?.expiresAt || pendingSignIn) && (
+        <details class="provider-settings-disclosure">
+          <summary>
+            <span>Account details</span>
+            <Icon name="chevron" />
+          </summary>
+          <div class="provider-settings-secondary">
+            {credential?.accountLabel && <p>Account: {credential.accountLabel}</p>}
+            {credential?.expiresAt && (
+              <p>Credentials expire: {displayDate(credential.expiresAt)}</p>
             )}
-            <ProviderModelCatalog state={state} connection={connection} disabled={disabled} />
-            {(credential?.accountLabel || credential?.expiresAt || pendingSignIn) && (
-              <div class="provider-settings-group provider-settings-secondary">
-                {credential?.accountLabel && <p>Account: {credential.accountLabel}</p>}
-                {credential?.expiresAt && (
-                  <p>Credentials expire: {displayDate(credential.expiresAt)}</p>
-                )}
-                {pendingSignIn && <p>Sign-in expires: {displayDate(signIn.expiresAt)}</p>}
-              </div>
-            )}
-            <div class="provider-settings-group provider-settings-actions">
-              {!showDisconnect && disconnect}
-              <button
-                type="button"
-                class="provider-settings-danger"
-                disabled={disabled || unavailable}
-                onClick={() => actions.requestConfirmation("remove", connection)}
-              >
-                Remove provider
-              </button>
-            </div>
+            {pendingSignIn && <p>Sign-in expires: {displayDate(signIn.expiresAt)}</p>}
           </div>
-        )}
-      </details>
+        </details>
+      )}
+      <ProviderModelCatalog state={state} connection={connection} disabled={disabled} />
     </>
   );
 }

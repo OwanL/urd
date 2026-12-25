@@ -109,7 +109,6 @@ void test("provider settings and picker share automatic catalog discovery and al
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Back to providers" }).click();
   await page.getByRole("button", { name: "two", exact: true }).click();
-  await page.getByText("Advanced", { exact: true }).click();
   await settings.getByText("No models available.", { exact: true }).waitFor();
   assert.equal(await retryButton.count(), 0);
   assert.equal(await page.getByRole("button", { name: /load models|refresh models/i }).count(), 0);
@@ -144,8 +143,8 @@ void test("saving a context window does not turn a provider image ban into a use
   });
   await page.goto(await fixture.url());
   await page.getByRole("button", { name: "Local", exact: true }).click();
-  await page.getByText("Advanced", { exact: true }).click();
-  await page.getByText("1 saved model").click();
+  await page.getByText("1 saved", { exact: true }).waitFor();
+  await page.getByText("Models", { exact: true }).click();
   const images = page.getByRole("checkbox", { name: /Small images unavailable/ });
   assert.equal(await images.isDisabled(), true);
   assert.equal(await images.isChecked(), false);

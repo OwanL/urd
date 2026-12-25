@@ -1,6 +1,57 @@
-.provider-settings .provider-settings-advanced {
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
+.provider-settings[data-screen="detail"] {
+  gap: 6px;
+}
+
+.provider-settings[data-screen="detail"] .provider-settings-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.provider-settings-panel-heading > .tooltip-anchor {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.provider-settings-panel-heading .icon-button {
+  border-color: transparent;
+  padding: 0;
+}
+
+.provider-settings-auth:empty {
+  display: none;
+}
+
+.provider-settings-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 6px 4px;
+  margin-inline: -4px;
+  border-radius: var(--radius-6);
+  font-weight: 500;
+}
+
+.provider-settings-disclosure > summary:hover {
+  background: var(--surface-hover);
+}
+
+.provider-settings-disclosure > summary > span:first-child {
+  margin-inline-end: auto;
+}
+
+.provider-settings-disclosure > summary > .provider-settings-secondary {
+  font-weight: 400;
+}
+
+.provider-settings-disclosure > summary > .icon {
+  color: var(--text-secondary);
+  transform: rotate(-90deg);
+}
+
+.provider-settings-disclosure[open] > summary > .icon {
+  transform: none;
 }
 
 .provider-settings .provider-settings-device-code > input {

@@ -7,6 +7,7 @@ import {
   incompleteViewport,
   mountedEditorOrder,
   reusableBlockRange,
+  shareUnchangedBlocks,
   viewportCoverage,
   viewportSlice,
   type TranscriptItem,
@@ -245,6 +246,30 @@ void test("UTF-8 offsets round down to Unicode scalar boundaries for DOM ranges"
     [0, 1, 2, 5, 6, 7, 8, 10, 11].map((byte) => utf8Index(text, byte)),
     [0, 1, 1, 3, 3, 4, 4, 5, 6],
   );
+});
+
+void test("sliding windows must agree on every overlapping block and its row", () => {
+  const blocks = [item(0, 24), item(24, 48), item(48, 72), item(72, 96)];
+  const older = blocks.slice(0, 3);
+  const newer = blocks.slice(1);
+  assert.ok(shareUnchangedBlocks(older, newer));
+  assert.ok(shareUnchangedBlocks(newer, older));
+  assert.ok(shareUnchangedBlocks(blocks, blocks.slice(1, 3)));
+  assert.ok(!shareUnchangedBlocks(older, blocks.slice(3)));
+  assert.ok(!shareUnchangedBlocks(older, []));
+
+  const changed = newer[1]!;
+  newer[1] = { ...changed, block: { ...changed.block, contentStamp: "edited" } };
+  assert.ok(!shareUnchangedBlocks(older, newer));
+  newer[1] = { ...changed, last: true };
+  assert.ok(shareUnchangedBlocks(older, newer), "measured pages can reveal a clipped row end");
+  assert.equal(reusableBlockRange(older, { start: 1, end: 3 }, newer), null);
+  const updated = {
+    ...row,
+    managedImages: [{ key: "updated", width: 2, height: 2, byteLength: 64 }],
+  };
+  const revised = blocks.slice(1).map((block) => ({ ...block, row: updated }));
+  assert.ok(!shareUnchangedBlocks(older, revised));
 });
 
 void test("an offscreen version keeps the mounted slice, but changed visible content must stage", () => {

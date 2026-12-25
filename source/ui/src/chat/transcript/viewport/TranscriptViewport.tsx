@@ -46,6 +46,7 @@ import {
   transcriptItems,
   reusableBlockRange,
   sameTarget,
+  shareUnchangedBlocks,
   stageSliceMs,
   viewportCoverage,
   viewportSlice,
@@ -459,27 +460,16 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       setStaging(null);
       return;
     }
-    const point =
-      row && !destination.tail
-        ? anchorPoint(row, destination.anchor) - bounds.top - destination.offset
-        : 0;
-    const contentHeight = bounds.height;
     const cold = !committed;
-    const padding = getComputedStyle(body);
-    const paddingTop = parseFloat(padding?.paddingTop ?? "0");
-    const paddingBottom = parseFloat(padding?.paddingBottom ?? "0");
-    const { need, adjacent, deficit } = viewportCoverage({
-      range,
-      count: proposed.items.length,
-      point,
-      contentHeight,
+    const measured = { ...staging, destination };
+    const contentHeight = bounds.height;
+    const { need, adjacent, deficit, point, height } = measureCoverage(
+      measured,
+      body,
+      bounds,
+      row,
       viewportHeight,
-      tail: destination.tail,
-      hasBefore: proposed.window.hasBefore,
-      hasAfter: proposed.window.hasAfter,
-      paddingTop,
-      paddingBottom,
-    });
+    );
     if (measureTranscriptTiming)
       markTranscript("stage-measure", {
         ...range,
@@ -493,7 +483,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     const elapsed = performance.now() - sliceStart.current;
     if (need) {
       const count = range.end - range.start;
-      const height = contentHeight - paddingTop - paddingBottom;
       const previous = sample.current?.key === staging.key ? sample.current : null;
       const sameEdge = previous?.direction === need ? previous : null;
       // Initial elapsed time can include mounting the destination pane or waiting for fonts.
@@ -518,13 +507,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (adjacent) {
       onIncomplete(
         proposed.window,
-        measuredUnderfill(
-          adjacent,
-          destination,
-          range,
-          deficit,
-          contentHeight - paddingTop - paddingBottom,
-        ),
+        measuredUnderfill(adjacent, destination, range, deficit, height),
       );
       setStaging(null);
       return;
@@ -559,23 +542,25 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       }
       markTranscript("stage-promote");
       restoreFocus.current = focusPoint(scroll);
-      // Use the measured range, but keep the live host for a continuing tail. Its keyed
-      // rows can commit the new content without discarding already-visible resources.
-      const measured = { ...staging, destination };
+      // Commit the measured range into the live host when possible. Its keyed rows
+      // keep their decoded images even as paging shifts their indices.
       const keepHost =
         active &&
         committed &&
-        !loadingAdjacent &&
-        !props.seekingLatest &&
+        !spacerPosition &&
+        !measured.preferCanonical &&
         !editing?.draft &&
         !pinnedWork &&
         !tailDraftsChanged &&
         !selectedRange(committed.viewport.node) &&
-        continuesMountedTail(committed, measured);
+        compatibleHistory(committed, measured) &&
+        ((!loadingAdjacent && !props.seekingLatest && continuesMountedTail(committed, measured)) ||
+          shareUnchangedBlocks(mountedItems(committed), mountedItems(measured)));
       rememberRange(proposed.window, destination, range);
-      // A clipped tail must still fill the port if retained state laid out shorter
-      // than the stage. Keep the measured DOM until the live commit checks this.
-      const checkLiveCoverage = keepHost && (range.start > 0 || proposed.window.hasBefore);
+      // Retained state can lay out shorter than the stage. For clipped history,
+      // keep the measured DOM until the live rows cover the reading position.
+      const checkLiveCoverage =
+        keepHost && (range.start > 0 || proposed.window.hasBefore || !coversTail(measured));
       measuredFallback.current = checkLiveCoverage ? measured : null;
       setSurface(
         keepHost ? { ...measured, key: committed.key, viewport: committed.viewport } : measured,
@@ -724,15 +709,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (fallback && surface?.segment === fallback.segment) {
       measuredFallback.current = null;
       setStaging(null);
-      if (fallback.segment === committed.segment) {
-        const body = committed.viewport.node?.firstElementChild;
-        if (
-          !body ||
-          body.getBoundingClientRect().height < visibleTranscriptArea(scroll).clientHeight
-        ) {
-          setSurface(fallback);
-          return;
-        }
+      if (fallback.segment === committed.segment && !coversReadingPosition(committed, scroll)) {
+        setSurface(fallback);
+        return;
       }
     }
     const pending = appliedSurface.current?.segment.window !== committed.segment.window;
@@ -1453,6 +1432,48 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   );
 }
 
+function coversReadingPosition(surface: Surface, scroll: HTMLElement) {
+  const body = surface.viewport.node?.firstElementChild;
+  if (!body) return false;
+  const bounds = body.getBoundingClientRect();
+  const height = visibleTranscriptArea(scroll).clientHeight;
+  if (surface.destination.tail) return bounds.height >= height;
+  const row = findRow(surface.viewport.node, surface.destination.index);
+  if (!row) return false;
+  const { need, adjacent } = measureCoverage(surface, body, bounds, row, height);
+  return !need && !adjacent;
+}
+
+function measureCoverage(
+  { segment, range, destination }: Surface,
+  body: Element,
+  bounds: DOMRect,
+  row: HTMLElement | null,
+  viewportHeight: number,
+) {
+  const point =
+    row && !destination.tail
+      ? anchorPoint(row, destination.anchor) - bounds.top - destination.offset
+      : 0;
+  const contentHeight = bounds.height;
+  const padding = getComputedStyle(body);
+  const paddingTop = parseFloat(padding?.paddingTop ?? "0");
+  const paddingBottom = parseFloat(padding?.paddingBottom ?? "0");
+  const coverage = viewportCoverage({
+    range,
+    count: segment.items.length,
+    point,
+    contentHeight,
+    viewportHeight,
+    tail: destination.tail,
+    hasBefore: segment.window.hasBefore,
+    hasAfter: segment.window.hasAfter,
+    paddingTop,
+    paddingBottom,
+  });
+  return { ...coverage, point, height: contentHeight - paddingTop - paddingBottom };
+}
+
 function measuredUnderfill(
   direction: Direction,
   destination: Destination,
@@ -1563,18 +1584,28 @@ function coversTail({ range, segment }: Surface): boolean {
   return !segment.window.hasAfter && range.end === segment.items.length;
 }
 
-function continuesMountedTail(previous: Surface, next: Surface): boolean {
+function mountedItems({ segment, range }: Surface) {
+  return segment.items.slice(range.start, range.end);
+}
+
+function compatibleHistory(previous: Surface, next: Surface): boolean {
   const before = previous.segment.window;
   const after = next.segment.window;
+  return (
+    before.state.sessionId === after.state.sessionId &&
+    before.state.historyRevision === after.state.historyRevision &&
+    before.formatterVersion === after.formatterVersion &&
+    before.openWork === after.openWork
+  );
+}
+
+function continuesMountedTail(previous: Surface, next: Surface): boolean {
   if (
     !previous.destination.tail ||
     !next.destination.tail ||
     !coversTail(previous) ||
     !coversTail(next) ||
-    !sameTarget(previous.target, next.target) ||
-    before.state.sessionId !== after.state.sessionId ||
-    before.state.historyRevision !== after.state.historyRevision ||
-    before.formatterVersion !== after.formatterVersion
+    !sameTarget(previous.target, next.target)
   )
     return false;
   const tail = previous.segment.items[previous.range.end - 1]?.block;

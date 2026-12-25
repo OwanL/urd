@@ -255,12 +255,29 @@ export function viewportCoverage({
   return { need, adjacent, deficit: (need ?? adjacent) === "before" ? before : after };
 }
 
+// In two overlapping slices of the same history, one slice starts inside the other.
+export function shareUnchangedBlocks(
+  left: readonly TranscriptItem[],
+  right: readonly TranscriptItem[],
+) {
+  if (!left.length || !right.length) return false;
+  return matchesFromStart(left, right) || matchesFromStart(right, left);
+}
+
+function matchesFromStart(items: readonly TranscriptItem[], other: readonly TranscriptItem[]) {
+  const start = items.findIndex((item) => item.block.id === other[0]!.block.id);
+  if (start < 0) return false;
+  const end = Math.min(items.length, start + other.length);
+  return reusableBlockRange(items, { start, end }, other, "measured") !== null;
+}
+
 // Revalidate a mounted slice without replacing its DOM when publication changed only
 // offscreen. A separate metadata fragment can change layout without changing the slice stamp.
 export function reusableBlockRange(
   previous: readonly TranscriptItem[],
   range: BlockRange,
   next: readonly TranscriptItem[],
+  layout: "unmeasured" | "measured" = "unmeasured",
 ): BlockRange | null {
   const first = previous[range.start];
   if (!first) return next.length === 0 ? { start: 0, end: 0 } : null;
@@ -276,7 +293,9 @@ export function reusableBlockRange(
       left.block.kind !== right.block.kind ||
       left.block.contentStamp !== right.block.contentStamp ||
       left.first !== right.first ||
-      left.last !== right.last
+      // A clipped page can hide whether its last block ends a message. Only a
+      // measured replacement already accounts for that trailing status changing.
+      (left.last !== right.last && (layout === "unmeasured" || offset !== size - 1))
     )
       return null;
     if (!checkedRows.has(right.row)) {

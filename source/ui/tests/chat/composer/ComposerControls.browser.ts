@@ -148,6 +148,29 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     assert.deepEqual(await calls(), ["send", "continue", "stop", "send"]);
   });
 
+  void test("composer controls fade when locked and unlocked unless motion is reduced", async (t) => {
+    const page = await composerActions.newPage(t, { reducedMotion: "no-preference" });
+    await page.goto(await composerActions.url());
+    const controls = page.locator(".composer-selections .selector, .composer-action");
+    const fades = (working: boolean) =>
+      controls.evaluateAll((buttons, working) => {
+        window.composerFixture.update({ working });
+        return buttons.map((button) => {
+          const fade = button
+            .getAnimations()
+            .find((a) => a instanceof CSSTransition && a.transitionProperty === "opacity");
+          fade?.finish();
+          return !!fade;
+        });
+      }, working);
+    // The active Stop button must not flash when it replaces the initial one.
+    assert.deepEqual(await fades(true), [true, true, false]);
+    assert.deepEqual(await fades(false), [true, true, true]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForSelector(":root[data-reduced-motion]");
+    assert.deepEqual(await fades(true), [false, false, false]);
+  });
+
   void test("Activity aborts a stale read and can stop a nested call without stopping the session", async (t) => {
     const page = await composerActions.newPage(t);
     const oldStarted = deferred<void>();
@@ -292,6 +315,14 @@ void describe("Composer controls", { concurrency: 3 }, () => {
       }),
       ["none", "none", "none"],
     );
+    // Sending the first message locks the draft without moving keyboard focus.
+    const lockedBackground = await input.evaluate((field: HTMLTextAreaElement) => {
+      field.readOnly = true;
+      const background = getComputedStyle(field).backgroundImage;
+      field.readOnly = false;
+      return background;
+    });
+    assert.equal(lockedBackground, "none");
     assert.deepEqual(await composer.boundingBox(), before);
 
     await input.fill("one");

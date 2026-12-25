@@ -394,11 +394,8 @@ export function Workspace({
   useLayoutEffect(() => {
     if (!showingNewChat || !newChatFocusRequested.current) return;
     newChatFocusRequested.current = false;
-    if (
-      document.activeElement === newChatButton.current ||
-      document.activeElement === document.body
-    )
-      newChat.input.current?.focus({ preventScroll: true });
+    // An explicit New chat click takes priority over the tab strip's focus fallback.
+    newChat.input.current?.focus({ preventScroll: true });
   }, [showingNewChat, newChat.input]);
   const providerHealth = useProviderHealth(
     providers,

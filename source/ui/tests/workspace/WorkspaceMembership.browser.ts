@@ -9,6 +9,25 @@ import { selection } from "../support/fixtures/SessionSnapshots.ts";
 import { afterPaint } from "../support/AfterPaint.ts";
 import { chatId, startMembershipHost } from "./WorkspaceMembershipHost.ts";
 
+void test("New chat focuses the composer even when the button never takes focus", async (t) => {
+  const first = chatId(1);
+  const host = await startMembershipHost(t, [first]);
+  host.status(first, "running");
+  const { page, url } = await host.view(first);
+  await page.goto(url);
+  // The focused tab collapses into Working sessions when we leave it.
+  await page.locator(".working-tab-slot [role=tab]").focus();
+  const newChat = page.getByRole("button", { name: "New chat" });
+  const draft = page.getByRole("region", { name: "New chat" });
+  const composer = draft.getByRole("textbox", { name: "Message" });
+  await newChat.dispatchEvent("click");
+  await page.keyboard.type("Draft");
+  assert.equal(await composer.inputValue(), "Draft");
+  await newChat.click();
+  await page.keyboard.type(" text");
+  assert.equal(await composer.inputValue(), "Draft text");
+});
+
 void test(
   "workspace handoffs, membership and live questions preserve the reading view",
   { timeout: 40_000 },
@@ -574,6 +593,8 @@ void test("mobile keeps the active tab and working sessions beside the all-chats
   await active.getByText("Chat 2").waitFor();
   await newChat.tap();
   await active.waitFor({ state: "hidden" });
+  const composer = page.getByRole("textbox", { name: "Message" });
+  assert.ok(await composer.evaluate((el) => el === document.activeElement));
   await picker.tap();
   await menu.getByRole("menuitem", { name: /Pinned Chat 1/ }).tap();
   await header.getByRole("tab", { name: /Chat 1, Pinned/, selected: true }).waitFor();

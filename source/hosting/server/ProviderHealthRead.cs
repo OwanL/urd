@@ -21,7 +21,7 @@ internal static class ProviderHealthRead {
       return new ProviderStatus(connection.Id, connection.Name, health.State, health.DownSince,
           (long)health.ContinuousDownTime.TotalMilliseconds, health.NextProbeAt, health.ProbeEligible,
           health.Reason, health.HttpStatus, health.WaitingCount, health.QueuedRetryAt, health.OutagePauseAt,
-          affected, slowStreams);
+          affected, slowStreams, ProjectRetries(health.Retries, agentId => FindOwner(agentId)?.Id));
     }).ToArray());
 
     (Guid Id, string? Title)? FindOwner(Guid agentId) {
@@ -32,6 +32,13 @@ internal static class ProviderHealthRead {
       }
       return owner;
     }
+  }
+
+  internal static Retry[] ProjectRetries(IReadOnlyList<ProviderHealthRetry> retries, Func<Guid, Guid?> findOwner) {
+    if (retries.Count == 0) return [];
+    return retries.Select(retry => (Owner: findOwner(retry.AgentId), retry.Reason))
+        .Where(item => item.Owner is not null).Select(item => new Retry(item.Owner!.Value, item.Reason))
+        .Distinct().ToArray();
   }
 
   internal static SlowStream[] ProjectSlowStreams(IReadOnlyList<ProviderHealthSlowStream> streams,
@@ -48,8 +55,9 @@ internal static class ProviderHealthRead {
   private sealed record ProviderStatus(Guid Id, string Name, ProviderHealthState State, DateTimeOffset? DownSince,
       long DownForMs, DateTimeOffset? NextProbeAt, bool ProbeEligible, ProviderFailure? Reason, int? HttpStatus,
       int WaitingCount, DateTimeOffset? QueuedRetryAt, DateTimeOffset? OutagePauseAt,
-      AffectedSession[] AffectedSessions, SlowStream[] SlowStreams);
+      AffectedSession[] AffectedSessions, SlowStream[] SlowStreams, Retry[] Retries);
 
   private sealed record AffectedSession(Guid Id, string? Title, int AgentCount, bool Retrying, int? RetryAttempt);
   internal sealed record SlowStream(Guid Id, int AgentCount, DateTimeOffset PauseAt);
+  internal sealed record Retry(Guid Id, string Reason);
 }

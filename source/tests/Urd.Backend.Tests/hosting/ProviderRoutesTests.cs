@@ -198,6 +198,21 @@ public sealed class ProviderRoutesTests {
   }
 
   [Fact]
+  public void RetryReasonsBelongToTheOwningChatAndAreShownOnce() {
+    Guid primary = Guid.NewGuid(), child = Guid.NewGuid(), other = Guid.NewGuid();
+    var owners = new Dictionary<Guid, Guid?> { [primary] = primary, [child] = primary, [other] = other };
+    var projected = ProviderHealthRead.ProjectRetries([
+      new(primary, "Server error"), new(child, "Server error"), new(child, "Connection lost"),
+      new(other, "Server error"), new(Guid.NewGuid(), "Unowned")
+    ], agent => owners.GetValueOrDefault(agent));
+
+    Assert.Equal(3, projected.Length);
+    Assert.Contains(new ProviderHealthRead.Retry(primary, "Server error"), projected);
+    Assert.Contains(new ProviderHealthRead.Retry(primary, "Connection lost"), projected);
+    Assert.Contains(new ProviderHealthRead.Retry(other, "Server error"), projected);
+  }
+
+  [Fact]
   public void SlowStreamsGroupByOwningPrimaryAndUseEarliestPause() {
     Guid primary = Guid.NewGuid(), child = Guid.NewGuid(), grandchild = Guid.NewGuid(), other = Guid.NewGuid();
     DateTimeOffset early = DateTimeOffset.UtcNow, later = early.AddMinutes(1);

@@ -57,6 +57,7 @@ public sealed class ProviderOperationException : Exception {
   internal bool IsPreStreamServiceUnavailable { get; private init; }
   internal bool ModelUnavailableBeforeOutput { get; private init; }
   internal bool IsSocketConnectionLost { get; private init; }
+  internal bool IsReadTimeout { get; private init; }
   internal bool IsInvalidSocketEvent { get; private init; }
   internal ProviderDiagnostic.Cause? DiagnosticCause { get; private init; }
 
@@ -191,6 +192,12 @@ public sealed class ProviderOperationException : Exception {
     FailureKind = ProviderFailureKind.Uncertain
   };
 
+  internal ProviderOperationException AfterHttpsRetry(ProviderDiagnostic initial) => new(Failure,
+      BoundAndRedact($"{initial.RetryReason()}. HTTPS retry failed: {Message}", null), Reason) {
+    DiagnosticCause = DiagnosticCause,
+    FailureKind = FailureKind
+  };
+
   internal static ProviderOperationException SocketRejected() =>
       new(ProviderFailure.ProviderUnavailable, "The provider rejected WebSocket continuation.") {
         FailureKind = ProviderFailureKind.SocketRejected
@@ -211,6 +218,7 @@ public sealed class ProviderOperationException : Exception {
 
   internal static ProviderOperationException Timeout(string reason, bool cleanupFailed = false) =>
       new(ProviderFailure.ProviderUnavailable, reason) {
+        IsReadTimeout = true,
         FailureKind = cleanupFailed ? ProviderFailureKind.Permanent : ProviderFailureKind.Transient
       };
 

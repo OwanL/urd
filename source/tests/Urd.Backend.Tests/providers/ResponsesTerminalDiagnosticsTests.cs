@@ -168,17 +168,19 @@ public sealed class ResponsesTerminalDiagnosticsTests {
   [InlineData("websocket_connection_limit_reached", false, true)]
   [InlineData("websocket_connection_limit_reached", true, false)]
   [InlineData("invalid_request_error", false, false)]
-  public async Task OnlyExplicitSocketRejectionsBeforeCreationAllowFullReplay(string code, bool started, bool fallback) {
+  public async Task OnlyExplicitSocketRejectionsBeforeCreationCountAsRejectedRequests(string code, bool started, bool fallback) {
     string rejection = $$$"""{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"{{{code}}}","message":"Rejected."}}""";
-    var (error, _, _) = await SocketFailure(started ? [Created, rejection] : [rejection]);
+    var (error, diagnostic, _) = await SocketFailure(started ? [Created, rejection] : [rejection]);
     Assert.Equal(fallback ? ProviderFailureKind.SocketRejected : ProviderFailureKind.Permanent, error.FailureKind);
+    if (fallback)
+      Assert.Equal("WebSocket connection limit reached", diagnostic.RetryReason());
   }
 
   [Theory]
   [InlineData("server_error", false)]
   [InlineData("server_error", true)]
   [InlineData("overloaded_error", true)]
-  public async Task TransientSocketErrorsAreNotAuthorizationToRepeatASend(string code, bool created) {
+  public async Task TransientSocketErrorsRemainUncertainWithoutAManagerToRetry(string code, bool created) {
     string terminal = $$$"""{"type":"error","code":"{{{code}}}","message":"Failed."}""";
     var (error, diagnostic, _) = await SocketFailure(created ? [Created, terminal] : [terminal]);
     Assert.Equal(ProviderFailureKind.Uncertain, error.FailureKind);

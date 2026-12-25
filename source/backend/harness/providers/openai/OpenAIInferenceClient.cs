@@ -25,7 +25,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
   internal async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(ProviderState state,
       IEnumerable<ChatMessage> messages, ChatOptions options,
       [EnumeratorCancellation] CancellationToken cancellationToken, PromptCacheCapture? promptCache = null,
-      TimeProvider? clock = null, Action<SocketLoss>? reportSocketLoss = null, Guid? usageId = null,
+      TimeProvider? clock = null, Action<ProviderDiagnostic>? planHttpsRetry = null, Guid? usageId = null,
       Action<DateTimeOffset?>? onSlowStream = null) {
     bool chatGpt = state.Connection.Route == ProviderRoute.ChatGpt;
     using var transportStop = chatGpt && readTimeout is null
@@ -52,9 +52,10 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         string stage = failure.FailureKind switch {
           ProviderFailureKind.TransportStalled => "stream-transport-timeout",
           ProviderFailureKind.Stalled => "stream-idle-timeout",
+          _ when failure.IsReadTimeout => $"{progress.Stage}-timeout",
           _ => progress.Stage
         };
-        ProviderDiagnostic? diagnostic = diagnose is null ? null : CreateDiagnostic(state.Connection, sessionId,
+        ProviderDiagnostic? diagnostic = diagnose is null && planHttpsRetry is null ? null : CreateDiagnostic(state.Connection, sessionId,
             progress.Transport, stage, failure.Failure, failure.DiagnosticCause, progress);
         if (diagnostic is not null && (failure.HitOutputLimit || failure.ArgumentRejection is not null)) {
           diagnostic = diagnostic with {
@@ -64,26 +65,22 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         }
         if (diagnostic is not null && failure.FailureKind is ProviderFailureKind.Stalled or ProviderFailureKind.TransportStalled)
           diagnostic = diagnostic with { HttpStatus = progress.HttpStatus, StreamActivity = progress.ReadActivity() };
-        if (progress.Socket is { } socket) {
-          // An empty stream, failed send or timeout doesn't prove the request wasn't processed.
-          // Only a validated rejection or loss before SendAsync permits automatic fallback.
-          if (socket.SendStarted && (failure.FailureKind == ProviderFailureKind.Transient || failure.IsInvalidSocketEvent)) {
+        // A dropped reply can still have consumed usage. Keep that classification separate
+        // from permission to replace the request once, after the consumer retracts output.
+        bool sent = progress.Socket?.SendStarted == true || progress.IsHttpsFallback;
+        bool uncertain = sent && !failure.IsRetryableRateLimit && (failure.IsInvalidSocketEvent ||
+            failure.FailureKind is ProviderFailureKind.Transient or ProviderFailureKind.TransportStalled);
+        if (planHttpsRetry is not null && CanRetryOverHttps(progress, failure, uncertain)) {
+          socketRun?.UseHttps();
+          planHttpsRetry(diagnostic!);
+        } else {
+          if (uncertain && progress.Socket is { } socket) {
             socket.ScheduleHttpFallback(state);
-            if (diagnostic is not null) Report(diagnostic with { Recovery = ProviderRecovery.SkippedAfterSend });
-            throw failure.UncertainOutcome();
+            if (diagnostic is not null) diagnostic = diagnostic with { Recovery = ProviderRecovery.SkippedAfterSend };
           }
-          if (reportSocketLoss is not null && (failure.FailureKind == ProviderFailureKind.SocketRejected ||
-              failure.IsSocketConnectionLost && !socket.SendStarted)) {
-            reportSocketLoss(new(socket, diagnostic));
-            throw;
-          }
+          if (diagnostic is not null) Report(diagnostic);
         }
-        if (diagnostic is not null) Report(diagnostic);
-        // A safe switch to HTTPS doesn't make the POST safe to replay. A pre-stream
-        // 429 rejects the request; a gateway error or a lost reply proves no such thing.
-        if (progress.IsHttpsFallback && !failure.IsRetryableRateLimit &&
-            failure.FailureKind is ProviderFailureKind.Transient or ProviderFailureKind.TransportStalled)
-          throw failure.UncertainOutcome();
+        if (uncertain) throw failure.UncertainOutcome();
         throw;
       }
       yield return stream.Current;
@@ -102,7 +99,14 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
     }
   }
 
-  internal readonly record struct SocketLoss(ResponsesSocketRun Run, ProviderDiagnostic? Diagnostic);
+  private static bool CanRetryOverHttps(InferenceStreamProgress progress, ProviderOperationException failure, bool uncertain) {
+    if (failure.FailureKind is ProviderFailureKind.SocketRejected or ProviderFailureKind.Stalled or ProviderFailureKind.TransportStalled)
+      return true;
+    if (!uncertain) return progress.Socket is { SendStarted: false } && failure.IsSocketConnectionLost;
+    // Protocol, policy and application-specific closes aren't evidence of a temporary outage.
+    return !failure.IsInvalidSocketEvent && failure.DiagnosticCause?.WebSocketCloseStatus is
+        null or 1000 or 1001 or 1005 or 1006 or 1011 or 1012 or 1013 or 1014;
+  }
 
   private static ProviderDiagnostic CreateDiagnostic(ProviderConnection connection, Guid? sessionId, string transport,
       string stage, ProviderFailure? failure, ProviderDiagnostic.Cause? cause, InferenceStreamProgress? progress = null) =>
@@ -226,8 +230,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
               throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: state.Credentials);
             }
             if (guard.ResponseFailure is { } rejection) {
-              if (diagnose is not null)
-                progress.StreamFailure = new(rejection.DiagnosticCode, rejection.Exception.FailureKind, null);
+              progress.StreamFailure = new(rejection.DiagnosticCode, rejection.Exception.FailureKind, null);
               do {
                 if (ProviderTokenUsage.Read(stream.Current.RawRepresentation) is { } counts)
                   yield return UsageUpdate(stream.Current, counts, chat.Finished);

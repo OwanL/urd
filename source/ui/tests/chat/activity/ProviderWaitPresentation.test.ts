@@ -119,6 +119,41 @@ void test("provider wait rows show retry attempt, countdown and impending pause 
   );
 });
 
+void test("provider retries show only for the owning chat and remain independent of pauses", () => {
+  const retrying = provider({
+    name: "OpenAI",
+    state: "healthy",
+    retries: [
+      { id: sessionId, reason: "WebSocket closed: service restart (1012)" },
+      { id: sessionId, reason: "Server error" },
+      { id: "another-session", reason: "Server error" },
+    ],
+  });
+
+  assert.deepEqual(providerWaitRows([retrying], sessionId, now), [
+    {
+      id: `provider-1/retry/${sessionId}/0`,
+      lead: "OpenAI: WebSocket closed: service restart (1012).",
+      timing: "Retrying over HTTPS.",
+      announcement: "Retrying over HTTPS.",
+      pause: null,
+    },
+    {
+      id: `provider-1/retry/${sessionId}/1`,
+      lead: "OpenAI: Server error.",
+      timing: "Retrying over HTTPS.",
+      announcement: "Retrying over HTTPS.",
+      pause: null,
+    },
+  ]);
+  assert.deepEqual(providerWaitRows([retrying], "unrelated-session", now), []);
+  assert.deepEqual(
+    providerWaitRows([retrying], sessionId, now, false).map(({ id }) => id),
+    [`provider-1/retry/${sessionId}/0`, `provider-1/retry/${sessionId}/1`],
+    "retry rows remain independent of slow-stream visibility",
+  );
+});
+
 void test("slow-stream warnings are session-specific and coexist with provider waits", () => {
   const slow = provider({
     state: "healthy",
@@ -138,7 +173,7 @@ void test("slow-stream warnings are session-specific and coexist with provider w
     lead: "Waiting on Local model.",
     timing: "No model progress for at least 2 minutes (2 agents).",
     announcement: "No model progress for at least 2 minutes (2 agents).",
-    pause: `Will pause at ${clock("2026-11-27T04:10:00.000Z")} if this continues.`,
+    pause: `Timeout at ${clock("2026-11-27T04:10:00.000Z")} if this continues.`,
   });
   assert.equal(rows[1]?.timing.includes("retry"), false);
   const pausedRows = providerWaitRows([slow], sessionId, now, false);

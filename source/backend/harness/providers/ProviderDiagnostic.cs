@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text.Json.Serialization;
@@ -31,6 +32,29 @@ public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, 
   internal ProviderArgumentRejection? ArgumentRejection { get; init; }
   public Guid? RecoveryId { get; init; }
   public ProviderRecovery? Recovery { get; init; }
+
+  // Display only classified facts, never a close description or raw provider message.
+  internal string RetryReason() => this switch {
+    { WebSocketCloseStatus: 1012 } => "WebSocket closed: service restart (1012)",
+    { WebSocketCloseStatus: { } code } => string.Create(CultureInfo.InvariantCulture, $"WebSocket closed (code {code})"),
+    { WebSocketReceiveFailure: "PeerClosed" } => "WebSocket closed",
+    { WebSocketReceiveFailure: "TransportRead" } => "WebSocket read failed",
+    { StreamFailure.Code: ProviderStreamTerminalErrorCode.ServerError } => "Server error",
+    { StreamFailure.Code: ProviderStreamTerminalErrorCode.OverloadedError } => "Server overloaded",
+    { StreamFailure.Code: ProviderStreamTerminalErrorCode.ApiError } => "API error",
+    { Failure: ProviderFailure.RateLimited } => "Rate limited",
+    { StreamFailure.Code: ProviderStreamTerminalErrorCode.PreviousResponseNotFound } => "Previous response not found",
+    { StreamFailure.Code: ProviderStreamTerminalErrorCode.WebSocketConnectionLimitReached } => "WebSocket connection limit reached",
+    { HttpStatus: >= 400 } => string.Create(CultureInfo.InvariantCulture, $"HTTP {HttpStatus}"),
+    { Stage: "response-headers-timeout" } => "Timed out waiting for response headers",
+    { Stage: "first-stream-event-timeout" } => "Timed out waiting for the first response event",
+    { Stage: "stream-timeout" } => "Stream timed out",
+    { Stage: "stream-transport-timeout" } => "No response data for 45 seconds",
+    { Stage: "stream-idle-timeout" } => "No model progress for 10 minutes",
+    { Failure: ProviderFailure.IncompleteResponse } => "Stream ended before completion",
+    { Transport: "websocket" } => "WebSocket connection lost",
+    _ => "HTTPS connection lost"
+  };
 
   internal sealed record Cause(int? HttpStatus, string? ExceptionType, string? HttpRequestError,
       string? SocketError, string? WebSocketError, string? WebSocketReceiveFailure, int? WebSocketCloseStatus);

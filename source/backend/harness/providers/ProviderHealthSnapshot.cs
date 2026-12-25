@@ -9,6 +9,7 @@ public sealed record ProviderHealthSnapshot(ProviderHealthState State, DateTimeO
   internal DateTimeOffset? OutagePauseAt { get; init; }
   internal IReadOnlyList<ProviderHealthWait> Waiters { get; init; } = [];
   internal IReadOnlyList<ProviderHealthSlowStream> SlowStreams { get; init; } = [];
+  internal IReadOnlyList<ProviderHealthRetry> Retries { get; init; } = [];
 
   internal static ProviderHealthSnapshot Empty { get; } = new(ProviderHealthState.Healthy, null, null, null, null,
       null, 0, System.Collections.Immutable.ImmutableDictionary<Guid, int>.Empty);
@@ -19,6 +20,9 @@ internal readonly record struct ProviderHealthWait(Guid AgentId, int? RetryAttem
 
 // A slow inference stream is owned by an admitted attempt, not its agent.
 internal readonly record struct ProviderHealthSlowStream(Guid AgentId, DateTimeOffset PauseAt);
+
+// A running HTTPS retry, distinct from a request queued for admission.
+internal readonly record struct ProviderHealthRetry(Guid AgentId, string Reason);
 
 // Recovering still limits admissions; only Down requires a probe.
 public enum ProviderHealthState { Healthy, Down, Recovering }

@@ -37,6 +37,7 @@ export function providerWaitRows(
     const slowStream = includeSlowStreams
       ? provider.slowStreams?.find(({ id }) => id === sessionId)
       : undefined;
+    const retries = provider.retries?.filter(({ id }) => id === sessionId) ?? [];
     const rows = [];
     if (session) {
       const reason =
@@ -69,6 +70,16 @@ export function providerWaitRows(
         pause,
       });
     }
+    for (const [index, retry] of retries.entries()) {
+      const retrying = "Retrying over HTTPS.";
+      rows.push({
+        id: `${provider.id}/retry/${retry.id}/${index}`,
+        lead: `${provider.name}: ${retry.reason}.`,
+        timing: retrying,
+        announcement: retrying,
+        pause: null,
+      });
+    }
     if (slowStream) {
       const progress = `No model progress for at least 2 minutes (${agentCountLabel(slowStream.agentCount)}).`;
       const pauseDeadline = Date.parse(slowStream.pauseAt);
@@ -78,7 +89,7 @@ export function providerWaitRows(
         lead: `Waiting on ${provider.name}.`,
         timing: progress,
         announcement: progress,
-        pause: pauseTime ? `Will pause at ${pauseTime} if this continues.` : null,
+        pause: pauseTime ? `Timeout at ${pauseTime} if this continues.` : null,
       });
     }
     return rows;

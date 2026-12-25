@@ -2,6 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { ProviderClient } from "./ProviderClient.ts";
 import {
   noProviderHealth,
+  providerHealthHasActiveIncidents,
   providerHealthNeedsPolling,
   type ProviderHealth,
 } from "./ProviderHealth.ts";
@@ -26,13 +27,10 @@ export function useProviderHealth(
       try {
         const next = await client.getHealth(controller.signal);
         if (controller.signal.aborted) return;
-        const active = next.some(
-          ({ state, waitingCount, slowStreams }) =>
-            state === "down" || waitingCount > 0 || (slowStreams?.length ?? 0) > 0,
-        );
+        const active = providerHealthHasActiveIncidents(next);
         const current = active ? next : noProviderHealth;
         setHealth(current);
-        // Older hosts lack hints; slow-stream entry and exit hints replace their polling.
+        // Older hosts lack hints; incident entry and exit hints replace their polling.
         if (!providerHealthNeedsPolling(current, healthRevision !== null)) return;
       } catch {
         // A failed read cannot confirm recovery. Keep the last observation and retry.

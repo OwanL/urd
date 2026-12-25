@@ -72,8 +72,7 @@ refreshing with a saved background result after safe retraction rather than rese
   permanent; context-length errors retain the existing compaction path. Quota and billing errors
   pause the affected request rather than retrying or tripping provider health.
 - Retry transient failures, including after HTTP stream output, as a whole request on the same model.
-  An unknown outcome on a WebSocket or its HTTPS fallback is not a transient rejection;
-  pause instead.
+  For a lost Responses reply, limit automatic recovery to one full-input HTTPS retry.
   Discard the failed turn's partial output from model history and the visible transcript before
   retrying; do not execute its tool calls. Only a positively completed response can authorize
   tools. Retrying inference may duplicate provider work or charges, but never replays tool effects.
@@ -109,7 +108,9 @@ refreshing with a saved background result after safe retraction rather than rese
 - `ProviderManager.ReadHealth(connectionId)` reports state, down-since (retained through recovery),
   last useful wire progress or completed reply, a scheduled future probe time or `ProbeEligible`, classified
   reason and optional HTTP status, total waiting requests and counts by attributed agent/session ID.
-  Health contains no provider error text and is not persisted. The browser reads a grouped view over HTTP.
+  Admitted HTTPS retries report a classified cause to the owning chat only for the life of
+  the attempt. Health contains no provider error text and is not persisted. The browser reads
+  a grouped view over HTTP.
 
 ### Provider pause and subagent start fallback
 
@@ -130,27 +131,26 @@ refreshing with a saved background result after safe retraction rather than rese
   before response creation can use full-input HTTPS. Keep the fallback attempt on the same
   credential version as the rejected socket request. A refresh between attempts ends that
   recovery; a new request can open a fresh socket.
-  Once sending begins, a lost connection or timeout is uncertain even without a first event:
-  retract, account and pause, without automatic replay or a shared health penalty. This also
-  applies to fallback HTTPS, including 5xx responses. A confirmed pre-stream HTTP 429 is a
-  rejection, not a lost reply. A matching manual retry uses full input. See [transport details](../features/providers.md).
+  After sending, a lost connection, transient server error or transport timeout can mean
+  unknown usage. Account and retract before one HTTPS retry, without penalizing shared health.
+  The same bound applies to a request that starts on fallback HTTPS. Protocol violations,
+  mismatched IDs and exhausted retries end the affected turn with the error, not a provider
+  pause. A confirmed pre-stream HTTP 429 is a rejection, not a lost reply. See [transport details](../features/providers.md).
 - ChatGPT keeps the two-minute limit for headers and the first decoded update. A socket
   checks transport liveness with ping/pong. After the first update, each HTTP read times
   out after 45 seconds without bytes. SSE comments reset this read timeout, but do not count
-  as model progress or extend the separate ten-minute no-model-progress deadline. A first
-  missing-byte timeout after streaming starts on non-fallback HTTPS is retried once, only
-  after cleanup and retraction of provisional output. If the retried stream also goes silent,
-  pause the request without a shared provider-health penalty. Ten minutes without model
-  progress pauses the request without replay. Exclude local processing time. Repeated status
-  updates and activity in other sessions cannot renew the model wait. Continue retries the
-  saved request. Other routes retain their existing read timeouts.
+  as model progress or extend the separate ten-minute no-model-progress deadline. Either
+  timeout uses the same one HTTPS retry as a dropped reply, after cleanup and retraction.
+  A timeout on the replacement ends the turn without a shared provider-health penalty.
+  Exclude local processing time. Repeated status updates and activity in other sessions
+  cannot renew the model wait. Other routes retain their existing read timeouts.
 - After two minutes of ChatGPT model inactivity, a timer on a pending WebSocket read or
   the next HTTPS body read marks the admitted attempt as slow. The warning and projected
-  pause time belong to that attempt, not the connection's admission queue. Later reads
+  timeout belong to that attempt, not the connection's admission queue. Later reads
   update the projected time to account for local work between SDK reads without repeating
   the warning. New model progress, attempt completion or binding invalidation clears the
-  warning. Only a real pause creates a durable checkpoint; keep `streamTimeout` separate
-  from the broader `outage` reason so the cause survives restart.
+  warning. Automatic retries do not create a durable pause checkpoint. Existing saved
+  pauses retain their `streamTimeout` cause and can still be resumed.
 - Quota or billing pause comes from the classified inference failure, after retracting provisional
   output and draining the attempt. Neither passage of time nor recovered provider health resumes a
   paused request. Resuming uses the saved model and normal provider admission; it can pause again.

@@ -7,7 +7,8 @@ public enum ProviderStreamTerminalCorrelation { Matched, Missing, Mismatch, NotA
 public enum ProviderStreamTerminalStatus { Missing, Malformed, Completed, Incomplete, Failed, InProgress, Queued, Cancelled, Other }
 public enum ProviderStreamTerminalErrorShape { Missing, Null, ErrorObject, SiblingFields, Other }
 public enum ProviderStreamTerminalErrorCode {
-  Missing, Malformed, ServerError, RateLimitExceeded, InvalidRequestError, Other, OverloadedError, ApiError, ContextLengthExceeded
+  Missing, Malformed, ServerError, RateLimitExceeded, InvalidRequestError, Other, OverloadedError, ApiError, ContextLengthExceeded,
+  PreviousResponseNotFound, WebSocketConnectionLimitReached
 }
 
 // Contains only bounded categories; never retain provider strings or identifiers.
@@ -106,6 +107,8 @@ internal static class ResponsesTerminalObservation {
     "overloaded_error" => ProviderStreamTerminalErrorCode.OverloadedError,
     "api_error" => ProviderStreamTerminalErrorCode.ApiError,
     "context_length_exceeded" => ProviderStreamTerminalErrorCode.ContextLengthExceeded,
+    "previous_response_not_found" => ProviderStreamTerminalErrorCode.PreviousResponseNotFound,
+    "websocket_connection_limit_reached" => ProviderStreamTerminalErrorCode.WebSocketConnectionLimitReached,
     _ => ProviderStreamTerminalErrorCode.Other
   };
 }

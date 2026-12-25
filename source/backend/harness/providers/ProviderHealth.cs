@@ -13,6 +13,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
   private readonly LinkedList<Waiter> waiting = [];
   private Dictionary<Guid, int>? waitingByAgent;
   private Dictionary<Attempt, DateTimeOffset>? slowStreams;
+  private Dictionary<Attempt, ProviderHealthRetry>? retries;
   private long? lastProgress, firstFailure;
   private ProviderHealthState state;
   private (ProviderFailure Reason, int? HttpStatus)? lastFailure;
@@ -39,6 +40,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
         OutagePauseAt = waiting.Count != 0 && OutageDelay(now) is { } delay ? AtUtc(delay) : null,
         Waiters = waiting.Where(waiter => waiter.AgentId is not null)
             .Select(waiter => new ProviderHealthWait(waiter.AgentId!.Value, waiter.RetryAttempt)).ToImmutableArray(),
+        Retries = retries?.Values.ToArray() ?? [],
         SlowStreams = slowStreams?.Select(item =>
             new ProviderHealthSlowStream(item.Key.AgentId!.Value, item.Value)).ToArray() ?? []
       };
@@ -92,8 +94,9 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
     bool notify;
     lock (gate) {
       invalidated = true;
-      notify = slowStreams is { Count: > 0 };
+      notify = slowStreams is not null || retries is not null;
       slowStreams = null;
+      retries = null;
       while (waiting.First is { } node) {
         Remove(node.Value);
         node.Value.Changed.TrySetResult();
@@ -155,6 +158,15 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
     probeInFlight |= probe;
     inFlight++;
     return new(this, probe, state == ProviderHealthState.Recovering ? recoveryStage : null, agentId);
+  }
+
+  private void ReportRetry(Attempt attempt, string reason) {
+    if (attempt.AgentId is not { } agentId) return;
+    lock (gate) {
+      if (invalidated || attempt.IsFinished) return;
+      (retries ??= [])[attempt] = new(agentId, reason);
+    }
+    onAttention?.Invoke();
   }
 
   private void SetSlowStream(Attempt attempt, DateTimeOffset? pauseAt) {
@@ -255,7 +267,10 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
     lock (gate) {
       inFlight--;
       if (invalidated) return;
-      notify = slowStreams?.Remove(attempt) == true;
+      notify = retries?.Remove(attempt) == true;
+      if (retries?.Count == 0)
+        retries = null;
+      notify |= slowStreams?.Remove(attempt) == true;
       if (slowStreams?.Count == 0)
         slowStreams = null;
       long now = clock.GetTimestamp();
@@ -463,6 +478,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Ac
 
     internal void RecordProgress() => health.RecordProgress();
     internal void SetSlowStream(DateTimeOffset? pauseAt) => health.SetSlowStream(this, pauseAt);
+    internal void ReportRetry(string reason) => health.ReportRetry(this, reason);
 
     internal void Succeed() => Finish(succeeded: true, null);
     internal void Fail(ProviderOperationException failure) => Finish(succeeded: false, failure);

@@ -338,7 +338,7 @@ public sealed class ProviderSessionExecutionTests {
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
-  public async Task ChatGptWaitsForBufferedOutputAndPausesOnlyTheStalledRequest(bool stall) {
+  public async Task ChatGptWaitsForBufferedOutputAndRetriesOnlyAfterTheDeadline(bool stall) {
     using var database = new TemporaryDatabase();
     using var identity = new FakeOpenAIIdentity();
     using var store = TestProfileSecrets.Open(database.Path);
@@ -354,11 +354,9 @@ public sealed class ProviderSessionExecutionTests {
         await release.Task.WaitAsync(cancellation);
       }
     };
-    using var resumed = new LoopSocket([stream]);
-    int handshakes = 0;
     List<ProviderDiagnostic> diagnostics = [];
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
-        connectSocket: (_, _, _) => Task.FromResult<WebSocket>(++handshakes == 1 ? slow : resumed),
+        connectSocket: (_, _, _) => Task.FromResult<WebSocket>(slow),
         diagnose: diagnostics.Add, readClock: clock);
     ProviderConnection connection = await SignInChatGptAsync(manager, identity);
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
@@ -377,30 +375,24 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Equal("websocket", warning.Transport);
       Assert.Equal(120_000, warning.StreamActivity?.ModelIdleMs);
       Assert.Single(manager.ReadHealth(connection.Id).SlowStreams);
-      if (stall) {
-        var paused = Signal();
-        using var subscription = await session.SubscribeAsync(change => {
-          if (change.Status == "paused")
-            paused.TrySetResult();
-        }, watched: true);
-        clock.Advance(TimeSpan.FromMinutes(8));
-        await paused.Task.WaitAsync(TestTimeout);
-        Assert.Equal(new SessionPause(PauseReason.Outage, connection.Id, connection.Name, 1, StreamTimeout.Model),
-            Assert.Single((await session.ReadSnapshotAsync()).Pauses!));
-        Assert.Equal(1, handshakes);
-        Assert.True(slow.Disposed);
-        Assert.Equal(ProviderHealthState.Healthy, manager.ReadHealth(connection.Id).State);
-        var resume = new ContinuationSubmission(Guid.NewGuid(), 0, execution, selection, ResumePaused: true);
-        Assert.NotNull(await session.ContinueAsync(resume));
-      } else {
-        release.SetResult();
-      }
-      await AssertExecutionOutcomeAsync(session, execution, ExecutionOutcome.Completed);
-      Assert.Equal(stall ? 2 : 1, handshakes);
-      Assert.Empty(manager.ReadHealth(connection.Id).SlowStreams);
-      Assert.Equal(stall ? "stream-idle-timeout" : "stream-progress-resumed", diagnostics[^1].Stage);
-      Assert.Equal(0, clock.PendingTimers);
       Assert.Empty(transport.Requests);
+      if (stall)
+        clock.Advance(TimeSpan.FromMinutes(8));
+      else
+        release.SetResult();
+      await AssertExecutionOutcomeAsync(session, execution, ExecutionOutcome.Completed);
+      Assert.Single(slow.Requests);
+      Assert.Equal(stall ? 1 : 0, transport.Requests.Count);
+      if (stall) {
+        Assert.Equal("No model progress for 10 minutes", diagnostics[1].RetryReason());
+        Assert.Equal(ProviderRecovery.HttpsRetrySucceeded, diagnostics[^1].Recovery);
+      } else {
+        Assert.Equal("stream-progress-resumed", diagnostics[^1].Stage);
+      }
+      Assert.Equal(ProviderHealthState.Healthy, manager.ReadHealth(connection.Id).State);
+      Assert.Empty(manager.ReadHealth(connection.Id).SlowStreams);
+      Assert.Empty(manager.ReadHealth(connection.Id).Retries);
+      Assert.Equal(0, clock.PendingTimers);
     } finally {
       release.TrySetResult();
       await session.StopAcceptingUserMessagesAsync();
@@ -419,7 +411,9 @@ public sealed class ProviderSessionExecutionTests {
     using var store = TestProfileSecrets.Open(database.Path);
     string partial = ProviderModelStreams.Responses(terminal: null, text: "discard", itemDone: false);
     using var first = new ScriptedOpenAIHandler(partial) { HoldAtEnd = true };
-    using var retry = new ScriptedOpenAIHandler(readyAt == "pause" ? partial : "") { HoldAtEnd = true };
+    using var retry = readyAt == "pause"
+        ? new ScriptedOpenAIHandler("""{"error":{"code":"insufficient_quota"}}""", "application/json", System.Net.HttpStatusCode.TooManyRequests)
+        : new ScriptedOpenAIHandler("") { HoldAtEnd = true };
     using var transport = new ChatGptLoopTransport(identity, first, retry);
     var clock = new ManualProviderClock();
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
@@ -447,11 +441,11 @@ public sealed class ProviderSessionExecutionTests {
       await first.ReachedEnd.Task.WaitAsync(TestTimeout);
       clock.Advance(TimeSpan.FromSeconds(45));
       if (readyAt != "retraction") {
-        await retry.ReachedEnd.Task.WaitAsync(TestTimeout);
         if (readyAt == "pause") {
-          clock.Advance(TimeSpan.FromSeconds(45));
           await paused.Task.WaitAsync(TestTimeout);
           Assert.False(activity.WaitingForResponse);
+        } else {
+          await retry.ReachedEnd.Task.WaitAsync(TestTimeout);
         }
         ready.SetResult();
         resume.SetResult();
@@ -523,7 +517,7 @@ public sealed class ProviderSessionExecutionTests {
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
-  public async Task SilentChatGptHttpsStreamRetriesOnceThenPausesOnlyThatRequest(bool silentAgain) {
+  public async Task SilentChatGptHttpsStreamRetriesOnceThenEndsTheTurn(bool silentAgain) {
     using var database = new TemporaryDatabase();
     using var identity = new FakeOpenAIIdentity();
     using var store = TestProfileSecrets.Open(database.Path);
@@ -546,14 +540,11 @@ public sealed class ProviderSessionExecutionTests {
       clock.Advance(TimeSpan.FromSeconds(45));
       if (silentAgain) {
         await second.ReachedEnd.Task.WaitAsync(TestTimeout);
-        var paused = Signal();
-        using var subscription = await session.SubscribeAsync(change => {
-          if (change.Status == "paused") paused.TrySetResult();
-        }, watched: true);
+        Assert.Equal(new ProviderHealthRetry(session.Id, "No response data for 45 seconds"),
+            Assert.Single(manager.ReadHealth(connection.Id).Retries));
         clock.Advance(TimeSpan.FromSeconds(45));
-        await paused.Task.WaitAsync(TestTimeout);
-        Assert.Equal(new SessionPause(PauseReason.Outage, connection.Id, connection.Name, 1, StreamTimeout.Transport),
-            Assert.Single((await session.ReadSnapshotAsync()).Pauses!));
+        await AssertExecutionOutcomeAsync(session, execution, ExecutionOutcome.Failed);
+        Assert.Null((await session.ReadSnapshotAsync()).Pauses);
         Assert.Empty(StoredLlmResponses.Read(database));
       } else {
         await AssertExecutionOutcomeAsync(session, execution, ExecutionOutcome.Completed);
@@ -563,7 +554,11 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Equal(transport.Requests[0].Body, transport.Requests[1].Body);
       Assert.Equal(1, first.StreamDisposals);
       Assert.Equal(1, second.StreamDisposals);
-      Assert.Equal(silentAgain ? 2 : 1, diagnostics.Count);
+      Assert.Empty(manager.ReadHealth(connection.Id).Retries);
+      Assert.Equal(silentAgain ? 3 : 2, diagnostics.Count);
+      Assert.Equal(ProviderRecovery.RetryingOnHttps, diagnostics[0].Recovery);
+      Assert.Equal(silentAgain ? ProviderRecovery.HttpsRetryFailed : ProviderRecovery.HttpsRetrySucceeded, diagnostics[^1].Recovery);
+      Assert.Equal(diagnostics[0].RecoveryId, diagnostics[^1].RecoveryId);
       var usage = store.Usage.Read(session.Id, null, null).Recent;
       Assert.All(diagnostics, item => {
         Assert.Equal("stream-transport-timeout", item.Stage);
@@ -588,14 +583,16 @@ public sealed class ProviderSessionExecutionTests {
       data: {"type":"error","status":400,"error":{"type":"invalid_request_error","code":"websocket_connection_limit_reached"}}
       """;
 
-  [Fact]
-  public async Task SocketRecoveryCannotSwitchCredentialsBetweenAttempts() {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task SocketRecoveryCannotSwitchCredentialsBetweenAttempts(bool lostReply) {
     using var database = new TemporaryDatabase();
     using var identity = new FakeOpenAIIdentity();
     using var store = TestProfileSecrets.Open(database.Path);
     using var https = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
     using var transport = new ChatGptLoopTransport(identity, https);
-    using var first = new LoopSocket([SocketLimitRejection]);
+    using var first = new LoopSocket(lostReply ? [] : [SocketLimitRejection]);
     using var second = new LoopSocket([ProviderModelStreams.Responses()]);
     Guid connectionId = Guid.Empty;
     int handshakes = 0;
@@ -629,15 +626,60 @@ public sealed class ProviderSessionExecutionTests {
   }
 
   [Theory]
+  [InlineData("invalid-frame")]
+  [InlineData("policy-close")]
+  [InlineData("partial-output")]
+  [InlineData("https-first")]
+  public async Task ResponsesRetryRequiresTransientFailureAndRetractableOutput(string scenario) {
+    using var database = new TemporaryDatabase();
+    using var store = TestProfileSecrets.Open(database.Path);
+    using var socket = new LoopSocket(scenario switch {
+      "invalid-frame" => ["""data: {"type":"error","stream_id":"other","code":"server_error"}"""],
+      "partial-output" => [ProviderModelStreams.Responses(terminal: null, text: "partial", itemDone: false)],
+      _ => []
+    }, closeWhenExhausted: scenario == "policy-close") { PeerClose = WebSocketCloseStatus.PolicyViolation };
+    using var first = new ScriptedOpenAIHandler("", "application/json", System.Net.HttpStatusCode.BadGateway);
+    using var done = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    using var identity = new FakeOpenAIIdentity();
+    using var transport = new ChatGptLoopTransport(identity, first, done);
+    using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport,
+        connectSocket: (_, _, _) => scenario == "https-first" ? Task.FromException<WebSocket>(new WebSocketException())
+            : Task.FromResult<WebSocket>(socket));
+    try {
+      ProviderConnection connection = await manager.AddOpenAIAsync("Synthetic API");
+      await manager.SetApiKeyAsync(connection, "synthetic-key");
+      using var client = manager.CreateChatClient(connection);
+      using var run = new ResponsesSocketRun();
+      var options = new ChatOptions { ModelId = "fixture-model", AdditionalProperties = new() {
+        [ModelConversation.SessionIdProperty] = Guid.NewGuid(), [ResponsesSocketRun.PropertyName] = run
+      } };
+      if (scenario == "https-first") {
+        await ReadAsync();
+        Assert.Equal(Assert.Single(first.Requests).Body, Assert.Single(done.Requests).Body);
+        return;
+      }
+      await Assert.ThrowsAsync<ProviderOperationException>(ReadAsync);
+      Assert.Single(socket.Requests);
+      Assert.Empty(transport.Requests);
+
+      async Task ReadAsync() {
+        await foreach (var _ in client.GetStreamingResponseAsync([new(ChatRole.User, "go")], options)) { /* No retraction support. */ }
+      }
+    } finally {
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
+  [Theory]
   [InlineData("server-error")]
   [InlineData("lost-reply")]
   [InlineData("silent-stream")]
   [InlineData("rate-limit")]
-  public async Task HttpsFallbackPausesOnAmbiguousDeliveryButRetriesExplicitRateLimits(string failure) {
+  public async Task HttpsRetryStopsOnLostReplyButHonorsExplicitRateLimits(string failure) {
     using var database = new TemporaryDatabase();
     using var identity = new FakeOpenAIIdentity();
     using var store = TestProfileSecrets.Open(database.Path);
-    using var socket = new LoopSocket([SocketLimitRejection]);
+    using var socket = new LoopSocket([], closeWhenExhausted: true);
     var clock = new ManualProviderClock();
     using var fallback = failure switch {
       "rate-limit" => new ScriptedOpenAIHandler("{}", "application/json", System.Net.HttpStatusCode.TooManyRequests),
@@ -665,24 +707,35 @@ public sealed class ProviderSessionExecutionTests {
       var run = session.WaitForExecutionFinishAsync(execution);
       if (failure == "silent-stream") {
         await fallback.ReachedEnd.Task.WaitAsync(TestTimeout);
+        Assert.Equal(new ProviderHealthRetry(session.Id, "WebSocket closed: service restart (1012)"),
+            Assert.Single(manager.ReadHealth(connection.Id).Retries));
         clock.Advance(TimeSpan.FromSeconds(45));
       }
       await Task.WhenAny(paused.Task, run).WaitAsync(TestTimeout);
+      Assert.False(paused.Task.IsCompleted);
+      SessionExecutionResult result = await run.WaitAsync(TestTimeout);
+      Assert.Single(socket.Requests);
+      Assert.Empty(manager.ReadHealth(connection.Id).Retries);
       if (failure == "rate-limit") {
-        Assert.False(paused.Task.IsCompleted);
+        Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
+        Assert.Equal(Assert.Single(fallback.Requests).Body, Assert.Single(done.Requests).Body);
+        await AssertPublicTextAsync(session, "hello");
       } else {
         Assert.Single(transport.Requests);
-        Assert.True(paused.Task.IsCompleted);
-        Assert.False(run.IsCompleted);
+        Assert.Equal(ExecutionOutcome.Failed, result.Outcome);
+        SessionSnapshot snapshot = await session.ReadSnapshotAsync();
+        Assert.True(snapshot.CanContinue);
+        Assert.Null(snapshot.Pauses);
+        Assert.Contains("service restart (1012). HTTPS retry failed", snapshot.LastSettlement?.Error, StringComparison.Ordinal);
+        Assert.Contains(failure switch {
+          "server-error" => "HTTP 502",
+          "lost-reply" => "IOException",
+          _ => "Timed out waiting for data"
+        }, snapshot.LastSettlement?.Error, StringComparison.Ordinal);
         Assert.Empty(StoredLlmResponses.Read(database));
         Assert.Equal(2, store.Usage.Read(session.Id, null, null).Recent.Count);
         Assert.Equal(ProviderHealthState.Healthy, manager.ReadHealth(connection.Id).State);
-        Assert.NotNull(await session.ContinueAsync(new(Guid.NewGuid(), 0, execution, selection, ResumePaused: true)));
       }
-      Assert.Equal(ExecutionOutcome.Completed, (await run.WaitAsync(TestTimeout)).Outcome);
-      Assert.Single(socket.Requests);
-      Assert.Equal(Assert.Single(fallback.Requests).Body, Assert.Single(done.Requests).Body);
-      await AssertPublicTextAsync(session, "hello");
     } finally {
       await session.StopAcceptingUserMessagesAsync();
       await session.StopExecutionAsync().WaitAsync(TestTimeout);
@@ -690,7 +743,7 @@ public sealed class ProviderSessionExecutionTests {
     }
   }
 
-  public enum SocketScenario { Healthy, ApiKey, PartialStream, NoReply, FailedSend, Recovered, HttpsFailed, HttpsCancelled }
+  public enum SocketScenario { Healthy, ApiKey, PartialStream, NoReply, FailedSend, ServerError, Restart, Recovered, HttpsFailed, HttpsCancelled }
 
   [Theory]
   [InlineData(SocketScenario.Healthy)]
@@ -698,14 +751,16 @@ public sealed class ProviderSessionExecutionTests {
   [InlineData(SocketScenario.PartialStream)]
   [InlineData(SocketScenario.NoReply)]
   [InlineData(SocketScenario.FailedSend)]
+  [InlineData(SocketScenario.ServerError)]
+  [InlineData(SocketScenario.Restart)]
   [InlineData(SocketScenario.Recovered)]
   [InlineData(SocketScenario.HttpsFailed)]
   [InlineData(SocketScenario.HttpsCancelled)]
   public async Task ResponsesToolLoopUsesSocketContinuation(SocketScenario scenario) {
     bool apiKey = scenario == SocketScenario.ApiKey;
     bool partialStream = scenario == SocketScenario.PartialStream;
-    bool uncertain = partialStream || scenario is SocketScenario.NoReply or SocketScenario.FailedSend;
-    bool rejectedContinuation = scenario is SocketScenario.Recovered or SocketScenario.HttpsFailed or SocketScenario.HttpsCancelled;
+    bool uncertain = partialStream || scenario is SocketScenario.NoReply or SocketScenario.FailedSend or SocketScenario.ServerError;
+    bool retryContinuation = scenario is SocketScenario.Restart or SocketScenario.Recovered or SocketScenario.HttpsFailed or SocketScenario.HttpsCancelled;
     bool httpsCancelled = scenario == SocketScenario.HttpsCancelled;
     using var database = new TemporaryDatabase();
     using var identity = new FakeOpenAIIdentity();
@@ -738,10 +793,14 @@ public sealed class ProviderSessionExecutionTests {
         streams = scenario switch {
           SocketScenario.PartialStream => [firstStream],
           SocketScenario.NoReply or SocketScenario.FailedSend => [],
-          _ => [firstStream, rejectedContinuation ? rejection : doneStream]
+          SocketScenario.ServerError => ["""data: {"type":"error","code":"server_error","message":"Private detail"}"""],
+          SocketScenario.Restart => [firstStream],
+          _ => [firstStream, retryContinuation ? rejection : doneStream]
         };
       }
-      var socket = new LoopSocket(streams) { FailSend = sockets.Count == 0 && scenario == SocketScenario.FailedSend };
+      var socket = new LoopSocket(streams, closeWhenExhausted: scenario == SocketScenario.Restart) {
+        FailSend = sockets.Count == 0 && scenario == SocketScenario.FailedSend
+      };
       sockets.Add(socket);
       return Task.FromResult<WebSocket>(socket);
     }
@@ -768,23 +827,9 @@ public sealed class ProviderSessionExecutionTests {
       UserMessageReceipt first = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
       Guid executionId = Assert.IsType<Guid>(first.ExecutionId);
       Task<SessionExecutionResult> run = session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout);
-      if (uncertain) {
-        await paused.Task.WaitAsync(TestTimeout);
-        Assert.False(run.IsCompleted);
-        Assert.Empty(transport.Requests);
-        Assert.Empty(StoredTools.Read(database));
-        Assert.Empty(StoredLlmResponses.Read(database));
-        Assert.Equal(0, effects);
-        Assert.Equal(ProviderHealthState.Healthy, manager.ReadHealth(connection.Id).State);
-        var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal(ProviderRecovery.SkippedAfterSend, diagnostic.Recovery);
-        Assert.False(diagnostic.WebSocketContinuation);
-        Assert.True(diagnostic.WebSocketFrameBytes > 0);
-        var activity = Assert.IsType<ProviderStreamActivity>(diagnostic.StreamActivity);
-        Assert.Equal(partialStream, activity.BodyBytes > 0);
-        Assert.Equal(partialStream, activity.OutputEvents > 0);
-        Assert.Equal(Assert.Single(store.Usage.Read(session.Id, null, null).Recent).Id, activity.UsageId);
-        Assert.NotNull(await session.ContinueAsync(new(Guid.NewGuid(), 0, executionId, selection, ResumePaused: true)));
+      if (!httpsCancelled) {
+        await Task.WhenAny(paused.Task, run);
+        Assert.False(paused.Task.IsCompleted);
       }
       if (httpsCancelled) {
         await https.ReachedEnd.Task.WaitAsync(TestTimeout);
@@ -794,7 +839,7 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Single(sockets);
       (string, Guid?) expectedHandshake = apiKey ? ("synthetic-key", null) : ("synthetic-access-1", record.Id);
       Assert.Equal(expectedHandshake, Assert.Single(handshakes));
-      if (rejectedContinuation) {
+      if (retryContinuation) {
         var (execution, recoveryOutcome) = scenario switch {
           SocketScenario.HttpsFailed => (ExecutionOutcome.Failed, ProviderRecovery.HttpsRetryFailed),
           SocketScenario.HttpsCancelled => (ExecutionOutcome.Cancelled, ProviderRecovery.HttpsRetryCancelled),
@@ -807,7 +852,13 @@ public sealed class ProviderSessionExecutionTests {
         Assert.Equal(recovery[0].RecoveryId, recovery[1].RecoveryId);
         Assert.True(recovery[0].WebSocketReused);
         Assert.True(recovery[0].WebSocketContinuation);
-        Assert.Equal(400, recovery[0].WireTerminal?.EventStatusCode);
+        if (scenario == SocketScenario.Restart) {
+          Assert.Equal(1012, recovery[0].WebSocketCloseStatus);
+          Assert.Equal("PeerClosed", recovery[0].WebSocketReceiveFailure);
+        } else {
+          Assert.Equal(400, recovery[0].WireTerminal?.EventStatusCode);
+          Assert.Equal("Previous response not found", recovery[0].RetryReason());
+        }
         Assert.Equal(3, store.Usage.Read(session.Id, null, null).Recent.Count);
         Assert.Equal(1, effects);
         Assert.Equal(2, sockets[0].Requests.Count);
@@ -844,7 +895,23 @@ public sealed class ProviderSessionExecutionTests {
         Assert.Equal(["go"], UserInputs(fallbackBody.RootElement));
         Assert.False(fallbackBody.RootElement.TryGetProperty("previous_response_id", out _));
         Assert.DoesNotContain("function_call_output", fallback.Body, StringComparison.Ordinal);
-        Assert.Equal(ProviderRecovery.SkippedAfterSend, Assert.Single(diagnostics).Recovery);
+        Assert.Equal([ProviderRecovery.RetryingOnHttps, ProviderRecovery.HttpsRetrySucceeded], diagnostics.Select(item => item.Recovery));
+        var diagnostic = diagnostics[0];
+        Assert.NotNull(diagnostic.RecoveryId);
+        Assert.Equal(diagnostic.RecoveryId, diagnostics[1].RecoveryId);
+        Assert.False(diagnostic.WebSocketContinuation);
+        Assert.True(diagnostic.WebSocketFrameBytes > 0);
+        var activity = Assert.IsType<ProviderStreamActivity>(diagnostic.StreamActivity);
+        Assert.Equal(partialStream || scenario == SocketScenario.ServerError, activity.BodyBytes > 0);
+        Assert.Equal(partialStream, activity.OutputEvents > 0);
+        Assert.Contains(store.Usage.Read(session.Id, null, null).Recent, attempt => attempt.Id == activity.UsageId);
+        Assert.Equal(scenario switch {
+          SocketScenario.ServerError => "Server error",
+          SocketScenario.FailedSend => "WebSocket connection lost",
+          _ => "WebSocket read failed"
+        }, diagnostic.RetryReason());
+        Assert.DoesNotContain("Private detail", JsonSerializer.Serialize(diagnostics), StringComparison.Ordinal);
+        Assert.Equal(ProviderHealthState.Healthy, manager.ReadHealth(connection.Id).State);
 
         Assert.Equal(ExecutionOutcome.Completed, (await Send(session, "after HTTPS")).Outcome);
         Assert.Equal(2, sockets.Count);
@@ -1660,7 +1727,8 @@ public sealed class ProviderSessionExecutionTests {
           .Select(json => Encoding.UTF8.GetBytes(json)));
     }
 
-    public override WebSocketCloseStatus? CloseStatus => null;
+    internal WebSocketCloseStatus PeerClose { get; init; } = (WebSocketCloseStatus)1012;
+    public override WebSocketCloseStatus? CloseStatus => closeWhenExhausted ? PeerClose : null;
     public override string? CloseStatusDescription => null;
     public override WebSocketState State => Disposed ? WebSocketState.Closed : WebSocketState.Open;
     public override string? SubProtocol => null;

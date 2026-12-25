@@ -302,16 +302,18 @@ public sealed class OpenAIInferenceClientTests {
   }
 
   [Theory]
-  [InlineData(ProviderRoute.ChatGpt, false, 2)]
-  [InlineData(ProviderRoute.ChatGpt, true, 10)]
-  [InlineData(ProviderRoute.Custom, true, 2)]
-  public async Task OnlyStartedChatGptStreamsGetTheLongerModelDeadline(ProviderRoute route, bool started, int minutes) {
+  [InlineData(ProviderRoute.ChatGpt, false, 2, "Timed out waiting for the first response event")]
+  [InlineData(ProviderRoute.ChatGpt, true, 10, "No response data for 45 seconds")]
+  [InlineData(ProviderRoute.Custom, true, 2, "Stream timed out")]
+  public async Task OnlyStartedChatGptStreamsGetTheLongerModelDeadline(ProviderRoute route, bool started, int minutes,
+      string reason) {
     var clock = new ManualProviderClock();
     string wire = started ? Responses(terminal: null, itemDone: false) : "";
     using var handler = new ScriptedOpenAIHandler(wire) { HoldAtEnd = true };
     using var http = new HttpClient(handler);
     using var stop = new CancellationTokenSource(TestTimeout);
-    var client = new OpenAIInferenceClient(http, readClock: clock);
+    List<ProviderDiagnostic> diagnostics = [];
+    var client = new OpenAIInferenceClient(http, readClock: clock, diagnose: diagnostics.Add);
     Task request = ReadAsync();
     await handler.ReachedEnd.Task.WaitAsync(TestTimeout);
     Assert.Equal(TimeSpan.FromMinutes(minutes), await clock.NextDelayAsync());
@@ -320,6 +322,7 @@ public sealed class OpenAIInferenceClientTests {
     var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => request.WaitAsync(TestTimeout));
     Assert.Equal(ProviderFailure.ProviderUnavailable, failure.Failure);
     Assert.Equal(watchHeartbeat ? ProviderFailureKind.TransportStalled : ProviderFailureKind.Transient, failure.FailureKind);
+    Assert.Equal(reason, Assert.Single(diagnostics).RetryReason());
     Assert.Equal(1, handler.StreamDisposals);
 
     async Task ReadAsync() {

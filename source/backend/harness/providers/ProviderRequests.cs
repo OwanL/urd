@@ -94,7 +94,7 @@ internal sealed class ProviderRequests(
         Timeout.InfiniteTimeSpan, expectedBinding);
     ChatResponseUpdate? completion = null;
     ProviderState? completedState = null;
-    ProviderDiagnostic? socketRecovery = null;
+    ProviderDiagnostic? httpsRecovery = null;
     try {
       CancellationToken token = request.Cancellation.Token;
       ChatOptions prepared = UsageStream.PrepareOptions(options, out UsageContext context);
@@ -107,9 +107,8 @@ internal sealed class ProviderRequests(
       ProviderOperationException? previousFailure = null;
       long? fallbackCredentialVersion = null;
       bool immediateFallback = false;
-      bool retriedSilentTransport = false;
-      Action<OpenAIInferenceClient.SocketLoss>? reportSocketLoss = expectedBinding.SupportsResponsesSocket
-          ? PlanSocketFallback : null;
+      bool observed = false;
+      Action<ProviderDiagnostic>? planHttpsRetry = expectedBinding.SupportsResponsesSocket ? PlanHttpsRetry : null;
       int attemptNumber = 0;
       while (completedState is null) {
         ProviderHealth health = await CurrentHealthAsync(expectedBinding.Id, token);
@@ -137,15 +136,17 @@ internal sealed class ProviderRequests(
         if (fallbackCredentialVersion is { } version && state.CredentialVersion != version)
           throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
         ProviderOperationException? rejected;
-        bool observed = false;
+        observed = false;
         bool hasNativeProgress = transport.Connection.Api == LlmApi.AnthropicMessages;
         // Retraction can lead to a pause or failure, not just a retry. Only let the
         // consumer refresh silent input after admission and before sending it.
         if (notifyAttemptStart)
           yield return attemptStart;
+        if (httpsRecovery is not null)
+          attempt.ReportRetry(httpsRecovery.RetryReason());
         attemptNumber++;
         immediateFallback = false;
-        await using (var stream = ObserveInference(transport, input, wireOptions, context, attempt, reportSocketLoss)
+        await using (var stream = ObserveInference(transport, input, wireOptions, context, attempt, planHttpsRetry)
             .GetAsyncEnumerator(token)) {
           var read = await ReadUpdateAsync(stream, state, imageModel, token);
           while (read.HasUpdate) {
@@ -182,58 +183,47 @@ internal sealed class ProviderRequests(
           completion = null;
           yield return responseRetraction;
         }
-        // A lost heartbeat gets one replacement after cleanup and retraction. A model
-        // that used the full inference wait must not be replayed automatically.
-        if (rejected.FailureKind == ProviderFailureKind.TransportStalled && !retriedSilentTransport) {
-          retriedSilentTransport = true;
-          continue;
-        }
         if (immediateFallback) {
           fallbackCredentialVersion = state.CredentialVersion;
+          planHttpsRetry = null;
           continue;
         }
-        if (rejected.FailureKind != ProviderFailureKind.Transient) {
+        if (rejected.FailureKind == ProviderFailureKind.Quota) {
           using var held = await gate.AcquireAsync(token);
           token.ThrowIfCancellationRequested();
           requireCurrentGrant(state);
-          var reason = rejected.FailureKind == ProviderFailureKind.Quota ? PauseReason.Quota : PauseReason.Outage;
-          StreamTimeout? timeout = rejected.FailureKind switch {
-            ProviderFailureKind.Stalled => StreamTimeout.Model,
-            ProviderFailureKind.TransportStalled => StreamTimeout.Transport,
-            _ => null
-          };
-          // A grant change can retire the health tracker between request cleanup and pause
-          // registration. It cannot establish that replaying a sent request is safe.
-          PauseCause pause = rejected.FailureKind is ProviderFailureKind.Uncertain or ProviderFailureKind.Stalled
-              ? new(reason, state.Connection.Id, state.Connection.Name, static () => true, timeout)
-              : CreatePause(reason, state.Connection, health, timeout);
-          throw new ProviderPauseException(pause, rejected);
+          throw new ProviderPauseException(CreatePause(PauseReason.Quota, state.Connection, health), rejected);
         }
+        // A pre-stream 429 is an explicit rejection. Otherwise the HTTPS replacement
+        // must not fall through to the ordinary transient retry loop.
+        if (rejected.FailureKind == ProviderFailureKind.Transient && (httpsRecovery is null || rejected.IsRetryableRateLimit))
+          continue;
+        throw httpsRecovery is null ? rejected : rejected.AfterHttpsRetry(httpsRecovery);
       }
 
-      void PlanSocketFallback(OpenAIInferenceClient.SocketLoss loss) {
-        loss.Run.UseHttps();
-        if (loss.Diagnostic is { } diagnostic) {
-          var retrying = diagnostic with { Recovery = ProviderRecovery.RetryingOnHttps, RecoveryId = Guid.NewGuid() };
-          ReportRecovery(retrying);
-          socketRecovery = retrying;
+      void PlanHttpsRetry(ProviderDiagnostic diagnostic) {
+        if (observed && !canRetract) {
+          ReportRecovery(diagnostic with { Recovery = ProviderRecovery.SkippedAfterSend });
+          return;
         }
+        httpsRecovery = diagnostic with { Recovery = ProviderRecovery.RetryingOnHttps, RecoveryId = Guid.NewGuid() };
+        ReportRecovery(httpsRecovery);
         immediateFallback = true;
       }
     } finally {
-      if (socketRecovery is null) {
+      if (httpsRecovery is null) {
         await FinishRequestAsync(request, completedState, cancellationToken);
       } else {
-        await FinishSocketRecoveryAsync(request, completedState, socketRecovery, cancellationToken);
+        await FinishHttpsRecoveryAsync(request, completedState, httpsRecovery, cancellationToken);
       }
     }
     // No executable calls or native-context completion escape before the manager accepts the result.
     yield return completion!;
   }
 
-  private PauseCause CreatePause(PauseReason reason, ProviderConnection connection, ProviderHealth health,
-      StreamTimeout? timeout = null) => new(reason, connection.Id, connection.Name,
-          () => healthByConnection.TryGetValue(connection.Id, out var current) && ReferenceEquals(current, health), timeout);
+  private PauseCause CreatePause(PauseReason reason, ProviderConnection connection, ProviderHealth health) =>
+      new(reason, connection.Id, connection.Name,
+          () => healthByConnection.TryGetValue(connection.Id, out var current) && ReferenceEquals(current, health));
 
   private async Task<(ProviderState State, ProviderState Transport, ChatOptions Options)> PrepareInferenceAsync(
       Provider provider, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel,
@@ -249,8 +239,8 @@ internal sealed class ProviderRequests(
     }
   }
 
-  private async Task FinishSocketRecoveryAsync(ProviderRequest request, ProviderState? completedState,
-      ProviderDiagnostic socketRecovery, CancellationToken cancellationToken) {
+  private async Task FinishHttpsRecoveryAsync(ProviderRequest request, ProviderState? completedState,
+      ProviderDiagnostic httpsRecovery, CancellationToken cancellationToken) {
     bool cancelled = request.Cancellation.Token.IsCancellationRequested;
     ProviderRecovery outcome = ProviderRecovery.HttpsRetryFailed;
     try {
@@ -260,7 +250,7 @@ internal sealed class ProviderRequests(
     } finally {
       if (outcome == ProviderRecovery.HttpsRetryFailed && (cancelled || cancellationToken.IsCancellationRequested))
         outcome = ProviderRecovery.HttpsRetryCancelled;
-      ReportRecovery(socketRecovery with { Recovery = outcome });
+      ReportRecovery(httpsRecovery with { Recovery = outcome });
     }
   }
 
@@ -305,7 +295,7 @@ internal sealed class ProviderRequests(
   }
 
   private UsageStream ObserveInference(ProviderState state, IReadOnlyList<ChatMessage> input, ChatOptions options,
-      UsageContext context, ProviderHealth.Attempt? attempt = null, Action<OpenAIInferenceClient.SocketLoss>? reportSocketLoss = null) {
+      UsageContext context, ProviderHealth.Attempt? attempt = null, Action<ProviderDiagnostic>? planHttpsRetry = null) {
     PromptCacheCapture? cache = context.PromptCache is { } scope
         ? new(scope.Monitor, scope.Stamp, state, options.ModelId!) : null;
     Action? recordProgress = attempt is null ? null : attempt.RecordProgress;
@@ -313,7 +303,7 @@ internal sealed class ProviderRequests(
         attempt is not null && context.WaitForResume is not null ? attempt.SetSlowStream : null;
     return UsageStream.Observe((usageId, ct) => (state.Connection.Api == LlmApi.AnthropicMessages
         ? anthropic.GetStreamingResponseAsync(state, input, options, ct, attempt?.IsProbe == true, retryClock, recordProgress)
-        : inference.GetStreamingResponseAsync(state, input, options, ct, cache, retryClock, reportSocketLoss,
+        : inference.GetStreamingResponseAsync(state, input, options, ct, cache, retryClock, planHttpsRetry,
             usageId, onSlowStream)).GetAsyncEnumerator(ct),
         usage, state.Connection, input, options, context, prices, cache, state.Catalog);
   }

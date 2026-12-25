@@ -25,6 +25,10 @@ export interface ProviderHealth {
     readonly agentCount: number;
     readonly pauseAt: string;
   }[];
+  readonly retries?: readonly {
+    readonly id: string;
+    readonly reason: string;
+  }[];
 }
 
 const warningDelayMs = 30_000;
@@ -33,6 +37,16 @@ export const noProviderHealth: readonly ProviderHealth[] = [];
 export function providerWarningVisible(health: readonly ProviderHealth[]): boolean {
   return health.some(
     (provider) => provider.state === "down" && provider.downForMs >= warningDelayMs,
+  );
+}
+
+export function providerHealthHasActiveIncidents(health: readonly ProviderHealth[]): boolean {
+  return health.some(
+    ({ state, waitingCount, slowStreams, retries }) =>
+      state === "down" ||
+      waitingCount > 0 ||
+      (slowStreams?.length ?? 0) > 0 ||
+      (retries?.length ?? 0) > 0,
   );
 }
 

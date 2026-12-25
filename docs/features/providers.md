@@ -257,38 +257,36 @@ Compaction, a new execution, reconnect or credential change starts cold. Urd ret
 connections before reuse after 55 seconds idle, 55 minutes total or 1,024 response IDs.
 The SDK still reads a local stream of events; that does not mean an HTTP POST was sent.
 
-A failed upgrade (ten-second limit) or socket loss before sending uses HTTPS. Urd can also
-recover over HTTPS from a documented 400 rejection of the previous response ID or socket
-lifetime limit **before** response creation. Automatic recovery stops if credentials change
-between attempts. HTTPS uses full context without a previous ID for the rest of that run
-on the same credentials. If a send may have reached the provider and the outcome is unknown,
-Urd retracts provisional output and pauses the request. Silence, a malformed frame,
-a mismatched response ID or a generic transient error cannot authorize a resend. This also
-applies to fallback HTTPS: a gateway error, timeout or lost reply cannot trigger another POST.
-An explicit HTTP 429 before streaming still follows the rate-limit or quota policy.
-**Continue** can repeat billed inference; it does not repeat tools whose results were saved.
+A failed upgrade (ten-second limit) uses HTTPS. If the connection drops, the service restarts
+or the provider reports a transient server error, Urd discards provisional output and retries
+once over HTTPS. This also covers a rejected continuation or socket lifetime limit before
+response creation. HTTPS sends full context without a previous ID for the rest of that run.
+The retry uses the same model and credentials. It may consume additional usage even when no
+reply arrived. It does not repeat saved tools.
+
+The chat shows the reason while retrying. If the replacement also fails, the affected turn
+ends with the error and **Continue** remains available. A malformed frame, mismatched response
+ID or policy rejection stops the turn without automatic replay. Explicit HTTP 429 responses
+before streaming still follow the rate-limit or quota policy.
 
 ### Timeouts and retries
 
 ChatGPT can buffer an entire answer. After the first update, Urd watches two independent signals:
 
 - **Transport:** WebSockets use ping/pong (25-second interval, 20-second timeout). Over
-  HTTPS, 45 seconds without bytes while reading pauses a fallback request immediately.
-  Other ChatGPT HTTPS requests get one retry after cleanup and retraction of provisional
-  output. A second silence pauses the affected request.
-- **Model:** ten minutes without output pauses the affected request without replay. Heartbeats
-  and repeated status events do not reset this deadline. Time spent saving updates is excluded.
+  HTTPS, a read times out after 45 seconds without bytes.
+- **Model:** ten minutes without output times out the attempt. Heartbeats and repeated
+  status events do not reset this deadline. Time spent saving updates is excluded.
 
-After two minutes without model progress, a pending socket read or the next HTTPS body read
-triggers a warning in that chat. It shows when the request will pause and clears when model
-progress resumes or the attempt ends. A paused chat distinguishes a model wait from a
-repeated transport timeout. **Continue** retries the saved request.
+Either timeout uses the same single HTTPS retry as a lost reply, after cleanup and
+retraction of provisional output. If the retry times out, the turn ends. After two minutes
+without model progress, a pending socket read or the next HTTPS body read triggers a warning
+in that chat. It shows the timeout and clears when progress resumes or the attempt ends.
 
-These ChatGPT transport/model timeouts pause the affected attempt without penalizing shared
-connection health. The timeout cancels and drains the read, but does not prove the provider never
-received the request. Stop, disconnect and shutdown still cancel and drain owned work.
-`GetResponseAsync` consumes the same guarded streaming
-path, not a second unvalidated implementation.
+These timeouts do not penalize shared connection health. A timeout cancels and drains the
+read, but does not prove the provider never received the request. Stop, disconnect and
+shutdown still cancel and drain owned work. `GetResponseAsync` consumes the same guarded
+streaming path, not a second unvalidated implementation.
 
 Shared retry classification, cooldowns, health admission, outage deadlines, same-bucket child
 fallback and retraction rules are owned by [provider resilience](../architecture/provider-resilience.md#provider-requests-and-health).
@@ -323,6 +321,8 @@ The local `provider-failure` diagnostic records the first `sdkTerminal`, a bound
 category and classification (`streamFailure`), and the next SDK update type if observed.
 For ChatGPT and Responses sockets, `streamActivity.usageId` links it to the individual attempt.
 Socket diagnostics report connection reuse, continuation and attempted frame bytes separately.
+Match `retryingOnHttps` to the `provider-recovery` outcome (success, failure or cancellation)
+by `recoveryId`. The original attempt and replacement have separate usage records.
 Counts of SSE `event:` lines or socket events (status, output, terminal and other) distinguish
 bytes received from updates surfaced by the SDK. These are wire observations, not validated
 progress; data-only SSE frames have no event name to count. Diagnostics contain no request content or raw event names.

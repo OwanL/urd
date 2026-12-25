@@ -31,6 +31,26 @@ public sealed class ProviderHealthTests {
   }
 
   [Fact]
+  public async Task HttpsRetryIsVisibleOnlyDuringItsOwnAttempt() {
+    int alerts = 0;
+    var health = new ProviderHealth(new ManualProviderClock(), () => 1, () => alerts++);
+    Guid agent = Guid.NewGuid();
+    using var first = await Enter(health, agent);
+    using var second = await Enter(health, agent);
+    first.ReportRetry("Server error");
+    second.ReportRetry("Connection lost");
+    Assert.Equal(2, health.Read().Retries.Count);
+    first.Succeed();
+    Assert.Equal(new ProviderHealthRetry(agent, "Connection lost"), Assert.Single(health.Read().Retries));
+    Assert.Equal(ProviderHealthState.Healthy, health.Read().State);
+    Assert.Equal(0, health.Read().WaitingCount);
+    health.Invalidate();
+    Assert.Empty(health.Read().Retries);
+    second.Dispose();
+    Assert.Equal(4, alerts);
+  }
+
+  [Fact]
   public async Task SlowStreamsAreAttemptOwnedAndReleasedOnFinishOrDispose() {
     var clock = new ManualProviderClock();
     ProviderHealth? health = null;

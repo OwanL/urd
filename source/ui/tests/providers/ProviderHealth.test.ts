@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   noProviderHealth,
   probeLabel,
+  providerHealthHasActiveIncidents,
   providerHealthNeedsPolling,
   providerWarningVisible,
   secondsUntil,
@@ -50,6 +51,15 @@ void test("slow streams do not imply a provider-wide outage", () => {
     true,
     "provider outages still refresh retry timing",
   );
+});
+
+void test("transient retries keep provider health active and do not request polling with hints", () => {
+  const retrying = [
+    provider({ state: "healthy", retries: [{ id: "session", reason: "Server error" }] }),
+  ];
+  assert.equal(providerHealthHasActiveIncidents(retrying), true);
+  assert.equal(providerHealthNeedsPolling(retrying, true), false);
+  assert.equal(providerHealthHasActiveIncidents([provider({ state: "healthy" })]), false);
 });
 
 void test("provider warning clears immediately on recovery", () => {

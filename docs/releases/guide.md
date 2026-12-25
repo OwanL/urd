@@ -164,7 +164,7 @@ The [publisher](../../scripts/publish-release.mjs) generates the download table,
 instructions and unsigned-build notice. Download, checksum and README links point to the
 release tag, so older releases keep their matching files and setup instructions.
 
-After publishing, update the version and all three direct links in the
+After publishing, update all three direct download links in the
 [README](../../README.md#download-urd) on `main`. Check each against the published assets.
 GitHub's `releases/latest` shortcut skips prereleases.
 

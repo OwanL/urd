@@ -296,19 +296,10 @@ details[open] > .general-settings-row .icon {
   font-size: 13px;
   font-weight: 500;
 }
-.default-subagent-providers .subagent-provider-fields {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 6px;
-}
 .default-subagent-providers .subagent-provider-mode {
   margin: 0;
   padding: 0;
   border: 0;
-}
-.default-subagent-providers .subagent-provider-option {
-  min-width: 0;
 }
 .preference-model-resolution {
   min-width: 0;

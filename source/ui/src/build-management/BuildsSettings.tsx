@@ -8,19 +8,25 @@ import type { BuildsState } from "./useBuilds.ts";
 export function BuildsSettings({ builds }: { builds: BuildsState }) {
   const { status } = builds;
   const id = useId();
-  const current = status?.builds.find((build) => build.buildId === status.currentBuildId);
+  const current = status?.builds.find((build) =>
+    status.currentBuildId === null ? build.isCurrent : build.buildId === status.currentBuildId,
+  );
   return (
     <div class="build-settings">
       <section aria-labelledby={`${id}-current`}>
         <header class="build-heading">
           <h3 id={`${id}-current`}>Current build</h3>
-          {!status && <BuildRefresh builds={builds} />}
+          {status ? (
+            <div class="build-identity">
+              <strong>{status.currentBuildId ?? current?.buildId ?? "Build ID unknown"}</strong>
+              {current && <BuildBadges build={current} />}
+            </div>
+          ) : (
+            <BuildRefresh builds={builds} />
+          )}
         </header>
         {status ? (
           <>
-            <p>
-              <strong>{status.currentBuildId ?? "Build ID unknown"}</strong>
-            </p>
             <BuildMetadata build={current} schemaVersion={status.currentSchemaVersion} />
             <dl class="build-paths build-meta">
               <dt>Builds folder</dt>
@@ -140,32 +146,22 @@ function SourceBuild({ builds, status, headingId }: BuildSectionProps) {
 
 function AvailableBuilds({ builds, status, headingId }: BuildSectionProps) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const sorted = status.builds.toSorted((a, b) => buildTime(b) - buildTime(a));
-  const latest = sorted.find((build) => build.isLatest && !isCurrent(build, status));
+  const alternatives = status.builds
+    .filter((build) => !isCurrent(build, status))
+    .sort((a, b) => buildTime(b) - buildTime(a));
   return (
     <section class="build-settings-group" aria-labelledby={headingId}>
       <header class="build-heading">
         <h3 id={headingId} ref={heading} tabIndex={-1}>
           Available builds
         </h3>
-        <div class="build-actions">
-          <BuildRefresh builds={builds} />
-          {latest && status.supervised && (
-            <BuildSwitch
-              key={latest.buildId}
-              build={latest}
-              builds={builds}
-              status={status}
-              label="Switch to latest build"
-            />
-          )}
-        </div>
+        <BuildRefresh builds={builds} />
       </header>
-      {sorted.length === 0 ? (
-        <p class="build-meta">No builds found.</p>
+      {alternatives.length === 0 ? (
+        <p class="build-meta">No other builds available.</p>
       ) : (
         <ul class="build-list">
-          {sorted.map((build) => (
+          {alternatives.map((build) => (
             <BuildListItem
               key={build.buildId}
               build={build}
@@ -177,6 +173,16 @@ function AvailableBuilds({ builds, status, headingId }: BuildSectionProps) {
         </ul>
       )}
     </section>
+  );
+}
+
+function BuildBadges({ build }: { build: BuildEntry }) {
+  return (
+    <>
+      {build.isPrevious && <span class="build-badge">Previous</span>}
+      {build.isLatest && <span class="build-badge">Latest</span>}
+      {build.isHost && <span class="build-badge">Host</span>}
+    </>
   );
 }
 
@@ -197,8 +203,7 @@ function BuildListItem({
   const trigger = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const current = isCurrent(build, status);
-  const canDelete = build.canDelete && !current && !build.isHost;
+  const canDelete = build.canDelete && !build.isHost;
   const disabled =
     builds.busyAction !== null ||
     builds.reconnecting !== null ||
@@ -231,35 +236,28 @@ function BuildListItem({
   };
   return (
     <li ref={row}>
-      <div class="build-heading">
+      <div class="build-identity">
         <strong>{build.buildId}</strong>
-        <div class="build-badges">
-          {current && <span class="build-badge">Current</span>}
-          {build.isPrevious && <span class="build-badge">Previous</span>}
-          {build.isLatest && <span class="build-badge">Latest</span>}
-          {build.isHost && <span class="build-badge">Host</span>}
-          {canDelete && (
-            <IconButton
-              class="build-delete"
-              icon="close"
-              label={`Delete build ${build.buildId}`}
-              buttonRef={trigger}
-              aria-disabled={disabled}
-              aria-expanded={confirming}
-              aria-controls={confirming ? id : undefined}
-              onClick={() => {
-                if (disabled) return;
-                if (confirming) cancel();
-                else setConfirming(true);
-              }}
-            />
-          )}
-        </div>
+        <BuildBadges build={build} />
       </div>
       <BuildMetadata build={build} schemaVersion={build.schemaVersion} />
       {schemaWarning && <p class="build-warning">{schemaWarning}</p>}
-      {status.supervised && !current && (
-        <BuildSwitch build={build} builds={builds} status={status} />
+      {status.supervised && <BuildSwitch build={build} builds={builds} status={status} />}
+      {canDelete && (
+        <IconButton
+          class="build-delete"
+          icon="close"
+          label={`Delete build ${build.buildId}`}
+          buttonRef={trigger}
+          aria-disabled={disabled}
+          aria-expanded={confirming}
+          aria-controls={confirming ? id : undefined}
+          onClick={() => {
+            if (disabled) return;
+            if (confirming) cancel();
+            else setConfirming(true);
+          }}
+        />
       )}
       {canDelete && confirming && (
         <div class="build-confirmation" id={id} role="group" aria-label="Confirm build deletion">

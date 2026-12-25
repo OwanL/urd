@@ -137,6 +137,31 @@ void test("build management UI", { timeout: 10_000 }, async (t) => {
   const { BuildsSettings, BuildBanner, useBuilds } = await loadBuildUi(t);
   installBrowserGlobals(t);
 
+  await t.test("shows the current build once and one switch per alternative", async (t) => {
+    const { root, view, buttons, click } = mount(t);
+    const switchBuild = t.mock.fn(async (_id: string) => {});
+    await view(h(BuildsSettings, { builds: state(ready, { switchBuild }) }));
+    assert.deepEqual(
+      root.find("strong").map((node) => node.textContent),
+      ["current", "candidate"],
+    );
+    assert.deepEqual(
+      buttons()
+        .map((b) => b.textContent)
+        .filter((text) => /^Switch/.test(text)),
+      ["Switch"],
+    );
+    await click(/^switch$/i);
+    assert.deepEqual(
+      switchBuild.mock.calls.map((call) => call.arguments),
+      [[candidate.buildId]],
+    );
+    await view(h(BuildsSettings, { builds: state(status) }));
+    assert.match(root.textContent, /No other builds available/);
+    assert.match(root.textContent, /Latest/);
+    assert.equal(root.find("li").length, 0);
+  });
+
   await t.test("delete requires eligibility and confirmation", async (t) => {
     const { root, view, click, buttons } = mount(t);
     const deleteBuild = t.mock.fn(async (_id: string) => {});
@@ -345,7 +370,7 @@ void test("build management UI", { timeout: 10_000 }, async (t) => {
     const builds = state({ ...ready, builds: [ready.builds[0]!, incompatible] }, { switchBuild });
     await view(h(BuildsSettings, { builds }));
     assert.match(root.textContent, /older DB schema v35 < v36/i);
-    await click(/^switch to latest build$/i);
+    await click(/^switch$/i);
     assert.match(root.textContent, /confirm switch/i);
     assert.equal(switchBuild.mock.callCount(), 0);
   });

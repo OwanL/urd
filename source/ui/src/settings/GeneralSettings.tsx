@@ -38,14 +38,14 @@ export function GeneralSettings({
       {location.hostname === "127.0.0.1" && <LanHostingSetting />}
       <WorkingDirectorySetting state={state} buttonRef={buttonRef} />
       <CompactionSetting {...compactionTrigger} />
+      <MaxSubagentDepth {...maxSubagentDepth} />
+      <DefaultSubagentProviders providers={providers} state={state} />
+      <SourceSettings active={active} profileConfigurationRevision={profileConfigurationRevision} />
       <UiPreferenceSwitch
         state={state}
         preference="attentionSounds"
         label="Question and completion sounds"
       />
-      <MaxSubagentDepth {...maxSubagentDepth} />
-      <DefaultSubagentProviders providers={providers} state={state} />
-      <SourceSettings active={active} profileConfigurationRevision={profileConfigurationRevision} />
       <UiPreferenceSwitch state={state} preference="alwaysAnimate" label="Always animate" />
     </section>
   );

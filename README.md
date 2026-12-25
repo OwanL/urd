@@ -49,60 +49,9 @@ In your browser, choose a project folder, [provider](docs/features/providers.md)
 
 **Agents can run commands and edit files outside your project.**
 
-### Other setups
-
-<details>
-<summary>VS Code (Windows)</summary>
-
-Start Urd with the default profile. In the system tray, select
-[Open in VS Code](docs/releases/guide.md#windows-trial).
-
-</details>
-
-<details>
-<summary>LAN access</summary>
-
-**Trusted networks only.** Anyone on the LAN can use Urd and saved logins without signing in.
-
-Enable [LAN access](docs/development/server.md#http-and-local-access) in **Settings → General**.
-Open the displayed address on your other device.
-
-</details>
-
-<details>
-<summary>Linux over SSH</summary>
-
-Run `./Start.sh --no-open` on the server. Forward the printed port (here `43210`) from your computer:
-
-```sh
-ssh -N -L 127.0.0.1:43210:127.0.0.1:43210 user@server
-```
-
-Open the printed URL locally. [Headless credential setup](docs/features/profile-secrets.md#headless-linux-system-service)
-
-</details>
-
-<details>
-<summary>Separate profiles</summary>
-
-Copies share a [profile](docs/releases/guide.md#profiles-and-activation) by default.
-Add `--isolated-profile` for a temporary profile or `--data-root <absolute-path>` for a persistent one.
-
-</details>
-
-<details>
-<summary>Build from source</summary>
-
-Run `urd build` from the repository root. Without the CLI, use `.\scripts\build.cmd`
-(Windows) or `bash scripts/build.sh` (Linux and macOS).
-
-Launch Urd from the [output folder](docs/releases/guide.md#build-and-package-editable-source).
-
-</details>
-
 ## Documentation
 
-[Chat](docs/features/transcript.md#chat-basics) · [Browser](docs/features/browser.md) ·
+[Other setups](docs/other-setups.md) · [Chat](docs/features/transcript.md#chat-basics) · [Browser](docs/features/browser.md) ·
 [Providers](docs/features/providers.md) · [CLI](docs/development/server.md#local-cli) ·
 [Customization](docs/releases/customization.md) · [Development](docs/README.md)
 

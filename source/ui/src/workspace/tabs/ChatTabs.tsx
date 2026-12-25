@@ -44,7 +44,7 @@ export interface ChatTabsProps {
   metricsStore?: WorkingSessionMetricsStore;
   unread: ReadonlySet<string>;
   emptyFocusTarget: RefObject<HTMLButtonElement | null>;
-  onOpen(id: string): void;
+  onOpen(id: string, focus?: "composer" | "tab"): void;
   workingTabId?: string | null;
   onOpenWorkingTab?(id: string): boolean;
   canArrange: boolean;
@@ -619,7 +619,7 @@ export function ChatTabs({
             renderedTabs.length;
     const id = renderedTabs[next]!.id;
     tabFocusRequest.current = null;
-    onOpen(id);
+    onOpen(id, "tab");
     focusTab(id);
   }
 

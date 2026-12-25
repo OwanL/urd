@@ -324,6 +324,15 @@ export function Workspace({
     setInspection(path.length ? next : null);
     return watching;
   };
+  const focusOnOpen = useRef<string | null>(null);
+  function openTab(id: string, focus: "composer" | "tab" = "composer") {
+    const opened = inspect(id, []);
+    focusOnOpen.current = opened && focus === "composer" && id !== visibleSession ? id : null;
+    return opened;
+  }
+  useLayoutEffect(() => {
+    focusOnOpen.current = null;
+  }, [visibleSession]);
   function navigateDisplayedTranscript() {
     // Explicit navigation belongs to the pane the user can see, not a tab still loading.
     const shown = handoff.visible;
@@ -471,9 +480,9 @@ export function Workspace({
               : null
           }
           unread={events.unread}
-          onOpen={(id) => inspect(id, [])}
+          onOpen={openTab}
           workingTabId={workingTabId}
-          onOpenWorkingTab={(id) => inspect(id, [])}
+          onOpenWorkingTab={openTab}
           modelOptions={models.options}
           loadSubagents={loadSubagents}
           onOpenSubagent={inspect}
@@ -706,6 +715,7 @@ export function Workspace({
                     inspect(session, []);
                   } else sync.seekTailForSend(session);
                 }}
+                focusOnOpen={focusOnOpen.current === id}
                 onComposerMount={handoffPromotedComposer}
                 pasteEnabled={!settingsOpen}
                 onDraftWorkPendingChange={onDraftWorkPendingChange}

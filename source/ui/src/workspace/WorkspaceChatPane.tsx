@@ -1,6 +1,5 @@
 import type { ComponentProps } from "preact";
-import { useSyncExternalStore } from "preact/compat";
-import { useLayoutEffect, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { PersistedWorkspace } from "./usePersistedWorkspace.ts";
 import { Chat } from "../chat/Chat.tsx";
 import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
@@ -19,10 +18,21 @@ export function WorkspaceChatPane({
   workspace: Pick<PersistedWorkspace, "subscribeDrafts" | "access">;
 }) {
   const { sync, sessionId } = props;
-  const chat = useSyncExternalStore(
-    workspace.subscribeDrafts,
-    () => workspace.access.read().chats[sessionId],
-  );
+  const chat = workspace.access.read().chats[sessionId];
+  const rendered = useRef(chat);
+  rendered.current = chat;
+  const [, invalidate] = useState(0);
+  // Subscribe before the first paint. A transcript update can otherwise render
+  // stale draft text over keystrokes entered immediately after switching tabs.
+  useLayoutEffect(() => {
+    function refreshDraft() {
+      if (rendered.current !== workspace.access.read().chats[sessionId])
+        invalidate((version) => version + 1);
+    }
+    const unsubscribe = workspace.subscribeDrafts(refreshDraft);
+    refreshDraft();
+    return unsubscribe;
+  }, [workspace, sessionId]);
   const [started, setStarted] = useState(() => !waitForWindow || hasWindow(sync, sessionId));
   useLayoutEffect(() => {
     if (started) return;

@@ -4,6 +4,7 @@ import type { Page } from "playwright";
 import type { BrowserPageCommand } from "../../src/chat/browser/BrowserPage.ts";
 import type { UserMessageSubmission } from "../../src/sessions/inputs/UserMessageSubmission.ts";
 import { decodeWorkspace } from "../../src/workspace/WorkspaceState.ts";
+import { focused } from "../support/ChromeControlsSupport.ts";
 import { deferred } from "../support/Deferred.ts";
 import { selection } from "../support/fixtures/SessionSnapshots.ts";
 import { afterPaint } from "../support/AfterPaint.ts";
@@ -26,6 +27,72 @@ void test("New chat focuses the composer even when the button never takes focus"
   await newChat.click();
   await page.keyboard.type(" text");
   assert.equal(await composer.inputValue(), "Draft text");
+});
+
+void test("switching sessions focuses the pending answer unless typing has started", async (t) => {
+  const first = chatId(1);
+  const waiting = chatId(2);
+  const host = await startMembershipHost(t, [first, waiting]);
+  host.status(waiting, "waiting", true);
+  const { page, url } = await host.view(first);
+  const gate = deferred<void>();
+  t.after(() => gate.resolve());
+  let hold = false;
+  let answers = ["Yes", "No"];
+  await page.route(`**/api/sessions/${waiting}/user-questions`, async (route) => {
+    if (hold) await gate.promise;
+    await route.fulfill({
+      json: [
+        {
+          id: "question",
+          askingSessionId: waiting,
+          question: "Continue?",
+          context: null,
+          answers,
+          sourceTitle: null,
+          background: false,
+        },
+      ],
+    });
+  });
+  await page.goto(url);
+  const tab = page.locator(`#tab-${waiting}`);
+  const answer = page.getByRole("textbox", { name: "Custom answer" });
+  const composer = page.getByRole("textbox", { name: "Message" });
+  const other = page.locator(`#tab-${first}`);
+  await tab.locator(".tab-question-marker").waitFor();
+  await other.press("ArrowLeft");
+  await page.getByText("Continue?", { exact: true }).waitFor();
+  assert.ok(await focused(tab), "arrow navigation stays in the tab strip");
+  await page.keyboard.press("ArrowRight");
+  await other.and(page.locator('[aria-selected="true"]')).waitFor();
+
+  await tab.click();
+  await page.getByText("Continue?", { exact: true }).waitFor();
+  assert.ok(await page.getByRole("button", { name: "Yes" }).isVisible());
+  assert.ok(await answer.isVisible());
+  await page.keyboard.type("Not yet");
+  assert.equal(await answer.inputValue(), "Not yet");
+  assert.equal(await composer.inputValue(), "");
+
+  await other.click();
+  await page.keyboard.type("First draft");
+  assert.equal(await composer.inputValue(), "First draft");
+  answers = [];
+  await tab.click();
+  await answer.waitFor();
+  assert.ok(await focused(answer));
+  assert.equal(await answer.inputValue(), "Not yet");
+
+  await other.click();
+  hold = true;
+  await tab.click();
+  await page.keyboard.type("Follow-up");
+  gate.resolve();
+  await answer.waitFor();
+  assert.ok(await focused(composer));
+  assert.equal(await composer.inputValue(), "Follow-up");
+  assert.equal(await answer.inputValue(), "Not yet");
 });
 
 void test(
@@ -71,6 +138,7 @@ void test(
       assert.equal(await firstPane.isVisible(), false);
       assert.equal(await secondPane.isVisible(), true, "a cold tab opens before its first read");
       assert.equal(await secondPane.locator("[data-transcript]").count(), 0);
+      assert.ok(await focused(secondPane.getByRole("textbox", { name: "Message" })));
       await page.getByRole("button", { name: "New chat" }).click();
       await newChat.waitFor();
       cancelled = true;
@@ -589,15 +657,17 @@ void test("mobile keeps the active tab and working sessions beside the all-chats
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await active.getByText(longTitle).waitFor();
+  const composer = page.getByRole("textbox", { name: "Message" });
   await launcher.tap();
   await active.getByText("Chat 2").waitFor();
+  assert.ok(await focused(composer));
   await newChat.tap();
   await active.waitFor({ state: "hidden" });
-  const composer = page.getByRole("textbox", { name: "Message" });
-  assert.ok(await composer.evaluate((el) => el === document.activeElement));
+  assert.ok(await focused(composer));
   await picker.tap();
   await menu.getByRole("menuitem", { name: /Pinned Chat 1/ }).tap();
   await header.getByRole("tab", { name: /Chat 1, Pinned/, selected: true }).waitFor();
+  assert.ok(await focused(composer));
   const touch = await page.context().newCDPSession(page);
   const avatar = await active.boundingBox();
   assert.ok(avatar);

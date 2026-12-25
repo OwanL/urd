@@ -67,6 +67,7 @@ interface ChatProps {
   providerClient: ProviderClient;
   sessionId: string;
   active?: boolean;
+  focusOnOpen: boolean;
   onComposerMount?(id: string, input: HTMLTextAreaElement | null): void;
   pasteEnabled: boolean;
   onDraftWorkPendingChange(id: string, pending: boolean): void;
@@ -104,6 +105,7 @@ export function Chat({
   providerClient,
   sessionId,
   active = true,
+  focusOnOpen,
   onComposerMount,
   pasteEnabled,
   onDraftWorkPendingChange,
@@ -191,6 +193,9 @@ export function Chat({
   const [workingDirectoryNotice, setWorkingDirectoryNotice] = useState<string | null>(null);
   const workingDirectoryGate = useRef(false);
   const composerInput = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (active && focusOnOpen) composerInput.current?.focus({ preventScroll: true });
+  }, [active, focusOnOpen]);
   useLayoutEffect(() => {
     if (active) onComposerMount?.(sessionId, composerInput.current);
   }, [active, onComposerMount, sessionId]);
@@ -653,6 +658,8 @@ export function Chat({
               connected: ready,
               notice: questionCursor,
               panelRef: questionPanel,
+              focusFrom:
+                focusOnOpen && ready && live.position.followsLatest ? composerInput : undefined,
               onQuestionAvailability: setHasQuestion,
             }}
             notice={

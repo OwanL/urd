@@ -9,6 +9,7 @@ interface QuestionPromptProps {
   question: UserQuestion;
   viewport: ViewportActivity | undefined;
   draft: string;
+  focusOnMount: boolean;
   disabled: boolean;
   onDraft: (text: string) => void;
   onAnswer: (answer: string) => void;
@@ -18,14 +19,15 @@ export function QuestionPrompt({
   question,
   viewport,
   draft,
+  focusOnMount,
   disabled,
   onDraft,
   onAnswer,
 }: QuestionPromptProps) {
-  const [editing, setEditing] = useState(Boolean(draft));
+  const [editing, setEditing] = useState(focusOnMount || Boolean(draft));
   const customButton = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const focusEditor = useRef(false);
+  const focusEditor = useRef(focusOnMount);
   const { isComposing, ...compositionEvents } = useTextComposition();
   const editorId = useId();
   const hasChoices = question.answers.length > 0;

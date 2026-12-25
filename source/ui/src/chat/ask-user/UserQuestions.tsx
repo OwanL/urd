@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
 import { Icon } from "../../controls/Icon.tsx";
 import { RequestError } from "../../http/RequestError.ts";
@@ -31,7 +31,28 @@ export interface UserQuestionsProps {
   connected: boolean;
   notice: string | null;
   panelRef?: RefObject<HTMLElement | null>;
+  focusFrom?: RefObject<HTMLTextAreaElement | null> | undefined;
   onQuestionAvailability?(available: boolean): void;
+}
+
+// Only the first question read after a tab switch can take focus, and only
+// while the user hasn't started interacting with the composer.
+function useInitialAnswerFocus(composer: UserQuestionsProps["focusFrom"], loading: boolean) {
+  const source = useRef(composer);
+  useLayoutEffect(() => {
+    const cancel = () => {
+      source.current = undefined;
+    };
+    if (!loading) return cancel();
+    const input = source.current?.current;
+    if (!input) return;
+    const controller = new AbortController();
+    for (const event of ["blur", "pointerdown", "keydown", "input", "compositionstart"])
+      input.addEventListener(event, cancel, { signal: controller.signal });
+    return () => controller.abort();
+  }, [loading]);
+  const input = source.current?.current;
+  return !!input && input === document.activeElement;
 }
 
 export function UserQuestions({
@@ -40,6 +61,7 @@ export function UserQuestions({
   connected,
   notice,
   panelRef,
+  focusFrom,
   viewport,
   hidden,
   trayRef,
@@ -49,11 +71,13 @@ export function UserQuestions({
   hidden?: boolean;
   trayRef?: RefObject<HTMLDivElement | null>;
 }) {
-  const [questions, setQuestions] = useState<UserQuestion[]>([]);
+  const [loaded, setQuestions] = useState<UserQuestion[] | null>(null);
+  const questions = loaded ?? [];
   const [selected, setSelected] = useState<string | null>(null);
   const [, setDraftVersion] = useState(0);
   const [sending, setSending] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
+  const focusAnswer = useInitialAnswerFocus(focusFrom, connected && loaded === null && !readFailed);
   const [answerError, setAnswerError] = useState<{ key: string; message: string } | null>(null);
   const panel = useRef<HTMLElement>(null);
   const currentQuestionId = useRef<string | null>(null);
@@ -154,7 +178,7 @@ export function UserQuestions({
               ?.focus({ preventScroll: true });
         }
       }
-      setQuestions((current) => current.filter((item) => item.id !== questionId));
+      setQuestions((current) => current?.filter((item) => item.id !== questionId) ?? null);
       if (stillSelected) setSelected(null);
     } catch (failure) {
       const message =
@@ -192,6 +216,7 @@ export function UserQuestions({
                 question={question}
                 viewport={viewport}
                 draft={draft}
+                focusOnMount={focusAnswer && !hidden}
                 disabled={!connected || sending}
                 onDraft={(text) => {
                   updateDraft(draftKey, text);

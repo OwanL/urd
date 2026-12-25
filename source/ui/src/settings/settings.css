@@ -74,7 +74,7 @@
   font-size: 13px;
 }
 .general-preferences {
-  gap: 6px;
+  gap: 4px;
 }
 .general-preferences > details {
   min-width: 0;
@@ -296,10 +296,21 @@ details[open] > .general-settings-row .icon {
   font-size: 13px;
   font-weight: 500;
 }
+.default-subagent-providers .subagent-provider-fields {
+  padding: 2px 6px 4px;
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+  border-radius: var(--radius-8);
+}
+.default-subagent-providers legend {
+  padding-inline: 6px;
+}
+.default-subagent-providers .subagent-provider-option {
+  min-height: 30px;
+}
 .default-subagent-providers .subagent-provider-mode {
-  margin: 0;
-  padding: 0;
-  border: 0;
+  margin-bottom: 2px;
+  padding-bottom: 2px;
+  border-color: var(--surface-hover);
 }
 .preference-model-resolution {
   min-width: 0;

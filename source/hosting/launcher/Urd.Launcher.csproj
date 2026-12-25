@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>Start</AssemblyName>
+    <ApplicationIcon>../../ui/public/favicon.ico</ApplicationIcon>
     <RootNamespace>Urd.Launcher</RootNamespace>
     <DebugType>none</DebugType>
   </PropertyGroup>

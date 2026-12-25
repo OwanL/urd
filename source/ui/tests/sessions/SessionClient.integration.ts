@@ -62,6 +62,13 @@ void test(
     assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
     assert.equal(page.headers.get("cache-control"), "no-store");
     const html = await page.text();
+    for (const path of ["/favicon.svg", "/favicon.ico", "/apple-touch-icon.png"]) {
+      assert.ok(html.includes(`href="${path}"`), `Missing icon link: ${path}`);
+      const icon = await fetch(new URL(path, server.origin), { signal });
+      assert.equal(icon.status, 200);
+      assert.match(icon.headers.get("content-type") ?? "", /^image\//);
+      await icon.arrayBuffer();
+    }
     const script = html.match(/<script\b[^>]*src="(\/assets\/[^\"]+\.js)"/);
     assert.ok(script, "The staged HTML must load the real bundled application");
     const asset = await fetch(new URL(script[1]!, server.origin), { signal });

@@ -140,6 +140,8 @@ internal static class ProviderRoutes {
         return Results.Text("Sign-in did not complete. Check its status through Urd.");
       return Results.Content("""
           <!doctype html><html lang="en"><meta charset="utf-8"><title>Urd sign-in</title>
+          <link rel="icon" href="/favicon.ico" sizes="48x48">
+          <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
           <p>Sign-in completed. You can close this page.</p><script>window.close()</script></html>
           """, "text/html; charset=utf-8");
     } catch (ProviderOperationException failure) when (failure.Failure == ProviderFailure.CredentialsUnavailable) {

@@ -16,10 +16,14 @@ internal static class Program {
         <Identity Language="en-US" Id="urd" Version="0.1.0" Publisher="urd" />
         <DisplayName>Urd</DisplayName>
         <Description xml:space="preserve">Urd</Description>
+        <Icon>extension/icon.png</Icon>
       </Metadata>
       <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code" /></Installation>
       <Dependencies />
-      <Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" /></Assets>
+      <Assets>
+        <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
+        <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/icon.png" Addressable="true" />
+      </Assets>
     </PackageManifest>
     """;
   private const string ContentTypes = """

@@ -71,7 +71,10 @@ test('VSIX uses exact allowlist and keeps existing output on validation failures
   assert.equal(run('vsix', source, output).status, 0);
   const entries = zipEntries(readFileSync(output));
   assert.deepEqual([...entries.keys()].sort(), ['extension.vsixmanifest', '[Content_Types].xml', ...['package.json', ...runtime].map(n => `extension/${n}`)].sort());
-  assert.match(entries.get('extension.vsixmanifest').toString(), /Id="urd" Version="0.1.0" Publisher="urd"/);
+  const vsix = entries.get('extension.vsixmanifest').toString();
+  assert.match(vsix, /Id="urd" Version="0.1.0" Publisher="urd"/);
+  assert.ok(vsix.includes('<Icon>extension/icon.png</Icon>'));
+  assert.ok(vsix.includes('Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/icon.png"'));
   assert.match(entries.get('[Content_Types].xml').toString(), /application\/javascript/);
   const valid = readFileSync(output);
   for (const invalid of [{ ...manifest, publisher: 'other' }, { ...manifest, files: [...runtime, 'personal.txt'] }]) {

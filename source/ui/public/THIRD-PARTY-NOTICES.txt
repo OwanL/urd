@@ -1,3 +1,9 @@
+Visual Studio Code icon
+https://code.visualstudio.com/brand
+
+Visual Studio Code, VS Code, and the Visual Studio Code icon are trademarks
+of Microsoft Corporation. All rights reserved.
+
 Tabler Icons — Subtask icon
 https://github.com/tabler/tabler-icons/blob/v3.24.0/icons/outline/subtask.svg
 

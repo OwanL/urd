@@ -73,7 +73,9 @@ export async function startFixtureServer() {
       ? "text/css"
       : pathname.endsWith(".js")
         ? "text/javascript"
-        : "application/octet-stream";
+        : pathname.endsWith(".svg")
+          ? "image/svg+xml"
+          : "application/octet-stream";
     response.setHeader("Content-Type", contentType);
     return response.end(asset);
   });

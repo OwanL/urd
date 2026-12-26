@@ -46,8 +46,9 @@ void test("Open Urd in VS Code is read on General visits and retries a failed re
 
   const general = page.getByRole("region", { name: "General" });
   const open = page.getByRole("button", { name: "Open Urd in VS Code", exact: true });
-  const openRow = general.locator(".general-settings-row").first();
+  const openRow = general.getByRole("button").first();
   await open.waitFor();
+  await open.locator("img").evaluate((icon: HTMLImageElement) => icon.decode());
   assert.equal(
     await open.evaluate(
       (button) => button.closest(".general-settings")?.firstElementChild === button,

@@ -1,5 +1,6 @@
 import type { ComponentProps, RefObject } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
+import vsCodeIcon from "../controls/vscode.svg";
 import { RequestError } from "../http/RequestError.ts";
 import { requestEmpty, requestJson } from "../http/Requests.ts";
 import type { CompactionTrigger } from "../preferences/useCompactionTrigger.ts";
@@ -66,13 +67,14 @@ function OpenUrdInVsCodeSetting({ active }: { active: boolean }) {
     <>
       <button
         type="button"
-        class="general-settings-row"
+        class="open-in-vscode"
         disabled={pending}
         aria-busy={pending}
         aria-describedby={error ? errorId : undefined}
         onClick={() => void open()}
       >
-        <span>{pending ? "Sending…" : error ? "Retry" : "Open Urd in VS Code"}</span>
+        <img src={vsCodeIcon} width={16} height={16} alt="" draggable={false} />
+        {pending ? "Sending…" : error ? "Retry" : "Open Urd in VS Code"}
       </button>
       {error && (
         <div class="general-settings-feedback">

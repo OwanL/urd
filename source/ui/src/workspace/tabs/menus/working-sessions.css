@@ -30,24 +30,19 @@
   flex: none;
   inline-size: 0;
   overflow: clip;
-  transition:
-    inline-size var(--working-motion),
-    margin-inline-end var(--working-motion);
+  opacity: 0;
+  transition: opacity var(--working-motion);
 }
 
-/* Animate the slot closed without assigning a fixed width to its title. */
+/* Commit the layout once. The tabs travel from their painted positions, not a moving grid. */
 .working-tab-slot {
-  display: grid;
   flex: none;
-  grid-template-columns: minmax(0, 0fr);
-  overflow: clip;
-  transition:
-    grid-template-columns var(--working-motion),
-    margin-inline-end var(--working-motion);
+  min-width: 0;
 }
 
 .has-working-sessions .working-sessions-anchor {
   inline-size: var(--working-toggle-size);
+  opacity: 1;
   margin-inline-end: 6px;
   box-shadow: inset -1px 0 var(--border-subtle);
 }
@@ -64,12 +59,10 @@
 }
 
 .has-working-tab .working-tab-slot {
-  grid-template-columns: minmax(0, 1fr);
   margin-inline-end: 6px;
 }
 
-.working-tab-slot .chat-tab.is-active,
-.working-tab-exit {
+.working-tab-slot .chat-tab.is-active {
   inline-size: max-content;
   min-inline-size: var(--working-tab-compact-size);
   max-inline-size: var(--working-tab-limit);
@@ -95,19 +88,6 @@
   max-inline-size: none;
 }
 
-.working-tab-slot.is-docking {
-  overflow: visible;
-}
-
-.working-tab-slot.is-docking > .chat-tab {
-  z-index: 1;
-}
-
-/* Keep the grid track's old width while it closes; the motion hook paints departures. */
-.working-tab-exit {
-  visibility: hidden;
-}
-
 .working-tab-slot .chat-tab > .tooltip-anchor {
   flex: 1;
 }
@@ -121,11 +101,7 @@
 }
 
 :where(:root[data-reduced-motion]) {
-  .working-tab-exit {
-    display: none;
-  }
-  .working-sessions-anchor,
-  .working-tab-slot {
+  .working-sessions-anchor {
     transition: none;
   }
 }
@@ -166,8 +142,7 @@
 
 @media (pointer: coarse) {
   .working-sessions-toggle,
-  .working-tab-slot .chat-tab.is-active,
-  .working-tab-exit {
+  .working-tab-slot .chat-tab.is-active {
     height: 36px;
   }
 }

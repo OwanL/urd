@@ -7,10 +7,12 @@ import { readVisibleTab } from "./TabVisibility.ts";
 interface TabPosition {
   element: HTMLElement;
   left: number;
+  width: number;
   group: string | undefined;
 }
 
 const tabTravel = { duration: 300, easing: springEasing(0.72) };
+const handoffTravel = { duration: 300, easing: springEasing(0.86) };
 const reorderTravel = { duration: 140 };
 const boundedTravel = { ...tabTravel, easing: "cubic-bezier(0.15, 0.8, 0.2, 1)" };
 const landingSpring = springEasing(0.48);
@@ -105,7 +107,7 @@ export function useTabMotion({
   const swapping = !!attaching && committed.attached !== null;
   const docking =
     attaching && !swapping ? readVisibleTab(committed.positions.get(attached)?.element) : null;
-  const dockFrom = docking && !docking.clip ? docking.bounds.left : undefined;
+  const dockFrom = docking && !docking.clip ? docking.bounds : undefined;
   const launchFrom =
     attaching && !swapping && previousWorking.has(attached)
       ? launcher?.current?.getBoundingClientRect()
@@ -131,15 +133,18 @@ export function useTabMotion({
   }
   const isOrdinary = (id: string) => !workingIds.has(id) && !closingIds?.has(id);
   const wasOverflowing = !!strip.current && strip.current.scrollWidth > strip.current.clientWidth;
+  // Use one coordinate space across the working slot and the strip, including unfinished travel.
+  const viewport =
+    moving && (remaining || workingChanged) ? strip.current?.getBoundingClientRect() : null;
   const oldLefts = new Map<string, number>();
-  if (remaining && !wasOverflowing) {
-    for (const [id, { element }] of committed!.positions) {
-      const currentOffset = animations.current.has(element)
-        ? Number.parseFloat(getComputedStyle(element).translate) || 0
-        : 0;
-      oldLefts.set(id, element.offsetLeft + currentOffset);
+  if (viewport && committed) {
+    for (const [id, { element }] of committed.positions) {
+      const bounds = element.getBoundingClientRect();
+      if (bounds.right > viewport.left && bounds.left < viewport.right)
+        oldLefts.set(id, bounds.left);
     }
   }
+  if (detached && returnFrom) oldLefts.set(detached, returnFrom.left);
 
   const cancelMotion = useCallback(() => {
     landing.current?.cancel();
@@ -149,8 +154,7 @@ export function useTabMotion({
     animations.current.clear();
     for (const { root } of previews.current.values()) root.remove();
     previews.current.clear();
-    slot.current?.classList.remove("is-docking");
-  }, [slot]);
+  }, []);
 
   useLayoutEffect(() => {
     if (!enabled) return;
@@ -184,12 +188,10 @@ export function useTabMotion({
     const positions = new Map(
       [...element.querySelectorAll<HTMLElement>(".chat-tab")].map((tab) => [
         tab.dataset.tabId!,
-        { element: tab, left: tab.offsetLeft, group: tab.dataset.tabGroup },
+        { element: tab, left: tab.offsetLeft, width: tab.offsetWidth, group: tab.dataset.tabGroup },
       ]),
     );
-    const overflowing = element.scrollWidth > element.clientWidth;
     previous.current = { layout, working, attached, activeId, positions, enabled };
-    if (before?.attached !== attached) destination.classList.remove("is-docking");
     function removePreview(id: string) {
       const preview = previews.current.get(id);
       if (!preview) return;
@@ -215,18 +217,6 @@ export function useTabMotion({
     const regrouped = new Set(
       newOrder.filter((id) => before.positions.get(id)?.group !== positions.get(id)?.group),
     );
-    const questionGroupChanged = [...positions].some(
-      ([id, { group }]) =>
-        (group === "waiting") !== (before.positions.get(id)?.group === "waiting"),
-    );
-    if (questionGroupChanged) {
-      // Commit drag targets with the question group, not after tabs travel across its boundary.
-      for (const { element: tab } of positions.values()) {
-        const animation = animations.current.get(tab);
-        animations.current.delete(tab);
-        animation?.cancel();
-      }
-    }
     const oldIndices = new Map(oldOrder.map((id, index) => [id, index]));
     let moved: string | undefined;
     let distance = 0;
@@ -281,22 +271,40 @@ export function useTabMotion({
         delay?: number;
         travel?: KeyframeAnimationOptions;
         edgeScale?: number;
-        onEnd?: () => void;
+        fromWidth?: number | undefined;
       } = {},
     ) {
-      const { fade, accent, delay = 0, travel = tabTravel, edgeScale = 1, onEnd } = options;
+      const { fade, accent, delay = 0, travel = tabTravel, edgeScale = 1 } = options;
       const reorder = travel === reorderTravel;
-      const height = edgeScale < 1 ? 1 : accent ? landingCompression : 0.89;
-      const layer = reorder && accent ? { zIndex: "1" } : {};
+      const height =
+        edgeScale < 1 || travel === handoffTravel ? 1 : accent ? landingCompression : 0.89;
+      const layer = accent && !fade ? { zIndex: "1" } : {};
+      // Working has a minimum title width. Keep the destination space reserved as it changes.
+      const targetWidth = options.fromWidth ? tab.offsetWidth : 0;
+      function size(width: number) {
+        if (!options.fromWidth || Math.abs(options.fromWidth - targetWidth) < 1) return {};
+        return {
+          minInlineSize: `${width}px`,
+          maxInlineSize: `${width}px`,
+          marginInlineEnd: `${targetWidth - width}px`,
+        };
+      }
       const frames: Keyframe[] = [
         {
           translate: `${offset}px`,
           scale: `${edgeScale} ${height}`,
           ...layer,
+          ...size(options.fromWidth ?? targetWidth),
           ...(fade && { opacity: 0.4 }),
           ...(reorder && { easing: landingSpring }),
         },
-        { translate: "0px", scale: "1", ...layer, ...(fade && { opacity: 1 }) },
+        {
+          translate: "0px",
+          scale: "1",
+          ...layer,
+          ...size(targetWidth),
+          ...(fade && { opacity: 1 }),
+        },
       ];
       if (reorder) {
         // Leave headroom for overshoot without growing beyond the layout width.
@@ -309,7 +317,7 @@ export function useTabMotion({
           ...layer,
         });
       }
-      animate(tab, frames, { ...travel, delay, fill: "backwards" }, onEnd);
+      animate(tab, frames, { ...travel, delay, fill: "backwards" });
     }
 
     const attachedTab = destination.querySelector<HTMLElement>(".chat-tab");
@@ -328,58 +336,68 @@ export function useTabMotion({
       } else if (before.attached !== attached) {
         const { left } = attachedTab.getBoundingClientRect();
         const from =
-          dockFrom ?? (launchFrom?.width ? launchFrom.left + launchFrom.width / 2 : left);
-        if (Math.abs(from - left) >= 0.5) destination.classList.add("is-docking");
+          dockFrom?.left ?? (launchFrom?.width ? launchFrom.left + launchFrom.width / 2 : left);
         settleTab(attachedTab, from - left, {
           accent: true,
-          fade: dockFrom === undefined,
-          onEnd: () => destination.classList.remove("is-docking"),
+          fade: !dockFrom,
+          travel: handoffTravel,
+          fromWidth: dockFrom?.width,
         });
       } else if (attached === selected) land(attachedTab);
     }
 
-    const fromWorking = (id: string) => id === before.attached || previousWorking.has(id);
-    const returned = [...positions.keys()].some(
-      (id) => !before.positions.has(id) && fromWorking(id),
-    );
-    const changed = arranged || returned || removed.length > 0;
+    const changed = arranged || removed.length > 0 || workingChanged;
     // `scrollWidth` includes transformed overflow; layout edges do not.
     const last = [...positions.values()].at(-1);
-    const end = Math.max(element.clientWidth, last ? last.left + last.element.offsetWidth : 0);
-    for (const [id, { element: tab, left }] of positions) {
+    const layoutWidth = last ? last.left + last.width : 0;
+    const overflowing = layoutWidth > element.clientWidth;
+    const end = Math.max(element.clientWidth, layoutWidth);
+    // When Working grows, bring the scrollport along rather than clipping its first tabs.
+    if (changed) animations.current.get(element)?.cancel();
+    const leftEdge = element.getBoundingClientRect().left;
+    const shift =
+      changed && viewport && !overflowing && !local ? Math.min(0, viewport.left - leftEdge) : 0;
+    if (shift) animate(element, [{ translate: `${shift}px` }, { translate: "0px" }], handoffTravel);
+    const scroll = element.scrollLeft;
+    const originX = leftEdge + shift - scroll;
+    const visibleEnd = scroll + element.clientWidth;
+    const travel = local
+      ? reorderTravel
+      : arranged || workingChanged || shift
+        ? handoffTravel
+        : null;
+    for (const [id, { element: tab, left, width }] of positions) {
       const accent =
         id === selected ||
         local?.id === id ||
         regrouped.has(id) ||
         (!regrouped.size && id === moved);
-      const returning = fromWorking(id);
+      const returning = id === before.attached || previousWorking.has(id);
       const entering = !before.positions.has(id) && (returning || accent || added === 1);
-      const right = left + tab.offsetWidth;
+      const right = left + width;
       const center = (left + right) / 2;
+      const from = oldLefts.get(id);
       let offset = 0;
-      if (!questionGroupChanged) {
-        if (entering && returning && !overflowing) {
-          const from = id === before.attached ? returnFrom?.left : undefined;
-          offset = from === undefined ? -8 : from - tab.getBoundingClientRect().left;
-        } else if (local) offset = (local.centers.get(id) ?? center) - center;
-        else if (changed && !overflowing) offset = (oldLefts.get(id) ?? left) - left;
+      if (local) offset = (local.centers.get(id) ?? center) - center;
+      else if (changed && (!overflowing || (arranged && left < visibleEnd && right > scroll))) {
+        if (from !== undefined) offset = from - originX - left;
+        else if (entering && returning) offset = -8;
       }
       // Even a positive starting offset must fit within the strip's real layout.
       offset = Math.min(offset, end - right);
       if (Math.abs(offset) >= 0.5 || entering || local?.id === id) {
         settleTab(tab, offset, {
           accent: accent || entering,
-          travel:
-            !entering && arranged
-              ? reorderTravel
-              : offset < 0 && right - offset >= end
-                ? boundedTravel
-                : tabTravel,
+          travel: travel ?? (offset < 0 && right - offset >= end ? boundedTravel : tabTravel),
+          fromWidth: id === before.attached && !overflowing ? returnFrom?.width : undefined,
           edgeScale: local?.id === id ? local.edgeScale : 1,
-          fade: entering,
+          fade: entering && from === undefined,
           delay: entering || local ? 0 : gapDelay,
         });
-      } else if (accent) land(tab);
+      } else {
+        if (changed) animations.current.get(tab)?.cancel();
+        if (accent) land(tab);
+      }
     }
 
     const bar = element.closest(".chat-tab-bar");

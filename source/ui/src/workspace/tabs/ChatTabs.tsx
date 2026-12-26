@@ -140,16 +140,6 @@ export function ChatTabs({
     openingIndex >= 0 ? openingIndex : workingTabs.findIndex(({ id }) => id === attachedTab?.id);
   const nextIndex = cycleIndex + 1 < workingTabs.length ? cycleIndex + 1 : 0;
   const cycleTarget = nextIndex === cycleIndex ? undefined : workingTabs[nextIndex]?.id;
-  const lastAttachment = useRef<{ title: string; exitWidth?: number } | null>(null);
-  // Keep the outgoing width as the exit label has no status or action controls.
-  const departingWidth = attachedTab
-    ? undefined
-    : workingSlot.current?.querySelector(".chat-tab")?.getBoundingClientRect().width;
-  useLayoutEffect(() => {
-    if (attachedTab) lastAttachment.current = { title: attachedTab.title };
-    else if (lastAttachment.current && departingWidth !== undefined)
-      lastAttachment.current.exitWidth = departingWidth;
-  }, [attachedTab, departingWidth]);
   const stripTabs = attachedTab ? tabs.filter((tab) => tab !== attachedTab) : tabs;
   const slots = compact ? stripTabs.filter(({ id }) => id === activeId) : stripTabs;
   const stripIds = slots.map((tab) => tab.id);
@@ -661,17 +651,7 @@ export function ChatTabs({
         onKeyDown={navigateTabs}
       >
         <div class="working-tab-slot" ref={workingSlot}>
-          {attachedTab ? (
-            renderTab(attachedTab, true)
-          ) : !compact && lastAttachment.current ? (
-            <div
-              class="working-tab-exit"
-              aria-hidden="true"
-              style={{ inlineSize: departingWidth ?? lastAttachment.current.exitWidth }}
-            >
-              <span class="tab-title">{lastAttachment.current.title}</span>
-            </div>
-          ) : null}
+          {attachedTab && renderTab(attachedTab, true)}
         </div>
         <div class="chat-tabs-frame">
           <div

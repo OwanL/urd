@@ -62,7 +62,13 @@ export function useTabDrag(
     const group = order[from]!.group;
     const first = order.findIndex((tab) => tab.group === group);
     const last = order.findLastIndex((tab) => tab.group === group);
-    if (first === last) return;
+    // Settling travel on press can move the grabbed tab out from under the pointer.
+    // Keep its click, but never turn that displacement into a drag across groups.
+    const grab = event.clientX + element.scrollLeft - positions[from]!.left;
+    const width = positions[from]!.right - positions[from]!.left;
+    const displaced = grab < 0 || grab > width;
+    if (displaced) control.setPointerCapture(event.pointerId);
+    else if (first === last) return;
     const initialBounds = element.getBoundingClientRect();
     // Transforms must not expand the scroll range or scroll past the dragged tab's group.
     const minScroll = first === 0 ? 0 : Math.max(0, positions[first]!.left - initialBounds.left);
@@ -76,8 +82,6 @@ export function useTabDrag(
     const originX = event.clientX;
     const originY = event.clientY;
     const held = elements[from]!;
-    const width = positions[from]!.right - positions[from]!.left;
-    const grab = originX + element.scrollLeft - positions[from]!.left;
     let x = originX;
     let y = originY;
     let to = from;
@@ -197,8 +201,9 @@ export function useTabDrag(
       y = event.clientY;
       if (!active) {
         if (Math.hypot(x - originX, y - originY) < 5) return;
-        active = true;
         suppressClick.current = true;
+        if (displaced) return;
+        active = true;
         control.setPointerCapture(pointerId);
         setDraggedId(id);
         element.style.setProperty("--tab-drag-spring", dragSpring);

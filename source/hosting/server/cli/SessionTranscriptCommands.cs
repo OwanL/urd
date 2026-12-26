@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Urd.Core.Execution;
@@ -11,21 +12,24 @@ internal sealed class SessionTranscriptCommands(SessionManager sessions) {
   private const int MaximumMessageCharacters = 4_096;
   private const int MaximumToolCharacters = 2_048;
   private const int MaximumToolIdentityCharacters = 256;
+  private const int CursorBudget = 256; // Base64url of two GUIDs, an entry kind and a revision.
 
-  [Command("sessions read", "Read the latest current-history entries chronologically. --last selects 1–60 entries (default 20); text and tool payloads are bounded, with truncation reported.")]
-  public async Task<object> Read(Guid id, int last = DefaultLast, CancellationToken cancellationToken = default) {
+  [Command("sessions read", "Read messages and tools chronologically. --last selects 1–60 entries (default 20). Pass nextCursor as --cursor for older entries. Truncation is reported.")]
+  public async Task<object> Read(Guid id, int last = DefaultLast, string? cursor = null, CancellationToken cancellationToken = default) {
     if (last is < 1 or > MaximumLast)
       throw new CliException($"--last must be between 1 and {MaximumLast}.");
 
     PrimarySession session = await sessions.FindPrimaryAsync(id, cancellationToken)
         ?? throw new KeyNotFoundException($"Session '{id}' does not exist.");
-    SessionSnapshot snapshot = await session.ReadSnapshotAsync(cancellationToken);
-    TranscriptHistoryPage history = await session.Transcript.ReadHistoryAsync(
-        new(TranscriptHistoryMode.Latest, snapshot.HistoryRevision), cancellationToken);
+    TranscriptHistoryQuery query = cursor is null
+        ? new(TranscriptHistoryMode.Latest, (await session.ReadSnapshotAsync(cancellationToken)).HistoryRevision)
+        : Before(cursor);
+    TranscriptHistoryPage history = await session.Transcript.ReadHistoryAsync(query, cancellationToken);
     var entries = new List<TranscriptItem>(last);
-    var result = new SessionTranscriptReadResult(id, history.HistoryRevision, entries, false, false);
+    var result = new SessionTranscriptReadResult(id, history.HistoryRevision, entries, false, false, null);
     // Reserve the reply envelope (false is longer than true), then budget each entry once, newest first.
-    int remaining = ProfileDiscovery.MaximumResponse - JsonSerializer.SerializeToUtf8Bytes(new { result }, ProfileOperations.Json).Length;
+    int remaining = ProfileDiscovery.MaximumResponse - CursorBudget
+        - JsonSerializer.SerializeToUtf8Bytes(new { result }, ProfileOperations.Json).Length;
     bool truncated = false;
     foreach (var descriptor in history.Entries.TakeLast(last).Reverse()) {
       TranscriptItem item = await ReadEntryAsync(session.Transcript, descriptor, cancellationToken);
@@ -38,7 +42,25 @@ internal sealed class SessionTranscriptCommands(SessionManager sessions) {
       truncated |= item.TextTruncated == true || item.Tool is { Truncated: true };
     }
     entries.Reverse();
-    return result with { HasMoreHistory = history.HasBefore || history.Entries.Count > entries.Count, Truncated = truncated };
+    bool more = history.HasBefore || history.Entries.Count > entries.Count;
+    // Anchor on the oldest entry actually returned, not the start of the storage page.
+    string? next = more && entries.Count > 0
+        ? Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(history.Entries[^entries.Count].Entry, ProfileOperations.Json))
+        : null;
+    return result with { HasMoreHistory = more, Truncated = truncated, NextCursor = next };
+  }
+
+  private static TranscriptHistoryQuery Before(string cursor) {
+    const string invalid = "Use nextCursor from a previous read of this chat.";
+    if (cursor.Length > CursorBudget)
+      throw new CliException(invalid);
+    try {
+      byte[] json = Base64Url.DecodeFromChars(cursor);
+      var anchor = JsonSerializer.Deserialize<TranscriptEntryRef>(json, ProfileOperations.Json) ?? throw new CliException(invalid);
+      return new(TranscriptHistoryMode.Before, anchor.HistoryRevision, anchor);
+    } catch (Exception error) when (error is FormatException or JsonException) {
+      throw new CliException(invalid);
+    }
   }
 
   private static async Task<TranscriptItem> ReadEntryAsync(SessionTranscript transcript,
@@ -94,7 +116,8 @@ internal sealed class SessionTranscriptCommands(SessionManager sessions) {
   }
 
   private sealed record SessionTranscriptReadResult(
-      Guid SessionId, long HistoryRevision, IReadOnlyList<TranscriptItem> Entries, bool HasMoreHistory, bool Truncated);
+      Guid SessionId, long HistoryRevision, IReadOnlyList<TranscriptItem> Entries, bool HasMoreHistory, bool Truncated,
+      string? NextCursor);
 
   private sealed record TranscriptItem(
       string Kind,

@@ -56,6 +56,16 @@ public sealed class SessionTranscriptCommandTests {
     Assert.True(root.GetProperty("hasMoreHistory").GetBoolean());
     Assert.False(root.GetProperty("truncated").GetBoolean());
 
+    string cursor = root.GetProperty("nextCursor").GetString()!;
+    object older = await command.Read(sessionId, cursor: cursor);
+    var previous = JsonSerializer.SerializeToElement(older, ProfileOperations.Json);
+    Assert.Equal(JsonValueKind.Null, previous.GetProperty("nextCursor").ValueKind);
+    Assert.Equal("request", previous.GetProperty("entries")[0].GetProperty("text").GetString());
+    Assert.DoesNotContain(previous.GetProperty("entries").EnumerateArray(),
+        item => item.TryGetProperty("text", out var text) && text.GetString() == "answer");
+    await Assert.ThrowsAsync<CliException>(() => command.Read(sessionId, cursor: "not a cursor"));
+    database.ForceHistoryRevision(1);
+    await Assert.ThrowsAsync<HistoryRevisionConflictException>(() => command.Read(sessionId, cursor: cursor));
     await Assert.ThrowsAsync<CliException>(() => command.Read(sessionId, last: 0));
     await Assert.ThrowsAsync<CliException>(() => command.Read(sessionId, last: 61));
   }
@@ -88,5 +98,15 @@ public sealed class SessionTranscriptCommandTests {
     JsonElement[] entries = root.GetProperty("entries").EnumerateArray().ToArray();
     Assert.InRange(entries.Length, 1, 7);
     Assert.All(entries, entry => Assert.True(entry.GetProperty("textTruncated").GetBoolean()));
+
+    int count = entries.Length;
+    var command = new SessionTranscriptCommands(sessions);
+    while (root.GetProperty("nextCursor").GetString() is { } cursor) {
+      root = JsonSerializer.SerializeToElement(await command.Read(sessionId, cursor: cursor), ProfileOperations.Json);
+      int returned = root.GetProperty("entries").GetArrayLength();
+      Assert.InRange(returned, 1, 8 - count);
+      count += returned;
+    }
+    Assert.Equal(8, count);
   }
 }

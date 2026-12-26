@@ -101,9 +101,10 @@ public sealed class SessionCommandTests {
       Assert.Equal(model.ModelId, (await Snapshot()).LatestLlmSelection!.ModelId);
       var running = Assert.Single((await RunAsync(root, 0, "list")).GetProperty("sessions").EnumerateArray());
       Assert.Equal(execution, running.GetProperty("unsettledExecutionId").GetGuid());
-      var transcript = await RunAsync(root, 0, "read", id, "--last", "2");
-      Assert.Equal(["review the code", "visible"],
-          transcript.GetProperty("entries").EnumerateArray().Select(entry => entry.GetProperty("text").GetString()));
+      var latest = await RunAsync(root, 0, "read", id, "--last", "1");
+      Assert.Equal("visible", Assert.Single(latest.GetProperty("entries").EnumerateArray()).GetProperty("text").GetString());
+      var earlier = await RunAsync(root, 0, "read", id, "--cursor", latest.GetProperty("nextCursor").GetString()!);
+      Assert.Equal("review the code", Assert.Single(earlier.GetProperty("entries").EnumerateArray()).GetProperty("text").GetString());
       await RunAsync(root, 1, "close", id);
       Assert.True((await RunAsync(root, 0, "compact", id)).GetProperty("queued").GetBoolean());
       var stop = await RunAsync(root, 0, "stop", id);

@@ -102,8 +102,10 @@ a running turn. Check the chat and its queue before retrying an unverified write
 invocation creates a new request.
 
 `read` shows the last 20 current-history entries in chronological order. Use `--last 1` through
-`--last 60` to count individual messages, tool entries and compactions, not turns. `hasMoreHistory`
-indicates older entries; `truncated` indicates text or entries omitted to stay within size limits.
+`--last 60` to count individual messages, tool entries and compactions, not turns. When
+`hasMoreHistory` is true, pass `nextCursor` as `--cursor` to read the previous page. Start again
+without a cursor if the history revision changes. `truncated` indicates text or entries omitted
+to stay within size limits.
 
 `stop` interrupts the current execution or ends a paused one. `compact` requests compaction;
 `snooze` hides an idle chat until tomorrow at 09:00 server time or for `--minutes N`. Restore

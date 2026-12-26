@@ -1,8 +1,8 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="source/branding/urd-on-dark.svg">
-    <img src="source/branding/urd-on-light.svg" width="40" height="40" align="top" alt="">
-  </picture> Urd
+    <source media="(prefers-color-scheme: dark)" srcset="source/branding/urd-wordmark-on-dark.svg">
+    <img src="source/branding/urd-wordmark-on-light.svg" width="101" height="32" alt="Urd">
+  </picture>
 </h1>
 
 <p align="center">A customizable AI agent with first-class parallelism and an integrated browser.</p>

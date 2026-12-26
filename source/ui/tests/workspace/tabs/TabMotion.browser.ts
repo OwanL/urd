@@ -36,6 +36,7 @@ async function holdTravel(page: Page, id: string) {
       return {
         left,
         width,
+        height,
         front: stack[0] === element,
         crossing: stack.length > 1,
         opacity: getComputedStyle(element).opacity,
@@ -47,7 +48,7 @@ async function holdTravel(page: Page, id: string) {
   };
 }
 
-void test("a visible tab stays in front when Working is interrupted by completion", async (t) => {
+void test("a tab stays in front and on one line when completion interrupts Working", async (t) => {
   const neighbour = chatId(1);
   const active = chatId(2);
   const host = await startMembershipHost(t, [neighbour, active]);
@@ -71,7 +72,30 @@ void test("a visible tab stays in front when Working is interrupted by completio
   assert.ok(Math.abs(returned.left - interrupted.left) < 1, "return without jumping");
   assert.ok(Math.abs(returned.width - interrupted.width) < 1);
   assert.ok((await frame(50)).crossing, "exercise the crossing, not just the endpoints");
-  assert.ok((await frame(300)).left > interrupted.left);
+  const settling = [await frame(200), await frame(225), await frame(275)];
+  const settled = await frame(300);
+  assert.ok(settled.left > interrupted.left);
+  for (const tab of settling) {
+    assert.equal(tab.height, settled.height, "the title must not wrap as the spring settles");
+    assert.ok(tab.width >= settled.width - 0.01, "only the horizontal position may overshoot");
+  }
+});
+
+void test("a returning tab stays on one line while growing to fit a status icon", async (t) => {
+  const active = chatId(1);
+  const host = await startMembershipHost(t, [active]);
+  host.retitle(active, "Weekend trip to the seaside");
+  host.status(active, "running");
+  const { page, url } = await host.view(active);
+  await page.goto(url);
+  await page.locator(`.working-tab-slot #tab-${active}`).waitFor();
+  const frame = await holdTravel(page, active);
+  host.status(active, "paused");
+  await page.locator(`.chat-tabs #tab-${active} .tab-status`).waitFor();
+  const growing = await frame(50);
+  const settled = await frame(300);
+  assert.ok(growing.width < settled.width);
+  assert.equal(growing.height, settled.height);
 });
 
 void test("a background question tab reverses from its painted position", async (t) => {

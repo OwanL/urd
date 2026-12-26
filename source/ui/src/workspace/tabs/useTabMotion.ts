@@ -280,21 +280,25 @@ export function useTabMotion({
         edgeScale < 1 || travel === handoffTravel ? 1 : accent ? landingCompression : 0.89;
       const layer = accent && !fade ? { zIndex: "1" } : {};
       // Working has a minimum title width. Keep the destination space reserved as it changes.
-      const targetWidth = options.fromWidth ? tab.offsetWidth : 0;
+      const { fromWidth = 0 } = options;
+      const targetWidth = fromWidth ? tab.getBoundingClientRect().width : 0;
+      // The joined tab drops one border. Animating that pixel alone would flash an ellipsis.
+      const resize = Math.abs(fromWidth - targetWidth) > 1;
       function size(width: number) {
-        if (!options.fromWidth || Math.abs(options.fromWidth - targetWidth) < 1) return {};
         return {
           minInlineSize: `${width}px`,
           maxInlineSize: `${width}px`,
           marginInlineEnd: `${targetWidth - width}px`,
+          "--tab-title-white-space": "nowrap",
         };
       }
+      const finalSize = resize ? { offset: 1, ...size(targetWidth) } : null;
       const frames: Keyframe[] = [
         {
           translate: `${offset}px`,
           scale: `${edgeScale} ${height}`,
           ...layer,
-          ...size(options.fromWidth ?? targetWidth),
+          ...(resize && size(fromWidth)),
           ...(fade && { opacity: 0.4 }),
           ...(reorder && { easing: landingSpring }),
         },
@@ -302,10 +306,12 @@ export function useTabMotion({
           translate: "0px",
           scale: "1",
           ...layer,
-          ...size(targetWidth),
+          ...finalSize,
           ...(fade && { opacity: 1 }),
         },
       ];
+      // Repeat only the size at offset 1 so the spring can overshoot in position but not width.
+      if (finalSize) frames.push(finalSize);
       if (reorder) {
         // Leave headroom for overshoot without growing beyond the layout width.
         const remaining = 0.18;

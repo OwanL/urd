@@ -28,6 +28,7 @@ public sealed class SessionListingStorageTests {
     SessionIdPage second = reopened.Sessions.ListPrimaryIds(first.NextCursor);
     SessionIdPage third = reopened.Sessions.ListPrimaryIds(second.NextCursor);
     Assert.Equal(created.Reverse(), first.SessionIds.Concat(second.SessionIds).Concat(third.SessionIds));
+    Assert.Equal(second.SessionIds, reopened.Sessions.ReadSummaries(second).Select(row => row.SessionId));
     Assert.Equal("6", second.NextCursor);
     Assert.Equal(5, third.SessionIds.Count);
     Assert.Null(third.NextCursor);

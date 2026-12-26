@@ -167,8 +167,9 @@ internal static class Program {
       mcp = new McpConnections(store, () => new Uri(Volatile.Read(ref servedOrigin)
           ?? throw new InvalidOperationException("The server is not ready."), "/mcp/auth/callback"), options.DataRoot,
           mcpCredentialProtector, profileSecrets);
+      var models = new ModelSelector(providers);
       manager = new SessionManager(client is { } supplied ? selection => new(selection, supplied) : providers.GetModel, store,
-          tools, preferences, new ModelSelector(providers), mcp) {
+          tools, preferences, models, mcp) {
         ReportOutputRecovery = diagnostics.Report,
         ReportToolRejection = diagnostics.Report,
         DispatchFailed = failure => errorLog.Write("prompt-dispatch-uncertain", failure)
@@ -238,7 +239,7 @@ internal static class Program {
       var operations = new ProfileOperations(options.DataRoot, eventHub.ProfileConfigurationChanged,
           new DiagnosticCommands(options.DataRoot, origin, buildManagement, store, profileSecrets),
           new ProviderCommands(providers, preferences), new SettingsCommands(preferences, store, manager),
-          new McpCommands(mcp));
+          new McpCommands(mcp), new SessionCommands(manager, store, models, preferences), new SessionTranscriptCommands(manager));
       await using var discovery = ProfileDiscovery.Listen(options.DataRoot, directoryLock, origin.Port,
           operations, app.Lifetime.ApplicationStopping);
       stopping.ThrowIfCancellationRequested();

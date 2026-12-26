@@ -68,6 +68,7 @@ offline fallback.
 | `status --verbose` | Target, server version, setup, credential-storage, supervision and log-availability checks. |
 | `builds` | Current build/schema/trial and a bounded build catalogue; no raw build output. |
 | `logs` | Counts and at most 50 timestamped event names from retained structured logs, not details or `server.log`. See [log windows](#log-windows). |
+| `sessions` | List, read and manage primary chats, including other chats in the same profile. See [session commands](#session-cli). |
 | `settings`, `providers`, `mcp`, `onboarding` | Read/edit preferences, provider connections, MCP servers or setup. Read each group's `--help` before using a subcommand. |
 | `sql` | Read-only profile database query; potentially sensitive. See [read-only SQL](#read-only-sql). |
 | `test`, `build`, `package` | Run checkout scripts. They use the nearest Urd checkout or `--source`; trust the checkout. Tests require Linux x64, builds stage without activation, and packaging requires a clean local commit. |
@@ -77,6 +78,33 @@ Exit 0 means success, 1 failure or unverified state, 2 invalid usage. Checkout c
 their script exit code. A lost write reply is not proof that nothing was saved: inspect the
 current profile before retrying. The CLI exposes no `start`, `stop`, `restart` or `doctor`
 command. See [host control](#host-control) for server and build lifecycle ownership.
+
+### Session CLI
+
+```sh
+urd sessions list
+urd sessions create --directory /absolute/path/to/project
+# Set id to the returned sessionId.
+urd sessions send "$id" "Review the latest changes"
+urd sessions queue "$id" "Include the tests"
+urd sessions read "$id" --last 20
+```
+
+Use the `sessionId` from `create` or `list`. Creation is visible immediately. `send` and `queue`
+use the chat's saved model, falling back to the profile's last human chat selection. For a first
+chat without history, pass `--bucket small`, `medium` or `large` to pick a random available model
+from that bucket. A send receipt confirms admission, not completion. Queued prompts may steer
+a running turn. Check the chat and its queue before retrying an unverified write: a new
+invocation creates a new request.
+
+`read` shows the last 20 current-history entries in chronological order. Use `--last 1` through
+`--last 60` to count individual messages, tool entries and compactions, not turns. `hasMoreHistory`
+indicates older entries; `truncated` indicates text or entries omitted to stay within size limits.
+
+`stop` interrupts the current execution or ends a paused one. `compact` requests compaction;
+`snooze` hides an idle chat until tomorrow at 09:00 server time or for `--minutes N`. Restore
+it early from the snoozed chats menu in the browser.
+`close` permanently deletes the chat and its subagents without confirmation. **This is unrecoverable.**
 
 ### Log windows
 

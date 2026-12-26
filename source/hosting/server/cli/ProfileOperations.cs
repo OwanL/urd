@@ -3,13 +3,14 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Urd.Core.Preferences;
 using Urd.Core.Providers;
+using Urd.Core.Sessions;
 
 namespace Urd.Server;
 
 // Command metadata is shared across profiles. Managers and the selected store are not.
 internal sealed class ProfileOperations(string root, Action changed, params object[] groups) {
   internal static CommandCatalog Commands { get; } = new(typeof(DiagnosticCommands), typeof(ProviderCommands),
-      typeof(SettingsCommands), typeof(McpCommands));
+      typeof(SettingsCommands), typeof(McpCommands), typeof(SessionCommands), typeof(SessionTranscriptCommands));
   internal static JsonSerializerOptions Json { get; } = new(JsonSerializerDefaults.Web) {
     Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) },
     RespectNullableAnnotations = true,
@@ -34,7 +35,9 @@ internal sealed class ProfileOperations(string root, Action changed, params obje
       // Don't echo rejected arguments, paths, remote error bodies or credentials.
       Exception cause = failure is TargetInvocationException { InnerException: { } inner } ? inner : failure;
       return cause switch {
-        CliException => Failure(cause.Message, 2),
+        CliException cli => Failure(cli.Message, cli.ExitCode),
+        HistoryRevisionConflictException => Failure("Session history changed. Read the session again."),
+        AuxiliaryModelUnavailableException => Failure("No available model in that bucket. Check urd settings buckets and urd providers list."),
         PreferenceChangedException => Failure("Preference changed. Read the current settings and review your edit before retrying."),
         ProviderOperationException { Failure: ProviderFailure.ConnectionChanged } =>
             Failure("Provider changed. Inspect the current connection before retrying."),

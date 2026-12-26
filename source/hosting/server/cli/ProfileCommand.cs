@@ -42,7 +42,7 @@ internal static class ProfileCommand {
           stdin = await ReadInputAsync(input, handler.InputType == typeof(SecretInput));
       } catch (CliException failure) {
         await error.WriteLineAsync(failure.Message);
-        return 2;
+        return failure.ExitCode;
       }
     }
     if (root is null || !Path.IsPathFullyQualified(root)) {

@@ -2,6 +2,7 @@ namespace Urd.Server;
 
 internal static class CommandLine {
   internal static string? GroupDescription(string name) => name switch {
+    "sessions" => "List, read and manage chats in the running profile",
     "providers" => "Manage connections, credentials, sign-in and models",
     "mcp" => "Manage remote MCP servers",
     "onboarding" => "Check or complete initial setup",
@@ -16,6 +17,7 @@ internal static class CommandLine {
         open                      Open the verified URL in a browser
         builds                    Inspect builds and the active trial
         logs [--since <window>]   Inspect server events, e.g. --since 24h or --since build
+        sessions                  {GroupDescription("sessions")}
         settings                  Read or change preferences, models and instruction sources
         providers                 {GroupDescription("providers")}
         mcp                       {GroupDescription("mcp")}

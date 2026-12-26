@@ -79,6 +79,21 @@ internal sealed partial class SessionStorage(Database database, Action<Guid> chi
     });
   }
 
+  // Hydrate a discovery page in one read, without opening chats or fetching transcript content.
+  internal IReadOnlyList<SessionSummary> ReadSummaries(SessionIdPage page) => database.Read(transaction =>
+      database.Query(transaction, """
+          SELECT s.session_id, t.title, s.snoozed_until_ms, r.run_id
+          FROM json_each($ids) ids CROSS JOIN sessions s ON s.session_id = ids.value
+          LEFT JOIN session_prepass_title t ON t.session_id = s.session_id
+          LEFT JOIN execution_runs r ON r.session_id = s.session_id AND r.outcome IS NULL
+              AND r.queued_after_compaction IS NULL
+          ORDER BY ids.key;
+          """, row => new SessionSummary(row.Guid("session_id"), row.NullableString("title"), row.NullableGuid("run_id"),
+              row.NullableLong("snoozed_until_ms") is long until && until > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                  ? DateTimeOffset.FromUnixTimeMilliseconds(until) : null), ("$ids", JsonSerializer.Serialize(page.SessionIds))));
+
+  internal LlmSelection? ReadLatestHumanSelection() => database.Read(ReadLatestHumanSelection);
+
   private LlmSelection? ReadLatestHumanSelection(SqliteTransaction transaction) => LlmSelectionJson.Read(database.Scalar<string?>(transaction, """
       SELECT COALESCE(r.llm_selection_json, d.llm_selection_json)
       FROM execution_runs r JOIN sessions s ON s.session_id = r.session_id

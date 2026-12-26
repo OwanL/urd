@@ -203,6 +203,11 @@ It reuses a verified host even if another copy started it. If status cannot veri
 when VS Code closes. For a foreground server you can stop with Ctrl+C, start `./Start.sh --no-open`
 in a terminal first, then use **Open** in the sidebar.
 
+On Fedora 45 with a Btrfs home subvolume, `status` failed to verify the running profile:
+`stat` and `/proc` reported different devices for the same lock inode. The browser's Settings
+action still opened the running server in VS Code. This does not qualify CLI discovery or
+manual sidebar reuse on that filesystem.
+
 Test with a disposable OS account or VM, **both** temporary VS Code user-data and extensions
 directories, and no existing Urd profile. Check a cold open, chat in the sidebar, a second
 window, editor exit and reopen, and reuse of a terminal launch on Unix. Verify the same

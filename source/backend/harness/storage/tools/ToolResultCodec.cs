@@ -28,54 +28,28 @@ internal sealed class ToolResultCodec(ToolImageStore images) {
     return new ToolOutput(saved.Text, saved.Images.Select(images.Read).ToArray(), saved.Details, saved.IsError);
   }
 
-  internal object ReadModelResult(string value) => ProjectModelResult(value, loadImages: true).Content;
+  internal object ReadModelResult(string value, string? header) => ToolResultProjection.Content(Read(value), header);
 
-  internal string ReadModelResultText(
-      TextReader reader, int? characterLimit, bool supportsImages, out bool truncated) =>
-      ReadProjectedText(reader, characterLimit, supportsImages, string.Empty, out truncated);
-
-  internal List<AIContent> ReadModelCompletion(BackgroundCall call, ExecutionOutcome outcome, string resultJson) {
-    ModelToolResult result = ProjectModelResult(resultJson, loadImages: true);
-    var contents = new List<AIContent> { new TextContent(call.CompletionHeader(outcome)) };
-    contents.Add(new TextContent(result.TextWithoutImages));
-    contents.AddRange(result.Images);
-    return contents;
+  internal List<AIContent> ReadModelCompletion(BackgroundCall call, ExecutionOutcome outcome, string resultJson, string? header) {
+    ToolOutput result = Read(resultJson);
+    return [new TextContent(call.CompletionHeader(outcome)), new TextContent(header + result.Text), .. result.Images];
   }
 
-  internal string ReadModelCompletionText(BackgroundCall call, ExecutionOutcome outcome,
-      TextReader reader, int? characterLimit, bool supportsImages, out bool truncated) =>
-      ReadProjectedText(reader, characterLimit, supportsImages, call.CompletionHeader(outcome), out truncated);
-
-  private string ReadProjectedText(
+  internal static string ReadModelResultText(
       TextReader reader, int? characterLimit, bool supportsImages, string prefix, out bool truncated) {
     if (characterLimit is { } limit)
       return ToolTranscriptPreview.ReadResult(reader, limit, supportsImages, prefix, out truncated);
     truncated = false;
-    return prefix + ProjectModelResult(reader.ReadToEnd(), loadImages: false, supportsImages: supportsImages).Text;
+    ToolResultEnvelope saved = ReadEnvelope(reader.ReadToEnd());
+    if (!supportsImages && saved.Images.Count > 0)
+      return prefix + LlmMessageProjection.AppendImageOmissionNotice(saved.Text);
+    string text = saved.Text;
+    foreach (ToolImageReference image in saved.Images)
+      text = AppendImagePlaceholder(text, image);
+    return prefix + text;
   }
 
   internal string Error(string message) => Write(new ToolOutput(message, [], IsError: true));
-
-  private ModelToolResult ProjectModelResult(string value, bool loadImages, bool supportsImages = true) {
-    ToolResultEnvelope saved = ReadEnvelope(value);
-    var projectedImages = new List<AIContent>(saved.Images.Count);
-    string text = saved.Text;
-    foreach (ToolImageReference image in saved.Images) {
-      if (loadImages)
-        projectedImages.Add(images.Read(image));
-      else if (supportsImages)
-        projectedImages.Add(new TextContent(ImagePlaceholder(image)));
-      if (supportsImages)
-        text = AppendImagePlaceholder(text, image);
-    }
-    if (saved.Images.Count > 0 && !supportsImages)
-      text = LlmMessageProjection.AppendImageOmissionNotice(text);
-
-    object content = saved.Images.Count == 0
-        ? saved.Text
-        : new AIContent[] { new TextContent(saved.Text) }.Concat(projectedImages).ToArray();
-    return new(content, saved.Text, projectedImages, text);
-  }
 
   private static ToolResultEnvelope ReadEnvelope(string value) {
     ToolResultEnvelope saved = JsonSerializer.Deserialize<ToolResultEnvelope>(value, json)
@@ -86,17 +60,11 @@ internal sealed class ToolResultCodec(ToolImageStore images) {
   }
 
   private static string AppendImagePlaceholder(string text, ToolImageReference image) {
-    string placeholder = ImagePlaceholder(image);
+    string placeholder = $"[image: {image.MediaType}]";
     return text.Length == 0 ? placeholder : text + "\n" + placeholder;
   }
 
-  private static string ImagePlaceholder(ToolImageReference image) => $"[image: {image.MediaType}]";
-
   // Text/images stay first and ordered for bounded transcript reads; details are never model-facing.
-  // This schema replaces the previous result shape; there is deliberately no legacy reader.
   private sealed record ToolResultEnvelope(
     string Text, IReadOnlyList<ToolImageReference> Images, JsonElement? Details, bool IsError);
-
-  private sealed record ModelToolResult(
-    object Content, string TextWithoutImages, IReadOnlyList<AIContent> Images, string Text);
 }

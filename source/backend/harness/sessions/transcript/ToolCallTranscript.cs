@@ -12,6 +12,10 @@ public sealed record ToolCallTranscript(string Input, string? Output, bool Input
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
   public AskUserMarkdown? AskUserMarkdown { get; init; }
 
+  // Timed results include their transport headers in Output for Raw. Formatted views skip that prefix.
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public int? OutputBodyOffset { get; init; }
+
   // Presentation only; Output always keeps the model-facing text, including any transport header.
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
   public IReadOnlyList<TranscriptMarkdownBlock>? OutputMarkdown { get; init; }

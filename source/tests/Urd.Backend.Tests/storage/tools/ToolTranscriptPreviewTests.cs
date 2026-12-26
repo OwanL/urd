@@ -30,8 +30,7 @@ public sealed class ToolTranscriptPreviewTests {
   public void OutputStopsInsideEscapedTextBeforeReadingImagesOrDetails() {
     const string readable = """{"text":"ab\n\uD83D\uDE42""";
     using var reader = new CanaryReader(readable);
-    var codec = new ToolResultCodec(new ToolImageStore(Path.GetTempPath()));
-    Assert.Equal("ab\n", codec.ReadModelResultText(reader, 4, supportsImages: true, out bool truncated));
+    Assert.Equal("ab\n", ToolResultCodec.ReadModelResultText(reader, 4, supportsImages: true, "", out bool truncated));
     Assert.True(truncated);
     Assert.Equal(readable.Length, reader.Consumed);
   }
@@ -39,9 +38,8 @@ public sealed class ToolTranscriptPreviewTests {
   [Fact]
   public void CompletionCanTruncateWithinItsHeaderWithoutReadingTheResult() {
     using var reader = new CanaryReader(string.Empty);
-    var codec = new ToolResultCodec(new ToolImageStore(Path.GetTempPath()));
-    Assert.Equal("tool#1 ", codec.ReadModelCompletionText(new("tool", 1), ExecutionOutcome.Failed,
-        reader, 7, supportsImages: true, out bool truncated));
+    string prefix = new BackgroundCall("tool", 1).CompletionHeader(ExecutionOutcome.Failed);
+    Assert.Equal("tool#1 ", ToolResultCodec.ReadModelResultText(reader, 7, supportsImages: true, prefix, out bool truncated));
     Assert.True(truncated);
     Assert.Equal(0, reader.Consumed);
   }
@@ -94,7 +92,8 @@ public sealed class ToolTranscriptPreviewTests {
     string separator = text.Length == 0 ? "" : "\n";
     string images = supportsImages ? separator + "[image: image/png]\n[image: image/jpeg]"
         : "\n[Images omitted because the current model does not support images.]";
-    string expected = (returned ? "fake#1 cancelled:\n" : "") + text + images;
+    string prefix = (returned ? "fake#1 cancelled:\n" : "") + ToolResultProjection.ElapsedHeader(TimeSpan.FromSeconds(66.2));
+    string expected = prefix + text + images;
 
     Assert.Equal(expected, Read(null, out bool fullTruncated));
     Assert.False(fullTruncated);
@@ -106,10 +105,7 @@ public sealed class ToolTranscriptPreviewTests {
 
     string Read(int? limit, out bool truncated) {
       using var reader = new StringReader(value);
-      return returned
-          ? codec.ReadModelCompletionText(new("fake", 1), ExecutionOutcome.Cancelled, reader, limit, supportsImages,
-              out truncated)
-          : codec.ReadModelResultText(reader, limit, supportsImages, out truncated);
+      return ToolResultCodec.ReadModelResultText(reader, limit, supportsImages, prefix, out truncated);
     }
   }
 

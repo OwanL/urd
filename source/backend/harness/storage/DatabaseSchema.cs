@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 public static class DatabaseSchema {
-  public const int CurrentVersion = 78;
+  public const int CurrentVersion = 79;
   private const int SchemaVersion = CurrentVersion;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
@@ -16,6 +16,17 @@ public static class DatabaseSchema {
           request_id TEXT NOT NULL,
           call_id TEXT NOT NULL,
           background_number INTEGER NOT NULL CHECK (background_number > 0),
+          PRIMARY KEY (request_id, call_id),
+          FOREIGN KEY (request_id, call_id) REFERENCES execution_tools(request_id, call_id) ON DELETE CASCADE
+      ) STRICT, WITHOUT ROWID;
+      """;
+
+  // Only newly saved slow results have a header. Never rewrite previously sent model history.
+  private const string ToolResultHeadersTable = """
+      CREATE TABLE execution_tool_result_headers (
+          request_id TEXT NOT NULL,
+          call_id TEXT NOT NULL,
+          header TEXT NOT NULL CHECK (length(header) > 0),
           PRIMARY KEY (request_id, call_id),
           FOREIGN KEY (request_id, call_id) REFERENCES execution_tools(request_id, call_id) ON DELETE CASCADE
       ) STRICT, WITHOUT ROWID;
@@ -482,7 +493,8 @@ public static class DatabaseSchema {
     [74] = [PauseStreamTimeoutColumn],
     [75] = [BackgroundCallsSchema, BackfillBackgroundNumbers],
     [76] = [BrowserLoginsTable],
-    [77] = [BrowserSitesTable]
+    [77] = [BrowserSitesTable],
+    [78] = [ToolResultHeadersTable]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -817,6 +829,7 @@ public static class DatabaseSchema {
           UNIQUE (run_id, call_id)
       ) STRICT;
       {{BackgroundCallsSchema}}
+      {{ToolResultHeadersTable}}
       CREATE INDEX execution_tools_subagent_started
           ON execution_tools(call_id, run_id)
           WHERE name = 'subagent' AND started = 1;

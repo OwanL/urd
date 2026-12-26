@@ -28,7 +28,7 @@ export function agentAskTexts(transcript: ToolCallTranscript): AgentCallTexts {
   const arguments_ = jsonArguments(transcript.input);
   return {
     prompt: arguments_ ? argumentString(arguments_, "prompt") : null,
-    answer: transcript.output,
+    answer: transcript.output?.slice(transcript.outputBodyOffset) ?? null,
   };
 }
 

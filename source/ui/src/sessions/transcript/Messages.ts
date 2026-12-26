@@ -72,6 +72,8 @@ export interface TranscriptToolFacts {
 export interface ToolCallTranscript {
   readonly input: string;
   readonly output: string | null;
+  // UTF-16 offset of the body in timed tool output; legacy results omit it.
+  readonly outputBodyOffset?: number | undefined;
   readonly truncated: boolean;
   readonly inputTruncated?: boolean | undefined;
   readonly outputTruncated?: boolean | undefined;

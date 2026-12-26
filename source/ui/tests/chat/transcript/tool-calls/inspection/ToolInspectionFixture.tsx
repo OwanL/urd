@@ -44,7 +44,8 @@ function Fixture() {
             state: "ready",
             transcript: {
               input: "{}",
-              output: "Output prefix",
+              output: "bash#1 completed:\nElapsed time: 66.2s\nOutput:\nPreview body",
+              outputBodyOffset: "bash#1 completed:\nElapsed time: 66.2s\nOutput:\n".length,
               truncated: true,
               projectionFinal: true,
               inputTokens: 1,

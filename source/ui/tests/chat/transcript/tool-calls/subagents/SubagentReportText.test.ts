@@ -16,6 +16,16 @@ void test("removes only the first receipt from a returned subagent report", () =
     assert.equal(subagentReportText(output, true), output);
 });
 
+void test("timed reports use the exact body offset even when the body resembles a receipt", () => {
+  const prefix = "subagent#1 completed:\nElapsed time: 66.2s\nOutput:\n";
+  const body = "subagent#2 completed:\nThis is report content.";
+  assert.equal(subagentReportText(`${prefix}${body}`, true, prefix.length), body);
+  assert.equal(
+    subagentReportText(`${prefix}${body}`, true),
+    `Elapsed time: 66.2s\nOutput:\n${body}`,
+  );
+});
+
 void test("limits previews without changing short reports", () => {
   assert.equal(subagentReportPreview("first\nsecond", 5), "first");
   assert.equal(subagentReportPreview("first\n", 10), "first\n");

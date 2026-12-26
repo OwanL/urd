@@ -157,6 +157,10 @@ scheduling, wait, cancellation and error behavior, while runtime checks remain a
    image-bearing results, or `browser`, `web_read`, `read` (including aliases) and `ask_user` output;
    spilled Bash output may have unambiguous matches grouped. Preserve exit status, timeouts and
    uncertainty about effects. A recording failure must not rerun the tool.
+5. For new results taking at least five seconds, record an elapsed-time header separately from
+   the pruned output. Exclude `ask_user` because it can include time waiting for a human. Project
+   the header before the result body, never on a background start. Raw inspection includes it;
+   formatted previews and spill files do not. Do not infer headers for earlier results on replay.
 
 `FileMutationTool` owns the common `write` and `edit` algorithm. Enter the shared path queue
 before the first suspension, prepare content privately and publish through `AtomicFileSave`.

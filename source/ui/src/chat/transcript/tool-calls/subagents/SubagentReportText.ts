@@ -1,5 +1,10 @@
-// Only a returned background result has a receipt. Foreground text is the report itself.
-export function subagentReportText(output: string, returned: boolean): string {
+// Prefer the exact offset when available. Older returned reports have only a receipt.
+export function subagentReportText(
+  output: string,
+  returned: boolean,
+  outputBodyOffset?: number,
+): string {
+  if (outputBodyOffset !== undefined) return output.slice(outputBodyOffset);
   if (!returned) return output;
   return output.replace(/^subagent#[1-9]\d* (?:completed|failed|cancelled):\n/u, "");
 }

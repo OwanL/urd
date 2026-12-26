@@ -11,7 +11,8 @@ void test("tool inspection requests full text only on demand, retries, and abort
   const requests: URL[] = [];
   const full = {
     input: "{}",
-    output: "Output prefix and remaining text",
+    output: "bash#1 completed:\nElapsed time: 66.2s\nOutput:\nFull output body",
+    outputBodyOffset: "bash#1 completed:\nElapsed time: 66.2s\nOutput:\n".length,
     truncated: false,
     projectionFinal: true,
     inputTokens: 1,
@@ -29,15 +30,21 @@ void test("tool inspection requests full text only on demand, retries, and abort
   const raw = page.getByRole("button", { name: "Raw" });
   await raw.waitFor();
   const initialOutput = page.locator(".tool-inspection-output pre");
-  assert.equal(await initialOutput.textContent(), "Output prefix");
+  assert.equal(await initialOutput.textContent(), "Preview body");
   await raw.press("Enter");
   await page.getByText("Original call input").waitFor();
   assert.equal(requests.length, 0, "Raw does not request full text");
+  assert.equal(
+    await page.locator(".tool-inspection-raw pre").last().textContent(),
+    "bash#1 completed:\nElapsed time: 66.2s\nOutput:\nPreview body",
+  );
   const showMore = page.getByRole("button", { name: "Show more" });
   await showMore.press("Enter");
   await page.getByText("Could not load full tool call.").waitFor();
   await page.getByRole("button", { name: "Retry" }).press("Enter");
-  await initialOutput.filter({ hasText: full.output }).waitFor();
+  await initialOutput.filter({ hasText: "Full output body" }).waitFor();
+  assert.equal(await initialOutput.textContent(), "Full output body");
+  assert.equal(await page.locator(".tool-inspection-raw pre").last().textContent(), full.output);
   assert.match(
     (await page.locator(".tool-inspection-tokens").allTextContents()).join(" "),
     /1 in.*6 out/,
@@ -52,7 +59,7 @@ void test("tool inspection requests full text only on demand, retries, and abort
   );
 
   await page.getByRole("button", { name: "Show less" }).press("Enter");
-  await initialOutput.filter({ hasText: full.output }).waitFor({ state: "detached" });
+  await initialOutput.filter({ hasText: "Full output body" }).waitFor({ state: "detached" });
   const started = page.waitForRequest(endpoint);
   await showMore.press("Enter");
   await started;
@@ -67,5 +74,5 @@ void test("tool inspection requests full text only on demand, retries, and abort
   await raw.click();
   await showMore.waitFor();
   assert.equal(requests.length, 3);
-  assert.equal(await page.getByText(full.output).count(), 0);
+  assert.equal(await page.getByText("Full output body").count(), 0);
 });

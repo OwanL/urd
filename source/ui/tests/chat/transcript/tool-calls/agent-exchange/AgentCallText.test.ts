@@ -35,6 +35,20 @@ void test("ask calls read the prompt argument and the output answer", () => {
   });
 });
 
+void test("timed ask_agent output uses the body offset without rewriting legacy receipts", () => {
+  const prefix = "ask_agent#1 completed:\nElapsed time: 8.0s\nOutput:\n";
+  const timed = {
+    ...transcript(JSON.stringify({ prompt: "Check" }), `${prefix}ask answer`),
+    outputBodyOffset: prefix.length,
+  };
+  assert.equal(agentAskTexts(timed).answer, "ask answer");
+  const legacyReceipt = `${prefix}ask answer`;
+  assert.equal(
+    agentAskTexts(transcript(JSON.stringify({ prompt: "Check" }), legacyReceipt)).answer,
+    legacyReceipt,
+  );
+});
+
 void test("answer calls read the answer argument instead of the output", () => {
   assert.equal(
     agentAnswerText(transcript(JSON.stringify({ answer: "Remove it." }), "ok")),

@@ -123,10 +123,16 @@ export function ToolInspection({
       buildToolInspectionPresentation(
         active.toolName,
         transcript?.input ?? null,
-        transcript?.output ?? null,
+        transcript?.output?.slice(transcript.outputBodyOffset) ?? null,
         active.status,
       ),
-    [active.toolName, active.status, transcript?.input, transcript?.output],
+    [
+      active.toolName,
+      active.status,
+      transcript?.input,
+      transcript?.output,
+      transcript?.outputBodyOffset,
+    ],
   );
   const status = statusLabels[active.status];
   const duration = active.elapsedMs === null ? null : formatInspectionDuration(active.elapsedMs);

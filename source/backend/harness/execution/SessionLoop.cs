@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
@@ -118,9 +119,12 @@ internal sealed class SessionLoop(SessionExecutionRecorder parent,
     var results = new List<AIContent>(calls.Count);
     foreach (LlmToolCall call in calls) {
       await RequireAcceptedAsync(turn.Recorder.TryStartToolAsync(requestId, call.CallId), turn.Cancellation);
+      // Auxiliary continuations use the local message list rather than reloading stored history.
+      long start = Stopwatch.GetTimestamp();
       LlmToolResult result = await InvokeToolAsync(requestId, call, turn.Allowed, attempt.Offered, turn.Selection, turn.Cancellation);
+      string? header = ToolResultProjection.ElapsedHeader(Stopwatch.GetElapsedTime(start));
       await RequireAcceptedAsync(turn.Recorder.CompleteToolAsync(requestId, result), turn.Cancellation);
-      results.Add(ProjectResult(result));
+      results.Add(new FunctionResultContent(result.CallId, ToolResultProjection.Content(result.Output, header)));
       if (result.Outcome == ExecutionOutcome.Cancelled)
         turn.Cancellation.ThrowIfCancellationRequested();
     }
@@ -210,15 +214,6 @@ internal sealed class SessionLoop(SessionExecutionRecorder parent,
     contents.AddRange((response.ToolCalls ?? []).Select(call => new FunctionCallContent(call.CallId, call.Name,
         JsonSerializer.Deserialize<Dictionary<string, object?>>(call.Arguments.GetRawText())!)));
     return contents.Count == 0 ? null : new(ChatRole.Assistant, contents);
-  }
-
-  // Model-visible results carry text and images; inspection-only details never reach the model.
-  private static FunctionResultContent ProjectResult(LlmToolResult result) {
-    ToolOutput output = result.Output;
-    object content = output.Images is { Count: > 0 }
-        ? (AIContent[])[new TextContent(output.Text), .. output.Images]
-        : output.Text;
-    return new(result.CallId, content);
   }
 
   // A save exception, or a rejection while the run is not stopping, is a fatal auxiliary fault.

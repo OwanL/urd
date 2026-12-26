@@ -245,6 +245,11 @@ and prompts. `/api/hosting/lan` reports and changes the listener preference thro
 loopback origin. A failed automatic restore leaves the server local and reports the failure
 without clearing the saved choice.
 
+`/api/hosting/vscode` is also loopback-only. GET reports `{ available }` for the Linux desktop
+Settings action, not whether VS Code is installed. POST accepts `{}` and hands the running origin
+to the [bundled extension](../releases/guide.md#vs-code-distribution). A 204 means the editor CLI
+accepted the request, not that the user approved it or that the sidebar opened.
+
 The browser gate runs before private routes read state or admit work:
 
 - Every `/api` request, including reads and unknown API paths, requires exactly one

@@ -197,6 +197,7 @@ internal static class Program {
           () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, buildManagement, lan: false, logins);
       app.MapMcpConnections(mcp);
       app.MapLanHosting(() => lanHosting, () => Volatile.Read(ref servedOrigin));
+      app.MapVsCode(VsCodeSidebar.ForLinuxDesktop(options), () => Volatile.Read(ref servedOrigin));
       app.MapProfileSecrets(profileSecrets);
       var shutdownRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
       using var lifetimeStop = app.Lifetime.ApplicationStopping.Register(() => shutdownRequested.TrySetResult());

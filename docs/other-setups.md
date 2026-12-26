@@ -2,6 +2,11 @@
 
 ## VS Code
 
+On a Linux desktop, run `./Start.sh` with the default profile. In the local browser, select
+**Settings → General → Open Urd in VS Code**. This opens the running Urd server in stable desktop
+VS Code, installing the bundled extension if missing. Approve the VS Code prompt if you initiated it.
+The action is hidden over LAN, inside the sidebar and on headless or isolated launches.
+
 On Windows, start Urd with the default profile and select **Open in VS Code** in the system tray.
 
 For manual setup on Windows, Linux or macOS, use a [build](#build-from-source) that includes

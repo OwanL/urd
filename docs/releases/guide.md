@@ -186,8 +186,16 @@ sidebar, supervised switching or upgrades. See [release gates](#release-qualific
 
 Local builds and portable packages for Windows x64, Linux x64 and Apple Silicon macOS include
 one desktop extension at `app/vscode/urd.vsix`. [Install it from the copy](../other-setups.md#vs-code)
-or use the [Windows tray](#windows-trial). Choosing a copy remembers the local folder; only
-**Open** or a Windows tray handoff runs it. The extension does not download Urd.
+or use Linux **Settings → General → Open Urd in VS Code** or the [Windows tray](#windows-trial).
+Choosing a copy remembers the local folder; only **Open** or a Windows tray handoff runs it.
+The extension does not download Urd.
+
+On Linux the Settings action needs a graphical `Start.sh` launch with the default profile and
+stable desktop VS Code. Urd looks for the system launcher under `/usr/share/code/bin` or the
+standard Snap directories, not the workspace or `PATH`. It installs a missing extension but
+never overwrites one. Update versions before 0.1.1 manually from `app/vscode/urd.vsix`.
+The extension reads the current loopback address and copy from a private, short-lived handoff
+in the user's XDG data directory. A URI alone cannot select or execute a program.
 
 On Unix, **Open** checks the normal profile with the selected copy's `app/Urd.Server --cli status`.
 It reuses a verified host even if another copy started it. If status cannot verify a host, it tries
@@ -198,7 +206,10 @@ in a terminal first, then use **Open** in the sidebar.
 Test with a disposable OS account or VM, **both** temporary VS Code user-data and extensions
 directories, and no existing Urd profile. Check a cold open, chat in the sidebar, a second
 window, editor exit and reopen, and reuse of a terminal launch on Unix. Verify the same
-origin with the bundled CLI. Keep the Windows tray handoff test separate.
+origin with the bundled CLI. On Linux, also try the Settings action before manually installing
+the extension. Check the editor prompt, exact origin, repeat activation without a chat reload,
+and absence of the action inside the sidebar and with `--isolated-profile`. Keep the Windows
+tray handoff test separate.
 
 ### Marketplace wrapper (planned)
 

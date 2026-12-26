@@ -3,9 +3,15 @@ using System.Text.RegularExpressions;
 
 namespace Urd.Server;
 
-// Runs the installed stable desktop CLI directly, never a shell or a workspace's `code` script.
-internal sealed partial class VsCodeCli(string executable, string script) {
+// Runs the installed stable desktop CLI, never a workspace's `code` script.
+internal sealed partial class VsCodeCli(string executable, string? script = null) {
   internal static VsCodeCli Find() {
+    if (OperatingSystem.IsLinux()) {
+      // Use the distribution's installed launcher, not a workspace or user PATH entry.
+      string[] launchers = ["/usr/share/code/bin/code", "/snap/bin/code", "/var/lib/snapd/snap/bin/code"];
+      if (launchers.FirstOrDefault(File.Exists) is string path) return new(path);
+      throw new InvalidOperationException("Install stable desktop VS Code (.deb, .rpm or Snap), then try again.");
+    }
     string[] locations = [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
       Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)];
     foreach (string location in locations.Where(Path.IsPathFullyQualified)) {
@@ -39,8 +45,13 @@ internal sealed partial class VsCodeCli(string executable, string script) {
       RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true
     };
     foreach (string key in start.Environment.Keys.Where(IsEditorVariable).ToArray()) start.Environment.Remove(key);
-    start.Environment["ELECTRON_RUN_AS_NODE"] = "1";
-    start.ArgumentList.Add(script);
+    if (script is not null) {
+      start.Environment["ELECTRON_RUN_AS_NODE"] = "1";
+      start.ArgumentList.Add(script);
+    } else {
+      // The packaged Linux wrapper invokes standard system utilities by name.
+      start.Environment["PATH"] = "/usr/bin:/bin";
+    }
     foreach (string argument in arguments) start.ArgumentList.Add(argument);
     using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start VS Code.");
     process.StandardInput.Close();

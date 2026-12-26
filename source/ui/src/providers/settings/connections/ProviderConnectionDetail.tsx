@@ -1,7 +1,7 @@
 import "./provider-connection-detail.css";
 import { Icon } from "../../../controls/Icon.tsx";
 import type { ProviderConnection } from "../../ProviderConnection.ts";
-import { providerReady, signInPending } from "../../ProviderConnectionStatus.ts";
+import { credentialState, providerReady, signInPending } from "../../ProviderConnectionStatus.ts";
 import { authorizationLink } from "./ProviderSignInTab.ts";
 import {
   copilotSignInError,
@@ -31,9 +31,9 @@ export function ProviderConnectionDetail({
   const pendingSignIn = !!signIn && signInPending(signIn);
   const unavailable = connection.authentication !== "none" && !!credential?.credentialsUnavailable;
   const hasCredentials = !!credential?.hasCredentials;
-  const missingPlanAccess = credential?.planAccessGranted === false;
-  const connected =
-    !unavailable && hasCredentials && !credential.requiresSignIn && !missingPlanAccess;
+  const status = credentialState(connection, credential);
+  const canSignIn =
+    status === "noCredentials" || status === "signInRequired" || status === "planAccessMissing";
   const copilot = connection.route === "gitHubCopilot";
   const oauth = copilot || connection.route === "chatGpt";
   const url = authorizationLink(signIn?.authorizationUrl ?? null);
@@ -84,7 +84,7 @@ export function ProviderConnectionDetail({
           {state.errors[`signIn:${connection.id}`] && (
             <p class="provider-settings-error">{state.errors[`signIn:${connection.id}`]}</p>
           )}
-          {connection.route === "chatGpt" && missingPlanAccess && !pendingSignIn && (
+          {connection.route === "chatGpt" && status === "planAccessMissing" && !pendingSignIn && (
             <p>
               This sign-in did not grant Codex access. Sign in with a ChatGPT account that has it.
             </p>
@@ -130,7 +130,7 @@ export function ProviderConnectionDetail({
             </>
           ) : (
             credentialsReady &&
-            !connected && (
+            canSignIn && (
               <button
                 type="button"
                 disabled={disabled}

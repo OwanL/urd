@@ -21,12 +21,20 @@ internal sealed class SessionTranscriptCommands(SessionManager sessions) {
 
     PrimarySession session = await sessions.FindPrimaryAsync(id, cancellationToken)
         ?? throw new KeyNotFoundException($"Session '{id}' does not exist.");
-    TranscriptHistoryQuery query = cursor is null
-        ? new(TranscriptHistoryMode.Latest, (await session.ReadSnapshotAsync(cancellationToken)).HistoryRevision)
-        : Before(cursor);
+    TranscriptHistoryQuery query;
+    LastSettlement? settlement = null;
+    if (cursor is null) {
+      SessionSnapshot snapshot = await session.ReadSnapshotAsync(cancellationToken);
+      query = new(TranscriptHistoryMode.Latest, snapshot.HistoryRevision);
+      // A turn can fail before it creates a transcript entry. Don't expose raw provider errors.
+      if (snapshot.LastSettlement is { } lastRun)
+        settlement = new(lastRun.ExecutionId, lastRun.Outcome);
+    } else {
+      query = Before(cursor);
+    }
     TranscriptHistoryPage history = await session.Transcript.ReadHistoryAsync(query, cancellationToken);
     var entries = new List<TranscriptItem>(last);
-    var result = new SessionTranscriptReadResult(id, history.HistoryRevision, entries, false, false, null);
+    var result = new SessionTranscriptReadResult(id, history.HistoryRevision, entries, false, false, null, settlement);
     // Reserve the reply envelope (false is longer than true), then budget each entry once, newest first.
     int remaining = ProfileDiscovery.MaximumResponse - CursorBudget
         - JsonSerializer.SerializeToUtf8Bytes(new { result }, ProfileOperations.Json).Length;
@@ -117,7 +125,10 @@ internal sealed class SessionTranscriptCommands(SessionManager sessions) {
 
   private sealed record SessionTranscriptReadResult(
       Guid SessionId, long HistoryRevision, IReadOnlyList<TranscriptItem> Entries, bool HasMoreHistory, bool Truncated,
-      string? NextCursor);
+      string? NextCursor,
+      [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LastSettlement? LastSettlement);
+
+  private sealed record LastSettlement(Guid ExecutionId, ExecutionOutcome Outcome);
 
   private sealed record TranscriptItem(
       string Kind,

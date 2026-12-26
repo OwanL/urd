@@ -79,10 +79,16 @@ internal sealed partial class SessionStorage(Database database, Action<Guid> chi
     });
   }
 
-  // Hydrate a discovery page in one read, without opening chats or fetching transcript content.
+  // Count the same prompts as the queue view: waiting plus admitted but unclaimed. Probe the
+  // waiting and pending indexes separately so retained receipts don't make listing grow with history.
   internal IReadOnlyList<SessionSummary> ReadSummaries(SessionIdPage page) => database.Read(transaction =>
       database.Query(transaction, """
-          SELECT s.session_id, t.title, s.snoozed_until_ms, r.run_id
+          SELECT s.session_id, t.title, s.snoozed_until_ms, r.run_id,
+              (SELECT COUNT(*) FROM prompt_queue WHERE session_id = s.session_id AND admission = 0) +
+              (SELECT COUNT(*) FROM execution_inputs i JOIN prompt_queue p USING (session_id, input_id)
+                  WHERE i.run_id = r.run_id AND i.request_id IS NULL AND i.outcome IS NULL AND p.admission = 1) AS queued,
+              EXISTS (SELECT 1 FROM prompt_queue_control WHERE session_id = s.session_id AND interrupt_id IS NOT NULL)
+                  OR EXISTS (SELECT 1 FROM execution_pauses WHERE primary_session_id = s.session_id AND reason = $interrupt) AS held
           FROM json_each($ids) ids CROSS JOIN sessions s ON s.session_id = ids.value
           LEFT JOIN session_prepass_title t ON t.session_id = s.session_id
           LEFT JOIN execution_runs r ON r.session_id = s.session_id AND r.outcome IS NULL
@@ -90,7 +96,8 @@ internal sealed partial class SessionStorage(Database database, Action<Guid> chi
           ORDER BY ids.key;
           """, row => new SessionSummary(row.Guid("session_id"), row.NullableString("title"), row.NullableGuid("run_id"),
               row.NullableLong("snoozed_until_ms") is long until && until > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                  ? DateTimeOffset.FromUnixTimeMilliseconds(until) : null), ("$ids", JsonSerializer.Serialize(page.SessionIds))));
+                  ? DateTimeOffset.FromUnixTimeMilliseconds(until) : null, row.Long("queued"), row.Bool("held")),
+          ("$ids", JsonSerializer.Serialize(page.SessionIds)), ("$interrupt", (int)PauseReason.Interrupted)));
 
   internal LlmSelection? ReadLatestHumanSelection() => database.Read(ReadLatestHumanSelection);
 

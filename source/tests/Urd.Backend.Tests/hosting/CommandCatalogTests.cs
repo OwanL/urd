@@ -45,6 +45,7 @@ public sealed class CommandCatalogTests {
   [Theory]
   [InlineData("sessions", "close", "unrecoverable")]
   [InlineData("sessions", "read", "--last")]
+  [InlineData("sessions", "send", "queued receipt")]
   [InlineData("sessions", "rename", "<id> <title>")]
   [InlineData("providers", "add-custom", "JSON")]
   [InlineData("providers", "rename", "<id> <name>")]
@@ -61,6 +62,13 @@ public sealed class CommandCatalogTests {
     Assert.Contains(expected, output.ToString(), StringComparison.OrdinalIgnoreCase);
     Assert.DoesNotContain("<secret>", output.ToString(), StringComparison.Ordinal);
     Assert.Equal("private", await input.ReadToEndAsync());
+  }
+
+  [Fact]
+  public void SessionQueueIsNotASeparateCommand() {
+    var commands = ProfileOperations.Commands;
+    var parsed = commands.Parse(["sessions", "queue", Guid.NewGuid().ToString(), "prompt"]);
+    Assert.Throws<CliException>(() => commands.Resolve(parsed));
   }
 
   [Theory]

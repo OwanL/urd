@@ -10,10 +10,7 @@ namespace Urd.Server;
 
 // Primary chats use the same admission, revision and lifecycle checks as the browser.
 internal sealed class SessionCommands(SessionManager sessions, UrdStore store, ModelSelector models, PreferenceManager preferences) {
-  private const string SelectionHelp = "Uses the chat's model, or the profile's last chat model for a new chat. " +
-      "Use --bucket small, medium or large to pick a random available model from that bucket.";
-
-  [Command("sessions list", "List up to 60 primary chats, newest first. Pass nextCursor as --cursor to read older chats.")]
+  [Command("sessions list", "List up to 60 primary chats with queue counts and holds, newest first. Pass nextCursor as --cursor for older chats.")]
   public async Task<object> List(CancellationToken cancellation, string? cursor = null) {
     SessionIdPage page = await sessions.ListPrimaryIdsAsync(cursor, cancellation);
     return new { sessions = store.Sessions.ReadSummaries(page), page.NextCursor };
@@ -33,24 +30,10 @@ internal sealed class SessionCommands(SessionManager sessions, UrdStore store, M
     return new { sessionId = id, title = await session.RenameAsync(title, cancellation) };
   }
 
-  [Command("sessions send", "Submit a prompt now. Acceptance does not mean the model has replied. " + SelectionHelp)]
+  [Command("sessions send", "Queue a prompt to start or steer a turn. A queued receipt confirms storage, not delivery. " +
+      "Check sessions list for holds or snoozes. Uses the chat's model or the profile's last chat model. " +
+      "Use --bucket small, medium or large to pick a random available model from that bucket.")]
   public async Task<object> Send(Guid id, string prompt, CancellationToken cancellation, string? bucket = null) {
-    var (session, submission) = await PreparePromptAsync(id, prompt, bucket, cancellation);
-    UserMessageReceipt receipt = await session.SubmitUserMessageAsync(submission);
-    if (receipt.Acceptance != MessageAcceptance.Accepted)
-      throw new CliException($"Prompt refused: {receipt.RefusalReason}.", 1);
-    return new { receipt.SessionId, submission.SubmissionId, receipt.Acceptance, receipt.ExecutionId };
-  }
-
-  [Command("sessions queue", "Save a prompt to the chat's queue. It may join a running turn; queueing is not delivery. " + SelectionHelp)]
-  public async Task<object> Queue(Guid id, string prompt, CancellationToken cancellation, string? bucket = null) {
-    var (session, submission) = await PreparePromptAsync(id, prompt, bucket, cancellation);
-    PromptQueueReceipt receipt = await session.QueuePromptAsync(submission);
-    return new { receipt.SessionId, submission.SubmissionId, receipt.Status };
-  }
-
-  private async Task<(PrimarySession, UserMessageSubmission)> PreparePromptAsync(Guid id, string prompt,
-      string? bucket, CancellationToken cancellation) {
     if (string.IsNullOrWhiteSpace(prompt))
       throw new CliException("Supply a nonempty prompt.");
     PrimarySession session = await FindAsync(id, cancellation);
@@ -59,7 +42,8 @@ internal sealed class SessionCommands(SessionManager sessions, UrdStore store, M
         ? snapshot.QueuedInputLlmSelection ?? snapshot.LatestLlmSelection ?? store.Sessions.ReadLatestHumanSelection()
             ?? throw new CliException("No previous chat model. Use --bucket small, medium or large.", 1)
         : await models.ResolveAsync(ModelSelector.ParseBucket(bucket), preferences.Read(), cancellation);
-    return (session, new(Guid.NewGuid(), snapshot.HistoryRevision, prompt, selection));
+    PromptQueueReceipt receipt = await session.QueuePromptAsync(new(Guid.NewGuid(), snapshot.HistoryRevision, prompt, selection));
+    return new { receipt.SessionId, receipt.Submission.SubmissionId, receipt.Status };
   }
 
   [Command("sessions stop", "Interrupt the current execution or end a paused one. A requested stop has not yet settled.")]
@@ -102,7 +86,7 @@ internal sealed class SessionCommands(SessionManager sessions, UrdStore store, M
     return new { sessionId = id, until };
   }
 
-  [Command("sessions close", "Permanently delete an idle chat and its subagents without confirmation. This is unrecoverable.")]
+  [Command("sessions close", "Permanently delete an idle chat, including queued prompts and subagents, without confirmation. This is unrecoverable.")]
   public async Task<object> Close(Guid id, CancellationToken cancellation) {
     SessionCloseStatus status = await sessions.ClosePrimaryAsync(id, cancellation);
     if (status == SessionCloseStatus.NotFound)

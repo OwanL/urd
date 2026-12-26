@@ -9,7 +9,8 @@ internal sealed record SessionRecord(
     Guid Id, long HistoryRevision, string? WorkingDirectory, SessionKind Kind, Guid? ParentSessionId,
     string? OwningCallId, Guid? OwningRequestId, DateTimeOffset? SnoozedUntil = null);
 
-internal sealed record SessionSummary(Guid SessionId, string? Title, Guid? UnsettledExecutionId, DateTimeOffset? SnoozedUntil);
+internal sealed record SessionSummary(Guid SessionId, string? Title, Guid? UnsettledExecutionId, DateTimeOffset? SnoozedUntil,
+    long QueuedPrompts, bool QueueHeld);
 
 // A bounded batch of saved identities, newest-created first. Copy the opaque cursor to read older IDs.
 public sealed record SessionIdPage(IReadOnlyList<Guid> SessionIds, string? NextCursor,

@@ -69,7 +69,7 @@ public sealed class SessionCommandTests {
   }
 
   [Fact]
-  public async Task SendUsesTheSelectedBucketAndStopAddressesTheCurrentRunThenItsPause() {
+  public async Task SendQueuesForIdleRunningAndInterruptedChatsAndStopTargetsTheRunThenItsPause() {
     if (!ProfileDiscovery.Supported)
       return;
     using var database = new TemporaryDatabase();
@@ -92,32 +92,50 @@ public sealed class SessionCommandTests {
     string id = (await CreateSessionAsync(server.Client)).ToString();
     string path = $"/api/sessions/{id}";
     Task<SessionSnapshot> Snapshot() => ReadJsonAsync<SessionSnapshot>(server.Client, HttpMethod.Get, $"{path}/snapshot");
+    async Task<JsonElement> Summary() => Assert.Single((await RunAsync(root, 0, "list")).GetProperty("sessions").EnumerateArray());
     try {
       await RunAsync(root, 1, "send", id, "not dispatched", "--bucket", "small");
       var sent = await RunAsync(root, 0, "send", id, "review the code", "--bucket", "medium");
-      Assert.Equal("accepted", sent.GetProperty("acceptance").GetString());
-      Guid execution = sent.GetProperty("executionId").GetGuid();
+      Assert.Equal("queued", sent.GetProperty("status").GetString());
+      Assert.Equal(id, sent.GetProperty("sessionId").GetString());
+      Assert.NotEqual(Guid.Empty, sent.GetProperty("submissionId").GetGuid());
+      Assert.False(sent.TryGetProperty("executionId", out _));
       await entered.Task.WaitAsync(TestTimeout);
-      Assert.Equal(model.ModelId, (await Snapshot()).LatestLlmSelection!.ModelId);
-      var running = Assert.Single((await RunAsync(root, 0, "list")).GetProperty("sessions").EnumerateArray());
+      SessionSnapshot active = await Snapshot();
+      Guid execution = Assert.IsType<Guid>(active.UnsettledExecutionId);
+      Assert.Equal(model.ModelId, active.LatestLlmSelection!.ModelId);
+      var running = await Summary();
       Assert.Equal(execution, running.GetProperty("unsettledExecutionId").GetGuid());
+      Assert.Equal(0, running.GetProperty("queuedPrompts").GetInt32());
+      Assert.False(running.GetProperty("queueHeld").GetBoolean());
       var latest = await RunAsync(root, 0, "read", id, "--last", "1");
       Assert.Equal("visible", Assert.Single(latest.GetProperty("entries").EnumerateArray()).GetProperty("text").GetString());
       var earlier = await RunAsync(root, 0, "read", id, "--cursor", latest.GetProperty("nextCursor").GetString()!);
       Assert.Equal("review the code", Assert.Single(earlier.GetProperty("entries").EnumerateArray()).GetProperty("text").GetString());
       await RunAsync(root, 1, "close", id);
+      var steering = await RunAsync(root, 0, "send", id, "include tests");
+      Assert.Equal("queued", steering.GetProperty("status").GetString());
+      Guid steeringId = steering.GetProperty("submissionId").GetGuid();
+      await WaitUntilAsync(async () => (await Snapshot()).PendingInputs.Any(input => input.SubmissionId == steeringId));
+      Assert.Equal(1, (await Summary()).GetProperty("queuedPrompts").GetInt32());
       Assert.True((await RunAsync(root, 0, "compact", id)).GetProperty("queued").GetBoolean());
       var stop = await RunAsync(root, 0, "stop", id);
       Assert.Equal(execution, stop.GetProperty("executionId").GetGuid());
       Assert.Equal("interrupt", stop.GetProperty("action").GetString());
       await WaitUntilAsync(async () => (await Snapshot()).StopAction == StopAction.EndPaused);
-      await RunAsync(root, 1, "send", id, "refused while interrupted");
-      var queued = await RunAsync(root, 0, "queue", id, "next prompt");
+      var queued = await RunAsync(root, 0, "send", id, "next prompt");
       Assert.Equal("queued", queued.GetProperty("status").GetString());
       var view = await ReadJsonAsync<PromptQueueView>(server.Client, HttpMethod.Get, $"{path}/prompt-queue");
       Assert.True(view.Held);
-      Assert.Equal("next prompt", Assert.Single(view.Entries).Submission.Text);
+      Assert.Equal(["include tests", "next prompt"], view.Entries.Select(entry => entry.Submission.Text));
+      Assert.Equal([steeringId, queued.GetProperty("submissionId").GetGuid()],
+          view.Entries.Select(entry => entry.Submission.SubmissionId));
+      Assert.True((await Summary()).GetProperty("queueHeld").GetBoolean());
       Assert.Equal("endPaused", (await RunAsync(root, 0, "stop", id)).GetProperty("action").GetString());
+      await WaitUntilAsync(async () => (await Snapshot()).UnsettledExecutionId is null);
+      var held = await Summary();
+      Assert.Equal(2, held.GetProperty("queuedPrompts").GetInt32());
+      Assert.True(held.GetProperty("queueHeld").GetBoolean());
     } finally {
       release.TrySetResult();
     }

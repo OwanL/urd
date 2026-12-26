@@ -87,7 +87,7 @@ urd sessions create --directory /absolute/path/to/project
 # Set id to the returned sessionId.
 urd sessions rename "$id" "Code review"
 urd sessions send "$id" "Review the latest changes"
-urd sessions queue "$id" "Include the tests"
+urd sessions send "$id" "Include the tests"
 urd sessions read "$id" --last 20
 ```
 
@@ -95,22 +95,29 @@ Use the `sessionId` from `create` or `list`. Creation is visible immediately. `r
 one line of 1–30 characters. It skips automatic naming on a new chat, or waits for title generation
 already in progress, not for the main reply. Use the returned title: duplicates get a numbered suffix.
 
-`send` and `queue` use the chat's saved model, falling back to the profile's last human chat selection. For a first
-chat without history, pass `--bucket small`, `medium` or `large` to pick a random available model
-from that bucket. A send receipt confirms admission, not completion. Queued prompts may steer
-a running turn. Check the chat and its queue before retrying an unverified write: a new
-invocation creates a new request.
+`send` saves each prompt in the chat's queue. The receipt includes `sessionId`, `submissionId`
+and `status: "queued"`. This confirms storage, not execution or delivery. Prompts can start a new
+turn or steer a running one. Check `list` for `queuedPrompts` (waiting or not yet claimed),
+`queueHeld` (interrupted) and `snoozedUntil`. Even after ending a paused run, its queue can
+remain held until resumed in the browser. `send` does not resume a queue or wake a snoozed chat.
+Check the chat and its queue before retrying an unverified write: each invocation creates a new request.
+
+`send` uses the chat's saved model, falling back to the profile's last human chat selection.
+If neither exists, pass `--bucket small`, `medium` or `large` to pick a random available model
+from that bucket.
 
 `read` shows the last 20 current-history entries in chronological order. Use `--last 1` through
 `--last 60` to count individual messages, tool entries and compactions, not turns. When
 `hasMoreHistory` is true, pass `nextCursor` as `--cursor` to read the previous page. Start again
 without a cursor if the history revision changes. `truncated` indicates text or entries omitted
-to stay within size limits.
+to stay within size limits. The latest page includes `lastSettlement` when a run has ended,
+even if it failed before producing any entries. This is the chat's last settled execution, not a
+receipt for a particular prompt. Check the chat in the browser for failure details.
 
 `stop` interrupts the current execution or ends a paused one. `compact` requests compaction;
 `snooze` hides an idle chat until tomorrow at 09:00 server time or for `--minutes N`. Restore
 it early from the snoozed chats menu in the browser.
-`close` permanently deletes the chat and its subagents without confirmation. **This is unrecoverable.**
+`close` permanently deletes the chat, queued prompts and subagents without confirmation. **This is unrecoverable.**
 
 ### Log windows
 

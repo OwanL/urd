@@ -23,6 +23,7 @@ public sealed class SessionTranscriptCommandTests {
     JsonElement root = body.RootElement;
     Assert.Equal(sessionId, root.GetProperty("sessionId").GetGuid());
     Assert.Equal(0, root.GetProperty("historyRevision").GetInt64());
+    Assert.Equal("completed", root.GetProperty("lastSettlement").GetProperty("outcome").GetString());
     Assert.False(root.GetProperty("hasMoreHistory").GetBoolean());
     Assert.False(root.GetProperty("truncated").GetBoolean());
 
@@ -36,6 +37,25 @@ public sealed class SessionTranscriptCommandTests {
     Assert.Equal("fake", tool.GetProperty("name").GetString());
     Assert.Equal("tool-0", tool.GetProperty("callId").GetString());
     Assert.Contains("result", tool.GetProperty("result").GetString(), StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task FailedTurnBeforeDeliveryIsVisibleWithoutLeakingTheError() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    Guid id = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    ExecutionIdentity run = TranscriptWorkFixture.Begin(store, id);
+    Guid request = store.SessionExecutions.CreateNextRequest(run)!.RequestId;
+    Assert.True(store.LlmResponses.CompleteRequest(run, new(request, ExecutionOutcome.Failed, "private failure")));
+    Assert.NotNull(store.SessionExecutions.TryFinish(id, run.ExecutionId, ExecutionOutcome.Failed));
+
+    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
+    var result = JsonSerializer.SerializeToElement(await new SessionTranscriptCommands(sessions).Read(id), ProfileOperations.Json);
+    Assert.Empty(result.GetProperty("entries").EnumerateArray());
+    var settlement = result.GetProperty("lastSettlement");
+    Assert.Equal(run.ExecutionId, settlement.GetProperty("executionId").GetGuid());
+    Assert.Equal("failed", settlement.GetProperty("outcome").GetString());
+    Assert.DoesNotContain("private failure", result.GetRawText(), StringComparison.Ordinal);
   }
 
   [Fact]
@@ -60,6 +80,7 @@ public sealed class SessionTranscriptCommandTests {
     object older = await command.Read(sessionId, cursor: cursor);
     var previous = JsonSerializer.SerializeToElement(older, ProfileOperations.Json);
     Assert.Equal(JsonValueKind.Null, previous.GetProperty("nextCursor").ValueKind);
+    Assert.False(previous.TryGetProperty("lastSettlement", out _));
     Assert.Equal("request", previous.GetProperty("entries")[0].GetProperty("text").GetString());
     Assert.DoesNotContain(previous.GetProperty("entries").EnumerateArray(),
         item => item.TryGetProperty("text", out var text) && text.GetString() == "answer");

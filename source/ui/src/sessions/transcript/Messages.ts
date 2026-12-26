@@ -30,6 +30,8 @@ export interface TranscriptEntryDescriptor {
   // Response-header and preparation facts anchor only to boundary entries.
   readonly response?: ResponseHeaderInfo;
   readonly preparation?: readonly PrepassSummary[];
+  // Only on the failed execution's last message, not the last row of each window.
+  readonly executionError?: string;
   // Present on user entries that present another agent's question.
   readonly agentQuestion?: { readonly senderTitle: string | null } | null;
   readonly images?: readonly UserImage[] | null;

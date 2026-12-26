@@ -48,7 +48,7 @@ interface ChatStatusDisplayProps {
   provisioning: string | null;
   state: ChatStatus;
   operations: ReturnType<ChatCommands["forChat"]>;
-  hasActivity: boolean;
+  showRunStatus: boolean;
   settlementError: string | null | undefined;
   rateLimitRetryTime: number | null;
   providerWait: ReturnType<typeof providerWaitRows>;
@@ -76,7 +76,7 @@ export function ChatStatusDisplay({
   provisioning,
   state,
   operations,
-  hasActivity,
+  showRunStatus,
   settlementError,
   rateLimitRetryTime,
   providerWait,
@@ -142,7 +142,7 @@ export function ChatStatusDisplay({
         (rateLimitRetryTime !== null ? (
           <RateLimitStatus key={rateLimitRetryTime} retryAt={rateLimitRetryTime} />
         ) : (
-          !hasActivity &&
+          showRunStatus &&
           status &&
           status !== "running" &&
           status !== "paused" &&

@@ -371,6 +371,13 @@ export function Chat({
   const activeWork = watching && (run.status === "running" || run.status === "compacting");
   // A new reading anchor changes the watch, not the confirmed execution.
   const activity = activeWork ? runActivity(confirmed) : null;
+  const settlement = indicatorSnapshot?.lastSettlement;
+  // Keep the status fallback until the matching row arrives, or if the run has no row.
+  const failureInTranscript =
+    run.status === "failed" &&
+    facts?.window.rows.some(
+      ({ entry }) => entry.executionError && entry.entry.executionId === settlement?.executionId,
+    );
   const retryAt = activeWork
     ? rateLimitRetryTime(run.status, indicatorSnapshot?.rateLimitRetryAt)
     : null;
@@ -604,8 +611,8 @@ export function Chat({
         onRefresh={refreshSession}
         provisioning={provisioning}
         state={state}
-        hasActivity={!!activity}
-        settlementError={indicatorSnapshot?.lastSettlement?.error}
+        showRunStatus={!activity && !failureInTranscript}
+        settlementError={settlement?.error}
         providerWait={providerWait}
         providerResponseWarning={Boolean(indicatorSnapshot?.providerResponseWarning)}
         pauses={executionPaused ? (indicatorSnapshot?.pauses ?? []) : []}

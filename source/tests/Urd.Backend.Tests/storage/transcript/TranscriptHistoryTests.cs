@@ -112,8 +112,9 @@ public sealed class TranscriptHistoryTests {
     RichFixture fixture = SeedRichHistory(database, session, otherSession);
     TranscriptHistoryPage page = store.History.Read(session, new(TranscriptHistoryMode.Latest, 3));
 
-    Assert.Equal(new[] { "AgentQuestion", "Compaction", "CreatedAt", "Entry", "Images", "Preparation", "Response", "Text", "Tool" },
-        typeof(TranscriptEntryDescriptor).GetProperties().Select(property => property.Name).Order(StringComparer.Ordinal));
+    Assert.Equal(new[] {
+      "AgentQuestion", "Compaction", "CreatedAt", "Entry", "ExecutionError", "Images", "Preparation", "Response", "Text", "Tool"
+    }, typeof(TranscriptEntryDescriptor).GetProperties().Select(property => property.Name).Order(StringComparer.Ordinal));
     Assert.Equal(new[] { "AvailableThrough", "FinalOutputCommitted", "From", "IsClosed" },
         typeof(TranscriptTextFacts).GetProperties().Select(property => property.Name).Order(StringComparer.Ordinal));
     Assert.Equal(new[] {
@@ -269,8 +270,32 @@ public sealed class TranscriptHistoryTests {
           Assert.Contains("run_id=?", step, StringComparison.Ordinal);
           Assert.Contains("ordinal<?", step, StringComparison.Ordinal);
         });
+        Assert.Contains(plan, step => step.StartsWith("SEARCH later", StringComparison.Ordinal)
+            && step.Contains("run_id=?", StringComparison.Ordinal) && step.Contains("ordinal>?", StringComparison.Ordinal));
       }
     }
+  }
+
+  [Fact]
+  public void ExecutionErrorBelongsOnlyToTheLastEntryOfTheFailedRunEvenAcrossPageBoundaries() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Guid message = Guid.NewGuid();
+    Assert.True(store.LlmResponses.Append(run, new(request, message, 0, "partial reply", false)));
+    Assert.True(store.LlmResponses.CompleteRequest(run, new(request, ExecutionOutcome.Failed, "provider failed")));
+    Assert.NotNull(store.SessionExecutions.TryFinish(session, run.ExecutionId, ExecutionOutcome.Failed));
+    TranscriptWorkFixture.Append(store, session, toolCount: 0).Settle(store);
+
+    var latest = store.History.Read(session, new(TranscriptHistoryMode.Latest, 0));
+    var failed = Assert.Single(latest.Entries, entry => entry.ExecutionError is not null);
+    Assert.Equal(message, failed.Entry.EntryId);
+    Assert.Equal("provider failed", failed.ExecutionError);
+    var before = store.History.Read(session, new(TranscriptHistoryMode.Before, 0, failed.Entry));
+    Assert.Null(Assert.Single(before.Entries).ExecutionError);
+    Assert.Equal("provider failed", Assert.Single(before.Settlements).Error);
   }
 
   [Fact]

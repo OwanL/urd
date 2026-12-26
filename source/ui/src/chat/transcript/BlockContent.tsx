@@ -223,6 +223,11 @@ export const BlockContent = memo(function BlockContent({
       {first && status?.before}
       {content}
       {last && status?.after}
+      {last && descriptor.executionError && (
+        <div class="chat-status" role="status">
+          <span class="inline-error">{descriptor.executionError}</span>
+        </div>
+      )}
     </div>
   );
 });

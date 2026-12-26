@@ -8,6 +8,7 @@ import { startHttpServer } from "./HttpTestServer.ts";
 export interface FixtureReply {
   // Empty with a toolCall: a tool-call reply streams no assistant text.
   text: string;
+  httpError?: string;
   toolCall?: { id: string; name: string; arguments: Record<string, unknown> };
   streamToolArguments?: boolean;
   delayMs?: number;
@@ -67,6 +68,8 @@ export async function startLocalModelServer(onShutdown?: () => void) {
       if (
         typeof reply.text !== "string" ||
         reply.text.length > 128_000 ||
+        (reply.httpError !== undefined &&
+          (typeof reply.httpError !== "string" || reply.httpError.length > 128_000)) ||
         !isValidToolCall(reply.toolCall) ||
         (reply.streamToolArguments !== undefined &&
           typeof reply.streamToolArguments !== "boolean") ||
@@ -93,6 +96,10 @@ export async function startLocalModelServer(onShutdown?: () => void) {
     const next = replies.findIndex((queued) => !queued.matches || queued.matches(body));
     const queued = next < 0 ? undefined : replies.splice(next, 1)[0];
     const reply = queued?.reply ?? { text: "Hello from Urd." };
+    if (reply.httpError !== undefined) {
+      json(response, { error: { message: reply.httpError, type: "invalid_request_error" } }, 400);
+      return;
+    }
     const points = [...reply.text];
     const chunkSize = reply.chunkSize ?? 80;
     const id = `chatcmpl-${randomUUID()}`;
@@ -247,7 +254,7 @@ function isValidToolCall(toolCall: unknown) {
   return true;
 }
 
-function json(response: ServerResponse, body: unknown) {
-  response.writeHead(200, { "Content-Type": "application/json" });
+function json(response: ServerResponse, body: unknown, status = 200) {
+  response.writeHead(status, { "Content-Type": "application/json" });
   response.end(JSON.stringify(body));
 }

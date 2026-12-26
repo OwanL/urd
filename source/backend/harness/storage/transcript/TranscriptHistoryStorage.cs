@@ -76,9 +76,14 @@ internal sealed class TranscriptHistoryStorage(
             WHERE first.session_id = m.session_id AND first.history_revision = m.history_revision
                 AND first.run_id = m.run_id AND first.role <> 4 AND first.ordinal < m.ordinal)
             THEN r.created_at END AS response_started_at,
-        CASE WHEN r.outcome = 2 THEN coalesce(
+        CASE WHEN r.outcome = {{(int)ExecutionOutcome.Failed}} AND m.role <> 4 THEN NOT EXISTS (
+            SELECT 1 FROM execution_messages later
+            WHERE later.session_id = m.session_id AND later.history_revision = m.history_revision
+                AND later.run_id = m.run_id AND later.role <> 4 AND later.ordinal > m.ordinal)
+            ELSE 0 END AS ends_failed_run,
+        CASE WHEN r.outcome = {{(int)ExecutionOutcome.Failed}} THEN coalesce(
             (SELECT substr(f.error, 1, 1024) FROM execution_requests f
-                WHERE f.run_id = r.run_id AND f.outcome = 2 ORDER BY f.request_index DESC LIMIT 1),
+                WHERE f.run_id = r.run_id AND f.outcome = {{(int)ExecutionOutcome.Failed}} ORDER BY f.request_index DESC LIMIT 1),
             substr(r.error, 1, 1024)) ELSE NULL END AS execution_error
     FROM window m
     JOIN execution_runs r ON r.run_id = m.run_id
@@ -224,10 +229,10 @@ internal sealed class TranscriptHistoryStorage(
         PrepassDetailsReader.ReadReasoningEffort(selection), reader.NullableTimestamp("response_started_at"));
     TranscriptAgentQuestionFacts? agentQuestion = reader.NullableGuid("question_input_id") is null ? null :
         new(reader.NullableString("sender_title"));
+    string? error = reader.NullableString("execution_error");
     var descriptor = new TranscriptEntryDescriptor(reference, reader.NullableTimestamp("created_at"), text, tool,
-        compaction, response, AgentQuestion: agentQuestion);
-    return new(reader.Long("ordinal"), descriptor, (ExecutionOutcome?)reader.NullableInt("execution_outcome"),
-        reader.NullableString("execution_error"));
+        compaction, response, AgentQuestion: agentQuestion, ExecutionError: reader.Bool("ends_failed_run") ? error : null);
+    return new(reader.Long("ordinal"), descriptor, (ExecutionOutcome?)reader.NullableInt("execution_outcome"), error);
   }
 
   private static LlmSelection? ReadResponseSelection(string? json) {

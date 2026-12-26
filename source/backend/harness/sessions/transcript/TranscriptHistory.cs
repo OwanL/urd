@@ -21,7 +21,8 @@ public sealed record TranscriptEntryDescriptor(
     TranscriptEntryRef Entry, DateTimeOffset? CreatedAt, TranscriptTextFacts? Text, TranscriptToolFacts? Tool,
     TranscriptCompactionFacts? Compaction = null, ResponseHeaderInfo? Response = null,
     IReadOnlyList<PrepassSummary>? Preparation = null, TranscriptAgentQuestionFacts? AgentQuestion = null,
-    IReadOnlyList<UserImage>? Images = null);
+    IReadOnlyList<UserImage>? Images = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExecutionError = null);
 
 public sealed record TranscriptAgentQuestionFacts(string? SenderTitle);
 

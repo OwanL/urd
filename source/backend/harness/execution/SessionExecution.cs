@@ -29,7 +29,7 @@ internal sealed partial class SessionExecution : IDisposable {
   private readonly PendingToolCalls pending;
   private readonly SessionLoop loop;
   private Task? titleWork;
-  private int titleFinished;
+  private TaskCompletionSource? titleCompletion;
   private RequestContextEstimate? contextEstimate;
   private ToolDraftBuffer? activeDrafts; // Protected by the draft gate, including at Stop.
   private readonly ManualCompactionRequest? manualCompactionRequest;
@@ -249,14 +249,20 @@ internal sealed partial class SessionExecution : IDisposable {
     }
   }
 
+  // Register the wait under the same session lock as the claim, before model work starts.
+  internal Task TitleCompletion => titleCompletion?.Task ?? Task.CompletedTask;
+
   private async Task<StartingContext> BuildStartingContextAsync(LlmRequest request, bool recovering) {
     var plan = contexts.PlanStartingContext(request);
     if (!recovering && plan.Boundary == Guid.Empty && plan.NewMessages.Length > 0 && titleWork is null) {
-      bool claimed;
-      try { claimed = await recorder.TryClaimTitleAsync(); }
-      catch (Exception failure) { throw new AuxiliaryExecutionException("Saving the title attempt failed.", failure); }
-      if (claimed)
-        titleWork = GenerateTitleAsync(session.SelectTitlePrompt(plan.NewMessages), plan.Preferences);
+      try {
+        if (await recorder.TryClaimTitleAsync(() => titleCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously)))
+          titleWork = GenerateTitleAsync(session.SelectTitlePrompt(plan.NewMessages), plan.Preferences);
+      } catch (Exception failure) {
+        // A failure after registering the wait but before starting the generator must not strand a rename.
+        titleCompletion?.TrySetResult();
+        throw new AuxiliaryExecutionException("Saving the title attempt failed.", failure);
+      }
     }
 
     return await contexts.PrepareAsync(plan, loop, recovering);
@@ -301,7 +307,7 @@ internal sealed partial class SessionExecution : IDisposable {
       fatal = failure;
       throw;
     } finally {
-      Volatile.Write(ref titleFinished, 1);
+      titleCompletion!.SetResult();
       await recorder.RecheckReadinessAsync(fatal);
     }
   }

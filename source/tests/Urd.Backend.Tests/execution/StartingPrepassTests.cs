@@ -362,6 +362,71 @@ public sealed class StartingPrepassTests {
   }
 
   [Fact]
+  public async Task ManualTitleBeforeFirstPromptSkipsTheModelClaim() {
+    var client = new ScriptedChatClient((request, token) => TextUpdates([KeepNothing], token));
+    await using var fixture = new ExecutionFixture(client, [], CreateProviders);
+    await ConfigureAuxiliaryModelAsync(fixture);
+    await fixture.Session.RenameAsync("Manual name");
+    Guid run = await fixture.StartExecutionAsync("first prompt");
+    await AssertExecutionOutcomeAsync(fixture.Session, run, ExecutionOutcome.Completed);
+    Assert.Equal("Manual name", (await fixture.Session.ReadSnapshotAsync()).Title);
+    Assert.Null(await fixture.Session.Transcript.ReadPrepassDetailsAsync(Guid.Empty, "title", 0));
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task RenameWaitsOnlyForClaimedTitleAndCancellingTheWaitDoesNotStopTheTurn(bool fallback) {
+    var titleStarted = Signal();
+    var mainStarted = Signal();
+    var releaseTitle = Signal();
+    var releaseMain = Signal();
+    var client = new ScriptedChatClient((request, token) => request.Purpose switch {
+      "title" => HeldTitle(token),
+      "conversation" => Paused(mainStarted, releaseMain, token),
+      _ => TextUpdates([KeepNothing], token)
+    });
+    await using var fixture = new ExecutionFixture(client, [], CreateProviders);
+    await ConfigureAuxiliaryModelAsync(fixture);
+    var renamed = Signal();
+    using IDisposable subscription = await fixture.Session.SubscribeAsync(change => {
+      if (change.Title == "Manual name")
+        renamed.TrySetResult();
+    }, watched: false);
+    Guid run = await fixture.StartExecutionAsync("first prompt");
+    try {
+      await Task.WhenAll(titleStarted.Task, mainStarted.Task).WaitAsync(TestTimeout);
+      using var cancel = new CancellationTokenSource();
+      Task<string> abandoned = fixture.Session.RenameAsync("Cancelled", cancel.Token);
+      await cancel.CancelAsync();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned);
+      Task<string> rename = fixture.Session.RenameAsync("Manual name");
+      Assert.False(rename.IsCompleted);
+      releaseTitle.TrySetResult();
+      Assert.Equal("Manual name", await rename.WaitAsync(TestTimeout));
+      await renamed.Task.WaitAsync(TestTimeout);
+      Assert.Equal(run, (await fixture.Session.ReadSnapshotAsync()).UnsettledExecutionId);
+    } finally {
+      releaseTitle.TrySetResult();
+      releaseMain.TrySetResult();
+    }
+    await AssertExecutionOutcomeAsync(fixture.Session, run, ExecutionOutcome.Completed);
+    Assert.Equal("Manual name", (await fixture.Session.ReadSnapshotAsync()).Title);
+    var attempt = TitleDetails(fixture, run);
+    Assert.Equal(fallback ? "fallback" : "completed", attempt.State);
+    Assert.Null(attempt.Title); // The model didn't generate the manual name.
+
+    async IAsyncEnumerable<ChatResponseUpdate> HeldTitle([EnumeratorCancellation] CancellationToken token) {
+      titleStarted.TrySetResult();
+      await releaseTitle.Task.WaitAsync(token);
+      if (fallback)
+        throw new InvalidOperationException("Title model unavailable.");
+      yield return Text(PublishedTitle);
+      yield return new() { FinishReason = ChatFinishReason.Stop };
+    }
+  }
+
+  [Fact]
   public async Task HeldTitleAllowsLateToolResultButDoesNotStartAnotherRequest() {
     var waiting = Signal();
     var releaseTool = Signal();

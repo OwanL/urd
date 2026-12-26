@@ -169,6 +169,11 @@ public sealed class PrepassStorageTests {
     Assert.Equal(storeB.Snapshots.ReadPersisted(second.SessionId).Title, published[1]);
     string[] titles = published.Select(title => Assert.IsType<string>(title)).ToArray();
     Assert.Equal(["Shared launch", "Shared launch (2)"], [.. titles.OrderBy(title => title, StringComparer.Ordinal)]);
+
+    string[] renamed = await Task.WhenAll(
+        Task.Run(() => storeA.Prepass.RenamePrimary(first.SessionId, "Manual name")),
+        Task.Run(() => storeB.Prepass.RenamePrimary(second.SessionId, "Manual name"))).WaitAsync(TestTimeout);
+    Assert.Equal(["Manual name", "Manual name (2)"], renamed.Order(StringComparer.Ordinal));
   }
 
   private static string Published(UrdStore store, string title) {

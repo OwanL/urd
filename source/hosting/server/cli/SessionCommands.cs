@@ -1,5 +1,6 @@
 using System.Globalization;
 using Urd.Core.Compaction;
+using Urd.Core.Execution;
 using Urd.Core.Preferences;
 using Urd.Core.Providers;
 using Urd.Core.Sessions;
@@ -22,6 +23,14 @@ internal sealed class SessionCommands(SessionManager sessions, UrdStore store, M
   public async Task<object> Create(string? directory = null) {
     PrimarySession session = await sessions.CreatePrimaryAsync(directory);
     return new { sessionId = session.Id, session.WorkingDirectory };
+  }
+
+  [Command("sessions rename", "Set a one-line title (1–30 characters). Skips automatic naming unless already in progress, then waits. Duplicates get a numbered suffix.")]
+  public async Task<object> Rename(Guid id, string title, CancellationToken cancellation) {
+    if (!TitleGenerator.IsValid(title))
+      throw new CliException("Use 1–30 characters on one line, without leading or trailing whitespace.");
+    PrimarySession session = await FindAsync(id, cancellation);
+    return new { sessionId = id, title = await session.RenameAsync(title, cancellation) };
   }
 
   [Command("sessions send", "Submit a prompt now. Acceptance does not mean the model has replied. " + SelectionHelp)]

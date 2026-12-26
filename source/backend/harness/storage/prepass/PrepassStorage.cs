@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Urd.Core.Context;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
 using Urd.Core.Sessions;
@@ -34,6 +35,21 @@ internal sealed class PrepassStorage(Database database) {
     return true;
   });
 
+  // The session lock excludes a competing title claim or publication. A manual title has no
+  // owning execution: it prevents a first claim and is never attributed to the model's prepass.
+  internal string RenamePrimary(Guid sessionId, string title) {
+    ValidateTitle(title);
+    return database.Write(transaction => {
+      string final = FinalizeTitle(transaction, title, sessionId);
+      int updated = database.Execute(transaction, """
+          INSERT INTO session_prepass_title (session_id, title)
+          SELECT session_id, $title FROM sessions WHERE session_id = $session AND kind = $primary
+          ON CONFLICT(session_id) DO UPDATE SET run_id = NULL, title = excluded.title;
+          """, ("$title", final), ("$session", sessionId), ("$primary", (int)SessionKind.Primary));
+      return updated == 1 ? final : throw new KeyNotFoundException("Primary session not found.");
+    });
+  }
+
   // Publishing settles the one-shot title attempt exactly once: a generated title completes the
   // attempt and is refused while its run stops, while a failed or cancelled attempt publishes its
   // fallback and keeps the generation error.
@@ -42,13 +58,17 @@ internal sealed class PrepassStorage(Database database) {
   internal string? PublishFallbackTitle(ExecutionIdentity parent, string title, string? generationError) =>
       SettleTitle(parent, title, "fallback", generationError, allowStopping: true);
 
-  private string? SettleTitle(ExecutionIdentity parent, string title, string detailState, string? error,
-      bool allowStopping = false) {
+  private static void ValidateTitle(string title) {
     ArgumentNullException.ThrowIfNull(title);
     _ = StorageText.StrictUtf8.GetByteCount(title);
     if (!TitleGenerator.IsValid(title))
       throw new ArgumentException(
           $"A published title must contain 1–{TitleGenerator.MaximumCharacters} characters on one line.", nameof(title));
+  }
+
+  private string? SettleTitle(ExecutionIdentity parent, string title, string detailState, string? error,
+      bool allowStopping = false) {
+    ValidateTitle(title);
     string? boundedError = BoundError(error);
     // Terminal fallback results may commit while Stop drains the parent; generated answers cannot.
     string runCondition = allowStopping
@@ -58,7 +78,7 @@ internal sealed class PrepassStorage(Database database) {
     return database.Write(transaction => {
       // The uniqueness check and the write share one immediate transaction, so concurrent sessions
       // publishing the same title serialize before either observes the other's choice.
-      string finalTitle = FinalizeTitle(transaction, title);
+      string finalTitle = FinalizeTitle(transaction, title, parent.SessionId);
       int updated = database.Execute(transaction, $"""
         UPDATE session_prepass_title SET title = $title
         WHERE session_id = $session AND run_id = $run AND title IS NULL
@@ -86,12 +106,15 @@ internal sealed class PrepassStorage(Database database) {
 
   // Final titles are unique across stored sessions. A duplicate base takes the lowest free " (n)"
   // suffix starting at 2, shortening the base so the suffixed title respects the character limit.
-  private string FinalizeTitle(SqliteTransaction transaction, string candidate) {
-    HashSet<string> stored = database.Query(transaction,
-        "SELECT title FROM session_prepass_title WHERE title IS NOT NULL", row => row.String("title")).ToHashSet();
-    if (!stored.Contains(candidate))
+  private string FinalizeTitle(SqliteTransaction transaction, string candidate, Guid sessionId) {
+    if (!database.Scalar<bool>(transaction, """
+        SELECT EXISTS (SELECT 1 FROM session_prepass_title WHERE title = $title AND session_id <> $session);
+        """, ("$title", candidate), ("$session", sessionId)))
       return candidate;
 
+    HashSet<string> stored = database.Query(transaction,
+        "SELECT title FROM session_prepass_title WHERE title IS NOT NULL AND session_id <> $session;",
+        row => row.String("title"), ("$session", sessionId)).ToHashSet();
     int suffix = 1;
     string final;
     do {

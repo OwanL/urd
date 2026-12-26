@@ -85,13 +85,17 @@ command. See [host control](#host-control) for server and build lifecycle owners
 urd sessions list
 urd sessions create --directory /absolute/path/to/project
 # Set id to the returned sessionId.
+urd sessions rename "$id" "Code review"
 urd sessions send "$id" "Review the latest changes"
 urd sessions queue "$id" "Include the tests"
 urd sessions read "$id" --last 20
 ```
 
-Use the `sessionId` from `create` or `list`. Creation is visible immediately. `send` and `queue`
-use the chat's saved model, falling back to the profile's last human chat selection. For a first
+Use the `sessionId` from `create` or `list`. Creation is visible immediately. `rename` accepts
+one line of 1–30 characters. It skips automatic naming on a new chat, or waits for title generation
+already in progress, not for the main reply. Use the returned title: duplicates get a numbered suffix.
+
+`send` and `queue` use the chat's saved model, falling back to the profile's last human chat selection. For a first
 chat without history, pass `--bucket small`, `medium` or `large` to pick a random available model
 from that bucket. A send receipt confirms admission, not completion. Queued prompts may steer
 a running turn. Check the chat and its queue before retrying an unverified write: a new

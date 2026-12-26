@@ -324,11 +324,13 @@ blocker; it cannot solicit or relay approval for another agent's protected actio
 
 - `list_agents` lists live titles, idle/active/waiting state and parent title if present. It marks
   the caller with `(you)`, which is not part of the title. Disposed chats are excluded.
-  `ask_agent(recipient, prompt, wake)` takes an exact immutable title or the
+  `ask_agent(recipient, prompt, wake)` takes an exact current title or the
   relationship alias `parent`. Only `recipient` is advertised. Accept `recipient_name` if
   `recipient` is absent; if both are present, require identical strings. Resolve once to the
   internal ID, retain the original arguments and reject ambiguity/placeholders. First-message-only
-  [title preparation](context.md#first-message-title) publishes the final address.
+  [title preparation](context.md#first-message-title) publishes the default address. Renaming a
+  primary changes its address for future lookups, not the recipient of an already resolved question.
+  Sender labels in saved questions reflect the current title.
 - `wake: true` can start an idle or waiting recipient like new input and blocks the caller unless
   backgrounded. `wake: false` always runs in the background and requires a live recipient execution;
   it does not start or resume the recipient. Either way, the ask stays pending until answered,

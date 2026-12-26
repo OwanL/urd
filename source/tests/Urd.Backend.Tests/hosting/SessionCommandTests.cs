@@ -44,6 +44,31 @@ public sealed class SessionCommandTests {
   }
 
   [Fact]
+  public async Task RenameBeforeFirstPromptPublishesUniqueTitlesWithoutChangingOtherChats() {
+    if (!ProfileDiscovery.Supported)
+      return;
+    using var database = new TemporaryDatabase();
+    var options = RunningServer.OptionsForIsolatedWorkspace(database);
+    await using var server = new RunningServer(options);
+    await server.WaitForReadyAsync();
+    string root = options.DataRoot;
+    string first = (await CreateSessionAsync(server.Client)).ToString();
+    string second = (await RunAsync(root, 0, "create")).GetProperty("sessionId").GetString()!;
+    await RunAsync(root, 2, "rename", first, "two\nlines");
+    await RunAsync(root, 2, "rename", first, new string('x', 31));
+    await RunAsync(root, 1, "rename", Guid.NewGuid().ToString(), "missing");
+    await RunAsync(root, 0, "rename", first, "Code review");
+    await RunAsync(root, 0, "rename", first, "Code review");
+    var duplicate = await RunAsync(root, 0, "rename", second, "Code review");
+    Assert.Equal("Code review (2)", duplicate.GetProperty("title").GetString());
+    var snapshot = await GetJsonAsync(server.Client, $"/api/sessions/{first}/snapshot");
+    Assert.Equal("Code review", snapshot.GetProperty("title").GetString());
+    var list = await RunAsync(root, 0, "list");
+    Assert.Equal(["Code review (2)", "Code review"],
+        list.GetProperty("sessions").EnumerateArray().Select(chat => chat.GetProperty("title").GetString()));
+  }
+
+  [Fact]
   public async Task SendUsesTheSelectedBucketAndStopAddressesTheCurrentRunThenItsPause() {
     if (!ProfileDiscovery.Supported)
       return;

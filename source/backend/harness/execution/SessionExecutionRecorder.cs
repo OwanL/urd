@@ -198,7 +198,8 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   internal void ClearToolProgress(Guid requestId, string callId) =>
       session.PublishToolProgress(new(Identity.ExecutionId, requestId, callId, null));
 
-  internal Task<bool> TryClaimTitleAsync() => RecordChangeAsync(() => store.Prepass.TryClaimTitle(Identity));
+  internal Task<bool> TryClaimTitleAsync(Action claimed) =>
+      RecordChangeAsync(() => store.Prepass.TryClaimTitle(Identity), afterSave: claimed);
 
   internal Task<bool> PublishTitleAsync(string title) => RecordTitleAsync(() => store.Prepass.PublishTitle(Identity, title));
 

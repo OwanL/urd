@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 public static class DatabaseSchema {
-  public const int CurrentVersion = 79;
+  public const int CurrentVersion = 80;
   private const int SchemaVersion = CurrentVersion;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
@@ -58,6 +58,20 @@ public static class DatabaseSchema {
       CREATE TRIGGER session_preparation_id_reserved BEFORE INSERT ON sessions
       WHEN EXISTS (SELECT 1 FROM session_preparations WHERE session_id = NEW.session_id)
       BEGIN SELECT RAISE(ABORT, 'session ID reserved by preparation'); END;
+      """;
+
+  private const string SessionPrepassTitleTable = """
+      CREATE TABLE session_prepass_title (
+          session_id TEXT NOT NULL PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+          run_id TEXT REFERENCES execution_runs(run_id),
+          title TEXT,
+          CHECK (run_id IS NOT NULL OR title IS NOT NULL)
+      ) STRICT;
+      """;
+
+  private const string SessionPrepassTitleIndex = """
+      -- Final titles are unique addressable keys; the suffixing publish relies on this backstop.
+      CREATE UNIQUE INDEX one_final_title ON session_prepass_title(title) WHERE title IS NOT NULL;
       """;
 
   private const string WorkingTimeBucketsTable = """
@@ -494,7 +508,18 @@ public static class DatabaseSchema {
     [75] = [BackgroundCallsSchema, BackfillBackgroundNumbers],
     [76] = [BrowserLoginsTable],
     [77] = [BrowserSitesTable],
-    [78] = [ToolResultHeadersTable]
+    [78] = [ToolResultHeadersTable],
+    [79] = [
+      "DROP INDEX one_final_title;",
+      "ALTER TABLE session_prepass_title RENAME TO previous_session_prepass_title;",
+      SessionPrepassTitleTable,
+      """
+      INSERT INTO session_prepass_title (session_id, run_id, title)
+      SELECT session_id, run_id, title FROM previous_session_prepass_title;
+      DROP TABLE previous_session_prepass_title;
+      """,
+      SessionPrepassTitleIndex
+    ]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -592,13 +617,8 @@ public static class DatabaseSchema {
           FOREIGN KEY (session_id, boundary_id)
               REFERENCES session_starting_context(session_id, boundary_id) ON DELETE CASCADE
       ) STRICT;
-      CREATE TABLE session_prepass_title (
-          session_id TEXT NOT NULL PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
-          run_id TEXT NOT NULL REFERENCES execution_runs(run_id),
-          title TEXT
-      ) STRICT;
-      -- Final titles are unique addressable keys; the suffixing publish relies on this backstop.
-      CREATE UNIQUE INDEX one_final_title ON session_prepass_title(title) WHERE title IS NOT NULL;
+      {{SessionPrepassTitleTable}}
+      {{SessionPrepassTitleIndex}}
       CREATE TABLE session_pruning_status (
           session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
           run_id TEXT NOT NULL REFERENCES execution_runs(run_id),

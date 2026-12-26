@@ -9,6 +9,19 @@ namespace Urd.Backend.Tests.Storage;
 // replay its upgrade; the independent frozen schema-36 fixture verifies the baseline itself.
 internal static class ReconstructedSchema {
   private static readonly (int Source, string Sql)[] ReverseAdditions = [
+    (79, """
+        DROP INDEX one_final_title;
+        ALTER TABLE session_prepass_title RENAME TO newer_session_prepass_title;
+        CREATE TABLE session_prepass_title (
+            session_id TEXT NOT NULL PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+            run_id TEXT NOT NULL REFERENCES execution_runs(run_id),
+            title TEXT
+        ) STRICT;
+        INSERT INTO session_prepass_title (session_id, run_id, title)
+        SELECT session_id, run_id, title FROM newer_session_prepass_title;
+        DROP TABLE newer_session_prepass_title;
+        CREATE UNIQUE INDEX one_final_title ON session_prepass_title(title) WHERE title IS NOT NULL;
+        """),
     (78, "DROP TABLE execution_tool_result_headers;"),
     (77, "DROP TABLE browser_sites;"),
     (76, "DROP TABLE browser_logins;"),

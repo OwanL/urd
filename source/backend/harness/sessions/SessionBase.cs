@@ -293,6 +293,34 @@ public abstract partial class SessionBase {
     };
   }
 
+  // Only a claimed title can race a rename. Let it settle outside the lock, not the entire turn.
+  internal async Task<string> RenameAsync(string title, CancellationToken cancellation = default) {
+    if (!IsPrimary)
+      throw new InvalidOperationException("Only primary sessions can be renamed.");
+    string saved;
+    bool snoozed;
+    while (true) {
+      Task pending;
+      using (await sessionLock.AcquireAsync(cancellation)) {
+        ThrowIfClosed();
+        manager?.Registry.ThrowIfShuttingDown();
+        cancellation.ThrowIfCancellationRequested();
+        pending = CurrentExecution?.TitleCompletion ?? Task.CompletedTask;
+        if (pending.IsCompleted) {
+          saved = WriteToStore(() => store.Prepass.RenamePrimary(Id, title));
+          SetActivityTitle(saved);
+          PublishChange(saved);
+          snoozed = IsSnoozed;
+          break;
+        }
+      }
+      await pending.WaitAsync(cancellation);
+    }
+    if (snoozed)
+      manager?.NotifySnoozeChanged(Id);
+    return saved;
+  }
+
   public async Task<string?> TryChangeWorkingDirectoryAsync(string path) {
     string normalized = PreferenceManager.NormalizeWorkingDirectory(path);
     using (await sessionLock.AcquireAsync()) {

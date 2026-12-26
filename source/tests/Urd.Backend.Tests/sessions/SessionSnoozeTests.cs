@@ -27,6 +27,9 @@ public sealed class SessionSnoozeTests {
       Assert.Equal(SessionSnoozeStatus.Changed, await manager.SetSnoozeAsync(id, until, null));
       Assert.Equal(SessionSnoozeStatus.Unchanged, await manager.SetSnoozeAsync(id, until, null));
       Assert.Equal(id, Assert.Single(changes));
+      changes.Clear();
+      await session.RenameAsync("Read tomorrow");
+      Assert.Equal(id, Assert.Single(changes));
       Assert.Equal(id, Assert.Single((await manager.ListPrimaryIdsAsync()).SessionIds));
       Assert.Equal(SessionCloseStatus.Busy, await manager.ClosePrimaryAsync(id));
       Assert.NotEqual(MessageAcceptance.Accepted, (await session.SubmitUserMessageAsync(Input("Stay idle"))).Acceptance);
@@ -39,6 +42,7 @@ public sealed class SessionSnoozeTests {
     SnoozedSession saved = Assert.Single((await restarted.ReadSnoozedAsync()).Sessions);
     Assert.Equal(id, saved.SessionId);
     Assert.Equal(until, saved.Until);
+    Assert.Equal("Read tomorrow", saved.Title);
     Assert.True((await restored.ReadSnapshotAsync()).AdmissionFenced);
     Assert.Equal(SessionSnoozeStatus.Conflict, await restarted.SetSnoozeAsync(id, null, until.AddMinutes(-1)));
     Assert.Equal(SessionSnoozeStatus.Changed, await restarted.SetSnoozeAsync(id, null, until));

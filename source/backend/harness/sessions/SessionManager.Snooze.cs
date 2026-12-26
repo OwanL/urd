@@ -3,6 +3,8 @@ namespace Urd.Core.Sessions;
 public sealed partial class SessionManager {
   public event Action<Guid>? SessionSnoozeChanged;
 
+  internal void NotifySnoozeChanged(Guid id) => Notify(SessionSnoozeChanged, id);
+
   public Task<SnoozedSessions> ReadSnoozedAsync(CancellationToken cancellation = default) => registry.RunOpenAsync(() => {
     DateTimeOffset now = DateTimeOffset.UtcNow;
     return new SnoozedSessions(now, store.Sessions.ReadSnoozed(now));
@@ -19,16 +21,16 @@ public sealed partial class SessionManager {
     try {
       SessionSnoozeStatus status = await session.SetSnoozeAsync(until, expectedUntil, registry.ThrowIfShuttingDown, id => {
         notified = true;
-        Notify(SessionSnoozeChanged, id);
+        NotifySnoozeChanged(id);
         return CloseBrowserOwnerAsync(id);
       }, cancellation);
       if (status == SessionSnoozeStatus.Changed && until is null)
-        Notify(SessionSnoozeChanged, sessionId);
+        NotifySnoozeChanged(sessionId);
       return status;
     } catch {
       // Cleanup may have rolled back an already-published snooze.
       if (notified)
-        Notify(SessionSnoozeChanged, sessionId);
+        NotifySnoozeChanged(sessionId);
       throw;
     }
   }

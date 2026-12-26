@@ -45,6 +45,7 @@ public sealed class CommandCatalogTests {
   [Theory]
   [InlineData("sessions", "close", "unrecoverable")]
   [InlineData("sessions", "read", "--last")]
+  [InlineData("sessions", "rename", "<id> <title>")]
   [InlineData("providers", "add-custom", "JSON")]
   [InlineData("providers", "rename", "<id> <name>")]
   [InlineData("providers", "models", "--limit")]

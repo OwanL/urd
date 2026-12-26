@@ -41,7 +41,7 @@ internal sealed partial class SessionExecution {
   internal Task<SessionExecutionResult> Settlement => settlement.Task;
   internal bool CanCloseAfterFailure { get; private set; }
 
-  private bool HasPendingAuxiliary => titleWork is not null && Volatile.Read(ref titleFinished) == 0;
+  private bool HasPendingAuxiliary => !TitleCompletion.IsCompleted;
   private Task JoinOwnedWorkAsync() => Task.WhenAll(toolExecution.JoinAsync(),
       titleWork ?? Task.CompletedTask, recorder.JoinImageImportsAsync());
 

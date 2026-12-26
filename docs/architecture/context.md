@@ -130,8 +130,10 @@ attempt and starts generation before pruning. It owns cancellation and joins the
 
 Run once alongside initial pruning, using only the first prompt/task and optional independent `read` / `bash` exploration. Choose the model
 separately using the prepass rules. Commit
-the attempt before contact; no re-generation on subsequent messages, compaction or reopen, and no
-manual naming. Once pruning settles, title work does not delay main requests/output; it publishes
+the attempt before contact; no re-generation on subsequent messages, compaction or reopen.
+A primary named with `urd sessions rename` before the claim skips generation. A rename during
+generation waits outside the session lock for that attempt, then saves the manual title without
+an owning execution. Once pruning settles, title work does not delay main requests/output; it publishes
 via guarded metadata and remains cancellable/joined before settlement.
 
 Ask for two or three descriptive words targeting 20 characters including spaces. Keep the
@@ -140,8 +142,8 @@ correction otherwise. If the corrected title is only too long, keep the longest 
 words that fits, cutting at 30 scalars only if no word fits. On failure or cancellation, use the
 normalized, truncated first prompt/task, leaving the placeholder only if no text remains. Keep
 the lowest free ` (n)` collision suffix within the cap. `new session` and `generating title`
-placeholders (including their numbered forms) are not communication addresses; final titles
-are immutable. See
+placeholders (including their numbered forms) are not communication addresses. Subagent titles
+remain immutable. See
 [agent communication](sessions.md#agent-communication).
 
 ## Dynamic tool discovery

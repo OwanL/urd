@@ -119,6 +119,11 @@ void test(
     assert.equal(result, "accepted");
     assert.ok(executionId);
     const draft = page.getByRole("region", { name: "New chat", exact: true });
+    const composer = draft.getByRole("textbox", { name: "Message" });
+    const transcript = page.getByRole("region", { name: "Conversation" });
+    const message = transcript.getByText(prompt, { exact: true });
+    assert.equal(await composer.inputValue(), prompt);
+    assert.equal(await message.count(), 0);
     assert.equal(await draft.locator(".composer-action").getAttribute("data-state"), "starting");
     await page.route("**/api/events/*/transcript", async (route) => {
       if ((route.request().postDataJSON() as TranscriptWatch).session === sessionId) {
@@ -131,14 +136,25 @@ void test(
     await destinationRequested.promise;
     await heldReply.requested;
     assert.equal(await draft.locator(".composer-action").getAttribute("data-state"), "starting");
+    assert.equal(await composer.inputValue(), "");
+    assert.ok(await message.isVisible(), "the accepted prompt stays visible while the chat opens");
+    const bubble = transcript.locator(".message-user");
+    const previewBounds = await bubble.boundingBox();
+    assert.ok(await draft.getByRole("button", { name: "Stop", exact: true }).isEnabled());
     allowDestination.resolve();
     const stop = page.getByRole("button", { name: "Stop", exact: true });
     await stop.waitFor();
     assert.equal(await stop.isEnabled(), true);
     await visibleTranscriptText(page, "Waiting for model");
+    assert.equal(await draft.count(), 0);
+    assert.equal(await message.count(), 1);
+    assert.deepEqual(
+      await bubble.boundingBox(),
+      previewBounds,
+      "the first message should not jump",
+    );
     heldReply.release();
     await waitForRun(host.client, sessionId, executionId);
-    const transcript = page.getByRole("region", { name: "Conversation" });
     await transcript.getByText("Here is the fixture answer.").waitFor();
     await stop.waitFor({ state: "hidden" });
     assert.equal(await transcript.locator('.run-activity:not([aria-hidden="true"])').count(), 0);

@@ -36,7 +36,7 @@ import { usePersistedWorkspace } from "./usePersistedWorkspace.ts";
 import { useModelOptions } from "../providers/models/useModelOptions.ts";
 import { defaultModelSelection } from "./DefaultModelSelection.ts";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation.ts";
-import { useNewChatDraft } from "./new-chat/useNewChatDraft.ts";
+import { useNewChatDraft, type PromotedChat } from "./new-chat/useNewChatDraft.ts";
 import { WorkspaceNewChat } from "./new-chat/WorkspaceNewChat.tsx";
 import { orderedWorkspaceTabs } from "./tabs/WorkspaceTabs.ts";
 import { projectWorkspaceTabs } from "./tabs/WorkspaceTabProjection.ts";
@@ -104,14 +104,8 @@ export function Workspace({
     void refreshPreferences();
     refreshProviderOptions();
   }, [profileConfigurationRevision, refreshPreferences, refreshProviderOptions]);
-  const [promotedChat, setPromotedChat] = useState<{
-    id: string;
-    operationId: string;
-    failed?: boolean;
-  } | null>(null);
-  const newChat = useNewChatDraft(sessions, workspace.access, (id, operationId) =>
-    setPromotedChat({ id, operationId }),
-  );
+  const [promotedChat, setPromotedChat] = useState<PromotedChat | null>(null);
+  const newChat = useNewChatDraft(sessions, workspace.access, setPromotedChat);
   const [, renderCommands] = useReducer((version: number, _: void) => version + 1, 0);
   const [refresh, setRefresh] = useState(0);
   const refreshSnapshot = useCallback(() => setRefresh((value) => value + 1), []);

@@ -4,12 +4,12 @@ import type { PreferencesState } from "../../preferences/usePreferences.ts";
 import { submissionTextError } from "../../sessions/inputs/UserMessageSubmission.ts";
 import type { StartInterruptReceipt } from "../../sessions/inputs/StartOperation.ts";
 import type { WorkspaceCommandAccess } from "../commands/WorkspaceCommands.ts";
-import type { useNewChatDraft } from "./useNewChatDraft.ts";
+import type { PromotedChat, useNewChatDraft } from "./useNewChatDraft.ts";
 import { NewChat } from "./NewChat.tsx";
 
 interface WorkspaceNewChatProps {
   local: ReturnType<typeof useNewChatDraft>;
-  accepted: { id: string; operationId: string } | null;
+  accepted: PromotedChat | null;
   interruptError: string | null;
   interruptFirstSend(id: string, operationId: string): Promise<StartInterruptReceipt | null>;
   canInterruptFirstSend(id: string, operationId: string): boolean;
@@ -85,7 +85,7 @@ export function WorkspaceNewChat({
       models={models}
       selection={selection}
       selectedProviderUnavailable={unavailable}
-      text={state.text}
+      text={accepted ? "" : state.text}
       onTextChange={(text) => draft.editText(text)}
       onSelectionChange={(next) => {
         if (draft.selectModel(next)) rememberSelection(next);
@@ -115,7 +115,7 @@ export function WorkspaceNewChat({
       }}
       configurationPending={configurationPending}
       hasImages={state.imageIds.length > 0}
-      images={images.previews}
+      images={accepted ? [] : images.previews}
       imageError={images.error}
       onRemoveImage={images.remove}
       onPasteImages={images.paste}
@@ -130,7 +130,7 @@ export function WorkspaceNewChat({
       onProviderChange={(ids) => draft.selectProviders(ids)}
       status={status}
       interruptError={interruptError}
-      accepted={accepted !== null}
+      acceptedPrompt={accepted?.preview ?? null}
       textError={textError}
       canCheck={canResolve}
       canRetry={canResolve && !configurationPending}

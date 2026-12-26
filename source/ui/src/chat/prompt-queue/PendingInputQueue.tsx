@@ -1,3 +1,4 @@
+import { submissionPreview } from "../../sessions/inputs/UserMessageSubmission.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { PendingInputPreview, SessionSnapshot } from "../../sessions/SessionSnapshot.ts";
 import type { ChatCommands, PendingInputRemovalState } from "../ChatCommands.ts";
@@ -100,10 +101,9 @@ export function PendingInputQueue({
         )}
       </div>
       {inputs.map(renderPendingInput)}
-      {durableInputs.map(({ submissionId, text, imageIds }) => {
-        const images = imageIds?.length ?? 0;
-        const imageLabel = images ? `${images} ${images === 1 ? "image" : "images"}` : "";
-        const preview = text.trim() ? `${text}${imageLabel ? `\n${imageLabel}` : ""}` : imageLabel;
+      {durableInputs.map((submission) => {
+        const { submissionId } = submission;
+        const preview = submissionPreview(submission);
         return (
           <PendingInputBubble
             key={submissionId}

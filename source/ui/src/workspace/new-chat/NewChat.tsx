@@ -44,7 +44,7 @@ interface NewChatProps {
   onProviderChange(ids: SubagentProviderConnectionIds): void;
   status: NewChatSendStatus;
   interruptError: string | null;
-  accepted: boolean;
+  acceptedPrompt: string | null;
   textError: string | null;
   canCheck: boolean;
   canRetry: boolean;
@@ -55,7 +55,8 @@ interface NewChatProps {
 }
 
 export function NewChat(props: NewChatProps) {
-  const { input, canEdit, models, selection, status } = props;
+  const { input, canEdit, models, selection, status, acceptedPrompt } = props;
+  const accepted = acceptedPrompt !== null;
   const readPaste = useRef<(event: ClipboardEvent) => void>(() => {});
   readPaste.current = (event) => {
     if (
@@ -88,20 +89,28 @@ export function NewChat(props: NewChatProps) {
     <section id="chat-view" class="chat-view" aria-label="New chat">
       <div class="transcript-area">
         <div
-          class="transcript transcript-empty"
+          class={accepted ? "transcript transcript-scrollport" : "transcript transcript-empty"}
           role="region"
           aria-label="Conversation"
           tabIndex={0}
         >
-          <div class="empty-transcript">
-            <LocalEmptyChatOverview
-              workingDirectory={props.workingDirectory}
-              disabled={!canEdit || !props.connected}
-              connected={props.connected}
-              refresh={props.refresh}
-              onChange={props.onWorkingDirectoryChange}
-            />
-          </div>
+          {accepted ? (
+            <div class="transcript-messages">
+              <div class="message message-user">
+                <div class="transcript-markdown message-text">{acceptedPrompt}</div>
+              </div>
+            </div>
+          ) : (
+            <div class="empty-transcript">
+              <LocalEmptyChatOverview
+                workingDirectory={props.workingDirectory}
+                disabled={!canEdit || !props.connected}
+                connected={props.connected}
+                refresh={props.refresh}
+                onChange={props.onWorkingDirectoryChange}
+              />
+            </div>
+          )}
         </div>
       </div>
       <div class="chat-status" aria-live="polite">
@@ -137,7 +146,7 @@ export function NewChat(props: NewChatProps) {
       <Composer
         input={input}
         text={props.text}
-        submissionNotice={!props.accepted && status.kind === "pending" ? status.message : null}
+        submissionNotice={!accepted && status.kind === "pending" ? status.message : null}
         hasImages={props.hasImages}
         readOnly={!canEdit}
         imagePreviews={
@@ -182,7 +191,7 @@ export function NewChat(props: NewChatProps) {
         continuationAvailable={false}
         canStop={props.canStop}
         startInterruptKey={props.stopOperationId}
-        starting={props.accepted || status.kind === "pending"}
+        starting={accepted || status.kind === "pending"}
         onSend={props.onSend}
         onContinue={() => {}}
         onStop={props.onStop}

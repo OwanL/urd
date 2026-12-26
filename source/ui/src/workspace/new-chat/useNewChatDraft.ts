@@ -2,15 +2,24 @@ import { useRef, useState } from "preact/hooks";
 import { newChat } from "../../chat/ChatState.ts";
 import { uploadUserImage } from "../../chat/user-images/UserImageClient.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
+import { submissionPreview } from "../../sessions/inputs/UserMessageSubmission.ts";
 import { NewChatDraft } from "./NewChatDraft.ts";
 import { NewChatImages } from "./NewChatImages.ts";
 import type { WorkspaceCommandAccess } from "../commands/WorkspaceCommands.ts";
 import { useNewChatImages } from "./useNewChatImages.ts";
 
+// Kept only until the staged chat replaces the foreground draft.
+export interface PromotedChat {
+  id: string;
+  operationId: string;
+  preview: string;
+  failed?: boolean;
+}
+
 export function useNewChatDraft(
   client: SessionClient,
   workspace: WorkspaceCommandAccess,
-  onForegroundPromotion: (id: string, operationId: string) => void,
+  onForegroundPromotion: (chat: PromotedChat) => void,
 ) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [, changed] = useState(0);
@@ -41,7 +50,12 @@ export function useNewChatDraft(
               [id]: { ...newChat(selection), knownExecutionId: receipt.executionId },
             },
           });
-          if (saved && foreground) onForegroundPromotion(id, receipt.submission.submissionId);
+          if (saved && foreground)
+            onForegroundPromotion({
+              id,
+              operationId: receipt.submission.submissionId,
+              preview: submissionPreview(receipt.submission),
+            });
           return saved;
         },
       }),

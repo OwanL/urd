@@ -24,6 +24,16 @@ export type MessageAcceptance = "accepted" | "refused";
 // The saved reason a submission was refused.
 export type MessageRefusalReason = "staleRevision" | "capacity" | "stopping" | "selectionLocked";
 
+export function submissionPreview({
+  text,
+  imageIds,
+}: Pick<UserMessageSubmission, "text" | "imageIds">): string {
+  const images = imageIds?.length ?? 0;
+  const label = images ? `${images} ${images === 1 ? "image" : "images"}` : "";
+  if (!text.trim()) return label;
+  return label ? `${text}\n${label}` : text;
+}
+
 // Reject malformed UTF-16 without trimming or replacing input.
 export function submissionTextError(text: string): string | null {
   if (/[\uD800-\uDFFF]/u.test(text)) return "Message contains an incomplete Unicode character.";

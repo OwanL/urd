@@ -13,7 +13,7 @@ internal static class Program {
     <?xml version="1.0" encoding="utf-8"?>
     <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
       <Metadata>
-        <Identity Language="en-US" Id="urd" Version="0.1.0" Publisher="urd" />
+        <Identity Language="en-US" Id="urd" Version="0.1.1" Publisher="urd" />
         <DisplayName>Urd</DisplayName>
         <Description xml:space="preserve">Urd</Description>
         <Icon>extension/icon.png</Icon>
@@ -61,7 +61,7 @@ internal static class Program {
       CheckFile(file);
     using var manifest = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
     var json = manifest.RootElement;
-    if (json.GetProperty("publisher").GetString() != "urd" || json.GetProperty("name").GetString() != "urd" || json.GetProperty("version").GetString() != "0.1.0")
+    if (json.GetProperty("publisher").GetString() != "urd" || json.GetProperty("name").GetString() != "urd" || json.GetProperty("version").GetString() != "0.1.1")
       throw new InvalidDataException("Unexpected VS Code extension identity.");
     var declared = json.GetProperty("files").EnumerateArray().Select(item => item.GetString()).ToArray();
     if (declared.Length != runtimeFiles.Length || !declared.Order(StringComparer.Ordinal).SequenceEqual(runtimeFiles.Order(StringComparer.Ordinal)))

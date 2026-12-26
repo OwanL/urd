@@ -64,7 +64,7 @@ function tarEntries(buffer) {
 
 test('VSIX uses exact allowlist and keeps existing output on validation failures', t => {
   const root = fixture(t), source = join(root, 'extension'), output = join(root, 'out.vsix');
-  const manifest = { name: 'urd', publisher: 'urd', version: '0.1.0', files: runtime };
+  const manifest = { name: 'urd', publisher: 'urd', version: '0.1.1', files: runtime };
   file(join(source, 'package.json'), JSON.stringify(manifest));
   for (const name of runtime) file(join(source, name), name);
   file(join(source, 'personal.txt'), 'private');
@@ -72,7 +72,7 @@ test('VSIX uses exact allowlist and keeps existing output on validation failures
   const entries = zipEntries(readFileSync(output));
   assert.deepEqual([...entries.keys()].sort(), ['extension.vsixmanifest', '[Content_Types].xml', ...['package.json', ...runtime].map(n => `extension/${n}`)].sort());
   const vsix = entries.get('extension.vsixmanifest').toString();
-  assert.match(vsix, /Id="urd" Version="0.1.0" Publisher="urd"/);
+  assert.match(vsix, /Id="urd" Version="0.1.1" Publisher="urd"/);
   assert.ok(vsix.includes('<Icon>extension/icon.png</Icon>'));
   assert.ok(vsix.includes('Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/icon.png"'));
   assert.match(entries.get('[Content_Types].xml').toString(), /application\/javascript/);

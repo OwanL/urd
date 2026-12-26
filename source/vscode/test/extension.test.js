@@ -156,7 +156,7 @@ test('concurrent open requests share one launcher invocation', async () => {
   await Promise.all([first, second]);
 });
 
-test('a valid tray handoff is validated before selection and launch', async () => {
+test('a valid Windows tray handoff is validated before selection and launch', async () => {
   const order = [];
   const launcher = {
     validateRoot: async root => { order.push(`validate:${root}`); return root; },
@@ -195,11 +195,11 @@ test('launch failure leaves retry and change actions reachable', async () => {
 });
 
 for (const platform of ['linux', 'darwin']) {
-  test(`${platform} opens a chosen local copy without enabling Windows tray handoffs`, async () => {
+  test(`${platform} opens a chosen local copy without changing manual launches`, async () => {
     const selected = { scheme: 'file', authority: '', fsPath: '/Tools/Urd Copy' };
     const app = fixture({ platform, selected });
     const view = resolve(app.provider);
-    assert.equal(app.uriHandler, undefined);
+    assert.equal(Boolean(app.uriHandler), platform === 'linux');
     assert.match(view.webview.html, /Start\.sh/);
     assert.doesNotMatch(view.webview.html, /Start\.exe|ZIP/);
     await app.commands.get('urd.chooseCopy')();
@@ -211,6 +211,72 @@ for (const platform of ['linux', 'darwin']) {
     assert.deepEqual(app.updates, [['urd.copyRoot', selected.fsPath]]);
   });
 }
+
+test('Linux URI handoff uses its validated origin and remembers its root without launching', async () => {
+  const launcher = {
+    validateRoot: async () => assert.fail('URI handoff must not validate or launch the executable'),
+    launch: async () => assert.fail('URI handoff must not launch the executable'),
+  };
+  const app = fixture({
+    platform: 'linux',
+    savedRoot: '/Old/Urd',
+    launcher,
+    readHandoff: async () => ({ root: '/Tools/Urd', origin: 'http://127.0.0.1:45678' }),
+  });
+  const view = resolve(app.provider);
+  await app.uriHandler.handleUri({});
+  assert.equal(app.values.get('urd.copyRoot'), '/Tools/Urd');
+  assert.deepEqual(app.updates, [['urd.copyRoot', '/Tools/Urd']]);
+  assert.deepEqual(app.focused, ['urd.workspace.focus']);
+  assert.match(view.webview.html, /127\.0\.0\.1:45678/);
+});
+
+test('Linux URI handoffs reject reentrant requests while the first is being read', async () => {
+  let finishRead;
+  let reads = 0;
+  const app = fixture({
+    platform: 'linux',
+    readHandoff: () => {
+      reads += 1;
+      return new Promise(resolve => { finishRead = resolve; });
+    },
+  });
+  const first = app.uriHandler.handleUri({});
+  await app.uriHandler.handleUri({});
+  assert.equal(reads, 1);
+  assert.deepEqual(app.errors, ['Finish the current Urd action, then try again.']);
+  finishRead({ root: '/Tools/Urd', origin: 'http://127.0.0.1:45678' });
+  await first;
+  assert.deepEqual(app.updates, [['urd.copyRoot', '/Tools/Urd']]);
+  assert.deepEqual(app.launcher.calls, []);
+});
+
+test('Linux URI handoff is rejected while a manual launch is pending', async () => {
+  let finishLaunch;
+  const calls = [];
+  const launcher = {
+    validateRoot: async root => root,
+    launch: root => {
+      calls.push(root);
+      return new Promise(resolve => { finishLaunch = resolve; });
+    },
+  };
+  let handoffReads = 0;
+  const app = fixture({
+    platform: 'linux',
+    savedRoot: '/Tools/Urd',
+    launcher,
+    readHandoff: async () => { handoffReads += 1; return { root: '/Other/Urd', origin: 'http://127.0.0.1:45679' }; },
+  });
+  const opening = app.commands.get('urd.open')();
+  await new Promise(resolve => setImmediate(resolve));
+  await app.uriHandler.handleUri({});
+  assert.equal(handoffReads, 0);
+  finishLaunch('http://127.0.0.1:45678');
+  await opening;
+  assert.deepEqual(calls, ['/Tools/Urd']);
+  assert.deepEqual(app.errors, ['Finish the current Urd action, then try again.']);
+});
 
 test('Unix refuses remote and file authority URIs before persisting or starting a copy', async () => {
   for (const scheme of ['vscode-remote', 'file']) {

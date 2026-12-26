@@ -2,7 +2,7 @@
   "name": "urd",
   "displayName": "Urd",
   "description": "Open an existing local Urd copy in the VS Code sidebar.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "urd",
   "icon": "icon.png",
   "engines": {

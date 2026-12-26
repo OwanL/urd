@@ -8,7 +8,7 @@ const manifest = require('../package.json');
 
 test('manifest declares the webview sidebar, stable URI owner and UI-only runtime', () => {
   assert.equal(`${manifest.publisher}.${manifest.name}`, 'urd.urd');
-  assert.equal(manifest.version, '0.1.0');
+  assert.equal(manifest.version, '0.1.1');
   assert.equal(manifest.main, './extension.js');
   assert.equal(manifest.icon, 'icon.png');
   assert.deepEqual(manifest.extensionKind, ['ui']);

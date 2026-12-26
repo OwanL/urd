@@ -1,7 +1,7 @@
 'use strict';
 
 const { StartLauncher, errorMessage, launcherName } = require('./launcher.js');
-const { readTrayHandoff } = require('./tray-handoff.js');
+const { readLinuxHandoff, readTrayHandoff } = require('./tray-handoff.js');
 const { welcomeHtml, selectedHtml, pendingHtml, failureHtml, embeddedHtml } = require('./sidebar-html.js');
 
 const VIEW_ID = 'urd.workspace';
@@ -10,18 +10,20 @@ const CHOOSE_COPY_COMMAND = 'urd.chooseCopy';
 const COPY_ROOT_KEY = 'urd.copyRoot';
 
 class WorkspaceController {
-  constructor(vscode, context, launcher, executable, readHandoff) {
+  constructor(vscode, context, launcher, executable, readHandoff, platform) {
     this.vscode = vscode;
     this.context = context;
     this.launcher = launcher;
     this.executable = executable;
     this.readHandoff = readHandoff;
+    this.platform = platform;
     this.view = null;
     this.root = context.globalState.get(COPY_ROOT_KEY) || null;
     this.origin = null;
     this.failure = null;
     this.pending = null;
     this.choosing = false;
+    this.handoffPending = false;
     this.disposed = false;
   }
 
@@ -44,12 +46,12 @@ class WorkspaceController {
       : this.pending ? pendingHtml(this.pending.root)
       : this.failure ? failureHtml(this.root, this.failure)
       : this.root ? selectedHtml(this.root) : welcomeHtml(this.executable);
-    // A second tray click on a running copy must not reload the user's chat.
+    // A repeat handoff to the same origin must not reload the user's chat.
     if (this.view.webview.html !== html) this.view.webview.html = html;
   }
 
   async chooseCopy() {
-    if (this.pending || this.choosing || this.disposed) return;
+    if (this.pending || this.choosing || this.handoffPending || this.disposed) return;
     this.choosing = true;
     try {
       await this.focus();
@@ -85,8 +87,10 @@ class WorkspaceController {
   }
 
   async openSelected() {
-    if (this.choosing || this.disposed) return;
+    if (this.choosing || this.handoffPending || this.disposed) return;
+    const root = this.root;
     await this.focus();
+    if (this.disposed || this.handoffPending || this.root !== root) return;
     if (!this.root) {
       await this.chooseCopy();
       if (!this.root) return;
@@ -95,7 +99,7 @@ class WorkspaceController {
   }
 
   async openApprovedRoot(root) {
-    if (this.disposed) return;
+    if (this.disposed || this.handoffPending) return;
     if (this.choosing) {
       await this.vscode.window.showErrorMessage('Finish choosing a Urd copy, then try again.');
       return;
@@ -133,6 +137,7 @@ class WorkspaceController {
   }
 
   async handleUri(uri) {
+    if (this.platform === 'linux') return this.handleLinuxUri(uri);
     try {
       const root = await this.readHandoff(uri);
       await this.focus();
@@ -140,6 +145,31 @@ class WorkspaceController {
     } catch (error) {
       if (!this.disposed)
         await this.vscode.window.showErrorMessage(errorMessage(error));
+    }
+  }
+
+  async handleLinuxUri(uri) {
+    if (this.disposed) return;
+    if (this.pending || this.choosing || this.handoffPending) {
+      await this.vscode.window.showErrorMessage('Finish the current Urd action, then try again.');
+      return;
+    }
+    this.handoffPending = true;
+    try {
+      const { root, origin } = await this.readHandoff(uri);
+      await this.focus();
+      if (this.disposed) return;
+      await this.context.globalState.update(COPY_ROOT_KEY, root);
+      if (this.disposed) return;
+      this.root = root;
+      this.origin = origin;
+      this.failure = null;
+      this.render();
+    } catch (error) {
+      if (!this.disposed)
+        await this.vscode.window.showErrorMessage(errorMessage(error));
+    } finally {
+      this.handoffPending = false;
     }
   }
 
@@ -166,13 +196,13 @@ function activate(context, dependencies = {}) {
     environment: dependencies.environment,
     startupTimeoutMs: dependencies.startupTimeoutMs,
   });
-  const readHandoff = dependencies.readHandoff || (uri => readTrayHandoff(uri, {
+  const readHandoff = dependencies.readHandoff || (uri => (platform === 'linux' ? readLinuxHandoff : readTrayHandoff)(uri, {
     fileSystem: dependencies.fileSystem,
     environment: dependencies.environment,
     now: dependencies.now,
   }));
-  const controller = new WorkspaceController(vscode, context, launcher, executable, readHandoff);
-  if (platform === 'win32')
+  const controller = new WorkspaceController(vscode, context, launcher, executable, readHandoff, platform);
+  if (platform === 'win32' || platform === 'linux')
     context.subscriptions.push(vscode.window.registerUriHandler({ handleUri: uri => controller.handleUri(uri) }));
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(VIEW_ID, controller),

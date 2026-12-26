@@ -51,10 +51,11 @@ for (const [target, [server]] of Object.entries(platforms)) {
       };
       await buildTarget({ target, capture, work, output, run, archiveDll: 'archive.dll' });
       assert.ok((await stat(path.join(output, 'app/portable'))).isFile());
-      if (target === 'win-x64')
-        assert.equal(await readFile(path.join(output, 'app/vscode/urd.vsix'), 'utf8'), 'vsix');
-      else
-        await assert.rejects(stat(path.join(output, 'app/vscode/urd.vsix')), { code: 'ENOENT' });
+      assert.equal(await readFile(path.join(output, 'app/vscode/urd.vsix'), 'utf8'), 'vsix');
+      const vsixCommands = commands.filter(c => c.args[1] === 'vsix');
+      assert.equal(vsixCommands.length, 1);
+      assert.deepEqual(vsixCommands[0].args, ['archive.dll', 'vsix', path.join(capture, 'source/vscode'),
+        path.join(output, 'app/vscode/urd.vsix')]);
       assert.ok(commands.filter(c => c.args[0] === 'restore').every(c => c.args.includes('--locked-mode')));
       assert.ok(commands.every(c => ['dotnet', 'bash'].includes(c.command) && c.options.cwd === path.join(work, 'source')));
       assert.equal(commands.filter(c => c.command === 'bash').length, target === 'linux-x64' && nativeLinux ? 1 : 0);
@@ -121,6 +122,7 @@ test('local wrappers check their additional runtime files before staging', async
   ]);
   for (const file of localChecks['linux-x64'])
     assert.ok(unix.includes(` ${file}`), `Unix local check omits ${file}`);
+  assert.ok(unix.includes('app/vscode/urd.vsix'), 'Unix local build omits the VS Code extension');
   for (const file of localChecks['win-x64'])
     assert.ok(windows.includes(`Require-File (Join-Path $app '${file}')`), `Windows local check omits ${file}`);
 });

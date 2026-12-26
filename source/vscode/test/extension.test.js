@@ -194,8 +194,37 @@ test('launch failure leaves retry and change actions reachable', async () => {
   assert.match(view.webview.html, /command:urd.chooseCopy/);
 });
 
+for (const platform of ['linux', 'darwin']) {
+  test(`${platform} opens a chosen local copy without enabling Windows tray handoffs`, async () => {
+    const selected = { scheme: 'file', authority: '', fsPath: '/Tools/Urd Copy' };
+    const app = fixture({ platform, selected });
+    const view = resolve(app.provider);
+    assert.equal(app.uriHandler, undefined);
+    assert.match(view.webview.html, /Start\.sh/);
+    assert.doesNotMatch(view.webview.html, /Start\.exe|ZIP/);
+    await app.commands.get('urd.chooseCopy')();
+    assert.match(app.dialogOptions[0].title, /Start\.sh/);
+    assert.deepEqual(app.launcher.calls, []);
+    await app.commands.get('urd.open')();
+    assert.deepEqual(app.launcher.calls, [selected.fsPath]);
+    assert.match(view.webview.html, /<iframe/);
+    assert.deepEqual(app.updates, [['urd.copyRoot', selected.fsPath]]);
+  });
+}
+
+test('Unix refuses remote and file authority URIs before persisting or starting a copy', async () => {
+  for (const scheme of ['vscode-remote', 'file']) {
+    const selected = { scheme, authority: 'other-host', fsPath: '/Tools/Urd' };
+    const app = fixture({ platform: 'linux', selected });
+    await app.commands.get('urd.open')();
+    assert.deepEqual(app.errors, ['Choose a local folder containing Start.sh.']);
+    assert.deepEqual(app.updates, []);
+    assert.deepEqual(app.launcher.calls, []);
+  }
+});
+
 test('unsupported platforms do not register runtime capabilities', () => {
-  const app = fixture({ platform: 'linux' });
+  const app = fixture({ platform: 'freebsd' });
   assert.equal(app.provider, undefined);
   assert.equal(app.uriHandler, undefined);
   assert.equal(app.commands.size, 0);

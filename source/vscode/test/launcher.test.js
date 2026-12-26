@@ -11,7 +11,7 @@ const {
   parseLoopbackOrigin,
 } = require('../launcher.js');
 
-const fileSystem = { stat: async () => ({ isFile: () => true }) };
+const fileSystem = { stat: async () => ({ isFile: () => true }), access: async () => {} };
 
 function fakeSpawn({ stdout = '', stderr = '', code = 0 } = {}) {
   const calls = [];
@@ -87,9 +87,120 @@ test('does not spawn for a missing launcher or unsupported platform', async () =
     platform: 'win32',
   });
   await assert.rejects(missing.launch('C:\\Missing'), /does not contain Start.exe/);
-  const linux = new StartLauncher({ spawnProcess: () => { spawns += 1; }, platform: 'linux' });
-  await assert.rejects(linux.launch('/tmp/Urd'), /local Windows/);
+  const unsupported = new StartLauncher({ spawnProcess: () => { spawns += 1; }, platform: 'freebsd' });
+  await assert.rejects(unsupported.launch('/tmp/Urd'), /requires Windows, Linux or macOS/);
   assert.equal(spawns, 0);
+});
+
+const unixRoot = '/Tools/My Urd';
+const origin = 'http://127.0.0.1:43123';
+const unverified = async () => { throw Object.assign(new Error('Could not verify a reply.'), { code: 1 }); };
+
+function unixLauncher(overrides = {}) {
+  return new StartLauncher({
+    platform: 'linux', fileSystem, runCommand: unverified, startupTimeoutMs: 1000,
+    spawnProcess: () => assert.fail('Unexpected launch'),
+    environment: { HOME: '/test', URD_PROFILE_ROOT: '/other', URD_HOST_STATE: 'host', URD_SESSION_ID: 'session' },
+    ...overrides,
+  });
+}
+
+function foregroundServer() {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.unref = () => { child.unreferenced = true; };
+  child.kill = () => assert.fail('Must not kill the server');
+  return child;
+}
+
+test('Unix requires an absolute local path and an executable launcher and server', async () => {
+  for (const root of ['relative', '\\\\server\\share', 'C:\\Urd', '//remote/folder', '/bad\0path'])
+    assert.throws(() => normalizeCopyRoot(root, 'linux'), /local folder containing Start\.sh/);
+  const denied = unixLauncher({ fileSystem: {
+    ...fileSystem, access: async name => { if (name.endsWith('Start.sh')) throw new Error('not executable'); },
+  } });
+  await assert.rejects(denied.launch(unixRoot), /Start\.sh is not executable/);
+  const missing = unixLauncher({ fileSystem: {
+    ...fileSystem, stat: async name => ({ isFile: () => name.endsWith('Start.sh') }),
+  } });
+  await assert.rejects(missing.launch(unixRoot), /does not contain app\/Urd\.Server/);
+});
+
+for (const platform of ['linux', 'darwin']) {
+  test(`${platform} reuses the default profile via the selected copy's CLI without starting a server`, async () => {
+    const launcher = unixLauncher({ platform, runCommand: async (executable, args, options) => {
+      assert.equal(executable, `${unixRoot}/app/Urd.Server`);
+      assert.deepEqual(args, ['--cli', 'status']);
+      assert.equal(options.cwd, unixRoot);
+      assert.equal(options.shell, false);
+      assert.deepEqual(options.env, { HOME: '/test' });
+      return { stdout: `${origin}\n` };
+    } });
+    assert.equal(await launcher.launch(`${unixRoot}/`), origin);
+  });
+
+  test(`${platform} reads split readiness without waiting for Start.sh to exit`, async () => {
+    const child = foregroundServer();
+    const launcher = unixLauncher({ platform, spawnProcess: (executable, args, options) => {
+      assert.equal(executable, `${unixRoot}/Start.sh`);
+      assert.deepEqual(args, ['--no-open']);
+      assert.deepEqual(options, {
+        cwd: unixRoot, env: { HOME: '/test' }, shell: false, detached: true, stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      queueMicrotask(() => {
+        child.stdout.write('http://127.0.0.1:43');
+        child.stdout.write('123\n');
+      });
+      return child;
+    } });
+    assert.equal(await launcher.launch(unixRoot), origin);
+    assert.ok(child.unreferenced && child.stdout.destroyed);
+  });
+}
+
+test('a competing launch can win the profile lease before discovery is ready', async () => {
+  let checks = 0;
+  let starts = 0;
+  const launcher = unixLauncher({
+    runCommand: async () => ++checks === 1 ? unverified() : { stdout: origin },
+    spawnProcess: () => {
+      starts++;
+      const child = foregroundServer();
+      queueMicrotask(() => child.stdout.end());
+      return child;
+    },
+  });
+  assert.equal(await launcher.launch(unixRoot), origin);
+  assert.equal(starts, 1);
+  assert.equal(checks, 2);
+});
+
+test('invalid CLI replies and execution errors never authorize a fallback launch', async () => {
+  const invalid = unixLauncher({ runCommand: async () => ({ stdout: 'https://example.com' }) });
+  await assert.rejects(invalid.launch(unixRoot), /invalid address/);
+  const failed = unixLauncher({ runCommand: async () => { throw new Error('CLI unavailable'); } });
+  await assert.rejects(failed.launch(unixRoot), /CLI unavailable/);
+});
+
+test('an error spawning Start.sh surfaces immediately', async () => {
+  const child = foregroundServer();
+  const launcher = unixLauncher({ spawnProcess: () => {
+    queueMicrotask(() => child.emit('error', new Error('denied')));
+    return child;
+  } });
+  await assert.rejects(launcher.launch(unixRoot), /Could not run Start\.sh\. denied/);
+});
+
+test('invalid or missing Unix readiness never embeds an address or kills the server', async () => {
+  for (const [output, error] of [['https://example.com\n', /invalid address/], ['x'.repeat(17000), /too much/], ['', /may still be starting/]]) {
+    const child = foregroundServer();
+    const launcher = unixLauncher({ startupTimeoutMs: 30, spawnProcess: () => {
+      queueMicrotask(() => child.stdout.write(output));
+      return child;
+    } });
+    await assert.rejects(launcher.launch(unixRoot), error);
+    assert.ok(child.unreferenced && child.stdout.destroyed);
+  }
 });
 
 test('accepts only a canonical loopback launcher address', () => {

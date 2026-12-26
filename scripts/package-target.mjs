@@ -66,11 +66,9 @@ export async function buildTarget({ target, capture, work, output, run, archiveD
   for (const file of files) await requireFile(app, file);
   await writeFile(path.join(app, 'portable'), '', { flag: 'wx' });
 
-  if (target === 'win-x64') {
-    await mkdir(path.join(app, 'vscode'), { recursive: true });
-    await dotnet([archiveDll, 'vsix', path.join(capture, 'source/vscode'), path.join(app, 'vscode/urd.vsix')]);
-    await requireFile(app, 'vscode/urd.vsix');
-  }
+  await mkdir(path.join(app, 'vscode'), { recursive: true });
+  await dotnet([archiveDll, 'vsix', path.join(capture, 'source/vscode'), path.join(app, 'vscode/urd.vsix')]);
+  await requireFile(app, 'vscode/urd.vsix');
 
   if (target !== 'win-x64' && process.platform !== 'win32') {
     for (const file of [platform.server, 'agent-bin/urd', `fd/${target}/${platform.fd}`, `.playwright/node/${platform.node}`])

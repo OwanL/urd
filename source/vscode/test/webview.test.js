@@ -25,8 +25,10 @@ test('embedding has an exact-origin CSP and a minimal sandbox without a message 
 });
 
 test('non-embedded states have no frame permission and expose keyboard commands', () => {
-  assert.doesNotMatch(welcomeHtml(), /frame-src|<iframe/);
-  assert.match(welcomeHtml(), /href="command:urd.chooseCopy"/);
+  const welcome = welcomeHtml('Start.exe');
+  assert.doesNotMatch(welcome, /frame-src|<iframe/);
+  assert.match(welcome, /href="command:urd.chooseCopy"/);
+  assert.match(welcome, /Start\.exe/);
   assert.match(selectedHtml('C:\\Urd'), /href="command:urd.open"/);
   assert.match(selectedHtml('C:\\Urd'), /Change Urd Copy/);
   assert.match(pendingHtml('C:\\Urd'), /Opening Urd/);

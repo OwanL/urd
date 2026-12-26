@@ -1,6 +1,6 @@
 'use strict';
 
-const { StartLauncher, errorMessage } = require('./launcher.js');
+const { StartLauncher, errorMessage, launcherName } = require('./launcher.js');
 const { readTrayHandoff } = require('./tray-handoff.js');
 const { welcomeHtml, selectedHtml, pendingHtml, failureHtml, embeddedHtml } = require('./sidebar-html.js');
 
@@ -10,10 +10,11 @@ const CHOOSE_COPY_COMMAND = 'urd.chooseCopy';
 const COPY_ROOT_KEY = 'urd.copyRoot';
 
 class WorkspaceController {
-  constructor(vscode, context, launcher, readHandoff) {
+  constructor(vscode, context, launcher, executable, readHandoff) {
     this.vscode = vscode;
     this.context = context;
     this.launcher = launcher;
+    this.executable = executable;
     this.readHandoff = readHandoff;
     this.view = null;
     this.root = context.globalState.get(COPY_ROOT_KEY) || null;
@@ -42,7 +43,7 @@ class WorkspaceController {
     const html = this.origin ? embeddedHtml(this.origin)
       : this.pending ? pendingHtml(this.pending.root)
       : this.failure ? failureHtml(this.root, this.failure)
-      : this.root ? selectedHtml(this.root) : welcomeHtml();
+      : this.root ? selectedHtml(this.root) : welcomeHtml(this.executable);
     // A second tray click on a running copy must not reload the user's chat.
     if (this.view.webview.html !== html) this.view.webview.html = html;
   }
@@ -57,14 +58,14 @@ class WorkspaceController {
         canSelectFiles: false,
         canSelectMany: false,
         openLabel: 'Choose Urd Copy',
-        title: 'Choose the local folder containing Start.exe',
+        title: `Choose the local folder containing ${this.executable}`,
       });
       if (!selected || selected.length !== 1 || this.disposed) return;
       if (this.pending)
         throw new Error('Urd is opening a copy. Try choosing again when it finishes.');
       const uri = selected[0];
       if (uri.scheme !== 'file' || uri.authority)
-        throw new Error('Choose a local folder containing Start.exe.');
+        throw new Error(`Choose a local folder containing ${this.executable}.`);
       const root = await this.launcher.validateRoot(uri.fsPath);
       if (this.pending)
         throw new Error('Urd is opening a copy. Try choosing again when it finishes.');
@@ -155,7 +156,8 @@ class WorkspaceController {
 function activate(context, dependencies = {}) {
   const vscode = dependencies.vscode || require('vscode');
   const platform = dependencies.platform || process.platform;
-  if (platform !== 'win32') return;
+  const executable = launcherName(platform);
+  if (!executable) return;
 
   const launcher = dependencies.launcher || new StartLauncher({
     spawnProcess: dependencies.spawnProcess,
@@ -169,15 +171,16 @@ function activate(context, dependencies = {}) {
     environment: dependencies.environment,
     now: dependencies.now,
   }));
-  const controller = new WorkspaceController(vscode, context, launcher, readHandoff);
+  const controller = new WorkspaceController(vscode, context, launcher, executable, readHandoff);
+  if (platform === 'win32')
+    context.subscriptions.push(vscode.window.registerUriHandler({ handleUri: uri => controller.handleUri(uri) }));
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(VIEW_ID, controller),
-    vscode.window.registerUriHandler({ handleUri: uri => controller.handleUri(uri) }),
     vscode.commands.registerCommand(OPEN_COMMAND, () => controller.openSelected()),
     vscode.commands.registerCommand(CHOOSE_COPY_COMMAND, () => controller.chooseCopy()),
     { dispose: () => controller.dispose() },
   );
 }
 
-// Closing VS Code only releases editor resources. Urd belongs to its copy's launcher and tray.
+// Closing VS Code only releases editor resources. Urd runs independently.
 module.exports = { activate };

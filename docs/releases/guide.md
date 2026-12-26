@@ -158,7 +158,7 @@ Only a disposable GitHub-hosted Windows runner tests automatic registration with
 profile. It refuses existing Urd data or registry state. Other Windows runs use a temporary
 profile without changing the user PATH.
 Only the final job has release write access. After source tests and all three archive checks
-pass, it publishes the tested files without rebuilding. It doesn't publish a VSIX.
+pass, it publishes the tested files without rebuilding. It doesn't publish a separate VSIX.
 
 The [publisher](../../scripts/publish-release.mjs) generates the download table, launch
 instructions and unsigned-build notice. Download, checksum and README links point to the
@@ -184,9 +184,26 @@ sidebar, supervised switching or upgrades. See [release gates](#release-qualific
 
 ## VS Code distribution
 
-**Planned, not shipped.** The current [Windows sidebar](#windows-trial) opens a selected
-copy. Marketplace distribution would use one thin VSIX and the same portable archives
-as standalone downloads. Do not produce a second runtime or a VSIX per platform.
+Local builds and portable packages for Windows x64, Linux x64 and Apple Silicon macOS include
+one desktop extension at `app/vscode/urd.vsix`. [Install it from the copy](../other-setups.md#vs-code)
+or use the [Windows tray](#windows-trial). Choosing a copy remembers the local folder; only
+**Open** or a Windows tray handoff runs it. The extension does not download Urd.
+
+On Unix, **Open** checks the normal profile with the selected copy's `app/Urd.Server --cli status`.
+It reuses a verified host even if another copy started it. If status cannot verify a host, it tries
+`Start.sh --no-open` once, relying on Urd's profile locks. The detached server stays running
+when VS Code closes. For a foreground server you can stop with Ctrl+C, start `./Start.sh --no-open`
+in a terminal first, then use **Open** in the sidebar.
+
+Test with a disposable OS account or VM, **both** temporary VS Code user-data and extensions
+directories, and no existing Urd profile. Check a cold open, chat in the sidebar, a second
+window, editor exit and reopen, and reuse of a terminal launch on Unix. Verify the same
+origin with the bundled CLI. Keep the Windows tray handoff test separate.
+
+### Marketplace wrapper (planned)
+
+Use one thin VSIX and the same portable archives as standalone downloads. Do not produce
+a second runtime or a VSIX per platform.
 
 - Generate a manifest pinned to the tested release, not `latest`. Record each qualified
   archive's exact URL, SHA-256 and byte size. Select by local desktop OS and architecture,
@@ -194,11 +211,14 @@ as standalone downloads. Do not produce a second runtime or a VSIX per platform.
   needs a separate trust and compatibility decision.
 - On first open, download with progress and Cancel in the extension's Node runtime. Verify
   before extraction and expose only complete installs. Cache by version outside the profile.
-  Launch with `--no-open`. On failure offer **Try again** and **Choose Copy**.
-- Start on clean Windows 11 x64. Test first open without manual setup or an extra browser,
-  a chat, interrupted download recovery, offline reopen and reuse of the existing profile
-  without a second host. Measure time to a usable screen, not just download size. Defer
-  Linux x64 and Apple Silicon until the corresponding native sidebar trials pass.
+  On failure offer **Try again** and **Choose Copy**.
+- When VS Code starts, reuse a verified normal profile or start the wrapper-managed copy
+  with `--no-open`. Keep Urd running independently. Don't automatically execute a folder
+  remembered by **Choose Copy**.
+- Qualify the sidebar on each native platform before enabling the wrapper there. Test first
+  open without manual setup or an extra browser, a chat, interrupted download recovery,
+  offline reopen and reuse of the existing profile without a second host. Measure time to
+  a usable screen, not just download size.
 
 ## Release qualification gates
 

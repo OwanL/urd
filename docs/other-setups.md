@@ -1,9 +1,16 @@
 # Other setups
 
-## VS Code (Windows)
+## VS Code
 
-Start Urd with the default profile. In the system tray, select
-[Open in VS Code](releases/guide.md#windows-trial).
+On Windows, start Urd with the default profile and select **Open in VS Code** in the system tray.
+
+For manual setup on Windows, Linux or macOS, use a [build](#build-from-source) that includes
+`app/vscode/urd.vsix`. In desktop VS Code, run **Extensions: Install from VSIX…** and select
+that file. Open **Urd** in the Activity Bar, choose the trusted folder containing `Start.exe`
+(Windows) or `Start.sh` (Linux and macOS), then select **Open Urd**.
+
+The sidebar uses the normal local profile. Closing VS Code leaves Urd running.
+See [VS Code distribution](releases/guide.md#vs-code-distribution) for platform details.
 
 ## LAN access
 

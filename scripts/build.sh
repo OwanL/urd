@@ -48,6 +48,9 @@ done
 for file in Urd.Server agent-bin/urd "fd/$rid/fd" ".playwright/node/$driver/node"; do
   [[ -x "$copy/app/$file" ]] || { echo "Missing published executable: $file" >&2; exit 1; }
 done
+dotnet run --project tools/portable-archive/PortableArchive.csproj -c Release --no-launch-profile --disable-build-servers -- \
+  vsix "$copy/source/vscode" "$copy/app/vscode/urd.vsix"
+[[ -f "$copy/app/vscode/urd.vsix" ]] || { echo 'Missing packaged VS Code extension.' >&2; exit 1; }
 node - "$copy" "$work/source/backend/harness/storage/DatabaseSchema.cs" "$root" "$name" "$rid" <<'NODE'
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');

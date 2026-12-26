@@ -1,24 +1,32 @@
 'use strict';
 
-const { spawn } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
+const { promisify } = require('node:util');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const LAUNCH_OUTPUT_MAX_CHARS = 16 * 1024;
 const LAUNCH_PROGRESS = new Set(['Installing portable Git...', 'Portable Git is ready.']);
 
+function launcherName(platform) {
+  if (platform === 'win32') return 'Start.exe';
+  if (platform === 'linux' || platform === 'darwin') return 'Start.sh';
+  return null;
+}
+
 function normalizeCopyRoot(root, platform = process.platform) {
-  if (platform !== 'win32')
-    throw new Error('Urd for VS Code supports local Windows copies only.');
-  if (typeof root !== 'string' || root.length === 0 || root !== root.trim() || root.includes('\0'))
-    throw new Error('Choose a local folder containing Start.exe.');
+  const name = launcherName(platform);
+  if (!name) throw new Error('Urd for VS Code requires Windows, Linux or macOS.');
+  const windows = platform === 'win32';
+  const paths = windows ? path.win32 : path.posix;
+  const local = windows ? /^[A-Za-z]:[\\/]/ : /^\/(?!\/)/;
+  if (typeof root !== 'string' || root !== root.trim() || root.includes('\0') || !local.test(root))
+    throw new Error(`Choose a local folder containing ${name}.`);
 
-  const normalized = path.win32.normalize(root);
-  if (!/^[A-Za-z]:\\/.test(normalized))
-    throw new Error('Choose a local folder containing Start.exe.');
-
-  const parsed = path.win32.parse(normalized);
-  return normalized.length > parsed.root.length ? normalized.replace(/[\\/]+$/, '') : normalized;
+  const normalized = paths.normalize(root);
+  return normalized.endsWith(paths.sep) && normalized !== paths.parse(normalized).root
+    ? normalized.slice(0, -1) : normalized;
 }
 
 function parseLoopbackOrigin(output) {
@@ -47,7 +55,9 @@ function errorMessage(error) {
 function launcherEnvironment(environment) {
   return Object.fromEntries(Object.entries(environment).filter(([name]) => {
     const normalized = name.toUpperCase();
+    // VS Code itself could have been started by a chat in a different, supervised profile.
     return !normalized.startsWith('VSCODE_') && !normalized.startsWith('ELECTRON_') &&
+      !normalized.startsWith('URD_HOST_') && normalized !== 'URD_PROFILE_ROOT' && normalized !== 'URD_SESSION_ID' &&
       normalized !== 'NODE_OPTIONS' && normalized !== 'NODE_PATH';
   }));
 }
@@ -55,12 +65,14 @@ function launcherEnvironment(environment) {
 class StartLauncher {
   constructor({
     spawnProcess = spawn,
+    runCommand = promisify(execFile),
     fileSystem = fs.promises,
     platform = process.platform,
     environment = process.env,
     startupTimeoutMs = 150000,
   } = {}) {
     this.spawnProcess = spawnProcess;
+    this.runCommand = runCommand;
     this.fileSystem = fileSystem;
     this.platform = platform;
     this.environment = environment;
@@ -69,20 +81,83 @@ class StartLauncher {
 
   async validateRoot(root) {
     const normalized = normalizeCopyRoot(root, this.platform);
-    const executable = path.win32.join(normalized, 'Start.exe');
-    let stat;
-    try {
-      stat = await this.fileSystem.stat(executable);
-    } catch {
-      throw new Error('The selected folder does not contain Start.exe.');
+    const windows = this.platform === 'win32';
+    const paths = windows ? path.win32 : path.posix;
+    for (const file of windows ? ['Start.exe'] : ['Start.sh', 'app/Urd.Server']) {
+      const executable = paths.join(normalized, file);
+      const stat = await this.fileSystem.stat(executable).catch(() => null);
+      if (!stat?.isFile()) throw new Error(`The selected folder does not contain ${file}.`);
+      if (!windows) {
+        try {
+          await this.fileSystem.access(executable, fs.constants.X_OK);
+        } catch {
+          throw new Error(`${file} is not executable. Check the extracted copy's permissions.`);
+        }
+      }
     }
-    if (!stat.isFile())
-      throw new Error('The selected folder does not contain Start.exe.');
     return normalized;
   }
 
   async launch(root) {
     const normalized = await this.validateRoot(root);
+    if (this.platform !== 'win32') return this.launchUnix(normalized);
+    return this.launchWindows(normalized);
+  }
+
+  async launchUnix(root) {
+    const options = { cwd: root, env: launcherEnvironment(this.environment), shell: false };
+    const status = async () => {
+      try {
+        const { stdout } = await this.runCommand(path.posix.join(root, 'app/Urd.Server'), ['--cli', 'status'], {
+          ...options, timeout: 5000, maxBuffer: LAUNCH_OUTPUT_MAX_CHARS,
+        });
+        return parseLoopbackOrigin(stdout);
+      } catch (error) {
+        if (error.code === 1) return null; // Unverified, not necessarily stopped.
+        throw error;
+      }
+    };
+    const running = await status();
+    if (running) return running;
+
+    // Only an explicit Open starts a copy. Urd's profile leases arbitrate simultaneous launches.
+    const origin = await this.startUnix(options);
+    if (origin) return origin;
+    // Another window may have won the lease but not yet opened profile discovery.
+    for (const wait of [0, 250, 750, 1500, 3000, 5000]) {
+      if (wait) await delay(wait);
+      const verified = await status();
+      if (verified) return verified;
+    }
+    throw new Error('Could not start Urd or verify a running profile. Run ./Start.sh in the selected folder to check the error.');
+  }
+
+  async startUnix(options) {
+    // Start.sh execs the foreground server. Its short-lived readiness helper prints
+    // the origin; neither server lifetime nor later diagnostics should depend on VS Code.
+    const child = this.spawnProcess(path.posix.join(options.cwd, 'Start.sh'), ['--no-open'], {
+      ...options, detached: true, stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    child.unref();
+    const { stdout } = child;
+    child.once('error', error => stdout.destroy(new Error(`Could not run Start.sh. ${errorMessage(error)}`)));
+    const timeout = setTimeout(() => {
+      stdout.destroy(new Error('Urd may still be starting. Try Open Urd again.'));
+    }, this.startupTimeoutMs);
+    try {
+      let output = '';
+      for await (const chunk of stdout.setEncoding('utf8')) {
+        output += chunk;
+        if (output.length > LAUNCH_OUTPUT_MAX_CHARS) throw new Error('Urd returned too much launch output.');
+        if (output.includes('\n')) return parseLoopbackOrigin(output);
+      }
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  launchWindows(normalized) {
     const executable = path.win32.join(normalized, 'Start.exe');
     return new Promise((resolve, reject) => {
       let child;
@@ -173,4 +248,4 @@ class StartLauncher {
   }
 }
 
-module.exports = { StartLauncher, errorMessage, launcherEnvironment, normalizeCopyRoot, parseLoopbackOrigin };
+module.exports = { StartLauncher, errorMessage, launcherEnvironment, launcherName, normalizeCopyRoot, parseLoopbackOrigin };

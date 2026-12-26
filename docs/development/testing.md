@@ -11,7 +11,7 @@ same build outputs. Start with the smallest check that would catch the regressio
 | Core, storage, host or CLI | [Filtered .NET tests](backend.md#prerequisite-and-commands) from `source/`; for schema changes also check [upgrade and failure recovery](backend.md#storage-and-migration). |
 | Browser UI | [UI checks](ui.md#toolchain-and-checks) from `source/ui/`: `npm run check`, `npm test`. Add `npm run test:browser` for Chromium interaction and layout, `npm run test:integration` for the built test server. |
 | Browser tool or web reader | [Backend loopbacks](backend.md#prerequisite-and-commands), not just the UI viewer tests. |
-| VS Code sidebar | `npm --prefix source/vscode test` from the root; [native handoff](../releases/guide.md#windows-trial) needs a separate trial. |
+| VS Code sidebar | `npm --prefix source/vscode test` from the root; [desktop startup and tray handoff](../releases/guide.md#vs-code-distribution) need separate native trials. |
 | Launcher, package or release tooling | [Command and release fixtures](#release-packages); [native acceptance](../releases/guide.md#release-qualification-gates) is separate. |
 | Integrated change | `urd test` from the checkout (Linux x64); use `--source <root>` to select another tree. |
 

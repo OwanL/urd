@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
+launcher=$PWD/source/vscode/launcher.js
 source scripts/command-fixture.sh
+
+open_sidebar() {
+  timeout 30 "${sandbox[@]}" URD_PROFILE_ROOT="${isolated[0]}" "$(type -P node)" - "$launcher" "$1" <<'NODE'
+const { StartLauncher } = require(process.argv[2]);
+new StartLauncher().launch(process.argv[3]).then(console.log);
+NODE
+}
 
 launch() {
   local copy=$1
@@ -50,6 +58,8 @@ session=42c2ae43-cb1b-400e-95b8-b8b96ec3569f
 cli=("${sandbox[@]}" URD_PROFILE_ROOT="${isolated[0]}" URD_SESSION_ID="$session" "$stage/app/agent-bin/urd")
 [[ $("${cli[@]}" status) == "$(<"$work/origin")" ]]
 [[ $("${cli[@]}" status --data-root "$default_root") == "$default_origin" ]]
+# Even when opened from the isolated profile, the sidebar reuses the normal terminal launch.
+[[ $(open_sidebar "$stage") == "$default_origin" ]]
 [[ $("${cli[@]}" settings set maxSubagentDepth 37) == '{"saved":true}' ]]
 [[ $("${cli[@]}" settings) == *'"maxSubagentDepth":37'* ]]
 [[ $("${cli[@]}" settings --data-root "$default_root") != *'"maxSubagentDepth":37'* ]]
@@ -67,3 +77,13 @@ server=$primary
 kill "$server"
 await_exit
 [[ -z $(server_pids "$master") ]]
+
+# Closing the extension host must leave one reachable server for the next editor window.
+open_sidebar "$master" >"$work/origin"
+check_ui_host
+server=$(server_pids "$master")
+[[ $server =~ ^[1-9][0-9]*$ ]]
+[[ $(open_sidebar "$stage") == "$(<"$work/origin")" ]]
+[[ $(server_pids "$master") == "$server" && -z $(server_pids "$stage") ]]
+kill "$server"
+timeout 30 tail --pid="$server" -s .1 -f /dev/null

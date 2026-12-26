@@ -31,20 +31,25 @@ internal static class ProfileCommand {
       return 0;
     }
 
-    string? stdin = null;
-    if (args is not ["open" or "status"]) {
-      try {
+    try {
+      string? stdin = null;
+      if (args is not ["open" or "status"]) {
         var parsed = ProfileOperations.Commands.Parse(args);
         if (parsed.Action is HelpAction)
           return await parsed.InvokeAsync(new InvocationConfiguration { Output = output, Error = error });
         var handler = ProfileOperations.Commands.Resolve(parsed);
         if (handler.InputType is not null)
           stdin = await ReadInputAsync(input, handler.InputType == typeof(SecretInput));
-      } catch (CliException failure) {
-        await error.WriteLineAsync(failure.Message);
-        return failure.ExitCode;
       }
+      return await QueryAsync(root, args, stdin, output, error, open);
+    } catch (CliException failure) {
+      await error.WriteLineAsync(failure.Message);
+      return failure.ExitCode;
     }
+  }
+
+  private static async Task<int> QueryAsync(string? root, string[] args, string? stdin, TextWriter output,
+      TextWriter error, Action<Uri>? open) {
     if (root is null || !Path.IsPathFullyQualified(root)) {
       await error.WriteLineAsync("Specify an absolute profile directory with --data-root.");
       return 2;

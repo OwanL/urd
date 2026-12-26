@@ -122,7 +122,7 @@ internal sealed class ProfileDiscovery : IAsyncDisposable {
     // Keep the socket handshake short even on a cold start. Nothing is sent before verification.
     byte[]? request = args is ["status" or "open"] ? null : JsonSerializer.SerializeToUtf8Bytes(new ProfileRequest(args, input));
     if (request?.Length > MaximumFrame)
-      return null;
+      throw new CliException($"Request exceeds {MaximumFrame / 1024} KiB after JSON encoding. Nothing was sent. Shorten the arguments.");
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
     try {
       using var stream = await ProfileChannel.ConnectAsync(root, deadline.Token);

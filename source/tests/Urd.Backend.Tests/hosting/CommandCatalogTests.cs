@@ -101,6 +101,18 @@ public sealed class CommandCatalogTests {
   }
 
   [Fact]
+  public async Task OversizedEncodedPromptReportsThatItWasNotSent() {
+    if (!ProfileDiscovery.Supported)
+      return;
+    using var error = new StringWriter();
+    string prompt = "private" + new string('☃', 22_000);
+    string[] args = ["sessions", "send", Guid.NewGuid().ToString(), prompt, "--data-root", Path.GetTempPath()];
+    Assert.Equal(2, await ProfileCommand.RunAsync(args, TextWriter.Null, error));
+    Assert.Contains("Nothing was sent", error.ToString(), StringComparison.Ordinal);
+    Assert.DoesNotContain("private", error.ToString(), StringComparison.Ordinal);
+  }
+
+  [Fact]
   public async Task StdinLimitCountsUtf8BytesBeforeConnecting() {
     using var error = new StringWriter();
     using var input = new StringReader(new string('☃', 6000));

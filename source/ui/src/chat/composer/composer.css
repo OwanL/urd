@@ -360,6 +360,10 @@
 .composer-action:not([data-state="idle"]) .composer-action-shape {
   d: path("M4.5 4.5 L19.5 4.5 L19.5 19.5 L4.5 19.5 Z");
 }
+/* The staged chat starts idle. Render the path only at reveal so Stop doesn't morph twice. */
+.transcript-chat-candidate .composer-action-shape {
+  display: none;
+}
 .composer-action[data-state="idle"] .composer-action-icon {
   transform: translateX(0.5px);
 }

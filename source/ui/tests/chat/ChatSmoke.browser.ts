@@ -114,6 +114,15 @@ void test(
     });
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message" }).fill(prompt);
+    const glyphTransitions = await page.evaluateHandle(() => {
+      const states: string[] = [];
+      document.addEventListener("transitionrun", ({ propertyName, target }) => {
+        if (propertyName !== "d" || !(target instanceof Element)) return;
+        const state = target.closest(".composer-action")?.getAttribute("data-state");
+        if (state) states.push(state);
+      });
+      return states;
+    });
     await page.getByRole("button", { name: "Send", exact: true }).click();
     const { sessionId, executionId, acceptance: result } = await acceptance.promise;
     assert.equal(result, "accepted");
@@ -146,6 +155,8 @@ void test(
     await stop.waitFor();
     assert.equal(await stop.isEnabled(), true);
     await visibleTranscriptText(page, "Waiting for model");
+    await afterPaint(page);
+    assert.deepEqual(await glyphTransitions.jsonValue(), ["starting"], "Stop must not morph twice");
     assert.equal(await draft.count(), 0);
     assert.equal(await message.count(), 1);
     assert.deepEqual(

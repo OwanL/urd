@@ -136,6 +136,60 @@
   margin-top: 4px;
 }
 
+/* First open reserves the heading, plot and one legend row. Tab changes reuse the measured panel. */
+.usage-pending {
+  position: relative;
+  height: 146px;
+  overflow: clip;
+}
+
+.detail-card-text .usage-pending {
+  height: 106px;
+}
+
+.detail-skeleton.usage-skeleton {
+  position: absolute;
+  inset: 18px 0 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: minmax(0, 1fr) 26px;
+}
+
+.detail-card-text .usage-skeleton {
+  grid-template-rows: 22px 22px 26px;
+  align-content: start;
+}
+
+.usage-skeleton > .usage-skeleton-total {
+  position: absolute;
+  top: -13px;
+  right: 0;
+  width: 18%;
+}
+
+.usage-skeleton > .usage-skeleton-requests {
+  grid-column: 1 / -1;
+  width: 24%;
+}
+
+.usage-skeleton > .usage-skeleton-strip,
+.usage-skeleton > .usage-skeleton-chart {
+  grid-column: 1 / -1;
+  align-self: stretch;
+  width: 100%;
+  height: auto;
+  margin: 8px 0 4px;
+}
+
+.usage-skeleton > .usage-skeleton-chart {
+  opacity: 0.6;
+}
+
+.usage-skeleton > span:last-child {
+  justify-self: end;
+  width: 40%;
+}
+
 .usage-chart {
   position: relative;
   height: 90px;

@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState } from "preact/hooks";
+import { DetailSkeleton } from "../controls/DetailSkeleton.tsx";
 import { WarningRow } from "../controls/WarningRow.tsx";
 import type { UsageRange, UsageSummary } from "./Usage.ts";
 import { UsageClient } from "./UsageClient.ts";
@@ -24,13 +25,22 @@ interface UsageDetailsProps {
   client: UsageClient;
   sessionId?: string;
   range?: UsageRange;
+  knownCost: string | null;
 }
 
-export function UsageDetails({ client, sessionId, range }: UsageDetailsProps) {
+export function UsageDetails({ client, sessionId, range, knownCost }: UsageDetailsProps) {
   const id = useId();
-  const [scope, setScope] = useState<"session" | UsageRange>(
-    sessionId ? "session" : (range ?? "day"),
-  );
+  const panel = useRef<HTMLDivElement>(null);
+  const initialScope = sessionId ? "session" : (range ?? "day");
+  const [scope, setScope] = useState<"session" | UsageRange>(initialScope);
+  const [reservedHeight, setReservedHeight] = useState<number>();
+
+  function selectScope(nextScope: "session" | UsageRange) {
+    if (nextScope === scope) return;
+    setReservedHeight(panel.current?.getBoundingClientRect().height);
+    setScope(nextScope);
+  }
+
   return (
     <section class="usage-details" aria-label="Usage details">
       {sessionId && (
@@ -44,7 +54,7 @@ export function UsageDetails({ client, sessionId, range }: UsageDetailsProps) {
               aria-selected={scope === tab.value}
               aria-controls={`${id}-panel`}
               tabIndex={scope === tab.value ? 0 : -1}
-              onClick={() => setScope(tab.value)}
+              onClick={() => selectScope(tab.value)}
               onKeyDown={(event) => {
                 let next: number;
                 if (event.key === "ArrowRight") next = (index + 1) % costScopes.length;
@@ -55,7 +65,7 @@ export function UsageDetails({ client, sessionId, range }: UsageDetailsProps) {
                 else return;
                 event.preventDefault();
                 const target = costScopes[next]!;
-                setScope(target.value);
+                selectScope(target.value);
                 document.getElementById(`${id}-${target.value}`)?.focus();
               }}
             >
@@ -65,6 +75,7 @@ export function UsageDetails({ client, sessionId, range }: UsageDetailsProps) {
         </div>
       )}
       <div
+        ref={panel}
         id={`${id}-panel`}
         class={scope === "session" ? "detail-card-text" : undefined}
         role={sessionId ? "tabpanel" : undefined}
@@ -74,6 +85,8 @@ export function UsageDetails({ client, sessionId, range }: UsageDetailsProps) {
         <UsageSnapshot
           key={scope}
           client={client}
+          reservedHeight={reservedHeight}
+          knownCost={scope === initialScope ? knownCost : null}
           {...(scope === "session" ? { sessionId: sessionId! } : { range: scope })}
         />
       </div>
@@ -81,7 +94,13 @@ export function UsageDetails({ client, sessionId, range }: UsageDetailsProps) {
   );
 }
 
-function UsageSnapshot({ client, sessionId, range }: UsageDetailsProps) {
+function UsageSnapshot({
+  client,
+  sessionId,
+  range,
+  knownCost,
+  reservedHeight,
+}: UsageDetailsProps & { reservedHeight: number | undefined }) {
   // Each scope is read on demand and stays still until switched or reopened.
   const snapshot = useRef<UsageSummary | null>(null);
   const state = useUsageSummary({
@@ -94,22 +113,43 @@ function UsageSnapshot({ client, sessionId, range }: UsageDetailsProps) {
   });
   snapshot.current ??= state.summary;
   const summary = snapshot.current;
+  const pending = !summary && !state.stale;
+  const cost = summary ? formatSummaryCost(summary) : knownCost;
   return (
-    <>
+    <div
+      class={pending ? "usage-pending" : undefined}
+      style={pending ? { height: reservedHeight } : undefined}
+    >
       <header class={sessionId ? "detail-card-heading" : "usage-row usage-heading"}>
         <h2 class={sessionId ? "detail-card-title" : undefined}>
           {sessionId ? "Session cost" : range === "sevenDays" ? "7d API cost" : "24h API cost"}
         </h2>
         <strong class={sessionId ? "detail-card-total" : undefined}>
-          {summary ? formatSummaryCost(summary) : "…"}
+          {cost ?? (pending ? null : "—")}
         </strong>
       </header>
       {state.stale && (
         <div class="usage-status" role="status">
-          <WarningRow>{summary ? "Stale totals · refresh failed" : "Usage unavailable"}</WarningRow>
+          <WarningRow>
+            {summary ? "Stale totals · refresh failed" : "Cost details unavailable"}
+          </WarningRow>
         </div>
       )}
-      {state.loading && <p class="usage-muted">Loading…</p>}
+      {pending && (
+        <DetailSkeleton label="Loading cost details" class="usage-skeleton">
+          {!knownCost && <span class="usage-skeleton-total" />}
+          {sessionId ? (
+            <>
+              <span class="usage-skeleton-requests" />
+              <span class="usage-skeleton-strip" />
+            </>
+          ) : (
+            <span class="usage-skeleton-chart" />
+          )}
+          <span />
+          <span />
+        </DetailSkeleton>
+      )}
       {summary && (
         <SummaryContent
           summary={summary}
@@ -117,7 +157,7 @@ function UsageSnapshot({ client, sessionId, range }: UsageDetailsProps) {
           dateLabels={range === "sevenDays"}
         />
       )}
-    </>
+    </div>
   );
 }
 

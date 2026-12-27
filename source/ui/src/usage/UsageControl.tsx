@@ -47,11 +47,13 @@ export function UsageControl({
       surfaceLabel={`Usage details: ${sessionId ? "this session" : label}`}
       class={`usage-control${className ? ` ${className}` : ""}`}
       surfaceClass="usage-popover detail-card"
+      growFromAnchor
       enabled={active}
       content={
         <UsageDetails
           key={sessionId ?? range ?? "day"}
           client={client}
+          knownCost={summary ? `${value}${stale ? " · stale" : ""}` : null}
           {...(sessionId ? { sessionId } : { range: range ?? "day" })}
         />
       }

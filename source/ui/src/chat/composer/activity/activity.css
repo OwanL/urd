@@ -25,6 +25,10 @@
   border-inline-start: 1px solid var(--border-subtle);
 }
 
+.activity-content .detail-skeleton {
+  min-height: 30px;
+}
+
 .activity-row {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) 14px 5.5ch;

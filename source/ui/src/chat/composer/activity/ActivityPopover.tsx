@@ -1,5 +1,6 @@
 import type { RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { DetailSkeleton } from "../../../controls/DetailSkeleton.tsx";
 import { Popover } from "../../../controls/Popover.tsx";
 import { RequestError } from "../../../http/RequestError.ts";
 import type { ActivityCall, ActivityNode } from "../../../sessions/SessionActivity.ts";
@@ -118,6 +119,7 @@ export function ActivityPopover(props: ActivityPopoverProps) {
       class="activity-popover"
       label="Activity"
       placement="above-end"
+      growFromAnchor
       autoFocus={false}
       followAnchorTabOrder
       onClose={onClose}
@@ -232,15 +234,13 @@ function ActivityContent({
         />
       ) : (
         <>
-          <div class="activity-note">
-            {!canRead
-              ? fallback
-              : failed
-                ? "Activity unavailable."
-                : node === undefined
-                  ? "Loading…"
-                  : "No running activity."}
-          </div>
+          {canRead && !failed && node === undefined ? (
+            <DetailSkeleton class="activity-note" label="Loading activity" />
+          ) : (
+            <div class="activity-note">
+              {!canRead ? fallback : failed ? "Activity unavailable." : "No running activity."}
+            </div>
+          )}
           {(!canRead || failed) && backgroundTools && (
             <ul class="activity-list activity-fallback-tools">
               {backgroundTools.names.map((name, index) => (

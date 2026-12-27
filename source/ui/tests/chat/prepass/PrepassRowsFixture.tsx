@@ -1,12 +1,15 @@
 import { render } from "preact";
 import { PrepassRows, type ResponseStatusContext } from "../../../src/chat/prepass/PrepassRows.tsx";
 import type { PrepassSummary } from "../../../src/sessions/transcript/Prepass.ts";
+import { deferred } from "../../support/Deferred.ts";
 
+const detail = deferred<void>();
 let detailReads = 0;
 const context: ResponseStatusContext = {
   client: {
     getPrepassDetails: async () => {
       detailReads++;
+      await detail.promise;
       throw new Error("Fixture detail unavailable");
     },
   } as unknown as ResponseStatusContext["client"],
@@ -37,4 +40,8 @@ function show(state: string, length: number, key: string) {
   );
 }
 
-Object.assign(window, { showPrepass: show, prepassDetailReads: () => detailReads });
+Object.assign(window, {
+  showPrepass: show,
+  prepassDetailReads: () => detailReads,
+  finishPrepassDetails: detail.resolve,
+});

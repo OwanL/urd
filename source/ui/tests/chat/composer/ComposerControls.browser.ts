@@ -201,6 +201,7 @@ void describe("Composer controls", { concurrency: 3 }, () => {
       );
       await draft.press("Tab");
       await oldStarted.promise;
+      assert.equal(await dialog.getByRole("status", { name: "Loading activity" }).count(), 1);
       assert.equal(await focused(action), true);
       await page.evaluate(() => window.composerFixture.update({ executionId: "execution-a" }));
       assert.equal((await aborted).failure()?.errorText, "net::ERR_ABORTED");

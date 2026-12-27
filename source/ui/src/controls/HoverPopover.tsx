@@ -10,6 +10,7 @@ export function HoverPopover({
   class: className,
   surfaceClass,
   placement = "above",
+  growFromAnchor = false,
   enabled = true,
   onReveal,
   children,
@@ -20,6 +21,7 @@ export function HoverPopover({
   class: string;
   surfaceClass: string;
   placement?: PopoverPlacement;
+  growFromAnchor?: boolean;
   enabled?: boolean;
   onReveal?: () => void;
   children: ComponentChildren;
@@ -119,6 +121,7 @@ export function HoverPopover({
           class={surfaceClass}
           label={surfaceLabel}
           placement={placement}
+          growFromAnchor={growFromAnchor}
           autoFocus={pinned}
           onClose={close}
         >

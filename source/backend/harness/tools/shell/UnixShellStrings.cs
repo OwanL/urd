@@ -3,11 +3,11 @@ using System.Runtime.InteropServices;
 namespace Urd.Core.Tools;
 
 // A null-terminated vector of UTF-8 strings for posix_spawn.
-internal sealed class LinuxShellStrings : IDisposable {
+internal sealed class UnixShellStrings : IDisposable {
   private readonly nint[] strings;
   public nint Values { get; }
 
-  public LinuxShellStrings(IEnumerable<string> values) {
+  public UnixShellStrings(IEnumerable<string> values) {
     string[] entries = values.ToArray();
     strings = new nint[entries.Length + 1];
     Values = Marshal.AllocHGlobal(checked(strings.Length * nint.Size));

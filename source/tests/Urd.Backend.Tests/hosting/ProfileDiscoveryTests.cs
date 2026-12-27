@@ -11,6 +11,7 @@ public sealed class ProfileDiscoveryTests {
       return;
     using var profile = new TemporaryDatabase("urd-version");
     string root = Path.GetDirectoryName(profile.Path)!;
+    TestProfileOwner.PrepareForDiscovery(root);
     using var lease = ProfileLease.Acquire(Path.Combine(root, "urd.lock"));
     using var listener = new ProfileChannel(root);
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -31,6 +32,7 @@ public sealed class ProfileDiscoveryTests {
       return;
     using var profile = new TemporaryDatabase("urd-handshake");
     string root = Path.GetDirectoryName(profile.Path)!;
+    TestProfileOwner.PrepareForDiscovery(root);
     using var lease = ProfileLease.Acquire(Path.Combine(root, "urd.lock"));
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
     var operations = new ProfileOperations(root, () => Assert.Fail());
@@ -53,6 +55,7 @@ public sealed class ProfileDiscoveryTests {
       return;
     using var profile = new TemporaryDatabase("urd-reply");
     string root = Path.GetDirectoryName(profile.Path)!;
+    TestProfileOwner.PrepareForDiscovery(root);
     using var lease = ProfileLease.Acquire(Path.Combine(root, "urd.lock"));
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
     var operations = new ProfileOperations(root, () => Assert.Fail());
@@ -100,6 +103,7 @@ public sealed class ProfileDiscoveryTests {
     async Task<Uri?> StatusAsync() => (await ProfileDiscovery.QueryAsync(root, ["status"]))?.Origin;
     Assert.Null(await StatusAsync());
     Assert.False(File.Exists(path));
+    TestProfileOwner.PrepareForDiscovery(root);
     using var lease = ProfileLease.Acquire(path);
     using var stopping = new CancellationTokenSource();
     var operations = new ProfileOperations(root, () => Assert.Fail());

@@ -37,8 +37,12 @@ internal static class WebBrowserInstall {
       platform = "linux-x64";
       nodeDirectory = "linux-x64";
       nodeName = "node";
+    } else if (OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64) {
+      platform = "mac-arm64";
+      nodeDirectory = "darwin-arm64";
+      nodeName = "node";
     } else {
-      throw new PlatformNotSupportedException("Chromium provisioning supports Windows and Linux x64.");
+      throw new PlatformNotSupportedException("Chromium provisioning supports Windows, Linux x64 and macOS Apple Silicon.");
     }
 
     string driver = Path.Combine(AppContext.BaseDirectory, ".playwright");

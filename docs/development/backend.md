@@ -26,7 +26,8 @@ temporary profiles, never personal sessions, credentials or OS keyrings.
 | Skip the browser-tool Chromium fixtures | `--filter 'Category!=BrowserToolLoopback'` |
 | Real browser-tool loopbacks | `--filter 'Category=BrowserToolLoopback'`. A cold cache downloads pinned Chromium; set `URD_TEST_BROWSER_CACHE` to an absolute disposable directory for isolation. |
 | Rendered web reads | Set `URD_TEST_LIVE_WEB=1` for `WebPageVisitorLiveTests`. The tests intercept fixture pages; they do not qualify public websites. Same cache setting as above. |
-| Linux x64 Bash supervisor | `LinuxChatProcessesTests` uses the managed helper by default. Set `URD_TEST_LINUX_APP` to the absolute staged `app/` from `urd build` to require the native helper. |
+| macOS Apple silicon Bash supervisor | `UnixChatProcessesTests` exercises temporary launchd jobs, including detached descendants and abrupt host termination. No agent installation or administrator rights are needed. |
+| Linux x64 Bash supervisor | `UnixChatProcessesTests` uses the managed helper by default. Set `URD_TEST_LINUX_APP` to the absolute staged `app/` from `urd build` to require the native helper. |
 | [UI integration](ui.md#toolchain-and-checks) | Build the backend tests in Release first. To select isolated output, set `URD_TEST_SERVER_ASSEMBLY` to **`Urd.Backend.Tests.dll`**, not `Urd.Server.dll`. The fixture entry point uses a synthetic profile protector; it doesn't test production startup or native vaults. |
 
 If a development server owns the usual Release files, leave it running. Add **both**

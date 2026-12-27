@@ -15,7 +15,7 @@ internal sealed class DiagnosticCommands(string root, Uri origin, BuildManagemen
       origin = origin.GetLeftPart(UriPartial.Authority), dataRoot = root,
       serverVersion = CliVersion.Value, protocol = ProfileDiscovery.Version,
       setup = store.ReadSetupStatus(), credentialStorage = secrets.Status.State,
-      mcpCredentialsSupported = OperatingSystem.IsWindows(),
+      mcpCredentialsSupported = true, // Platform capability; credentialStorage reports current availability.
       status.Supervised, status.CurrentBuildId, trial = status.Trial?.CandidateBuildId,
       logAvailable = log.Available, log.Omitted
     };

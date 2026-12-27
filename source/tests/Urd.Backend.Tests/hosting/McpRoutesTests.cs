@@ -26,15 +26,12 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class McpRoutesTests {
   private const string Secret = "synthetic-mcp-secret-never-persist-plaintext";
-  private const string UnsupportedCredentialsMessage = "MCP credential protection is unavailable.";
+  private const string UnavailableCredentialsMessage = "MCP credential protection is unavailable.";
   private const string OAuthClientId = "test-client";
   private static readonly Uri TestCallback = new("http://127.0.0.1:4444/mcp/auth/callback");
 
   [Fact]
-  public async Task PublicConnectionsWorkWhenCredentialStorageIsUnsupported() {
-    if (OperatingSystem.IsWindows())
-      return;
-
+  public async Task PublicConnectionsWorkWhenCredentialStorageIsUnavailable() {
     using var database = new TemporaryDatabase("urd-mcp-unsupported-credentials");
     await using var publicPeer = await McpPeer.StartAsync();
     await using var oauthPeer = await McpPeer.StartAsync(oauth: true);
@@ -47,7 +44,7 @@ public sealed class McpRoutesTests {
         url = publicPeer.Endpoint.AbsoluteUri, authentication,
         headerName = authentication == "customHeader" ? "X-Mcp-Key" : null, credential = Secret
       }, HttpStatusCode.NotImplemented);
-      Assert.Equal(UnsupportedCredentialsMessage, error.GetProperty("error").GetString());
+      Assert.Equal(UnavailableCredentialsMessage, error.GetProperty("error").GetString());
     }
     Assert.Empty(publicPeer.Paths);
 
@@ -55,7 +52,7 @@ public sealed class McpRoutesTests {
       url = oauthPeer.Endpoint.AbsoluteUri, authentication = "automatic", headerName = (string?)null, credential = (string?)null
     });
     JsonElement failed = await WaitForOutcomeAsync(server.Client, oauth.GetProperty("id").GetGuid(), "failed");
-    Assert.Equal(UnsupportedCredentialsMessage, failed.GetProperty("message").GetString());
+    Assert.Equal(UnavailableCredentialsMessage, failed.GetProperty("message").GetString());
     Assert.Equal(JsonValueKind.Null, failed.GetProperty("authorizationUrl").ValueKind);
     Assert.DoesNotContain("/token", oauthPeer.Paths);
     Assert.Empty((await SendAsync(server.Client, HttpMethod.Get, "/api/mcp-servers")).EnumerateArray());
@@ -71,13 +68,10 @@ public sealed class McpRoutesTests {
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
-  public async Task UnsupportedPlatformCannotReconnectWithSavedCredentials(bool oauth) {
-    if (OperatingSystem.IsWindows())
-      return;
-
+  public async Task UnavailableStorageCannotReconnectWithSavedCredentials(bool oauth) {
     using var database = new TemporaryDatabase("urd-mcp-unsupported-reconnect");
     await using var peer = await McpPeer.StartAsync(oauth: oauth);
-    string encrypted = CreateTestProtector()!.Protect(Secret);
+    string encrypted = new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests)).Protect(Secret);
     var saved = new SavedMcpServer(Guid.NewGuid(), "Test MCP server", peer.Endpoint.AbsoluteUri,
         oauth ? "automatic" : "bearerToken", ["lookup"], null, oauth ? null : encrypted, oauth ? encrypted : null);
     using (var store = TestStore.Open(database)) {
@@ -87,7 +81,7 @@ public sealed class McpRoutesTests {
           profileSecrets: UnavailableProfileSecretProtector.Instance);
       try {
         JsonElement failed = await WaitForDirectOutcomeAsync(connections, connections.Reconnect(saved.Id), "failed");
-        Assert.Equal(UnsupportedCredentialsMessage, failed.GetProperty("Message").GetString());
+        Assert.Equal(UnavailableCredentialsMessage, failed.GetProperty("Message").GetString());
         Assert.Equal(JsonValueKind.Null, failed.GetProperty("AuthorizationUrl").ValueKind);
       } finally {
         await connections.ShutdownAsync();
@@ -105,8 +99,7 @@ public sealed class McpRoutesTests {
     using var database = new TemporaryDatabase("urd-mcp-routes");
     await using var peer = await McpPeer.StartAsync();
     Guid serverId;
-    IDataProtector? testProtector = CreateTestProtector();
-    await using (var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: testProtector)) {
+    await using (var server = new RunningServer(RunningServer.OptionsFor(database))) {
       await server.WaitForReadyAsync();
       Assert.Empty((await SendAsync(server.Client, HttpMethod.Get, "/api/mcp-servers")).EnumerateArray());
       JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
@@ -123,7 +116,7 @@ public sealed class McpRoutesTests {
 
     string raw = Encoding.Latin1.GetString(await File.ReadAllBytesAsync(database.Path));
     Assert.DoesNotContain(Secret, raw, StringComparison.Ordinal);
-    await using (var restarted = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: testProtector)) {
+    await using (var restarted = new RunningServer(RunningServer.OptionsFor(database))) {
       await restarted.WaitForReadyAsync();
       JsonElement saved = Assert.Single((await SendAsync(restarted.Client, HttpMethod.Get, "/api/mcp-servers")).EnumerateArray());
       Assert.Equal(serverId, saved.GetProperty("id").GetGuid());
@@ -142,7 +135,7 @@ public sealed class McpRoutesTests {
   public async Task AutomaticAuthenticationCompletesOAuthWithoutExposingTokens() {
     using var database = new TemporaryDatabase("urd-mcp-oauth");
     await using var peer = await McpPeer.StartAsync(oauth: true);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: CreateTestProtector());
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
     JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
       url = peer.Endpoint.AbsoluteUri, authentication = "automatic", headerName = (string?)null, credential = (string?)null
@@ -198,8 +191,7 @@ public sealed class McpRoutesTests {
     await using var peer = await McpPeer.StartAsync(oauth: true, rotateTokens: true);
     using var profile = NewProfileProtector();
     string root = Path.GetDirectoryName(database.Path)!;
-    IDataProtector? legacy = CreateTestProtector();
-    var protection = new McpSecretProtection(root, legacy, profile);
+    var protection = new McpSecretProtection(root, null, profile);
     Guid id = Guid.NewGuid();
     string tokens = JsonSerializer.Serialize(new TokenContainer {
       AccessToken = "access-0", RefreshToken = "refresh-0", TokenType = "Bearer", ObtainedAt = DateTimeOffset.UtcNow,
@@ -210,7 +202,7 @@ public sealed class McpRoutesTests {
 
     using (var store = TestStore.Open(database)) {
       Assert.True(store.McpServers.Save(saved, false));
-      var connections = new McpConnections(store, () => TestCallback, root, legacy, profile);
+      var connections = new McpConnections(store, () => TestCallback, root, profileSecrets: profile);
       try {
         peer.RejectAccessToken = true;
         peer.FailToolsList = true;
@@ -225,7 +217,7 @@ public sealed class McpRoutesTests {
     peer.FailToolsList = false;
     peer.RejectAccessToken = true;
     using var reopened = TestStore.Open(database);
-    var restarted = new McpConnections(reopened, () => TestCallback, root, legacy, profile);
+    var restarted = new McpConnections(reopened, () => TestCallback, root, profileSecrets: profile);
     try {
       await WaitForDirectOutcomeAsync(restarted, restarted.Reconnect(id), "connected");
       Assert.Equal(new[] { "refresh-0", "refresh-1" }, peer.RefreshTokens.ToArray());
@@ -252,7 +244,7 @@ public sealed class McpRoutesTests {
           new Dictionary<string, object?> { ["query"] = "northern lights", ["background"] = true }));
     });
     await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database),
-        createClient: () => new PrepassTolerantChatClient(model), mcpCredentialProtector: CreateTestProtector());
+        createClient: () => new PrepassTolerantChatClient(model));
     await server.WaitForReadyAsync();
     Guid sessionId;
     using (HttpResponseMessage created = await RequestAsync(server.Client, HttpMethod.Post, "/api/sessions", JsonBody("{}"))) {
@@ -365,8 +357,7 @@ public sealed class McpRoutesTests {
   }
 
   [Fact]
-  public void LegacyProtectorAloneDoesNotEnableCredentialStorageOnNonWindows() {
-    if (OperatingSystem.IsWindows()) return;
+  public void LegacyProtectorAloneDoesNotEnableCredentialStorage() {
     using var database = new TemporaryDatabase("urd-mcp-legacy-only");
     using var store = TestProfileSecrets.Open(database.Path);
     IDataProtector legacy = new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests));
@@ -378,40 +369,71 @@ public sealed class McpRoutesTests {
   }
 
   [Fact]
-  public void SharedProtectorAloneDoesNotEnableCredentialsOnNonWindows() {
-    if (OperatingSystem.IsWindows()) return;
-    using var database = new TemporaryDatabase("urd-mcp-platform-restriction");
+  public void ProfileProtectorAloneEnablesCredentialStorageOnEveryPlatform() {
+    using var database = new TemporaryDatabase("urd-mcp-profile-only-credentials");
     using var store = TestProfileSecrets.Open(database.Path);
     using var profile = NewProfileProtector();
-    var connections = new McpConnections(store, () => new Uri("http://127.0.0.1:4444/mcp/auth/callback"),
-        Path.GetDirectoryName(database.Path)!, profileSecrets: profile);
+    var connections = new McpConnections(store, () => TestCallback, Path.GetDirectoryName(database.Path)!, profileSecrets: profile);
+
+    Assert.True(connections.CredentialStorageAvailable);
+    Guid id = Guid.NewGuid();
+    string encrypted = new McpSecretProtection(Path.GetDirectoryName(database.Path)!, null, profile)
+        .Protect(id, "credential", Secret);
+    Assert.Equal(Secret, new McpSecretProtection(Path.GetDirectoryName(database.Path)!, null, profile)
+        .Unprotect(id, "credential", encrypted));
+  }
+
+  [Fact]
+  public void UnavailableProfileProtectorFailsClosedWithoutLegacyProtector() {
+    using var database = new TemporaryDatabase("urd-mcp-profile-unavailable");
+    using var store = TestProfileSecrets.Open(database.Path);
+    string root = Path.GetDirectoryName(database.Path)!;
+    var protection = new McpSecretProtection(root, null, UnavailableProfileSecretProtector.Instance);
+    var connections = new McpConnections(store, () => TestCallback, root,
+        profileSecrets: UnavailableProfileSecretProtector.Instance);
+
+    Assert.False(protection.IsAvailable);
+    Assert.False(connections.CredentialStorageAvailable);
+    Assert.Throws<McpCredentialsUnavailableException>(() => protection.Protect(Guid.NewGuid(), "credential", Secret));
     Assert.Throws<McpCredentialsUnavailableException>(() =>
         connections.Start(new("http://127.0.0.1:12345/", "bearerToken", null, Secret)));
     Assert.Empty(store.McpServers.List());
   }
 
   [Fact]
-  public async Task ProfileSecretsProtectNewCredentialsAndSurviveReconnect() {
+  public async Task ProfileProtectorWithoutLegacyProtectorAuthenticatesAndSurvivesReconnect() {
     using var database = new TemporaryDatabase("urd-mcp-profile-secret");
-    using var store = TestProfileSecrets.Open(database.Path);
     await using var peer = await McpPeer.StartAsync();
     using var profile = NewProfileProtector();
-    var connections = NewConnections(store, database.Path, profile);
-    try {
-      Guid operation = connections.Start(new(peer.Endpoint.AbsoluteUri, "bearerToken", null, Secret));
-      await WaitForDirectOutcomeAsync(connections, operation, "connected");
-      var saved = Assert.Single(store.McpServers.List());
-      Assert.Equal(Secret, ReadProfileValue(profile, saved.Credential!, $"mcp:{saved.Id:D}:credential"));
-      Assert.DoesNotContain(Secret, Encoding.Latin1.GetString(await File.ReadAllBytesAsync(database.Path)), StringComparison.Ordinal);
+    string root = Path.GetDirectoryName(database.Path)!;
+    Guid serverId = Guid.Empty;
+    using (UrdStore store = TestProfileSecrets.Open(database.Path)) {
+      var connections = new McpConnections(store, () => TestCallback, root, profileSecrets: profile);
+      try {
+        Assert.True(connections.CredentialStorageAvailable);
+        Guid operation = connections.Start(new(peer.Endpoint.AbsoluteUri, "bearerToken", null, Secret));
+        await WaitForDirectOutcomeAsync(connections, operation, "connected");
+        var saved = Assert.Single(store.McpServers.List());
+        serverId = saved.Id;
+        Assert.Equal(Secret, ReadProfileValue(profile, saved.Credential!, $"mcp:{saved.Id:D}:credential"));
+      } finally {
+        await connections.ShutdownAsync();
+      }
+    }
 
-      await connections.ShutdownAsync();
-      connections = NewConnections(store, database.Path, profile);
-      await WaitForDirectOutcomeAsync(connections, connections.Reconnect(saved.Id), "connected");
-      Assert.All(peer.Requests.Where(request => request.Method is "initialize" or "tools/list"),
-          request => Assert.Equal($"Bearer {Secret}", request.Authorization));
-      Assert.True(peer.Requests.Count(request => request.Method == "initialize") >= 2);
-    } finally {
-      await connections.ShutdownAsync();
+    Assert.NotEqual(Guid.Empty, serverId);
+    Assert.DoesNotContain(Secret, Encoding.Latin1.GetString(await File.ReadAllBytesAsync(database.Path)), StringComparison.Ordinal);
+    using (UrdStore reopened = TestProfileSecrets.Open(database.Path)) {
+      var connections = new McpConnections(reopened, () => TestCallback, root, profileSecrets: profile);
+      try {
+        Assert.True(connections.CredentialStorageAvailable);
+        await WaitForDirectOutcomeAsync(connections, connections.Reconnect(serverId), "connected");
+        Assert.All(peer.Requests.Where(request => request.Method is "initialize" or "tools/list"),
+            request => Assert.Equal($"Bearer {Secret}", request.Authorization));
+        Assert.True(peer.Requests.Count(request => request.Method == "initialize") >= 2);
+      } finally {
+        await connections.ShutdownAsync();
+      }
     }
   }
 
@@ -432,7 +454,7 @@ public sealed class McpRoutesTests {
         null, legacy.Protect(Secret), legacy.Protect(tokens));
     Assert.True(store.McpServers.Save(saved, false));
     IProfileSecretProtector protector = failSecondField ? new FailingOAuthProtector(profile) : profile;
-    var connections = NewConnections(store, database.Path, protector, legacy);
+    var connections = new McpConnections(store, () => TestCallback, Path.GetDirectoryName(database.Path)!, legacy, protector);
     try {
       await WaitForDirectOutcomeAsync(connections, connections.Reconnect(id), failSecondField ? "failed" : "connected");
       var after = Assert.IsType<SavedMcpServer>(store.McpServers.Find(id));
@@ -453,9 +475,6 @@ public sealed class McpRoutesTests {
 
   private static ProfileSecretProtector NewProfileProtector() =>
       new(Guid.Parse("c2539083-735f-4e89-b28f-84f012bc886d"), Enumerable.Range(0, 32).Select(i => (byte)i).ToArray());
-
-  private static McpConnections NewConnections(UrdStore store, string path, IProfileSecretProtector profile, IDataProtector? legacy = null) =>
-      new(store, () => TestCallback, Path.GetDirectoryName(path)!, legacy ?? new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests)), profile);
 
   private static string ReadProfileValue(ProfileSecretProtector profile, string value, string purpose) {
     const string prefix = "urd-secret-v1:";
@@ -531,7 +550,7 @@ public sealed class McpRoutesTests {
   public async Task ShutdownCancelsPendingOAuth() {
     using var database = new TemporaryDatabase("urd-mcp-oauth-shutdown");
     await using var peer = await McpPeer.StartAsync(oauth: true);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: CreateTestProtector());
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
     JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
       url = peer.Endpoint.AbsoluteUri, authentication = "automatic", headerName = (string?)null, credential = (string?)null
@@ -549,10 +568,6 @@ public sealed class McpRoutesTests {
     await server.WaitForCompletionAsync();
     Assert.DoesNotContain("/token", peer.Paths);
   }
-
-  // Windows exercises DPAPI. Elsewhere only the authenticated lifecycle tests supply an in-memory key.
-  private static IDataProtector? CreateTestProtector() => OperatingSystem.IsWindows()
-      ? null : new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests));
 
   private static async Task ConnectedAsync(HttpClient client, Guid operationId) {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));

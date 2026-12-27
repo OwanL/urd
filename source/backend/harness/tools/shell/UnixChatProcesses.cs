@@ -7,10 +7,11 @@ namespace Urd.Core.Tools;
 
 // A chat retains each independent supervisor until its entire call has been reaped.
 [SupportedOSPlatform("linux")]
-internal sealed class LinuxChatProcesses(string executable, Func<ProcessStartInfo>? startSupervisor = null,
+[SupportedOSPlatform("macos")]
+internal sealed class UnixChatProcesses(string executable, Func<ProcessStartInfo>? startSupervisor = null,
     TimeProvider? shutdownClock = null, Guid sessionId = default) : IChatProcesses {
   private readonly object stateLock = new();
-  private readonly List<LinuxShellProcess> calls = [];
+  private readonly List<UnixShellProcess> calls = [];
   private Task? shutdown;
 
   public string Executable { get; } = executable;
@@ -29,29 +30,42 @@ internal sealed class LinuxChatProcesses(string executable, Func<ProcessStartInf
     var variables = new Dictionary<string, string>(environment, StringComparer.Ordinal);
     if (sessionId != Guid.Empty)
       variables["URD_SESSION_ID"] = sessionId.ToString("D");
-    var request = new LinuxShellRequest(Executable, command, variables);
-    byte[] payload = LinuxShellSupervisor.SerializeRequest(request);
     string workingDirectory = Path.GetFullPath(directory);
+    var request = new UnixShellRequest(Executable, command, variables, workingDirectory);
+    byte[] payload = UnixShellProtocol.SerializeRequest(request);
     lock (stateLock) {
       ObjectDisposedException.ThrowIf(shutdown is not null, this);
       calls.RemoveAll(call => call.IsReclaimed);
       ProcessStartInfo info = startSupervisor?.Invoke() ?? SupervisorStartInfo(AppContext.BaseDirectory);
-      // A supervisor runs one small control loop. Don't allocate server GC heaps per host CPU.
-      // Bash receives the caller's environment separately, not this runtime setting.
-      info.Environment["DOTNET_PROCESSOR_COUNT"] = "1";
-      info.ArgumentList.Add(LinuxShellSupervisor.Argument);
-      info.WorkingDirectory = workingDirectory;
-      info.UseShellExecute = false;
-      info.RedirectStandardInput = true;
-      info.RedirectStandardOutput = true;
-      info.RedirectStandardError = true;
-      info.StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-      info.StandardOutputEncoding = Encoding.UTF8;
-      Process supervisor = Process.Start(info) ?? throw new IOException("Could not start the Linux shell supervisor.");
-      var call = new LinuxShellProcess(supervisor, payload, receiveOutput, shutdownClock ?? TimeProvider.System);
+      Task<UnixShellOwner> owner = OperatingSystem.IsMacOS()
+          ? MacShellJob.StartAsync(info) : Task.FromResult(StartLinux(info, workingDirectory));
+      var call = new UnixShellProcess(owner, payload, receiveOutput, shutdownClock ?? TimeProvider.System);
       calls.Add(call);
       return call;
     }
+  }
+
+  private static UnixShellOwner StartLinux(ProcessStartInfo info, string workingDirectory) {
+    // A supervisor runs one small control loop. Don't allocate server GC heaps per host CPU.
+    // Bash receives the caller's environment separately, not this runtime setting.
+    info.Environment["DOTNET_PROCESSOR_COUNT"] = "1";
+    info.ArgumentList.Add(UnixShellProtocol.LinuxArgument);
+    info.WorkingDirectory = workingDirectory;
+    info.UseShellExecute = false;
+    info.RedirectStandardInput = true;
+    info.RedirectStandardOutput = true;
+    info.RedirectStandardError = true;
+    info.StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    info.StandardOutputEncoding = Encoding.UTF8;
+    Process supervisor = Process.Start(info) ?? throw new IOException("Could not start the Unix shell supervisor.");
+    return new(supervisor.StandardInput.BaseStream, supervisor.StandardOutput, supervisor.StandardError.BaseStream,
+        ConfirmExitAsync(supervisor), supervisor);
+  }
+
+  private static async Task ConfirmExitAsync(Process process) {
+    await process.WaitForExitAsync().ConfigureAwait(false);
+    if (process.ExitCode != 0)
+      throw new IOException($"Linux shell supervisor exited {process.ExitCode} without confirming process cleanup.");
   }
 
   public Task KillAllAsync() {
@@ -78,7 +92,7 @@ internal sealed class LinuxChatProcesses(string executable, Func<ProcessStartInf
   internal static ProcessStartInfo SupervisorStartInfo(string appDirectory) {
     // Never look up the supervisor in the chat directory or PATH. Select once, before sending the request.
     string native = Path.Combine(appDirectory, "Urd.ShellSupervisor");
-    if (File.Exists(native))
+    if (OperatingSystem.IsLinux() && File.Exists(native))
       return new ProcessStartInfo(native);
 
     string host = Environment.ProcessPath ?? throw new InvalidOperationException("Could not locate the Urd server executable.");

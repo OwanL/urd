@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
@@ -12,10 +13,16 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 [SupportedOSPlatform("linux")]
-public sealed class LinuxChatProcessesTests {
+[SupportedOSPlatform("macos")]
+public sealed class UnixChatProcessesTests {
   private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
   private const string Bash = "/bin/bash";
-  private const string StartDetached = """
+  // macOS ships Perl, not the util-linux setsid executable. Drop the environment as well as the group.
+  private static string StartDescendants => OperatingSystem.IsMacOS()
+      ? """
+      /usr/bin/perl -MPOSIX -e 'exit 0 if fork; POSIX::setsid() > 0 or die; %ENV = (); exec "/bin/bash", "-c", q{trap "" TERM HUP; echo "$$" > detached.pid; /bin/sleep 60 & echo "$!" > nested.pid; wait}'
+      """
+      : """
       setsid -f /bin/bash -c 'trap "" TERM HUP; echo "$BASHPID" > detached.pid; sleep 60 & echo "$!" > nested.pid; wait'
       """;
 
@@ -23,31 +30,59 @@ public sealed class LinuxChatProcessesTests {
   public async Task ManagedFallbackIsOnlyForAnAbsentSupervisorNotAnUnconfirmedLaunch() {
     if (!OperatingSystem.IsLinux())
       return;
-    using var app = new LinuxShellTestFolder();
-    using var workdir = new LinuxShellTestFolder();
-    ProcessStartInfo SelectSupervisor() => LinuxChatProcesses.SupervisorStartInfo(app.Path);
+    using var app = new UnixShellTestFolder();
+    using var workdir = new UnixShellTestFolder();
+    ProcessStartInfo SelectSupervisor() => UnixChatProcesses.SupervisorStartInfo(app.Path);
     Assert.Equal(Environment.ProcessPath, SelectSupervisor().FileName);
 
     // The helper sees a request and makes a change but exits before confirming the launch.
     string native = Path.Combine(app.Path, "Urd.ShellSupervisor");
     await File.WriteAllTextAsync(native, "#!/bin/bash\nhead -c 4 >/dev/null\necho attempt >> attempts\n");
     File.SetUnixFileMode(native, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-    await using var chat = new LinuxChatProcesses(Bash, SelectSupervisor);
+    await using var chat = new UnixChatProcesses(Bash, SelectSupervisor);
     await using IShellProcess call = chat.StartBash("echo attempt >> attempts", workdir.Path, EnvironmentVariables(), _ => { });
     await Assert.ThrowsAsync<IOException>(() => call.WaitForExitAsync().WaitAsync(Deadline));
     Assert.Equal("attempt\n", await File.ReadAllTextAsync(Path.Combine(workdir.Path, "attempts")));
   }
 
   [Fact]
-  public async Task EachChatSuppliesItsOwnSessionWithoutChangingTheSharedEnvironment() {
-    if (!OperatingSystem.IsLinux())
+  [SupportedOSPlatform("macos")]
+  public void MacSupervisorRejectsTheServersOwnCoalition() {
+    if (OperatingSystem.IsMacOS())
+      Assert.Throws<IOException>(() => MacShellCoalition.Verify(Environment.ProcessId));
+  }
+
+  [Fact]
+  public async Task MacRefusesAConnectionFromTheJobsChildWithoutRunningTheCommand() {
+    if (!OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
+    // The real supervisor connects, but launchd owns the wrapper, not its child.
+    var wrapper = new ProcessStartInfo(Bash);
+    wrapper.ArgumentList.Add("-c");
+    wrapper.ArgumentList.Add("\"$@\"; exit $?");
+    wrapper.ArgumentList.Add("wrapper");
+    var supervisor = SupervisorStartInfo();
+    wrapper.ArgumentList.Add(supervisor.FileName);
+    foreach (string argument in supervisor.ArgumentList)
+      wrapper.ArgumentList.Add(argument);
+    await using var chat = new UnixChatProcesses(Bash, () => wrapper);
+    await using var call = chat.StartBash(": > started", folder.Path, EnvironmentVariables(), _ => { });
+    var failure = await Assert.ThrowsAsync<IOException>(() => call.WaitForExitAsync().WaitAsync(Deadline));
+    Assert.Contains("could not verify the launchd supervisor", failure.Message, StringComparison.Ordinal);
+    Assert.False(File.Exists(Path.Combine(folder.Path, "started")));
+  }
+
+  [Fact]
+  public async Task EachChatSuppliesItsOwnSessionWithoutChangingTheSharedEnvironment() {
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+      return;
+    using var folder = new UnixShellTestFolder();
     var environment = EnvironmentVariables();
     environment["URD_SESSION_ID"] = "inherited";
     environment["URD_PROFILE_ROOT"] = folder.Path;
     foreach (Guid id in new[] { Guid.NewGuid(), Guid.NewGuid() }) {
-      await using var chat = new LinuxChatProcesses(Bash, SupervisorStartInfo, sessionId: id);
+      await using var chat = new UnixChatProcesses(Bash, SupervisorStartInfo, sessionId: id);
       using var output = new MemoryStream();
       await using var call = chat.StartBash("printf '%s' \"$URD_SESSION_ID:$URD_PROFILE_ROOT\"", folder.Path,
           environment, bytes => output.Write(bytes.Span));
@@ -59,9 +94,9 @@ public sealed class LinuxChatProcessesTests {
 
   [Fact]
   public async Task NonzeroShellExitStreamsAndPreservesPipeHoldingChildrenUntilChatClose() {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
     await using var chat = NewChat();
     using var output = new MemoryStream();
     await using IShellProcess call = chat.StartBash("""
@@ -70,7 +105,7 @@ public sealed class LinuxChatProcessesTests {
         printf '%s\n' "$PWD" "$URD_TEST" "$urd_test"
         printf '%s\n' 'stderr ☃' >&2
         sleep 60 & echo "$!" > direct.pid
-        """ + "\n" + StartDetached + "\nexit 3", folder.Path,
+        """ + "\n" + StartDescendants + "\nexit 3", folder.Path,
         new Dictionary<string, string> { ["PATH"] = "/usr/bin:/bin", ["URD_TEST"] = "supplied ☃", ["urd_test"] = "case sensitive" },
         bytes => output.Write(bytes.Span));
     Assert.Equal(3, await call.WaitForExitAsync().WaitAsync(Deadline));
@@ -91,9 +126,9 @@ public sealed class LinuxChatProcessesTests {
 
   [Fact]
   public async Task SustainedOutputPreservesTheTailAndCompleteSpill() {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
     await using var chat = NewChat();
     var tool = new BashTool(chat, EnvironmentVariables());
     var context = new ToolContext(folder.Path, Guid.NewGuid(), "output-test", false, _ => { });
@@ -113,9 +148,9 @@ public sealed class LinuxChatProcessesTests {
 
   [Fact]
   public async Task CancellingRunningShellReapsDetachedDescendantsButNotSiblingCallsOrChats() {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
     await using var chat = NewChat();
     await using var otherChat = NewChat();
     await using IShellProcess earlier = chat.StartBash("sleep 60 & echo $! > earlier.pid", folder.Path, EnvironmentVariables(), _ => { });
@@ -127,7 +162,7 @@ public sealed class LinuxChatProcessesTests {
     sibling.KeepBackgroundProcesses();
     int siblingPid = await folder.ReadPidAsync("sibling.pid");
 
-    await using IShellProcess active = chat.StartBash(StartDetached + "\necho $$ > shell.pid\nsleep 60", folder.Path,
+    await using IShellProcess active = chat.StartBash(StartDescendants + "\necho $$ > shell.pid\nsleep 60", folder.Path,
         EnvironmentVariables(), _ => { });
     int shell = await folder.ReadPidAsync("shell.pid");
     int detached = await folder.ReadPidAsync("detached.pid");
@@ -146,9 +181,9 @@ public sealed class LinuxChatProcessesTests {
 
   [Fact]
   public async Task StopJoinsAnInFlightOutputCallback() {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
     await using var chat = NewChat();
     using var release = new ManualResetEventSlim();
     var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -172,9 +207,9 @@ public sealed class LinuxChatProcessesTests {
 
   [Fact]
   public async Task OutputFaultStillReapsOwnedProcesses() {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
     await using var chat = NewChat();
     await using IShellProcess call = chat.StartBash("sleep 60 & echo $! > direct.pid\necho test\nwait", folder.Path,
         EnvironmentVariables(), _ => throw new InvalidOperationException("fixture output fault"));
@@ -188,60 +223,38 @@ public sealed class LinuxChatProcessesTests {
   [InlineData(false)]
   [InlineData(true)]
   public async Task AbruptParentDeathReapsDetachedDescendants(bool shellStillRunning) {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
-    string command = shellStillRunning ? StartDetached + "\nsleep 60" : StartDetached;
-    byte[] request = LinuxShellSupervisor.SerializeRequest(new LinuxShellRequest(Bash, command, EnvironmentVariables()));
-    await File.WriteAllBytesAsync(System.IO.Path.Combine(folder.Path, "request.bin"), request);
-    // This Bash process represents the backend. It alone retains the stdin writer and is
-    // killed without running any graceful ownership cleanup. The dedicated owner reads EOF.
-    var backendInfo = new ProcessStartInfo(Bash) { WorkingDirectory = folder.Path, RedirectStandardInput = true };
-    backendInfo.ArgumentList.Add("-c");
-    backendInfo.ArgumentList.Add("""
-        running=$1; shift
-        coproc { exec "$@" 2> owner.output; }
-        cat request.bin >&"${COPROC[1]}"
-        read -r ready <&"${COPROC[0]}"
-        printf '%s\n' "$ready" > owner.status
-        if [[ $running == 'completed' ]]; then
-          read -r status <&"${COPROC[0]}"
-          printf '%s\n' "$status" >> owner.status
-        fi
-        read -r unused
-        """);
-    backendInfo.ArgumentList.Add("fake-backend");
-    backendInfo.ArgumentList.Add(shellStillRunning ? "running" : "completed");
-    ProcessStartInfo supervisor = SupervisorStartInfo();
-    backendInfo.ArgumentList.Add(supervisor.FileName);
-    foreach (string argument in supervisor.ArgumentList)
-      backendInfo.ArgumentList.Add(argument);
-    backendInfo.ArgumentList.Add(LinuxShellSupervisor.Argument);
-    using Process backend = Process.Start(backendInfo)!;
-    try {
-      int detached = await folder.ReadPidAsync("detached.pid");
-      int nested = await folder.ReadPidAsync("nested.pid");
-      string statusPath = System.IO.Path.Combine(folder.Path, "owner.status");
-      string expectedStatus = shellStillRunning ? "ready\n" : "ready\n0\n";
-      await WaitUntilAsync(() => File.Exists(statusPath) && File.ReadAllText(statusPath) == expectedStatus);
-      Assert.True(IsPresent(detached));
-      Assert.True(IsPresent(nested));
-      backend.Kill();
-      await backend.WaitForExitAsync().WaitAsync(Deadline);
-      await WaitUntilAsync(() => !IsPresent(detached) && !IsPresent(nested));
-    } finally {
-      if (!backend.HasExited) {
-        backend.Kill();
-        await backend.WaitForExitAsync().WaitAsync(Deadline);
-      }
+    using var folder = new UnixShellTestFolder();
+    await using var backend = new ServerProcess(["--test-shell-parent", folder.Path, shellStillRunning.ToString()]);
+    int detached = await folder.ReadPidAsync("detached.pid");
+    int nested = await folder.ReadPidAsync("nested.pid");
+    Assert.Equal("ready", await backend.Output.ReadLineAsync().WaitAsync(Deadline));
+    Assert.True(IsPresent(detached));
+    Assert.True(IsPresent(nested));
+    await backend.CrashRootAsync();
+    await WaitUntilAsync(() => !IsPresent(detached) && !IsPresent(nested));
+  }
+
+  // Run in a disposable test-server process. Its abrupt death drops the sole lifetime writer.
+  internal static async Task RunParentAsync(string directory, bool shellStillRunning) {
+    await using var chat = NewChat();
+    string command = shellStillRunning ? StartDescendants + "\nsleep 60" : StartDescendants;
+    await using var call = chat.StartBash(command, directory, EnvironmentVariables(), _ => { });
+    if (!shellStillRunning) {
+      Assert.Equal(0, await call.WaitForExitAsync().WaitAsync(Deadline));
+      call.KeepBackgroundProcesses();
+      await call.DisposeAsync();
     }
+    await Console.Out.WriteLineAsync("ready");
+    await Task.Delay(Timeout.InfiniteTimeSpan);
   }
 
   [Fact]
   public async Task BashWorkdirOverridesOnlyOneCallAndResolvesFromTheSavedDirectory() {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
     const string child = "a dir with $spaces";
     string absolute = Directory.CreateDirectory(Path.Combine(folder.Path, child)).FullName;
     await using var chat = NewChat();
@@ -271,12 +284,12 @@ public sealed class LinuxChatProcessesTests {
   [InlineData("missing")]
   [InlineData("file.txt")]
   public async Task InvalidWorkdirRejectsTheCallBeforeStartingBash(object? workdir) {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
     await File.WriteAllTextAsync(Path.Combine(folder.Path, "file.txt"), "not a directory");
     bool started = false;
-    await using var chat = new LinuxChatProcesses(Bash, () => {
+    await using var chat = new UnixChatProcesses(Bash, () => {
       started = true;
       return SupervisorStartInfo();
     });
@@ -300,9 +313,9 @@ public sealed class LinuxChatProcessesTests {
   [InlineData("\"timeout\": 120000", "milliseconds")]
   [InlineData("\"timeout\": 60, \"timeoutSeconds\": 60", "timeoutSeconds")]
   public async Task InvalidTimeoutRejectsTheCallBeforeStartingBash(string options, string hint) {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
     await using var chat = NewChat();
     var tool = new BashTool(chat, EnvironmentVariables());
     var context = new ToolContext(folder.Path, Guid.NewGuid(), "timeout-test", false, _ => { });
@@ -319,9 +332,9 @@ public sealed class LinuxChatProcessesTests {
   [InlineData("""{"command":"sleep 10","timeoutSeconds":3600}""", 3600)]
   [InlineData("""{"command":"sleep 10","timeout":300}""", 300)]
   public async Task BashSchedulesTheExpectedDeadline(string arguments, int seconds) {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
     await using var chat = NewChat();
     var clock = new ManualProviderClock();
     var command = new BashCommand(chat, EnvironmentVariables(), clock);
@@ -338,9 +351,9 @@ public sealed class LinuxChatProcessesTests {
   [InlineData("printf 'partial'; sleep 10", "partial\n\nCommand timed out after 0.5 seconds")]
   [InlineData(":", "(no output)")]
   public async Task TimeoutReportsItsOutcomeAndPreservesOutput(string command, string expected) {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
     await using var chat = NewChat();
     var tool = new BashTool(chat, EnvironmentVariables());
     var context = new ToolContext(folder.Path, Guid.NewGuid(), "timeout-test", false, _ => { });
@@ -359,7 +372,7 @@ public sealed class LinuxChatProcessesTests {
   public async Task UnconfirmedStopReturnsToolErrorAndChatShutdownStillWaitsForOwner() {
     if (!OperatingSystem.IsLinux())
       return;
-    using var folder = new LinuxShellTestFolder();
+    using var folder = new UnixShellTestFolder();
     string ownerPath = System.IO.Path.Combine(folder.Path, "owner.pid");
     string releasePath = System.IO.Path.Combine(folder.Path, "release-owner");
     ProcessStartInfo FakeSupervisor() {
@@ -379,7 +392,7 @@ public sealed class LinuxChatProcessesTests {
       return info;
     }
     var clock = new ManualProviderClock();
-    await using var chat = new LinuxChatProcesses(Bash, FakeSupervisor, clock);
+    await using var chat = new UnixChatProcesses(Bash, FakeSupervisor, clock);
     try {
       var tool = new BashTool(chat, EnvironmentVariables());
       var context = new ToolContext(folder.Path, Guid.NewGuid(), "unconfirmed-stop", false, _ => { });
@@ -413,34 +426,43 @@ public sealed class LinuxChatProcessesTests {
 
   [Fact]
   public async Task MissingBashReportsLaunchFailureButCleanupIsConfirmed() {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
-    using var folder = new LinuxShellTestFolder();
-    await using var chat = new LinuxChatProcesses(System.IO.Path.Combine(folder.Path, "missing-bash"), SupervisorStartInfo);
+    using var folder = new UnixShellTestFolder();
+    await using var chat = new UnixChatProcesses(System.IO.Path.Combine(folder.Path, "missing-bash"), SupervisorStartInfo);
     await using IShellProcess call = chat.StartBash(":", folder.Path, EnvironmentVariables(), _ => { });
     await Assert.ThrowsAsync<IOException>(() => call.WaitForExitAsync().WaitAsync(Deadline));
     await chat.KillAllAsync().WaitAsync(Deadline);
   }
 
-  private static LinuxChatProcesses NewChat() => new(Bash, SupervisorStartInfo);
+  private static UnixChatProcesses NewChat() => new(Bash, SupervisorStartInfo);
 
   private static ProcessStartInfo SupervisorStartInfo() {
-    if (Environment.GetEnvironmentVariable("URD_TEST_LINUX_APP") is { } app) {
-      ProcessStartInfo supervisor = LinuxChatProcesses.SupervisorStartInfo(Path.GetFullPath(app));
+    if (OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("URD_TEST_LINUX_APP") is { } app) {
+      ProcessStartInfo supervisor = UnixChatProcesses.SupervisorStartInfo(Path.GetFullPath(app));
       Assert.Equal("Urd.ShellSupervisor", Path.GetFileName(supervisor.FileName));
       return supervisor;
     }
     string appHost = System.IO.Path.Combine(AppContext.BaseDirectory, "Urd.Server");
-    if (File.Exists(appHost))
+    if (OperatingSystem.IsLinux() && File.Exists(appHost))
       return new ProcessStartInfo(appHost);
-    var info = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet");
+    var info = new ProcessStartInfo(Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..", "dotnet")));
     info.ArgumentList.Add(typeof(Urd.Server.Program).Assembly.Location);
     return info;
   }
 
   private static Dictionary<string, string> EnvironmentVariables() => new() { ["PATH"] = "/usr/bin:/bin" };
 
-  private static bool IsPresent(int pid) => Directory.Exists($"/proc/{pid.ToString(CultureInfo.InvariantCulture)}");
+  private static bool IsPresent(int pid) {
+    if (OperatingSystem.IsLinux())
+      return Directory.Exists($"/proc/{pid.ToString(CultureInfo.InvariantCulture)}");
+    try {
+      using var process = Process.GetProcessById(pid);
+      return !process.HasExited;
+    } catch (ArgumentException) {
+      return false;
+    }
+  }
 
   private static async Task WaitUntilAsync(Func<bool> condition) {
     using var timeout = new CancellationTokenSource(Deadline);
@@ -448,11 +470,11 @@ public sealed class LinuxChatProcessesTests {
       await Task.Delay(10, timeout.Token);
   }
 
-  private sealed class LinuxShellTestFolder : IDisposable {
-    private readonly string root = Directory.CreateTempSubdirectory("urd-linux-shell-").FullName;
+  private sealed class UnixShellTestFolder : IDisposable {
+    private readonly string root = Directory.CreateTempSubdirectory("urd-unix-shell-").FullName;
     public string Path { get; }
 
-    public LinuxShellTestFolder() => Path = Directory.CreateDirectory(System.IO.Path.Combine(root, "sp ace ☃")).FullName;
+    public UnixShellTestFolder() => Path = Directory.CreateDirectory(System.IO.Path.Combine(ToolPaths.Resolve(root, root), "sp ace ☃")).FullName;
 
     public async Task<int> ReadPidAsync(string file) {
       string fullPath = System.IO.Path.Combine(Path, file);

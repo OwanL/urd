@@ -5,9 +5,8 @@ profile: Windows Credential Manager, macOS Keychain, or Linux Secret Service. An
 can explicitly configure [a systemd service credential](#headless-linux-system-service) for an
 unbound Linux profile. There is no plaintext fallback. The profile key protects provider
 credentials in SQLite, Urd's browser session-cookie sidecar, [saved sites](browser.md#saved-sites),
-[saved browser logins](browser.md#saved-logins) on Linux, and new MCP credential payloads.
-Windows keeps saved browser logins in Windows
-Credential Manager. Authenticated MCP remains Windows-only.
+[saved browser logins](browser.md#saved-logins) on Linux and macOS, and MCP credential payloads.
+Windows keeps saved browser logins in Windows Credential Manager.
 
 This protects stored credential values, not the entire profile. Connection names, account
 registration metadata, model catalogs and chat history are not encrypted by this feature.
@@ -140,7 +139,7 @@ saved snapshot and logs a value-free warning; recent cookie changes, including l
 may not survive that failure. This is not a guarantee of sign-out persistence after a disk error
 or browser crash.
 
-MCP migration reads the original Windows DPAPI-backed Data Protection key ring without creating
+On Windows, MCP migration reads the original DPAPI-backed Data Protection key ring without creating
 new legacy keys. Both credential fields are rewrapped before use and saved together with a
 compare-and-swap check. The old ring is retained; failed migration leaves the saved original
 payloads intact.

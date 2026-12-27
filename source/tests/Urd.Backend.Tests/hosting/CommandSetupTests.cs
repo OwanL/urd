@@ -11,7 +11,7 @@ namespace Urd.Backend.Tests.Hosting;
 public sealed class CommandSetupTests {
   [Fact]
   public async Task ChatCanRunTheCliWithoutALauncherOrShellProfile() {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
     using var profile = new TemporaryDatabase("urd command");
     string home = Path.GetDirectoryName(profile.Path)!;
@@ -21,7 +21,10 @@ public sealed class CommandSetupTests {
     };
     Assert.Null(CommandSetup.Prepare(environment, intent: null));
 
-    await using var chat = new LinuxChatProcesses("/bin/bash", () => new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Urd.Server")));
+    // launchd does not inherit the test runner's SDK location. Use the pinned runtime explicitly.
+    var supervisor = new ProcessStartInfo(Path.Combine(environment["DOTNET_ROOT"], "dotnet"));
+    supervisor.ArgumentList.Add(typeof(Program).Assembly.Location);
+    await using var chat = new UnixChatProcesses("/bin/bash", () => supervisor);
     using var output = new MemoryStream();
     await using var call = chat.StartBash("urd --help", home, environment, bytes => output.Write(bytes.Span));
     Assert.Equal(0, await call.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)));

@@ -31,10 +31,14 @@ public sealed class ToolCatalogTests {
 
   [Fact]
   public async Task DeclarationsKeepTheBuiltInToolDescriptions() {
-    if (!OperatingSystem.IsWindowsVersionAtLeast(10) && !OperatingSystem.IsLinux())
+    IChatProcesses owner;
+    if (OperatingSystem.IsWindowsVersionAtLeast(10))
+      owner = new ChatProcesses(new GitBash());
+    else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+      owner = new UnixChatProcesses("/bin/bash");
+    else
       return;
-    await using IChatProcesses processes = OperatingSystem.IsWindowsVersionAtLeast(10)
-        ? new ChatProcesses(new GitBash()) : new LinuxChatProcesses("/bin/bash");
+    await using var processes = owner;
     var files = new FileMutationQueue();
     var pending = new PendingToolCalls();
     AgentTool[] tools = [

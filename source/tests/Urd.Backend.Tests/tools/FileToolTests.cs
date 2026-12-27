@@ -102,8 +102,8 @@ public sealed class FileToolTests : IDisposable {
   }
 
   [Fact]
-  public async Task LinuxFileFlowPreservesCaseAndResolvesSymlinkedPaths() {
-    if (!OperatingSystem.IsLinux())
+  public async Task UnixFileFlowResolvesSymlinkedPaths() {
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
     Directory.CreateDirectory(Path.Combine(directory, "actual"));
     Directory.CreateSymbolicLink(Path.Combine(directory, "link"), "actual");
@@ -116,6 +116,8 @@ public sealed class FileToolTests : IDisposable {
     });
     Assert.False(edit.IsError, edit.Text);
     Assert.Equal("after", (await Run(new ReadTool(files), new { path = "link/alias.txt" })).Text);
+    if (!OperatingSystem.IsLinux())
+      return;
     var distinct = await Run(new WriteTool(files), new { path = "actual/Target.txt", content = "distinct" });
     Assert.False(distinct.IsError, distinct.Text);
     Assert.Equal("after", await File.ReadAllTextAsync(Path.Combine(directory, "actual", "target.txt")));
@@ -134,15 +136,15 @@ public sealed class FileToolTests : IDisposable {
   }
 
   [Fact]
-  public void LinuxOpenedFilePathIdentifiesOpenedTarget() {
-    if (!OperatingSystem.IsLinux())
+  public void UnixOpenedFilePathIdentifiesOpenedTarget() {
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
     string target = Path.Combine(directory, "target.txt");
     string alias = Path.Combine(directory, "alias.txt");
     File.WriteAllText(target, "content");
     File.CreateSymbolicLink(alias, "target.txt");
     using var input = File.OpenRead(alias);
-    Assert.Equal(target, OpenedFilePath.Resolve(input.SafeFileHandle));
+    Assert.Equal(ToolPaths.Resolve(target, directory), OpenedFilePath.Resolve(input.SafeFileHandle));
   }
 
   [Theory]

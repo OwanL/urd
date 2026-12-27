@@ -68,7 +68,7 @@ public sealed class StartingContextStorageTests {
   [InlineData("timeout", """{ "type": "number", "description": "Wall-clock timeout in seconds (defaults to 120)", "exclusiveMinimum": 0 }""")]
   [InlineData("timeoutSeconds", """{ "type": "number", "description": "Wall-clock limit in seconds, not milliseconds (default 120)", "exclusiveMinimum": 0, "maximum": 3600 }""")]
   public async Task ReopeningLegacyBashOffersWorkdirAndTimeoutWithoutRewritingHistory(string name, string timeout) {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
     using var database = new TemporaryDatabase();
     Guid session;
@@ -88,7 +88,7 @@ public sealed class StartingContextStorageTests {
     Save(database.Path, session, Context("system", "developer", Tool("bash", "Previous Bash", schema)));
 
     using UrdStore reopened = UrdStore.Open(database.Path);
-    await using var processes = new LinuxChatProcesses("/bin/bash");
+    await using var processes = new UnixChatProcesses("/bin/bash");
     var bash = new BashTool(processes, new Dictionary<string, string>());
     var catalog = new ToolCatalog([bash]);
     StartingContext saved = Assert.IsType<StartingContext>(reopened.StartingContexts.Read(session));

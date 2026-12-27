@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.AI;
 using Urd.Core.Preferences;
 using Urd.Core.Providers;
@@ -18,8 +17,7 @@ internal sealed class RunningServer : IAsyncDisposable {
 
   internal RunningServer(ServerOptions options, Action<Uri>? onReady = null,
       Func<IChatClient>? createClient = null, Func<UrdStore, Func<Uri>, ProviderManager>? createProviders = null,
-      IDataProtector? mcpCredentialProtector = null, IProfileSecretProtector? testProfileProtector = null,
-      IProfileKeyVault? keyVault = null) {
+      IProfileSecretProtector? testProfileProtector = null, IProfileKeyVault? keyVault = null) {
     Client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TestTimeout };
     Func<IChatClient>? clientFactory = createProviders is not null && createClient is null ? null :
         () => PrepassTolerantChatClient.WrapIfNeeded(createClient?.Invoke() ?? new FakeChatClient());
@@ -28,8 +26,7 @@ internal sealed class RunningServer : IAsyncDisposable {
       LanHosting = lanHosting;
       onReady?.Invoke(origin);
       ready.TrySetResult(origin);
-    }, clientFactory, stopping.Token, createProviders, mcpCredentialProtector: mcpCredentialProtector,
-        keyVault: keyVault, testProfileProtector: protector,
+    }, clientFactory, stopping.Token, createProviders, keyVault: keyVault, testProfileProtector: protector,
         createBuildManagement: (dataRoot, activeSessions, requestShutdown) => new BuildManagement(
             dataRoot, activeSessions, requestShutdown, statePath: null, buildsRoot: null, sourceRoot: null,
             buildId: null, attemptId: null, supervisorBuildId: null));

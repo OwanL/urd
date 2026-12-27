@@ -49,11 +49,6 @@ internal static class AtomicSaveLinux {
         (UnixFileMode)(info.Mode & permissionBits), info.Owner, info.Group);
   }
 
-  internal static void CreateStagingDirectory(string path) {
-    if (mkdir(path, 0x1c0) != 0) // 0700; no shareable staging bytes even with a liberal umask.
-      throw Failure("Cannot create a private staging directory");
-  }
-
   internal static void Publish(string stage, string path, bool replace) {
     if (renameat2(currentDirectory, stage, currentDirectory, path, replace ? 0u : 1u) != 0)
       throw Failure("Cannot publish the staged file");
@@ -134,9 +129,6 @@ internal static class AtomicSaveLinux {
 
   [DllImport("libc", SetLastError = true)]
   private static extern int fstatfs(SafeFileHandle descriptor, out LinuxFileSystem info);
-
-  [DllImport("libc", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
-  private static extern int mkdir([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint mode);
 
   [DllImport("libc", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
   private static extern int renameat2(int sourceDirectory, [MarshalAs(UnmanagedType.LPUTF8Str)] string source,

@@ -2,7 +2,6 @@ using System.Net;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http.Features;
@@ -31,6 +30,8 @@ internal static class Program {
       return await CommandLine.RunAsync(args[1..]);
     if (OperatingSystem.IsLinux() && LinuxShellSupervisor.TryRun(args, out int supervisorExitCode))
       return supervisorExitCode;
+    if (OperatingSystem.IsMacOS() && args is [MacShellJob.Argument, var pipe, var id] && Guid.TryParseExact(id, "N", out var job))
+      return await MacShellJob.RunAsync(pipe, job);
     if (BuildHost.TryRun(args, out int hostExitCode))
       return hostExitCode;
     ServerOptions options;
@@ -89,8 +90,7 @@ internal static class Program {
   // the run disposes it only after successful drain, never through a session.
   internal static async Task<int> RunServerAsync(ServerOptions options, Action<Uri, LanHosting> onReady, Func<IChatClient>? createClient,
       CancellationToken stopping, Func<UrdStore, Func<Uri>, ProviderManager>? createProviders = null,
-      bool warmInstructions = false, IDataProtector? mcpCredentialProtector = null,
-      IProfileKeyVault? keyVault = null, IProfileSecretProtector? testProfileProtector = null,
+      bool warmInstructions = false, IProfileKeyVault? keyVault = null, IProfileSecretProtector? testProfileProtector = null,
       Func<string, Func<Task<int>>, Action, BuildManagement>? createBuildManagement = null) {
     ArgumentNullException.ThrowIfNull(options);
     ArgumentNullException.ThrowIfNull(onReady);
@@ -166,7 +166,7 @@ internal static class Program {
       }
       mcp = new McpConnections(store, () => new Uri(Volatile.Read(ref servedOrigin)
           ?? throw new InvalidOperationException("The server is not ready."), "/mcp/auth/callback"), options.DataRoot,
-          mcpCredentialProtector, profileSecrets);
+          profileSecrets: profileSecrets);
       var models = new ModelSelector(providers);
       manager = new SessionManager(client is { } supplied ? selection => new(selection, supplied) : providers.GetModel, store,
           tools, preferences, models, mcp) {

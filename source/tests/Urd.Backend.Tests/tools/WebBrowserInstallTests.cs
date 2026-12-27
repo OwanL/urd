@@ -7,19 +7,26 @@ namespace Urd.Backend.Tests.Tools;
 public sealed class WebBrowserInstallTests {
   [Fact]
   public async Task PackagedPlaywrightDeterminesCachedExecutable() {
-    if (!OperatingSystem.IsWindows() && !(OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64))
+    bool supported = OperatingSystem.IsWindows() ||
+        (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64) ||
+        (OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64);
+    if (!supported)
       return;
 
     string cache = Path.Combine(Path.GetTempPath(), $"urd-browser-test-{Guid.NewGuid():N}");
     string driver = Path.Combine(AppContext.BaseDirectory, ".playwright");
-    string node = OperatingSystem.IsWindows()
-        ? Path.Combine(driver, "node", "win32_x64", "node.exe")
-        : Path.Combine(driver, "node", "linux-x64", "node");
+    var (platform, nodePath) = (OperatingSystem.IsWindows(), OperatingSystem.IsMacOS()) switch {
+      (true, _) => ("win64", Path.Combine("win32_x64", "node.exe")),
+      (_, true) => ("mac-arm64", Path.Combine("darwin-arm64", "node")),
+      _ => ("linux-x64", Path.Combine("linux-x64", "node"))
+    };
+    string node = Path.Combine(driver, "node", nodePath);
     string package = Path.Combine(driver, "package");
     try {
+      if (!OperatingSystem.IsWindows())
+        Assert.True((File.GetUnixFileMode(node) & UnixFileMode.UserExecute) != 0, $"Packaged driver is not executable: {node}");
       string relative = await WebBrowserInstall.ResolveExecutableAsync(node, package, Path.Combine(cache, "probe"), CancellationToken.None);
       string revision = relative.Split(Path.DirectorySeparatorChar)[0]["chromium-".Length..];
-      string platform = OperatingSystem.IsWindows() ? "win64" : "linux-x64";
       string executable = Path.Combine(cache, $"playwright-{platform}-{revision}", relative);
       Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
       await File.WriteAllTextAsync(executable, "fixture");

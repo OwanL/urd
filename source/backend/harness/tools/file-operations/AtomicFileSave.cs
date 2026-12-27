@@ -1,4 +1,7 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Microsoft.Win32.SafeHandles;
 
 namespace Urd.Core.Tools;
 
@@ -11,9 +14,9 @@ internal static class AtomicFileSave {
       AtomicSaveWindows.ValidatePath(path);
       PrepareDirectory(path, create);
       await AtomicSaveWindows.SaveAsync(path, create, prepare, cancellation).ConfigureAwait(false);
-    } else if (OperatingSystem.IsLinux()) {
+    } else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) {
       string directory = PrepareDirectory(path, create);
-      await SaveLinuxAsync(path, directory, create, prepare, cancellation).ConfigureAwait(false);
+      await SaveUnixAsync(path, directory, create, prepare, cancellation).ConfigureAwait(false);
     } else {
       throw new PlatformNotSupportedException("Atomic file saves are not supported on this platform.");
     }
@@ -27,7 +30,7 @@ internal static class AtomicFileSave {
   }
 
   [UnsupportedOSPlatform("windows")]
-  private static async Task SaveLinuxAsync(string path, string directory, bool create,
+  private static async Task SaveUnixAsync(string path, string directory, bool create,
       Func<Stream?, Stream, CancellationToken, Task> prepare, CancellationToken cancellation) {
     string stagingName = Path.Combine(directory, $".urd-save-{Guid.NewGuid():N}.tmp");
     string stagePath = Path.Combine(stagingName, "file");
@@ -36,26 +39,34 @@ internal static class AtomicFileSave {
     bool published = false;
     try {
       using var original = OpenOriginal(path);
-      var snapshot = original is null ? null : AtomicSaveLinux.Inspect(original.SafeFileHandle);
+      var snapshot = original is null ? null : Inspect(original.SafeFileHandle);
       if (snapshot is null && !create)
         throw new FileNotFoundException("The file to edit does not exist.", path);
-      AtomicSaveLinux.CreateStagingDirectory(stagingName);
+      if (mkdir(stagingName, 0x1c0) != 0) // 0700, even with a liberal umask.
+        throw new IOException("Cannot create a private staging directory.", new Win32Exception(Marshal.GetLastPInvokeError()));
       ownsStagingDirectory = true;
       await using var stage = new FileStream(stagePath, FileMode.CreateNew, FileAccess.ReadWrite,
           FileShare.None, 4096, FileOptions.Asynchronous);
       ownsStage = true;
-      if (snapshot is not null)
-        snapshot.CheckStage(AtomicSaveLinux.Inspect(stage.SafeFileHandle));
+      if (snapshot is not null || OperatingSystem.IsMacOS()) {
+        var staged = Inspect(stage.SafeFileHandle);
+        snapshot?.CheckStage(staged);
+      }
       await prepare(original, stage, cancellation).ConfigureAwait(false);
       await stage.FlushAsync(cancellation).ConfigureAwait(false);
       if (snapshot is not null)
         File.SetUnixFileMode(stage.SafeFileHandle, snapshot.Mode);
+      if (OperatingSystem.IsMacOS() && snapshot is not null)
+        AtomicSaveMac.RestoreMetadata(stage.SafeFileHandle, snapshot);
       if (original is not null)
         await original.DisposeAsync().ConfigureAwait(false);
 
       CheckTarget(path, snapshot);
       cancellation.ThrowIfCancellationRequested();
-      AtomicSaveLinux.Publish(stagePath, path, replace: snapshot is not null);
+      if (OperatingSystem.IsMacOS())
+        AtomicSaveMac.Publish(stagePath, path, replace: snapshot is not null);
+      else
+        AtomicSaveLinux.Publish(stagePath, path, replace: snapshot is not null);
       published = true;
     } finally {
       if (ownsStage && !published)
@@ -71,12 +82,18 @@ internal static class AtomicFileSave {
     if (snapshot is null)
       return;
     using var current = OpenOriginal(path);
-    if (current is null || !snapshot.Matches(AtomicSaveLinux.Inspect(current.SafeFileHandle)))
+    if (current is null || !snapshot.Matches(Inspect(current.SafeFileHandle)))
       throw new IOException("The target changed while the save was being prepared.");
   }
 
+  [DllImport("libc", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
+  private static extern int mkdir([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint mode);
+
+  private static FileSaveState Inspect(SafeFileHandle handle) =>
+      OperatingSystem.IsMacOS() ? AtomicSaveMac.Inspect(handle) : AtomicSaveLinux.Inspect(handle);
+
   private static FileStream? OpenOriginal(string path) {
-    var handle = AtomicSaveLinux.OpenOriginal(path);
+    var handle = OperatingSystem.IsMacOS() ? AtomicSaveMac.OpenOriginal(path) : AtomicSaveLinux.OpenOriginal(path);
     if (handle is null)
       return null;
     try {

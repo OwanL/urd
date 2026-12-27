@@ -4,7 +4,7 @@ namespace Urd.Core.Tools;
 internal sealed class FileMutationQueue {
   private readonly object stateLock = new();
   private readonly Dictionary<string, TaskCompletionSource> mutations = new(
-    OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
   public Task<T> RunMutationAsync<T>(string path, Func<CancellationToken, Task<T>> change, CancellationToken cancellation) {
     ArgumentNullException.ThrowIfNull(change);

@@ -1,8 +1,8 @@
-using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text.Json;
+using static Urd.Core.Tools.UnixShellProtocol;
 
 namespace Urd.Core.Tools;
 
@@ -10,14 +10,9 @@ namespace Urd.Core.Tools;
 // change process group/session or double-fork. This is process ownership, not a same-UID sandbox.
 [SupportedOSPlatform("linux")]
 internal static class LinuxShellSupervisor {
-  internal const string Argument = "--linux-shell-supervisor";
-  internal const string Ready = "ready";
-  internal const string ErrorPrefix = "error ";
-  private const int MaximumRequestBytes = 16 * 1024 * 1024;
-
   public static bool TryRun(string[] args, out int exitCode) {
     exitCode = 0;
-    if (args.Length != 1 || args[0] != Argument)
+    if (args.Length != 1 || args[0] != LinuxArgument)
       return false;
     Run();
     // Exit zero confirms cleanup, not successful Bash launch. Launch failures travel on stdout.
@@ -40,7 +35,7 @@ internal static class LinuxShellSupervisor {
         string message = failure is JsonException
             ? "Invalid Linux shell launch request."
             : failure.Message;
-        status.WriteLine(ErrorPrefix + JsonSerializer.Serialize(message, LinuxShellJson.Default.String));
+        status.WriteLine(ErrorPrefix + JsonSerializer.Serialize(message, UnixShellJson.Default.String));
       } catch (IOException) {
         // The host may be gone. Cleanup still belongs to this supervisor.
       }
@@ -49,33 +44,10 @@ internal static class LinuxShellSupervisor {
     }
   }
 
-  internal static byte[] SerializeRequest(LinuxShellRequest request) {
-    using var frame = new MemoryStream();
-    frame.Position = sizeof(int);
-    JsonSerializer.Serialize(frame, request, LinuxShellJson.Default.LinuxShellRequest);
-    int length = checked((int)frame.Length - sizeof(int));
-    if (length > MaximumRequestBytes)
-      throw new ArgumentException("Linux shell launch parameters are too large.");
-    BinaryPrimitives.WriteInt32LittleEndian(frame.GetBuffer(), length);
-    return frame.ToArray();
-  }
-
   private static int StartBash() {
-    LinuxShellRequest request = ReadRequest(Console.OpenStandardInput());
+    UnixShellRequest request = ReadRequest(Console.OpenStandardInput());
     LinuxShellNative.InitializeOwner();
     return LinuxShellNative.StopRequested(0) ? 0 : LinuxShellNative.StartBash(request);
-  }
-
-  private static LinuxShellRequest ReadRequest(Stream input) {
-    Span<byte> header = stackalloc byte[sizeof(int)];
-    input.ReadExactly(header);
-    int length = BinaryPrimitives.ReadInt32LittleEndian(header);
-    if (length is <= 0 or > MaximumRequestBytes)
-      throw new IOException("Invalid Linux shell launch request length.");
-    byte[] payload = GC.AllocateUninitializedArray<byte>(length);
-    input.ReadExactly(payload);
-    return JsonSerializer.Deserialize(payload, LinuxShellJson.Default.LinuxShellRequest)
-        ?? throw new IOException("Missing Linux shell launch parameters.");
   }
 
   private static void Supervise(int shellPid, StreamWriter? status, bool stopping) {
@@ -125,5 +97,3 @@ internal static class LinuxShellSupervisor {
     }
   }
 }
-
-internal sealed record LinuxShellRequest(string Executable, string Command, Dictionary<string, string> Environment);

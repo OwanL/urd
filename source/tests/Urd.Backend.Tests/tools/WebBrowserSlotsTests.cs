@@ -16,8 +16,15 @@ public sealed class WebBrowserSlotsTests {
   }
 
   [Fact]
-  public void WindowsReportsAvailableMemory() {
-    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+  public void MacAvailableRamAddsFreeAndInactiveWithoutDoubleCountingSpeculativePages() {
+    Assert.Equal(7L * 4096, WebBrowserMemory.MacAvailableBytes(4, 3, 4096));
+    Assert.Null(WebBrowserMemory.MacAvailableBytes(uint.MaxValue, uint.MaxValue, int.MaxValue));
+    Assert.Null(WebBrowserMemory.MacAvailableBytes(1, 1, 0));
+  }
+
+  [Fact]
+  public void WindowsAndMacOsReportAvailableMemory() {
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10) && !OperatingSystem.IsMacOS())
       return;
 
     Assert.NotNull(WebBrowserMemory.AvailableBytes());

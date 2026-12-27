@@ -13,12 +13,10 @@ internal sealed class McpSecretProtection {
   private static readonly UTF8Encoding Utf8 = new(false, true);
   private readonly IProfileSecretProtector? profileSecrets;
   private readonly Lazy<IDataProtector>? legacy;
-  private readonly bool allowed;
 
   internal McpSecretProtection(string dataRoot, IDataProtector? legacyProtector, IProfileSecretProtector? profileSecrets) {
     this.profileSecrets = profileSecrets;
     // The legacy protector is an explicit test seam; production never supplies one.
-    allowed = OperatingSystem.IsWindows() || legacyProtector is not null;
     if (legacyProtector is not null)
       legacy = new(() => legacyProtector);
     else if (OperatingSystem.IsWindows())
@@ -27,7 +25,7 @@ internal sealed class McpSecretProtection {
 
   internal bool IsAvailable {
     get {
-      try { return allowed && profileSecrets?.IsAvailable == true; }
+      try { return profileSecrets?.IsAvailable == true; }
       catch (Exception) { return false; }
     }
   }

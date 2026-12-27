@@ -45,7 +45,7 @@ internal sealed class McpCommands(McpConnections mcp) {
   [Command("mcp connect", "Start automatic authentication for a remote MCP server. OAuth may require credential storage. Use `mcp status` to check it and `mcp handoff` to deliberately expose its sign-in URL.")]
   public object Connect(string url) => Start(new(url, "automatic", null, null));
 
-  [Command("mcp connect-secret", "Connect with a bearer secret or --header-name custom header. Supply the secret through protected stdin, never an argument. Credential storage requires platform support (currently Windows).")]
+  [Command("mcp connect-secret", "Connect with a bearer secret or --header-name custom header. Supply the secret through protected stdin, never an argument. Requires available profile credential storage.")]
   public object ConnectSecret(string url, SecretInput secret, string? headerName = null) =>
       Start(new(url, headerName is null ? "bearerToken" : "customHeader", headerName, secret.Value));
 

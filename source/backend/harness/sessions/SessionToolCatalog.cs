@@ -28,9 +28,9 @@ internal sealed class SessionToolCatalog(AgentToolSettings? toolSettings,
   private IChatProcesses CreateProcesses(Guid sessionId) {
     if (OperatingSystem.IsWindowsVersionAtLeast(10))
       return new ChatProcesses(gitBash!, sessionId);
-    if (OperatingSystem.IsLinux())
-      return new LinuxChatProcesses("/bin/bash", sessionId: sessionId);
-    throw new PlatformNotSupportedException("Native shell tools require Windows 10 or later, or Linux.");
+    if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+      return new UnixChatProcesses("/bin/bash", sessionId: sessionId);
+    throw new PlatformNotSupportedException("Native shell tools require Windows 10 or later, Linux or macOS.");
   }
 
   // Only sessions with configured agent tools capture a saved working directory.

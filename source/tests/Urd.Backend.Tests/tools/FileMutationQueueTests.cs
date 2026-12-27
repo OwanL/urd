@@ -39,7 +39,7 @@ public sealed class FileMutationQueueTests : IDisposable {
 
   [Fact]
   public async Task DanglingSymlinkAndTargetShareMutationQueue() {
-    if (!OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
     string target = Path.Combine(directory, "target.txt");
     string alias = Path.Combine(directory, "alias.txt");
@@ -80,7 +80,7 @@ public sealed class FileMutationQueueTests : IDisposable {
     await entered.Task.WaitAsync(TestTimeout);
     var second = files.RunMutationAsync(upper, _ => Task.FromResult(2), CancellationToken.None);
     try {
-      if (OperatingSystem.IsWindows())
+      if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
         Assert.False(second.IsCompleted);
       else if (OperatingSystem.IsLinux())
         Assert.Equal(2, await second.WaitAsync(TestTimeout));

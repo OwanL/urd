@@ -91,16 +91,22 @@ public sealed class ChromiumLaunchTests {
 
   [Fact]
   public async Task SandboxRefusalReachesBothBrowserToolsAndOnlyDisablesBingSearch() {
-    if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+    if (OperatingSystem.IsWindows())
+      return;
+    bool supported = (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64) ||
+        (OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64);
+    if (!supported)
       return;
 
     DirectoryInfo cache = Directory.CreateTempSubdirectory("urd-sandbox-refusal-");
     try {
       string driver = Path.Combine(AppContext.BaseDirectory, ".playwright");
-      string relative = await WebBrowserInstall.ResolveExecutableAsync(Path.Combine(driver, "node", "linux-x64", "node"),
+      string platform = OperatingSystem.IsMacOS() ? "mac-arm64" : "linux-x64";
+      string nodeDirectory = OperatingSystem.IsMacOS() ? "darwin-arm64" : "linux-x64";
+      string relative = await WebBrowserInstall.ResolveExecutableAsync(Path.Combine(driver, "node", nodeDirectory, "node"),
         Path.Combine(driver, "package"), cache.FullName, CancellationToken.None);
       string revision = relative.Split(Path.DirectorySeparatorChar)[0]["chromium-".Length..];
-      string executable = Path.Combine(cache.FullName, $"playwright-linux-x64-{revision}", relative);
+      string executable = Path.Combine(cache.FullName, $"playwright-{platform}-{revision}", relative);
       Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
       await File.WriteAllTextAsync(executable, """
         #!/bin/sh

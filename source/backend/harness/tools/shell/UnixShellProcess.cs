@@ -1,6 +1,8 @@
-using System.Diagnostics;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO.Pipes;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
@@ -8,11 +10,12 @@ using Microsoft.Win32.SafeHandles;
 namespace Urd.Core.Tools;
 
 [SupportedOSPlatform("linux")]
-internal sealed class LinuxShellProcess : IShellProcess {
+[SupportedOSPlatform("macos")]
+internal sealed class UnixShellProcess : IShellProcess {
   private static readonly TimeSpan ShutdownDeadline = TimeSpan.FromSeconds(10);
   private readonly object stateLock = new();
   private readonly TimeProvider shutdownClock;
-  private readonly Stream lifetime;
+  private UnixShellOwner? connected;
   private readonly Task ownerExit;
   private readonly Task<int?> completion;
   private Task<bool>? cancellation;
@@ -20,12 +23,11 @@ internal sealed class LinuxShellProcess : IShellProcess {
   private int stopRequested;
   private volatile bool abandonOutput;
 
-  public LinuxShellProcess(Process owner, byte[] request, Action<ReadOnlyMemory<byte>> receiveOutput,
+  public UnixShellProcess(Task<UnixShellOwner> owner, byte[] request, Action<ReadOnlyMemory<byte>> receiveOutput,
       TimeProvider shutdownClock) {
     this.shutdownClock = shutdownClock;
-    lifetime = owner.StandardInput.BaseStream;
     ownerExit = ConfirmOwnerExitAsync(owner);
-    completion = Task.Run(() => ReadUntilShellExitAsync(owner.StandardOutput, owner.StandardError, request, receiveOutput));
+    completion = Task.Run(() => ReadUntilShellExitAsync(owner, request, receiveOutput));
     _ = ReleaseOwnerAsync(owner);
   }
 
@@ -85,29 +87,34 @@ internal sealed class LinuxShellProcess : IShellProcess {
   private void RequestStop() {
     // EOF requests a stop even if the parent process exits abruptly. No control fd reaches Bash.
     if (Interlocked.Exchange(ref stopRequested, 1) == 0)
-      lifetime.Dispose();
+      Volatile.Read(ref connected)?.Stop();
   }
 
-  private async Task<int?> ReadUntilShellExitAsync(StreamReader status, StreamReader output, byte[] request,
+  private async Task<int?> ReadUntilShellExitAsync(Task<UnixShellOwner> startup, byte[] request,
       Action<ReadOnlyMemory<byte>> receiveOutput) {
-    using (status)
-    using (output) {
+    var owner = await startup.ConfigureAwait(false);
+    Volatile.Write(ref connected, owner);
+    using (var status = owner.Status)
+    using (var output = owner.Output) {
       try {
-        await lifetime.WriteAsync(request).AsTask().WaitAsync(ShutdownDeadline).ConfigureAwait(false);
+        if (Volatile.Read(ref stopRequested) != 0) {
+          owner.Stop();
+          return null;
+        }
+        await owner.Lifetime.WriteAsync(request).AsTask().WaitAsync(ShutdownDeadline).ConfigureAwait(false);
         string? launch = await status.ReadLineAsync().WaitAsync(ShutdownDeadline).ConfigureAwait(false);
         if (launch is null && Volatile.Read(ref stopRequested) != 0)
           return null;
-        if (launch != LinuxShellSupervisor.Ready)
-          throw ProtocolError(launch, "Linux shell supervisor did not confirm Bash launch.");
+        if (launch != UnixShellProtocol.Ready)
+          throw ProtocolError(launch, "Unix shell supervisor did not confirm Bash launch.");
 
         Task<string?> shellExit = status.ReadLineAsync();
-        SafePipeHandle outputPipe = ((PipeStream)output.BaseStream).SafePipeHandle;
         var buffer = new byte[4096];
         while (!shellExit.IsCompleted) {
           if (abandonOutput)
             return null;
           // Give the exit reader a turn between snapshots without throttling a busy pipe.
-          if (LinuxShellNative.DrainOutput(outputPipe, buffer, receiveOutput))
+          if (DrainOutput(output, buffer, receiveOutput))
             await Task.Yield();
           else if (!shellExit.IsCompleted)
             await Task.WhenAny(shellExit, Task.Delay(10)).ConfigureAwait(false);
@@ -116,9 +123,9 @@ internal sealed class LinuxShellProcess : IShellProcess {
         string? finalStatus = await shellExit.ConfigureAwait(false);
         // A snapshot after observing shell exit includes its last writes, but a pipe-holding
         // descendant cannot postpone normal completion by keeping the pipe open or readable.
-        LinuxShellNative.DrainOutput(outputPipe, buffer, receiveOutput);
+        DrainOutput(output, buffer, receiveOutput);
         if (!int.TryParse(finalStatus, NumberStyles.None, CultureInfo.InvariantCulture, out int code))
-          throw ProtocolError(finalStatus, "Linux shell supervisor did not report the Bash exit status.");
+          throw ProtocolError(finalStatus, "Unix shell supervisor did not report the Bash exit status.");
         return code;
       } catch (Exception failure) when (Volatile.Read(ref stopRequested) != 0 && failure is IOException or ObjectDisposedException) {
         return null;
@@ -134,25 +141,48 @@ internal sealed class LinuxShellProcess : IShellProcess {
     }
   }
 
-  private static IOException ProtocolError(string? status, string fallback) {
-    if (status?.StartsWith(LinuxShellSupervisor.ErrorPrefix, StringComparison.Ordinal) != true)
-      return new IOException(fallback);
-    string message = status[LinuxShellSupervisor.ErrorPrefix.Length..];
-    return new IOException(JsonSerializer.Deserialize(message, LinuxShellJson.Default.String) ?? fallback);
+  private static bool DrainOutput(Stream output, byte[] buffer, Action<ReadOnlyMemory<byte>> receiveOutput) {
+    int remaining;
+    if (output is NetworkStream socket)
+      remaining = socket.Socket.Available;
+    else if (ioctl(((PipeStream)output).SafePipeHandle, 0x541B, out remaining) < 0) // Linux FIONREAD
+      throw new Win32Exception(Marshal.GetLastPInvokeError(), "Inspect Bash output pipe");
+    if (remaining == 0)
+      return false;
+    while (remaining > 0) {
+      int count = output.Read(buffer, 0, Math.Min(buffer.Length, remaining));
+      if (count == 0)
+        return false;
+      receiveOutput(buffer.AsMemory(0, count));
+      remaining -= count;
+    }
+    return true;
   }
 
-  private static async Task ConfirmOwnerExitAsync(Process process) {
-    await process.WaitForExitAsync().ConfigureAwait(false);
-    if (process.ExitCode != 0)
-      throw new IOException($"Linux shell supervisor exited {process.ExitCode} without confirming process cleanup.");
+  [DllImport("libc", SetLastError = true)]
+  private static extern int ioctl(SafePipeHandle descriptor, nuint request, out int result);
+
+  private static IOException ProtocolError(string? status, string fallback) {
+    if (status?.StartsWith(UnixShellProtocol.ErrorPrefix, StringComparison.Ordinal) != true)
+      return new IOException(fallback);
+    string message = status[UnixShellProtocol.ErrorPrefix.Length..];
+    return new IOException(JsonSerializer.Deserialize(message, UnixShellJson.Default.String) ?? fallback);
+  }
+
+  private static async Task ConfirmOwnerExitAsync(Task<UnixShellOwner> startup) {
+    // Before connection there can be no request and hence no launched shell.
+    await ((Task)startup).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    if (startup.IsCompletedSuccessfully)
+      await startup.Result.Cleanup.ConfigureAwait(false);
   }
 
   private async Task ObserveCompletionAsync() =>
       await ((Task)completion).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
-  private async Task ReleaseOwnerAsync(Process process) {
+  private async Task ReleaseOwnerAsync(Task<UnixShellOwner> startup) {
     await Task.WhenAll(ownerExit, ObserveCompletionAsync()).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     RequestStop();
-    process.Dispose();
+    if (startup.IsCompletedSuccessfully)
+      startup.Result.Dispose();
   }
 }

@@ -248,7 +248,8 @@ batch of exact edits. Report failed replacements by their one-based position in 
 batch, including both positions for overlaps, regardless of file order. Treat CRLF/LF as equivalent
 for matching. Never silently rewrite invalid UTF-8 or fall back to fuzzy edits. `read` pages or
 returns images; `write` creates parent directories. A manager-wide queue orders the same file's
-mutations (and later reads behind them) in emitted call order, accounting for Windows path aliases.
+mutations (and later reads behind them) in emitted call order, treating case variants as the same
+path on Windows and macOS, even on case-sensitive volumes.
 This coordinates Urd file tools, not external editors or Bash.
 
 `FileMutationTool` validates the path argument and the operation’s payload, resolves the path
@@ -259,12 +260,11 @@ starts, its result, not the Stop signal alone, determines whether it saved the f
 writes report the UTF-8 byte count and edits report the number of replacements without repeating
 the path. Read pages give the next `offset` or `start_line` when more content remains.
 
-On Windows and Linux, `edit` and `write` prepare changes privately. Cancellation observed before
+On all supported platforms, `edit` and `write` prepare changes privately. Cancellation observed before
 publication leaves the destination unchanged; publication itself is not cancellable. Parent
 directories created by `write` are not rolled back. This guarantees atomic visibility, not
 survival of power loss. The tools follow resolvable symlinks without replacing the link. Existing
-targets must be readable and writable regular files with one hard link. On other platforms,
-including macOS, `edit` and `write` fail without changing the file.
+targets must be readable and writable regular files with one hard link.
 
 On Windows, supported local NTFS volumes publish by committing a filesystem transaction. A save
 updates only the unnamed data stream, preserving the existing file's identity, owner, ACL, creation
@@ -274,14 +274,16 @@ competing writers may be refused until the transaction ends. A new name is reser
 replacing an outside writer's file. If Transactional NTFS is unavailable, the save fails rather
 than falling back to a rename or ordinary overwrite.
 
-On Linux, a private sibling staging file is published with one rename; a crash or cleanup failure
-may leave staging artifacts. Replacement creates a new file identity and preserves ordinary
+On Linux and macOS, a private sibling staging file is published with one rename. A crash or
+cleanup failure may leave staging artifacts. Replacement creates a new file identity and preserves ordinary
 permissions. Targets whose owner or group cannot be reproduced, or whose visible extended
-attributes, ACLs or special flags cannot be retained, are refused. On x64 ext-family mounts, the
-filesystem must also report no extended-attribute storage; on ext4 this catches attributes even
-when their names are hidden. Elsewhere, including on overlayfs and XFS, a replacement can lose
-privileged `trusted.*` attributes. Use a metadata-aware admin tool for files that depend on them.
-Saves fail when required checks are unavailable rather than copying over the destination. Linux
+attributes, ACLs or special flags cannot be retained, are refused. macOS preserves an existing
+quarantine attribute but refuses other extended attributes and uses exclusive rename for creation.
+On Linux x64 ext-family mounts, the filesystem must also report no extended-attribute storage;
+on ext4 this catches attributes even when their names are hidden. Elsewhere, including on overlayfs
+and XFS, a replacement can lose privileged `trusted.*` attributes. Use a metadata-aware admin tool
+for files that depend on them.
+Saves fail when required checks are unavailable rather than copying over the destination. Unix
 checks can detect some outside changes but cannot serialize external writers. Path resolution is
 not a security boundary against an adversary who controls a directory.
 
@@ -309,12 +311,23 @@ started. The supervisor polls the shell pidfd alongside the lifetime pipe to wak
 `waitpid` establishes shell status and confirms when the tree is empty. The parent wakes on that
 status and drains a final output snapshot without waiting for descendants to close the pipe.
 
+On macOS, `launchctl submit` starts a one-shot supervisor, not a persistent agent. The server
+matches all three private socket peers to the job before sending the command and environment.
+The supervisor must be alone in a separate resource coalition. Fork/exec descendants retain
+membership across changes of process group, session and parent. On cancellation or server
+disconnect, rediscover members, check their coalition and signal with PID-version-checked audit
+tokens. Kernel task counts, not a process scan, confirm that only the supervisor remains. The
+server removes the job after cleanup; the supervisor also unregisters it in case the server dies.
+These Darwin interfaces are version-sensitive: refuse launch rather than fall back to process
+groups. Ownership does not extend to independent services requested through launchd or XPC,
+or defend against hostile code running as the same user.
+
 Timeout requests cleanup and waits up to 10 seconds for the supervisor to confirm the tree is
 empty. If cleanup is still unconfirmed, return the timeout with a warning that the command may
 still be running; do not hold the chat tool call open waiting for process exit. The supervisor
 retains ownership and retries cleanup. Explicit Stop/cancellation also requests cleanup and joins
 output handling, but cancellation is not proof the process stopped. Chat shutdown is strict: it
-must confirm supervisor exit before reporting cleanup success, and can fail if that confirmation
+must confirm tree cleanup before reporting success, and can fail if that confirmation
 misses its deadline.
 
 On Windows, launch Git Bash with Urd's supplied environment and `bash -c`, never a login shell.
@@ -342,9 +355,10 @@ In the **local** browser, use **Settings → MCP → Add MCP** and enter the rem
 the service homepage. Use HTTPS (HTTP only for loopback); URLs with embedded credentials, query or
 fragment are rejected. Use **Automatic** for public or supported OAuth endpoints (the server must
 support registering a client for Urd's local callback); otherwise select bearer token or custom auth
-header as specified by the service. OAuth, bearer tokens and custom auth headers are supported only
-on Windows, where Urd protects MCP credentials with DPAPI. **Automatic** can still connect to
-public endpoints on other platforms. Sign-in and refresh are separate from provider credentials.
+header as specified by the service. OAuth, bearer tokens and custom auth headers require the
+[profile key](../features/profile-secrets.md) on all platforms. **Automatic** can still connect to
+public endpoints when credential storage is unavailable. Sign-in and refresh are separate from
+provider credentials.
 **Connect** verifies tool listing before saving to the local profile. The saved list is not a live
 status monitor; inspect last-discovered tools, reconnect or remove in Settings. Removal deletes the
 local record; revoke credentials with the service separately.

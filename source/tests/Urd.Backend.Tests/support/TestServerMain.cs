@@ -9,6 +9,14 @@ internal static class TestServerMain {
   public static async Task<int> Main(string[] args) {
     if (OperatingSystem.IsLinux() && LinuxShellSupervisor.TryRun(args, out int supervisorExitCode))
       return supervisorExitCode;
+    if (OperatingSystem.IsMacOS() && args is [MacShellJob.Argument, var pipe, var id] && Guid.TryParseExact(id, "N", out var job))
+      return await MacShellJob.RunAsync(pipe, job);
+
+    if ((OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) &&
+        args is ["--no-tray", "--test-shell-parent", var directory, var running]) {
+      await Tools.UnixChatProcessesTests.RunParentAsync(directory, bool.Parse(running));
+      return 0;
+    }
 
     if (args is ["--test-server-group", var root])
       return await RunGroupAsync(root);

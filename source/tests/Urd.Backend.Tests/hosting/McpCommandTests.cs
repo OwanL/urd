@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
@@ -32,13 +31,12 @@ public sealed class McpCommandTests {
           ["lookup"], "X-Token", Secret, null), false));
     }
 
-    ServerOptions options = RunningServer.OptionsFor(database);
+    ServerOptions options = CliOptions(database);
     await using var server = new RunningServer(options);
     await server.WaitForReadyAsync();
 
     var (exit, output, error) = await RunAsync(options.DataRoot, ["mcp", "list", "--offset", "1", "--limit", "1"]);
-    Assert.Equal(0, exit);
-    Assert.Empty(error);
+    AssertCommandSucceeded(exit, output, error);
     Assert.DoesNotContain(Secret, output, StringComparison.Ordinal);
     using (JsonDocument list = JsonDocument.Parse(output)) {
       Assert.Equal(2, list.RootElement.GetProperty("total").GetInt32());
@@ -55,8 +53,7 @@ public sealed class McpCommandTests {
     }
 
     (exit, output, error) = await RunAsync(options.DataRoot, ["mcp", "inspect", firstId.ToString("D"), "--limit", "100"]);
-    Assert.Equal(0, exit);
-    Assert.Empty(error);
+    AssertCommandSucceeded(exit, output, error);
     Assert.DoesNotContain(Secret, output, StringComparison.Ordinal);
     using (JsonDocument inspect = JsonDocument.Parse(output)) {
       JsonElement root = inspect.RootElement;
@@ -69,8 +66,7 @@ public sealed class McpCommandTests {
     }
     (exit, output, error) = await RunAsync(options.DataRoot,
         ["mcp", "inspect", firstId.ToString("D"), "--offset", "100", "--limit", "100"]);
-    Assert.Equal(0, exit);
-    Assert.Empty(error);
+    AssertCommandSucceeded(exit, output, error);
     using (JsonDocument inspect = JsonDocument.Parse(output)) {
       Assert.Equal(tools.Skip(100), inspect.RootElement.GetProperty("savedTools").EnumerateArray()
           .Select(tool => tool.GetString()).ToArray());
@@ -83,14 +79,31 @@ public sealed class McpCommandTests {
   }
 
   [Fact]
+  public async Task VerboseStatusReportsMcpCredentialSupportAndAvailability() {
+    if (!ProfileDiscovery.Supported)
+      return;
+
+    using var database = new TemporaryDatabase("urd-mcp-cli-capability");
+    ServerOptions options = CliOptions(database);
+    await using var server = new RunningServer(options);
+    await server.WaitForReadyAsync();
+
+    var (exit, output, error) = await RunAsync(options.DataRoot, ["status", "--verbose"]);
+    AssertCommandSucceeded(exit, output, error);
+    using JsonDocument status = JsonDocument.Parse(output);
+    Assert.True(status.RootElement.GetProperty("mcpCredentialsSupported").GetBoolean());
+    Assert.Equal("available", status.RootElement.GetProperty("credentialStorage").GetString());
+  }
+
+  [Fact]
   public async Task ProtectedSecretConnectStatusReconnectAndRemoveUseServerIds() {
     if (!ProfileDiscovery.Supported)
       return;
 
     using var database = new TemporaryDatabase("urd-mcp-cli-secret");
     await using var peer = await McpPeer.StartAsync();
-    ServerOptions options = RunningServer.OptionsFor(database);
-    await using var server = new RunningServer(options, mcpCredentialProtector: CreateTestProtector());
+    ServerOptions options = CliOptions(database);
+    await using var server = new RunningServer(options);
     await server.WaitForReadyAsync();
 
     var (exit, output, error) = await RunAsync(options.DataRoot, ["mcp", "connect-secret", peer.Endpoint.AbsoluteUri]);
@@ -99,8 +112,7 @@ public sealed class McpCommandTests {
     Assert.DoesNotContain(Secret, error, StringComparison.Ordinal);
 
     (exit, output, error) = await RunAsync(options.DataRoot, ["mcp", "connect-secret", peer.Endpoint.AbsoluteUri], new StringReader(Secret));
-    Assert.Equal(0, exit);
-    Assert.Empty(error);
+    AssertCommandSucceeded(exit, output, error);
     Assert.DoesNotContain(Secret, output, StringComparison.Ordinal);
     JsonElement started = Parse(output);
     Guid operationId = started.GetProperty("operationId").GetGuid();
@@ -112,19 +124,19 @@ public sealed class McpCommandTests {
     Assert.Contains(peer.Requests, request => request.Method == "initialize" && request.Authorization == $"Bearer {Secret}");
 
     (exit, output, error) = await RunAsync(options.DataRoot, ["mcp", "reconnect", serverId.ToString("D")]);
-    Assert.Equal(0, exit);
-    Assert.Empty(error);
+    AssertCommandSucceeded(exit, output, error);
     Assert.DoesNotContain(Secret, output, StringComparison.Ordinal);
     Guid reconnectId = Parse(output).GetProperty("operationId").GetGuid();
     Assert.Equal(serverId, Parse(output).GetProperty("serverId").GetGuid());
     await WaitForStatusAsync(options.DataRoot, reconnectId, "connected");
 
     (exit, output, error) = await RunAsync(options.DataRoot, ["mcp", "remove", serverId.ToString("D")]);
-    Assert.Equal(0, exit);
-    Assert.Empty(error);
+    AssertCommandSucceeded(exit, output, error);
     using (JsonDocument removed = JsonDocument.Parse(output))
       Assert.True(removed.RootElement.GetProperty("removed").GetBoolean());
-    using (JsonDocument list = JsonDocument.Parse((await RunAsync(options.DataRoot, ["mcp", "list"])).Output))
+    (exit, output, error) = await RunAsync(options.DataRoot, ["mcp", "list"]);
+    AssertCommandSucceeded(exit, output, error);
+    using (JsonDocument list = JsonDocument.Parse(output))
       Assert.Equal(0, list.RootElement.GetProperty("total").GetInt32());
   }
 
@@ -135,35 +147,41 @@ public sealed class McpCommandTests {
 
     using var database = new TemporaryDatabase("urd-mcp-cli-handoff");
     await using var peer = await McpPeer.StartAsync(oauth: true);
-    ServerOptions options = RunningServer.OptionsFor(database);
-    await using var server = new RunningServer(options, mcpCredentialProtector: CreateTestProtector());
+    ServerOptions options = CliOptions(database);
+    await using var server = new RunningServer(options);
     await server.WaitForReadyAsync();
 
     var (exit, output, error) = await RunAsync(options.DataRoot, ["mcp", "connect", peer.Endpoint.AbsoluteUri]);
-    Assert.Equal(0, exit);
-    Assert.Empty(error);
+    AssertCommandSucceeded(exit, output, error);
     Guid operationId = Parse(output).GetProperty("operationId").GetGuid();
     JsonElement waiting = await WaitForStatusAsync(options.DataRoot, operationId, "signIn");
     Assert.True(waiting.GetProperty("authorizationRequired").GetBoolean());
     Assert.False(waiting.TryGetProperty("authorizationUrl", out _));
 
     (exit, output, error) = await RunAsync(options.DataRoot, ["mcp", "handoff", operationId.ToString("D")]);
-    Assert.Equal(0, exit);
-    Assert.Empty(error);
+    AssertCommandSucceeded(exit, output, error);
     string authorizationUrl = Parse(output).GetProperty("authorizationUrl").GetString()!;
     Assert.StartsWith("http://127.0.0.1:", authorizationUrl, StringComparison.Ordinal);
     Assert.Contains("/authorize?", authorizationUrl, StringComparison.Ordinal);
 
     (exit, output, error) = await RunAsync(options.DataRoot, ["mcp", "cancel", operationId.ToString("D")]);
-    Assert.Equal(0, exit);
-    Assert.Empty(error);
+    AssertCommandSucceeded(exit, output, error);
     Assert.True(Parse(output).GetProperty("cancellationRequested").GetBoolean());
     JsonElement cancelled = await WaitForStatusAsync(options.DataRoot, operationId, "cancelled");
     Assert.Equal(waiting.GetProperty("serverId").GetGuid(), cancelled.GetProperty("serverId").GetGuid());
   }
 
-  private static IDataProtector CreateTestProtector() =>
-      new EphemeralDataProtectionProvider().CreateProtector(nameof(McpCommandTests));
+  private static ServerOptions CliOptions(TemporaryDatabase database) {
+    var options = RunningServer.OptionsFor(database);
+    TestProfileOwner.PrepareForDiscovery(options.DataRoot);
+    return options;
+  }
+
+  private static void AssertCommandSucceeded(int exit, string output, string error) {
+    string Safe(string text) => text.Replace(Secret, "[redacted]", StringComparison.Ordinal);
+    Assert.True(exit == 0 && error.Length == 0, $"Expected command exit code 0 with no stderr, got {exit}.{Environment.NewLine}"
+        + $"stdout: {Safe(output)}{Environment.NewLine}stderr: {Safe(error)}");
+  }
 
   private static async Task<(int Exit, string Output, string Error)> RunAsync(string root, string[] args,
       TextReader? input = null) {
@@ -182,8 +200,7 @@ public sealed class McpCommandTests {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
     while (true) {
       var (exit, output, error) = await RunAsync(root, ["mcp", "status", id.ToString("D")]);
-      Assert.Equal(0, exit);
-      Assert.Empty(error);
+      AssertCommandSucceeded(exit, output, error);
       JsonElement status = Parse(output);
       string state = status.GetProperty("state").GetString()!;
       if (state == expected)

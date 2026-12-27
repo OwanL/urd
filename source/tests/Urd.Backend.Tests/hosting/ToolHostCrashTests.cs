@@ -26,7 +26,7 @@ public sealed class ToolHostCrashTests {
 
   [Fact]
   public async Task HostTerminationStopsToolChildWithoutReplay() {
-    if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
 
     using var database = new TemporaryDatabase("urd-host-crash");

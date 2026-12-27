@@ -131,7 +131,7 @@ Urd stores one login per HTTP or HTTPS origin in each profile. The scheme, host 
 must all match: `http://example.com` and `https://example.com` never share a login.
 HTTP does not protect the page or submitted credentials from interception or tampering.
 
-On Linux, the [profile key](profile-secrets.md) encrypts the username and password in
+On Linux and macOS, the [profile key](profile-secrets.md) encrypts the username and password in
 `urd.sqlite`. If the key is unavailable, saved logins stay unavailable until credential storage
 recovers. Windows uses Windows Credential Manager under the current account, outside the
 portable folder. A site's session cookies are separate from its saved password.

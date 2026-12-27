@@ -25,7 +25,6 @@ internal static class LinuxShellNative {
   private const short PollInput = 1;
   private const short SetProcessGroup = 2;
   private const short SetDefaultSignals = 4;
-  private const uint ReadableBytes = 0x541B;
 
   public static void InitializeOwner() {
     Check(setsid() < 0, "Create shell owner session");
@@ -43,7 +42,7 @@ internal static class LinuxShellNative {
       throw new IOException("Linux cannot verify a shell child by PID handle.");
   }
 
-  public static int StartBash(LinuxShellRequest request) {
+  public static int StartBash(UnixShellRequest request) {
     // Opaque glibc objects (80 and 336 bytes on Linux x64/arm64 respectively).
     CheckSpawn(posix_spawn_file_actions_init(out SpawnActions actions));
     try {
@@ -58,8 +57,8 @@ internal static class LinuxShellNative {
             "Prepare Bash signal defaults");
         CheckSpawn(posix_spawnattr_setsigdefault(ref attributes, ref defaults));
         CheckSpawn(posix_spawnattr_setflags(ref attributes, SetProcessGroup | SetDefaultSignals));
-        using var arguments = new LinuxShellStrings([request.Executable, "-c", request.Command]);
-        using var environment = new LinuxShellStrings(request.Environment.Select(entry => $"{entry.Key}={entry.Value}"));
+        using var arguments = new UnixShellStrings([request.Executable, "-c", request.Command]);
+        using var environment = new UnixShellStrings(request.Environment.Select(entry => $"{entry.Key}={entry.Value}"));
         CheckSpawn(posix_spawn(out int pid, request.Executable, ref actions, ref attributes, arguments.Values, environment.Values));
         return pid;
       } finally {
@@ -121,25 +120,6 @@ internal static class LinuxShellNative {
         return descriptors.Control.ReturnedEvents != 0;
       Check(Marshal.GetLastPInvokeError() != Interrupted, "Watch shell owner lifetime pipe");
     }
-  }
-
-  public static bool DrainOutput(SafePipeHandle pipe, byte[] buffer, Action<ReadOnlyMemory<byte>> receiveOutput) {
-    Check(ioctl(pipe, ReadableBytes, out int remaining) < 0, "Inspect Bash output pipe");
-    if (remaining == 0)
-      return false;
-    while (remaining > 0) {
-      nint readCount = read(pipe, buffer, (nuint)Math.Min(buffer.Length, remaining));
-      if (readCount == 0)
-        return false;
-      if (readCount < 0) {
-        Check(Marshal.GetLastPInvokeError() != Interrupted, "Read Bash output pipe");
-        continue;
-      }
-      int count = (int)readCount;
-      receiveOutput(buffer.AsMemory(0, count));
-      remaining -= count;
-    }
-    return true;
   }
 
   private static SafeFileHandle OpenPid(int pid) => OpenPid(pid, out _);
@@ -206,11 +186,6 @@ internal static class LinuxShellNative {
   private static extern int waitpid(int pid, out int status, int options);
   [DllImport("libc", SetLastError = true)]
   private static extern int poll(ref SupervisorPoll descriptors, nuint count, int timeout);
-  [DllImport("libc", SetLastError = true)]
-  private static extern int ioctl(SafePipeHandle descriptor, nuint request, out int result);
-  [DllImport("libc", SetLastError = true)]
-  private static extern nint read(SafePipeHandle descriptor, [Out] byte[] buffer, nuint count);
-
 #pragma warning disable CA2101 // glibc paths are explicitly marshalled as UTF-8, not Windows ANSI.
   [DllImport("libc")]
   private static extern int posix_spawn_file_actions_init(out SpawnActions actions);

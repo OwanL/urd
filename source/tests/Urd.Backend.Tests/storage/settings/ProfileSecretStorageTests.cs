@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
@@ -272,11 +273,20 @@ public sealed class ProfileSecretStorageTests {
   public void LegacyMcpDataProtectionEnvelopeDoesNotPreventBinding() {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);
-    string legacy = new EphemeralDataProtectionProvider().CreateProtector("Urd.McpSecretProtection.v1").Protect("synthetic-token");
-    SeedMcpSecret(database, legacy, oauthTokens: false);
+    IDataProtectionProvider provider = OperatingSystem.IsWindows()
+        ? LegacyWindowsProvider(database) : new EphemeralDataProtectionProvider();
+    IDataProtector legacy = provider.CreateProtector("Urd.McpSecretProtection.v1");
+    SeedMcpSecret(database, legacy.Protect("synthetic-token"), oauthTokens: false);
     Assert.False(store.ProfileSecrets.HasProtectedSecrets());
     store.ProfileSecrets.BindKey(Binding());
     Assert.NotNull(store.ProfileSecrets.ReadKeyBinding());
+  }
+
+  [SupportedOSPlatform("windows")]
+  private static IDataProtectionProvider LegacyWindowsProvider(TemporaryDatabase database) {
+    var keys = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(database.Path)!, "legacy-mcp-keys"));
+    return DataProtectionProvider.Create(keys, builder => builder
+        .SetApplicationName("Urd.McpSecretProtection").ProtectKeysWithDpapi());
   }
 
   private static void SeedMcpSecret(TemporaryDatabase database, string value, bool oauthTokens) {

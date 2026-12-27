@@ -66,6 +66,23 @@ public sealed class AtomicFileSaveTests : IDisposable {
   }
 
   [Fact]
+  public async Task UnixReplacementRefusesASymlinkSwappedInDuringPreparation() {
+    if (OperatingSystem.IsWindows())
+      return;
+    string path = Path.Combine(directory, "target.txt");
+    string moved = Path.Combine(directory, "moved.txt");
+    await File.WriteAllTextAsync(path, "before");
+    await Assert.ThrowsAsync<IOException>(() => AtomicFileSave.SaveAsync(path, create: false, async (_, stage, token) => {
+      await stage.WriteAsync("after"u8.ToArray(), token);
+      File.Move(path, moved);
+      File.CreateSymbolicLink(path, moved);
+    }, CancellationToken.None));
+    Assert.Equal(moved, new FileInfo(path).LinkTarget);
+    Assert.Equal("before", await File.ReadAllTextAsync(moved));
+    Assert.Equal(2, Directory.GetFileSystemEntries(directory).Length);
+  }
+
+  [Fact]
   public async Task SaveWillNotBreakAHardLink() {
     string path = Path.Combine(directory, "target.txt");
     string alias = Path.Combine(directory, "alias.txt");
@@ -183,8 +200,8 @@ public sealed class AtomicFileSaveTests : IDisposable {
   }
 
   [Fact]
-  public async Task LinuxSavePreservesExecutableAndRestrictiveMode() {
-    if (!OperatingSystem.IsLinux())
+  public async Task UnixSavePreservesExecutableAndRestrictiveMode() {
+    if (OperatingSystem.IsWindows())
       return;
     string path = Path.Combine(directory, "target.txt");
     await File.WriteAllTextAsync(path, "before");
@@ -200,6 +217,54 @@ public sealed class AtomicFileSaveTests : IDisposable {
     Assert.Equal("before", await original.ReadToEndAsync());
     Assert.Equal([path], Directory.GetFileSystemEntries(directory));
   }
+
+  [Theory]
+  [InlineData("com.apple.quarantine", true)]
+  [InlineData("user.urd-test", false)]
+  public async Task MacSavePreservesQuarantineAndRefusesUnknownAttributes(string name, bool supported) {
+    if (!OperatingSystem.IsMacOS())
+      return;
+    string path = Path.Combine(directory, "target.txt");
+    await File.WriteAllTextAsync(path, "before");
+    byte[] value = "0081;65a12345;Urd;"u8.ToArray();
+    Assert.Equal(0, SetMacAttribute(path, name, value, (nuint)value.Length, 0, 0));
+
+    var write = await Write(path);
+    Assert.Equal(!supported, write.IsError);
+    Assert.Equal(supported ? "after" : "before", await File.ReadAllTextAsync(path));
+    var preserved = new byte[value.Length];
+    Assert.Equal((nint)value.Length, GetMacAttribute(path, name, preserved, (nuint)value.Length, 0, 0));
+    Assert.Equal(value, preserved);
+    Assert.Equal([path], Directory.GetFileSystemEntries(directory));
+  }
+
+  [Theory]
+  [InlineData("/bin/chmod", "+a", "everyone allow read")]
+  [InlineData("/usr/bin/chflags", "nodump", null)]
+  public async Task MacSaveRefusesAclOrFlags(string command, string option, string? argument) {
+    if (!OperatingSystem.IsMacOS())
+      return;
+    string path = Path.Combine(directory, "target.txt");
+    await File.WriteAllTextAsync(path, "before");
+    var start = new System.Diagnostics.ProcessStartInfo(command) { ArgumentList = { option } };
+    if (argument is not null)
+      start.ArgumentList.Add(argument);
+    start.ArgumentList.Add(path);
+    using var process = System.Diagnostics.Process.Start(start)!;
+    await process.WaitForExitAsync();
+    Assert.Equal(0, process.ExitCode);
+    Assert.True((await Write(path)).IsError);
+    Assert.Equal("before", await File.ReadAllTextAsync(path));
+    Assert.Equal([path], Directory.GetFileSystemEntries(directory));
+  }
+
+  [DllImport("libc", EntryPoint = "setxattr", BestFitMapping = false, ThrowOnUnmappableChar = true)]
+  private static extern int SetMacAttribute([MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+      [MarshalAs(UnmanagedType.LPUTF8Str)] string name, byte[] value, nuint size, uint position, int options);
+
+  [DllImport("libc", EntryPoint = "getxattr", BestFitMapping = false, ThrowOnUnmappableChar = true)]
+  private static extern nint GetMacAttribute([MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+      [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] value, nuint size, uint position, int options);
 
   private Task<ToolOutput> Write(string path) => new WriteTool(new FileMutationQueue()).RunAsync(
       JsonSerializer.SerializeToElement(new { path, content = "after" }),

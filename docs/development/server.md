@@ -36,15 +36,16 @@ ownership and cleanup—never remove a profile lock to force a second host to st
 
 The server build stages the browser bundle into `wwwroot`. Build `source/ui/` first only when the
 UI bundle is needed; backend-only builds do not need npm. The managed Chromium install is
-provisioned on first browser use on Windows and Linux x64. Linux also needs Playwright/Chromium
-system libraries and a host that permits the Chromium sandbox for an ordinary user. Keep the
-sandbox enabled; server startup does not check these prerequisites.
+provisioned on first browser use on Windows x64, Linux x64 and Apple silicon macOS. Linux also
+needs Playwright/Chromium system libraries and a host that permits the Chromium sandbox for an
+ordinary user. Keep the sandbox enabled; server startup does not check these prerequisites.
 
-Windows and Linux new sessions can have file and shell tools; the macOS trial does not enable
-them. These tools run with the server user's access: the working directory is not a sandbox and
-there are no per-call file approvals. Linux Bash uses a per-call supervisor; descendants may
-outlive a completed call, and cleanup can be uncertain if the supervisor itself is killed. Urd
-must not claim cleanup succeeded without confirmation. See [diagnostics](diagnostics.md) for the
+Sessions with a working directory can have file and shell tools on Windows, Linux and macOS.
+These tools run with the server user's access: the working directory is not a sandbox and
+there are no per-call file approvals. Linux and macOS Bash use a per-call supervisor. macOS
+refuses to launch Bash if it cannot verify a private launchd job. Descendants may outlive a
+completed call, and cleanup can be uncertain if the supervisor itself is killed. Urd must not
+claim cleanup succeeded without confirmation. See [diagnostics](diagnostics.md) for the
 local error log and its limits.
 
 ## Local CLI

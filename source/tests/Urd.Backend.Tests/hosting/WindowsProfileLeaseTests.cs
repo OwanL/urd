@@ -15,7 +15,7 @@ public sealed class WindowsProfileLeaseTests {
     using var database = new TemporaryDatabase("urd-profile-lease");
     string root = Path.GetDirectoryName(database.Path)!;
     string profile = Path.Combine(root, "profile");
-    Directory.CreateDirectory(profile);
+    TestProfileOwner.Set(Directory.CreateDirectory(profile));
     string identity = WindowsProfileLease.Identity(profile);
     Assert.Equal(identity, WindowsProfileLease.Identity(Path.Combine(root, ".", "profile")));
     Assert.Equal(identity, WindowsProfileLease.Identity(Path.Combine(root, "PROFILE")));
@@ -38,6 +38,7 @@ public sealed class WindowsProfileLeaseTests {
     string root = Path.GetDirectoryName(database.Path)!;
     string target = Path.Combine(root, "target.log");
     File.WriteAllText(target, "profile log");
+    TestProfileOwner.Set(new FileInfo(target));
     using (var log = WindowsProfileLease.OpenRegularFile(target)) {
       using var reader = new StreamReader(log);
       Assert.Equal("profile log", reader.ReadToEnd());
@@ -60,7 +61,8 @@ public sealed class WindowsProfileLeaseTests {
     using var database = new TemporaryDatabase("urd-profile-lease");
     string root = Path.GetDirectoryName(database.Path)!;
     string path = Path.Combine(root, "urd.lock");
-    using (var shared = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite))
+    TestProfileOwner.PrepareForDiscovery(root);
+    using (var shared = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
       Assert.False(WindowsProfileLease.Owns(root, Environment.ProcessId, Descriptor(shared)));
 
     using (var readOnly = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
@@ -76,8 +78,11 @@ public sealed class WindowsProfileLeaseTests {
     string root = Path.GetDirectoryName(database.Path)!;
     string path = Path.Combine(root, "urd.lock");
     string hostPath = Path.Combine(root, "urd-host.lock");
-    using var lease = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-    using var hostLease = new FileStream(hostPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+    TestProfileOwner.PrepareForDiscovery(root);
+    File.WriteAllText(hostPath, "");
+    TestProfileOwner.Set(new FileInfo(hostPath));
+    using var lease = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    using var hostLease = new FileStream(hostPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
     string identity = WindowsProfileLease.FileIdentity(path);
     Assert.Equal(identity, WindowsProfileLease.FileIdentity(path));
 

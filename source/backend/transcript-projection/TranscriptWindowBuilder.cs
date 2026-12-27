@@ -149,6 +149,10 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
       string title = child.Title ?? string.Concat("Subagent ", child.SessionId.ToString("N").AsSpan(0, 8));
       return ToolCallLabels.CreateLabel(ToolCallIcon.Generic, title, child.ModelId, null);
     }
+    if (row.Entry.Tool?.Name == "ask_user")
+      return row.QuestionChoice is { } choice
+          ? new(ToolCallIcon.AskUser, "You chose", ToolCallLabelText.OneLine(choice, 240), null)
+          : new(ToolCallIcon.AskUser, "Question", null, null);
     return row.Entry.Tool is { } tool ? ToolCallLabels.Create(tool.Name, tool.ArgumentsExcerpt, directory) : null;
   }
 }

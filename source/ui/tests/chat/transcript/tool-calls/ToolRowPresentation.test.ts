@@ -88,6 +88,19 @@ void test("mutes the suffix of a simple command without rewriting the label", ()
   assert.equal(commandArguments("GIT_PAGER=cat git status"), "");
 });
 
+void test("question rows never treat generic argument previews as an answer", () => {
+  for (const label of [
+    { icon: "generic", title: "ask_user", detail: "question=Which?, choices=[One, Two]" },
+    { icon: "askUser", title: "", detail: null },
+    null,
+  ] as const) {
+    const display = toolCallDisplay("ask_user", label);
+    assert.equal(display.title, "Question");
+    assert.equal(display.detail, null);
+    assert.equal(display.iconName, "question");
+  }
+});
+
 void test("keeps tool rows renderable when their projected label is missing", () => {
   const call = toolCallDisplay("read", null);
   assert.equal(call.kind, "read");

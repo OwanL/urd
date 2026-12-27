@@ -31,6 +31,11 @@ void test("transcript rows batch drafts, pair subagent results, and keep metrics
   await browser.getByRole("button", { name: "Inspect Browser: navigate to example.com" }).waitFor();
   assert.doesNotMatch(await drafts.nth(1).innerText(), /private/);
   assert.equal(await browser.getByRole("img", { name: "Background call" }).count(), 0);
+  const failed = page.locator('[data-tool-call-id="failed-click"]');
+  assert.deepEqual(await failed.locator(".tool-row-trailing > *").allTextContents(), [
+    "10s",
+    "Failed",
+  ]);
   const background = page.locator('[data-tool-call-id="background-call"]');
   assert.equal(await background.getByRole("img", { name: "Running" }).count(), 0);
   const glyph = background.getByRole("img", { name: "Background call" });
@@ -95,7 +100,7 @@ void test("only the tool icon opens inspection, and late previews keep its attac
   assert.notEqual(requests[0]?.searchParams.get("full"), "true");
 
   await offset.evaluate((style) => style.parentNode?.removeChild(style));
-  const browser = page.getByRole("button", { name: /^Inspect Browser:/ });
+  const browser = page.getByRole("button", { name: "Inspect Browser: navigate to example.com" });
   await browser.hover();
   assert.equal(
     await inspect.getAttribute("aria-expanded"),

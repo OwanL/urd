@@ -169,7 +169,9 @@ export function ToolRow({
     : measuredElapsed === null
       ? null
       : formatElapsedTime(measuredElapsed);
-  const showStatus = status !== "completed" && !running;
+  const statusLabel = status !== "completed" && !running && (
+    <span class={`tool-row-status${failed ? " is-failed" : ""}`}>{statusLabels[status]}</span>
+  );
   const showRunning = running && !paused && display.kind !== "askUser";
   const showBackground = tool?.background && !completion;
   const rowClass = [
@@ -227,20 +229,17 @@ export function ToolRow({
         <StaticToolIcon display={display} />
       )}
       <ToolRowContent display={display} title={title} />
-      {(showStatus || showRunning || showBackground || timeText !== null) && (
+      {(statusLabel || showRunning || showBackground || timeText !== null) && (
         <span class="tool-row-trailing">
           {showRunning && <span class="activity-dot" role="img" aria-label="Running" />}
-          {showStatus && (
-            <span class={`tool-row-status${failed ? " is-failed" : ""}`}>
-              {statusLabels[status]}
-            </span>
-          )}
+          {!failed && statusLabel}
           {showBackground && <BackgroundCallIcon className="tool-row-background" />}
           {timeText !== null && (
             <span class="tool-row-time" title={draftRow ? undefined : `Duration: ${timeText}`}>
               {timeText}
             </span>
           )}
+          {failed && statusLabel}
         </span>
       )}
     </div>

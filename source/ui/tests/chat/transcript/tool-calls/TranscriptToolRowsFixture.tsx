@@ -226,6 +226,19 @@ render(
     <ToolRow
       tool={{
         ...tool,
+        name: "browser",
+        callId: "failed-click",
+        outcome: "failed",
+        startedAt: "2026-01-01T00:00:00Z",
+        endedAt: "2026-01-01T00:00:10Z",
+      }}
+      label={{ icon: "browser", title: "click", detail: null, path: null }}
+      root={null}
+      paused={false}
+    />
+    <ToolRow
+      tool={{
+        ...tool,
         name: "bash",
         callId: "background-call",
         background: true,

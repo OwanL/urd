@@ -11,22 +11,19 @@ export function toolCallDisplay(
   options?: { completion?: boolean; kind?: ToolCallKind | undefined },
 ) {
   const kind =
-    options?.kind ??
-    toolCallKind(
-      toolName,
-      label?.icon === "askUser" || label?.icon === "subagent" ? "generic" : label?.icon,
-    );
-  const isAskUser = kind === "askUser";
+    options?.kind ?? toolCallKind(toolName, label?.icon === "subagent" ? "generic" : label?.icon);
+  // Drafts and older generic labels can contain question arguments, not an answer.
+  const questionFallback = kind === "askUser" && (label?.icon !== "askUser" || !label.title);
   const glyph = toolCallIcons[kind];
   return {
     kind,
     iconName: options?.completion ? "return" : glyph.name,
     iconLabel: options?.completion ? "Returned tool output" : glyph.label,
-    title: isAskUser
+    title: questionFallback
       ? "Question"
       : (label?.title ?? (kind === "generic" ? (toolName ?? "Tool") : "")),
-    detail: isAskUser ? null : (label?.detail ?? null),
-    mono: !isAskUser && (kind === "terminal" || kind === "generic"),
+    detail: questionFallback ? null : (label?.detail ?? null),
+    mono: kind === "terminal" || kind === "generic",
   } as const;
 }
 

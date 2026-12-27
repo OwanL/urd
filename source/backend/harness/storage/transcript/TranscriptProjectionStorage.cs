@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Urd.Core.Execution;
 using Urd.Core.Sessions;
 using Urd.Core.TranscriptProjection;
 
@@ -39,6 +40,7 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
       return new(rawState, directory, [], 0, new(selected.State, version, null), null);
 
     Dictionary<long, TranscriptChildFacts> children = ReadChildren(transaction, rawState, selected.Rows);
+    var choices = ReadQuestionChoices(transaction, rawState, selected.Rows);
     Guid[] runs = selected.Rows.Where(row => row.Fold?.FirstOrder == row.Ordinal)
         .Select(row => row.Descriptor.Entry.ExecutionId).Distinct().ToArray();
     Guid[] boundaries = selected.Rows.SelectMany(row => row.Descriptor.Preparation ?? [])
@@ -58,7 +60,7 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
           .Where(category => category == summary.Category)).ToArray() ?? [];
       entries[index] = new(row.Ordinal, row.Position.Rank, sourceBytes, row.Position.PrefixWeight,
           row.Position.Weight, row.Descriptor, children.GetValueOrDefault(row.Ordinal), fold, collapsed,
-          inWork.Length == 0 ? null : inWork);
+          inWork.Length == 0 ? null : inWork, choices.GetValueOrDefault(row.Ordinal));
     }
     int targetIndex = (int)(selected.Target.Rank - selected.Rows[0].Position.Rank);
     var canonical = target.Anchor;
@@ -106,6 +108,44 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
             row.String("image_key"), row.Int("byte_length"), row.NullableInt("width"), row.NullableInt("height"))),
         ("$keys", JsonSerializer.Serialize(keys)))
         .GroupBy(row => row.Ordinal).ToDictionary(group => group.Key, group => group.Select(row => row.Image).ToArray()));
+  }
+
+  // Only the row that carries the answer gets a choice. Background starts carry a receipt instead.
+  private Dictionary<long, string> ReadQuestionChoices(SqliteTransaction transaction,
+      TranscriptPositionState state, IReadOnlyList<FoldedTranscriptPositionReader.Row> rows) {
+    long[] ordinals = rows.Where(row => row.Descriptor.Tool is {
+          Name: "ask_user", Started: true, Interrupted: false, Outcome: ExecutionOutcome.Completed
+        } tool && tool.Background == (row.Descriptor.Entry.Kind == TranscriptEntryKind.ToolCompletion))
+        .Select(row => row.Ordinal).ToArray();
+    if (ordinals.Length == 0)
+      return [];
+
+    // An argument excerpt may omit or truncate the choices. Bound even fully JSON-escaped questions
+    // and answers, and never project arbitrary reply text or load results for unrelated tools.
+    return database.Query(transaction, """
+        SELECT m.ordinal, t.arguments_json, t.result_json
+        FROM json_each($ordinals) keys CROSS JOIN execution_messages m ON m.ordinal = keys.value
+        JOIN execution_tools t ON t.request_id = m.request_id AND t.call_id = m.call_id
+        WHERE m.session_id = $session AND m.history_revision = $revision AND t.name = 'ask_user'
+            AND t.error IS NULL AND octet_length(t.arguments_json) <= 524288 AND octet_length(t.result_json) <= 65536;
+        """, row => (Ordinal: row.Long("ordinal"), Choice: MatchedChoice(row)),
+        ("$session", state.SessionId), ("$revision", state.HistoryRevision), ("$ordinals", JsonSerializer.Serialize(ordinals)))
+        .Where(row => row.Choice is not null).ToDictionary(row => row.Ordinal, row => row.Choice!);
+  }
+
+  private static string? MatchedChoice(SqliteDataReader row) {
+    using JsonDocument input = JsonDocument.Parse(row.String("arguments_json"));
+    using JsonDocument result = JsonDocument.Parse(row.String("result_json"));
+    if (!input.RootElement.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array
+        || !result.RootElement.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String
+        || result.RootElement.TryGetProperty("isError", out var error) && error.ValueKind != JsonValueKind.False)
+      return null;
+    string? answer = text.GetString();
+    foreach (var choice in choices.EnumerateArray()) {
+      if (choice.ValueKind == JsonValueKind.String && choice.ValueEquals(answer))
+        return choice.GetString();
+    }
+    return null;
   }
 
   private Dictionary<long, TranscriptChildFacts> ReadChildren(SqliteTransaction transaction,

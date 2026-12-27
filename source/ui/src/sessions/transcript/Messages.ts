@@ -103,6 +103,7 @@ export interface ToolCallLabel {
     | "listPending"
     | "cancelPending"
     | "skill"
+    | "askUser"
     | "askAgent"
     | "answerAgent"
     | "generic";

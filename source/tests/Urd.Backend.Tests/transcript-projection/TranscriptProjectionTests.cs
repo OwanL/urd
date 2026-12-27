@@ -269,6 +269,45 @@ public sealed class TranscriptProjectionTests {
     }
   }
 
+  [Theory]
+  [InlineData("Approve", ExecutionOutcome.Completed, false, "Approve")]
+  [InlineData("Approve", ExecutionOutcome.Completed, true, "Approve")]
+  [InlineData("approve", ExecutionOutcome.Completed, false, null)]
+  [InlineData("Approve ", ExecutionOutcome.Completed, false, null)]
+  [InlineData("Private reply", ExecutionOutcome.Completed, false, null)]
+  [InlineData("Approve", ExecutionOutcome.Failed, false, null)]
+  [InlineData("Approve", ExecutionOutcome.Cancelled, false, null)]
+  public async Task QuestionLabelShowsOnlyAnExactChoiceOnTheAnswerRow(
+      string answer, ExecutionOutcome outcome, bool background, string? expected) {
+    using var database = new TemporaryDatabase();
+    using var store = TestStore.Open(database);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Assert.True(store.LlmResponses.Append(run, new(request, Guid.NewGuid(), 0, "", true)));
+    var arguments = JsonSerializer.SerializeToElement(new {
+      question = "Continue?", context = new string('x', 5000), choices = new[] { new string('y', 500), "Approve" }
+    });
+    Assert.True(store.LlmResponses.CompleteRequest(run, new(request, ExecutionOutcome.Completed, ToolCalls: [
+      new("question", "ask_user", arguments)
+    ])));
+    Assert.True(store.Tools.TryStart(run, request, "question", background));
+    await using var projection = TranscriptProjectionReader.Open(store);
+    var pending = Assert.Single((await Read(projection, session)).Rows, row => row.Entry.Tool is not null);
+    Assert.Equal("Question", pending.ToolLabel!.Title);
+    Assert.Null(pending.ToolLabel.Detail);
+
+    Assert.True(store.Tools.Complete(run, request, new("question", outcome, new ToolOutput(answer, []))));
+    if (background)
+      TranscriptWorkFixture.StartRequest(store, run);
+    var rows = (await Read(projection, session)).Rows.Where(row => row.Entry.Tool is not null).ToArray();
+    Assert.Equal(background ? 2 : 1, rows.Length);
+    if (background)
+      Assert.Null(rows[0].ToolLabel!.Detail);
+    Assert.Equal(expected is null ? "Question" : "You chose", rows[^1].ToolLabel!.Title);
+    Assert.Equal(expected, rows[^1].ToolLabel!.Detail);
+  }
+
   [Fact]
   public async Task WorkMarkerAndToolLabelsShareOneFlatOrder() {
     using var database = new TemporaryDatabase();

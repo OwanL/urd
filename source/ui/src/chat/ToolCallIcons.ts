@@ -1,7 +1,7 @@
 import type { IconName } from "../controls/Icon.tsx";
 import type { ToolCallLabel } from "../sessions/transcript/Messages.ts";
 
-export type ToolCallKind = ToolCallLabel["icon"] | "subagent" | "askUser";
+export type ToolCallKind = ToolCallLabel["icon"] | "subagent";
 
 export const toolCallIcons = {
   terminal: { name: "terminal", label: "Terminal" },

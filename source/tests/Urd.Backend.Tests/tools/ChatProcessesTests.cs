@@ -56,6 +56,11 @@ public sealed class ChatProcessesTests {
       call.KeepBackgroundProcesses();
       await call.DisposeAsync();
       Assert.False(survivor.HasExited);
+
+      // A second call must nest under the same chat without owning the first call's child.
+      await using var sibling = chat.StartBash("sleep 60", directory, environment, _ => { });
+      Assert.True(await sibling.CancelAsync().WaitAsync(Deadline));
+      Assert.False(survivor.HasExited);
       await chat.KillAllAsync().WaitAsync(Deadline);
       await survivor.WaitForExitAsync().WaitAsync(Deadline);
       Assert.Throws<ObjectDisposedException>(() => chat.StartBash(":", directory, environment, _ => { }));

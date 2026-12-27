@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Urd.Core.Tools;
 
-// The Windows boundary: suspended launch, explicit inherited handles and job accounting.
+// The Windows boundary: job assignment at creation, explicit handle inheritance and job accounting.
 [SupportedOSPlatform("windows")]
 internal static class WindowsShell {
   private const int ExtendedLimitInformation = 9;
@@ -24,11 +24,11 @@ internal static class WindowsShell {
   private const uint CleanupTimeoutMilliseconds = 10_000;
   private const int UseStandardHandles = 0x100;
   private const uint KillOnClose = 0x2000;
-  private const uint CreateSuspended = 0x4;
   private const uint CreateUnicodeEnvironment = 0x400;
   private const uint ExtendedStartupInfoPresent = 0x80000;
   private const uint CreateNoWindow = 0x08000000;
   private const nuint InheritedHandleList = 0x20002;
+  private const nuint JobList = 0x2000D; // PROC_THREAD_ATTRIBUTE_JOB_LIST (Windows 10+).
   private const int BrokenPipe = 109;
 
   public static SafeFileHandle CreateJob() {
@@ -63,56 +63,41 @@ internal static class WindowsShell {
       using SafeFileHandle input = CreateFileW("NUL", GenericRead, ShareReadWrite, ref security, OpenExisting, NoFlags, nint.Zero);
       if (input.IsInvalid)
         throw Error("Open shell input");
-      var started = StartSuspended(executable, command, directory, environment, input, outputWriter);
-      using SafeFileHandle thread = started.Thread;
-      AssignAndResume(started.Process, thread, chatJob, callJob);
-      return (started.Process, read);
+      return (StartInJobs(executable, command, directory, environment, input, outputWriter, chatJob, callJob), read);
     } catch {
       read.Dispose();
       throw;
     }
   }
 
-  private static void AssignAndResume(SafeFileHandle process, SafeFileHandle thread,
+#pragma warning disable S3869 // STARTUPINFOEX needs raw handles. The chat lock and caller's using scopes prevent concurrent disposal.
+  private static SafeFileHandle StartInJobs(string executable, string command, string directory,
+      IReadOnlyDictionary<string, string> environment, SafeFileHandle input, SafeFileHandle output,
       SafeFileHandle chatJob, SafeFileHandle callJob) {
-    try {
-      Check(AssignProcessToJobObject(chatJob, process), "Assign chat job");
-      Check(AssignProcessToJobObject(callJob, process), "Assign call job");
-      if (ResumeThread(thread) == uint.MaxValue)
-        throw Error("Resume owned shell");
-    } catch (Exception failure) {
-      try {
-        Check(TerminateProcess(process, TerminationExitCode), "Terminate failed shell launch");
-        if (WaitForSingleObject(process, CleanupTimeoutMilliseconds) != WaitObjectSignaled)
-          throw new TimeoutException("Failed shell launch did not terminate within 10 seconds.");
-      } catch (Exception cleanup) {
-        throw new AggregateException(failure, cleanup);
-      } finally {
-        process.Dispose();
-      }
-      throw;
-    }
-  }
-
-#pragma warning disable S3869 // STARTUPINFOEX requires raw handles; caller retains their using scopes through synchronous launch.
-  private static (SafeFileHandle Process, SafeFileHandle Thread) StartSuspended(string executable, string command, string directory,
-      IReadOnlyDictionary<string, string> environment, SafeFileHandle input, SafeFileHandle output) {
+    const int attributeCount = 2;
+    int pairSize = 2 * nint.Size;
     nint attributes = nint.Zero;
     nuint size = 0;
-    InitializeProcThreadAttributeList(nint.Zero, 1, NoFlags, ref size);
+    InitializeProcThreadAttributeList(nint.Zero, attributeCount, NoFlags, ref size);
     string environmentBlock = EnvironmentBlock(environment);
-    nint inherited = nint.Zero;
+    nint handles = nint.Zero;
     nint block = nint.Zero;
     try {
-      inherited = Marshal.AllocHGlobal(2 * nint.Size);
+      handles = Marshal.AllocHGlobal(2 * pairSize);
       block = Marshal.StringToHGlobalUni(environmentBlock);
       attributes = Marshal.AllocHGlobal(checked((int)size));
-      Check(InitializeProcThreadAttributeList(attributes, 1, NoFlags, ref size), "Initialize handle allowlist");
+      Check(InitializeProcThreadAttributeList(attributes, attributeCount, NoFlags, ref size), "Initialize shell attributes");
       try {
-        Marshal.WriteIntPtr(inherited, input.DangerousGetHandle());
-        Marshal.WriteIntPtr(inherited, nint.Size, output.DangerousGetHandle());
-        Check(UpdateProcThreadAttribute(attributes, NoFlags, InheritedHandleList, inherited,
-            (nuint)(2 * nint.Size), nint.Zero, nint.Zero), "Set inherited handle allowlist");
+        Marshal.WriteIntPtr(handles, input.DangerousGetHandle());
+        Marshal.WriteIntPtr(handles, nint.Size, output.DangerousGetHandle());
+        Check(UpdateProcThreadAttribute(attributes, NoFlags, InheritedHandleList, handles,
+            (nuint)pairSize, nint.Zero, nint.Zero), "Set inherited handle allowlist");
+        // Windows assigns jobs outermost first before Bash runs. Never inherit either job handle.
+        nint jobs = handles + pairSize;
+        Marshal.WriteIntPtr(jobs, chatJob.DangerousGetHandle());
+        Marshal.WriteIntPtr(jobs, nint.Size, callJob.DangerousGetHandle());
+        Check(UpdateProcThreadAttribute(attributes, NoFlags, JobList, jobs,
+            (nuint)pairSize, nint.Zero, nint.Zero), "Set chat and call jobs");
         var startup = new StartupInfoEx {
           Startup = new StartupInfo {
             Size = Marshal.SizeOf<StartupInfoEx>(), Flags = UseStandardHandles,
@@ -122,17 +107,19 @@ internal static class WindowsShell {
         };
         char[] arguments = $"{Quote(executable)} -c {Quote(command)}\0".ToCharArray();
         Check(CreateProcessW(executable, arguments, nint.Zero, nint.Zero, true,
-            CreateSuspended | CreateUnicodeEnvironment | ExtendedStartupInfoPresent | CreateNoWindow,
-            block, directory, ref startup, out ProcessInformation started),
-            "Create suspended Git Bash");
-        return (new SafeFileHandle(started.Process, true), new SafeFileHandle(started.Thread, true));
+            CreateUnicodeEnvironment | ExtendedStartupInfoPresent | CreateNoWindow,
+            block, directory, ref startup, out ProcessInformation started), "Create Git Bash in chat and call jobs");
+        using var thread = new SafeFileHandle(started.Thread, ownsHandle: true);
+        return new SafeFileHandle(started.Process, ownsHandle: true);
       } finally {
         DeleteProcThreadAttributeList(attributes);
       }
     } finally {
       Marshal.FreeHGlobal(attributes);
-      Marshal.FreeHGlobal(inherited);
+      Marshal.FreeHGlobal(handles);
       Marshal.FreeHGlobal(block);
+      GC.KeepAlive(chatJob);
+      GC.KeepAlive(callJob);
     }
   }
 
@@ -265,9 +252,6 @@ internal static class WindowsShell {
   private static extern bool SetInformationJobObject(SafeFileHandle job, int informationClass, ref JobLimits limits, int size);
   [DllImport("kernel32.dll", SetLastError = true)]
   [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeFileHandle process);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
   private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
   [DllImport("kernel32.dll", SetLastError = true)]
   [return: MarshalAs(UnmanagedType.Bool)]
@@ -292,11 +276,6 @@ internal static class WindowsShell {
   [return: MarshalAs(UnmanagedType.Bool)]
   private static extern bool CreateProcessW(string application, [In, Out] char[] command, nint processSecurity, nint threadSecurity,
       [MarshalAs(UnmanagedType.Bool)] bool inherit, uint flags, nint environment, string directory, ref StartupInfoEx startup, out ProcessInformation process);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern uint ResumeThread(SafeFileHandle thread);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool TerminateProcess(SafeFileHandle process, uint exitCode);
   [DllImport("kernel32.dll", SetLastError = true)]
   private static extern uint WaitForSingleObject(SafeFileHandle handle, uint milliseconds);
   [DllImport("kernel32.dll", SetLastError = true)]

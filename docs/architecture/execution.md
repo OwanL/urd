@@ -319,8 +319,9 @@ misses its deadline.
 
 On Windows, launch Git Bash with Urd's supplied environment and `bash -c`, never a login shell.
 Missing prerequisites must be clear; a persistent warm shell is deferred. Bound tool output and
-spill oversized shell output for inspection. Each chat owns a kill-on-close Windows job; each call
-has a nested job assigned before its suspended shell resumes. Normal completion waits for the shell
+spill oversized shell output for inspection. On Windows 10 and later, `CreateProcessW` assigns
+Git Bash to the chat's kill-on-close job and then the nested call job via `PROC_THREAD_ATTRIBUTE_JOB_LIST`.
+If either assignment fails, the command must not run. Normal completion waits for the shell
 handle, not pipe EOF. Cancellation/timeout confirms the call job is empty, then joins its final
 output read before releasing the buffer. A slow output callback after confirmed termination does
 not fence the chat; failure to confirm termination still does. A nonzero exit does not show

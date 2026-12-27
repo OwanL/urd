@@ -1,11 +1,10 @@
 using Urd.Backend.Tests.Support;
 using Urd.Core.Tools;
-using Xunit;
 
 namespace Urd.Backend.Tests.Tools;
 
-// Browser profile lifetime is chosen by the test: per class for stateless pages, per case for login.
-public sealed class BrowserTestHost(BrowserTestDriver driver) : IAsyncLifetime {
+// The collection owns its stateless profile. Login and context-wide event cases own theirs.
+internal sealed class BrowserTestHost(BrowserTestDriver driver) : IAsyncDisposable {
   private readonly string profileRoot = Path.Combine(Path.GetTempPath(), "urd-browser-tests", Guid.NewGuid().ToString("N"));
   private BrowserHost? host;
 
@@ -15,20 +14,26 @@ public sealed class BrowserTestHost(BrowserTestDriver driver) : IAsyncLifetime {
 
   internal IBrowserLoginFill? SavedLoginFill { get; set; }
 
-  Task IAsyncLifetime.InitializeAsync() => Task.CompletedTask;
-
   internal async Task RetireAsync() {
     try {
       await DisposeAsync();
     } finally {
-      driver.Retire();
+      await driver.RetireAsync();
     }
   }
 
-  public async Task DisposeAsync() {
+  public async ValueTask DisposeAsync() {
     if (host is not { } closing)
       return;
-    await closing.DisposeAsync();
+    host = null;
+    try {
+      await closing.DisposeAsync();
+    } finally {
+      await DeleteProfileAsync();
+    }
+  }
+
+  private async Task DeleteProfileAsync() {
     for (int attempt = 0; attempt < 5 && Directory.Exists(profileRoot); attempt++) {
       try {
         Directory.Delete(profileRoot, recursive: true);
@@ -36,6 +41,5 @@ public sealed class BrowserTestHost(BrowserTestDriver driver) : IAsyncLifetime {
         await Task.Delay(200);
       }
     }
-    host = null;
   }
 }

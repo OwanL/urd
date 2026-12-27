@@ -16,6 +16,8 @@ fi
 
 # The opt-in web tests use intercepted fixture HTML, not public websites.
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 URD_TEST_LIVE_WEB=1
+# These short-lived test processes rarely amortize dynamic profile collection and recompilation.
+export DOTNET_TieredPGO=0
 unset DOTNET_HOST_PATH
 output=bin/LocalTests/
 test_output="$root/source/tests/Urd.Backend.Tests/${output}Release/net10.0"
@@ -90,13 +92,14 @@ status=0
 wait "$ui_build" || status=1
 wait "$backend_build" || status=1
 if (( status == 0 )) && run stage-ui stage_ui; then
-  # Many independent collections wait on real I/O. Allow a second collection per
-  # core without removing xUnit's bound on concurrent tests.
   start command-setup bash scripts/command-setup.test.sh "$root/source/hosting/server/${output}Release/net10.0"
   start command-lifecycle bash scripts/command-lifecycle.test.sh "$root/source/hosting/server/${output}Release/net10.0"
   start command-host bash scripts/command-host.test.sh "$root/source/hosting/server/${output}Release/net10.0"
+  # Many independent collections wait on real I/O. Allow a second collection per
+  # core without removing xUnit's bound on concurrent tests.
   start backend-tests dotnet test "$URD_TEST_SERVER_ASSEMBLY" --nologo --logger 'console;verbosity=normal' -- xUnit.MaxParallelThreads=2x
-  start ui-chromium npm --prefix source/ui run test:browser
+  # Let backend collections make progress while many Chromium renderers are runnable.
+  start ui-chromium nice -n 6 npm --prefix source/ui run test:browser
   start ui-integration npm --prefix source/ui run test:integration
 else
   printf 'SKIP backend, Chromium and integration tests: build or staging failed\n' >&2

@@ -6,7 +6,7 @@ namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Pages))]
-public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
+public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
   public async Task RedirectAndHistoryChangesIdentifyTheDestinationEvenWhenTheTreeIsUnchanged() {
     await NavigateAsync("/click");

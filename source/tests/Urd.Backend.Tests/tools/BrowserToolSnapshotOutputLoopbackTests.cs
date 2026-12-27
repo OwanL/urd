@@ -6,7 +6,7 @@ namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Snapshots))]
-public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
+public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
   public async Task OversizedSnapshotSpillsOnceAndStillBecomesTheDiffBaseline() {
     const string dummy = "dummy-password-in-frame";

@@ -7,7 +7,7 @@ namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Pages))]
-public sealed class BrowserToolTabsLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
+public sealed class BrowserToolTabsLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
   public async Task NavigationDescribesItsOwnPageWhenAnotherTabOpensBeforeItFinishes() {
     var first = await OpenPageAsync();

@@ -4,7 +4,8 @@ import { chromium, type Browser, type BrowserContextOptions } from "playwright";
 // Share the process, never the contexts, across all suites in this worker.
 let browser: Promise<Browser> | undefined;
 const shared = process.env.URD_UI_TEST_CHROMIUM;
-const launch = () => (browser ??= shared ? chromium.connect(shared) : chromium.launch());
+const launch = () =>
+  (browser ??= shared ? chromium.connect(shared) : chromium.launch({ args: ["--disable-gpu"] }));
 
 after(async () => {
   // A failed launch is already reported by the test awaiting it.

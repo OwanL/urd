@@ -8,7 +8,7 @@ namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Pages))]
-public sealed class BrowserAudioLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
+public sealed class BrowserAudioLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver, isolated: true) {
   [Fact]
   public async Task ViewersShareOnlyTheirOwnTabCaptureAndCanLeaveIndependently() {
     IPage first = await PlayToneAsync(440);

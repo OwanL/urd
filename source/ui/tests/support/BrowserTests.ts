@@ -8,7 +8,7 @@ import { shareTranscriptServerProcess } from "../chat/transcript/TranscriptHost.
 
 shareTranscriptServerProcess();
 
-// Start long serial suites first so the other workers aren't idle at the end.
+// Start long suites first so the other workers aren't idle at the end.
 const longSuites = new Set([
   "BrowserViewerGeometry.browser.ts",
   "ChatSmoke.browser.ts",
@@ -20,10 +20,12 @@ const files = testFiles("browser").sort(
 );
 if (!files.length) throw new Error("No Chromium tests found");
 
-// Run files in parallel, but keep each file's hooks and shared pages serial.
+// Keep shared pages and hooks serial. Membership cases own separate servers and
+// contexts, so two can progress together instead of holding up the whole run.
 await describe("Chromium", { concurrency: 8 }, async () => {
   for (const file of files) {
-    await describe(relative(process.cwd(), file), { concurrency: false }, async () => {
+    const concurrency = basename(file) === "WorkspaceMembership.browser.ts" ? 2 : false;
+    await describe(relative(process.cwd(), file), { concurrency }, async () => {
       await import(pathToFileURL(file).href);
     });
   }

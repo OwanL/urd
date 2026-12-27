@@ -7,7 +7,7 @@ namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Navigation))]
-public sealed class BrowserToolNavigationLoopbackTests(BrowserTestHost browser) : BrowserLoopbackFixture(browser) {
+public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Theory]
   [InlineData("press")]
   [InlineData("click")]

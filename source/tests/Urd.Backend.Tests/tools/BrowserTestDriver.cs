@@ -5,7 +5,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 // xUnit serializes cases within each collection. Each collection gets its own driver so
-// independent groups can still run concurrently, without sharing profiles or contexts.
+// independent groups can run concurrently. Only stateless pages share a profile within a group.
 public sealed class BrowserTestDriver : IAsyncLifetime, IBrowserLaunchSource {
   [CollectionDefinition(nameof(Snapshots))]
   public sealed class Snapshots : ICollectionFixture<BrowserTestDriver> { }
@@ -17,6 +17,9 @@ public sealed class BrowserTestDriver : IAsyncLifetime, IBrowserLaunchSource {
   public sealed class Pages : ICollectionFixture<BrowserTestDriver> { }
 
   private IPlaywright? driver;
+  private BrowserTestHost? stateless;
+
+  internal BrowserTestHost Stateless => stateless ??= new(this);
 
   string? IBrowserLaunchSource.ProbedUserAgent { get; set; }
 
@@ -24,13 +27,18 @@ public sealed class BrowserTestDriver : IAsyncLifetime, IBrowserLaunchSource {
 
   public Task InitializeAsync() => Task.CompletedTask;
 
-  internal void Retire() {
-    driver?.Dispose();
-    driver = null;
-  }
+  public Task DisposeAsync() => RetireAsync();
 
-  public Task DisposeAsync() {
-    Retire();
-    return Task.CompletedTask;
+  internal async Task RetireAsync() {
+    BrowserTestHost? previous = stateless;
+    stateless = null;
+    try {
+      if (previous is not null)
+        await previous.DisposeAsync();
+    } finally {
+      IPlaywright? retiring = driver;
+      driver = null;
+      retiring?.Dispose();
+    }
   }
 }

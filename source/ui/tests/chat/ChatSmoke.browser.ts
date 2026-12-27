@@ -319,7 +319,8 @@ void test(
     seek.resolve();
     child.release();
     await waitForRun(host.client, id, run);
-    await preview.getByText("Waiting for model").waitFor({ state: "detached" });
+    // A seek can briefly stage a second copy. Wait until no matching preview remains.
+    await preview.getByText("Waiting for model").first().waitFor({ state: "detached" });
   },
 );
 

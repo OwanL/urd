@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Urd.Backend.Tests.Tools;
 
-public abstract class BrowserLoopbackFixture : IAsyncLifetime, IClassFixture<BrowserTestHost> {
+public abstract class BrowserLoopbackFixture : IAsyncLifetime {
   protected static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(30);
 
   private readonly BrowserTestHost browser;
@@ -31,12 +31,9 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime, IClassFixture<Bro
 
   private BrowserHost Host => browser.Host;
 
-  protected BrowserLoopbackFixture(BrowserTestDriver driver) : this(new BrowserTestHost(driver)) {
-    ownsBrowser = true;
-  }
-
-  protected BrowserLoopbackFixture(BrowserTestHost browser) {
-    this.browser = browser;
+  protected BrowserLoopbackFixture(BrowserTestDriver driver, bool isolated = false) {
+    ownsBrowser = isolated;
+    browser = isolated ? new BrowserTestHost(driver) : driver.Stateless;
     owners.Add(owner);
     Site.Add("/click", """
       <!doctype html><html><body>
@@ -156,8 +153,13 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime, IClassFixture<Bro
       if (browserCommands.IsEmpty)
         return;
       IPage[] pages = owners.SelectMany(usedOwner => Host.Pages.List(usedOwner)).Select(page => page.Page).ToArray();
-      foreach (Guid usedOwner in owners)
-        await Host.CloseOwnerAsync(usedOwner);
+      try {
+        foreach (Guid usedOwner in owners)
+          await Host.CloseOwnerAsync(usedOwner);
+      } catch {
+        await browser.RetireAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        throw;
+      }
       // Closing pages normally settles dispatched commands. Retire the whole driver if any
       // work outlived its page, so a timed-out case cannot affect the next case.
       if (pages.Any(page => !page.IsClosed) || browserCommands.Any(command => !command.IsCompleted))

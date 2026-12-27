@@ -9,9 +9,9 @@
 
 <p align="center">
   <a name="download-urd"></a>Download:
-  <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-win-x64-0.1.0-preview.7.zip" title="Download Urd for Windows x64 (.zip)">Windows</a></strong> ·
-  <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-linux-x64-0.1.0-preview.7.tar.gz" title="Download Urd for Linux x64 (.tar.gz)">Linux</a></strong> ·
-  <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-osx-arm64-0.1.0-preview.7.tar.gz" title="Download Urd for macOS on Apple silicon (.tar.gz)">macOS</a></strong>
+  <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.8/Urd-win-x64-0.1.0-preview.8.zip" title="Download Urd for Windows x64 (.zip)">Windows</a></strong> ·
+  <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.8/Urd-linux-x64-0.1.0-preview.8.tar.gz" title="Download Urd for Linux x64 (.tar.gz)">Linux</a></strong> ·
+  <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.8/Urd-osx-arm64-0.1.0-preview.8.tar.gz" title="Download Urd for macOS on Apple silicon (.tar.gz)">macOS</a></strong>
 </p>
 
 <p align="center">

@@ -58,13 +58,18 @@ const edits = calls => calls.filter(call => call[1] === 'release' && call[2] ===
 test('stages, verifies remote digests and publishes a prerelease at the exact new tag', async t => {
   const directory = await fixture(t);
   const { run, calls } = fake();
-  assert.equal(await publishRelease(directory, { run }), `v${version}`);
+  const root = join(directory, '..');
+  const releases = join(root, 'docs', 'releases');
+  await mkdir(releases, { recursive: true });
+  await writeFile(join(releases, `v${version}.md`), '## Changes\n\nNew sidebar.\n');
+  assert.equal(await publishRelease(directory, { root, run }), `v${version}`);
   const createRef = calls.find(call => call.includes('repos/owner/repo/git/refs'));
   assert.ok(createRef.includes(`sha=${revision}`));
   assert.ok(createRef.includes(`ref=refs/tags/v${version}`));
   const create = calls.find(call => call[2] === 'create');
   assert.ok(create.includes('--draft') && create.includes('--prerelease') && create.includes('--verify-tag'));
   const notes = create[create.indexOf('--notes') + 1];
+  assert.ok(notes.startsWith('## Changes\n\nNew sidebar.\n\n## Download Urd'));
   const repo = 'https://github.com/owner/repo';
   const downloads = `${repo}/releases/download/v${version}`;
   assert.ok(notes.includes(`Windows x64 | [Download .zip](${downloads}/${archives[0]}) | \`Start.exe\``));

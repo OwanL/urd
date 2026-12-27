@@ -160,8 +160,9 @@ profile without changing the user PATH.
 Only the final job has release write access. After source tests and all three archive checks
 pass, it publishes the tested files without rebuilding. It doesn't publish a separate VSIX.
 
-The [publisher](../../scripts/publish-release.mjs) generates the download table, launch
-instructions and unsigned-build notice. Download, checksum and README links point to the
+To include release notes, commit `docs/releases/v<version>.md` before tagging. The
+[publisher](../../scripts/publish-release.mjs) puts that file above the generated download
+table, launch instructions and unsigned-build notice. Download, checksum and README links point to the
 release tag, so older releases keep their matching files and setup instructions.
 
 After publishing, update all three direct download links in the

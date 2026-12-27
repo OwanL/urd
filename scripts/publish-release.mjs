@@ -38,11 +38,17 @@ async function releaseDigests(directory, version, revision) {
   return digests;
 }
 
-function releaseNotes({ repo, version, tag, prerelease }) {
+async function releaseNotes({ root, repo, version, tag, prerelease }) {
+  let changes = '';
+  try {
+    changes = (await readFile(join(root, 'docs', 'releases', `${tag}.md`), 'utf8')).trim();
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
   const url = `https://github.com/${repo}`;
   const downloads = `${url}/releases/download/${tag}`;
   const archive = target => `${downloads}/${archiveName(target, version)}`;
-  return `## Download Urd
+  return `${changes ? `${changes}\n\n` : ''}## Download Urd
 
 | Platform | Download | Launch |
 | --- | --- | --- |
@@ -99,11 +105,12 @@ export async function publishRelease(directory, { root = dirname(import.meta.dir
       throw Error(`Release ${tag} already exists; refusing to overwrite it.`);
     const existing = remoteTag(run, root, repo, tag);
     if (existing && existing !== revision) throw Error(`Tag ${tag} does not point to checkout HEAD.`);
+    const notes = await releaseNotes({ root, repo, version, tag, prerelease });
     // Creating the ref is atomic and binds the tag before the draft can be published.
     if (!existing)
       run('gh', ['api', '-X', 'POST', `repos/${repo}/git/refs`, '-f', `ref=refs/tags/${tag}`, '-f', `sha=${revision}`], root);
     run('gh', ['release', 'create', tag, '--repo', repo, '--draft', ...(prerelease ? ['--prerelease'] : []),
-      '--verify-tag', '--title', `Urd ${tag}`, '--notes', releaseNotes({ repo, version, tag, prerelease })], root);
+      '--verify-tag', '--title', `Urd ${tag}`, '--notes', notes], root);
     run('gh', ['release', 'upload', tag, '--repo', repo, ...names.map(name => resolve(directory, name))], root);
     const release = releases(run, root, repo).find(item => item.tag_name === tag);
     if (!release || !release.draft || release.prerelease !== prerelease ||

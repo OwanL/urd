@@ -2,6 +2,7 @@ import type { SessionSnapshot } from "../../sessions/SessionSnapshot.ts";
 import type { TranscriptEntryDescriptor } from "../../sessions/transcript/Messages.ts";
 import { PendingResponseStatus, type ResponseStatusContext } from "../prepass/PrepassRows.tsx";
 import { unanchoredPrepass } from "../prepass/PrepassPresentation.ts";
+import { TailSection } from "./streaming/TranscriptTail.tsx";
 import { ClaimedUserMessage } from "./ClaimedUserMessage.tsx";
 import type { ViewportActivity } from "./viewport/ViewportActivity.ts";
 
@@ -36,24 +37,27 @@ export function PendingTranscript({
     <>
       {pendingInputs.map((input) =>
         input.isClaimed && !placed.has(input.submissionId) ? (
-          <ClaimedUserMessage
-            key={input.submissionId}
-            client={context.client}
-            sessionId={sessionId}
-            input={input}
-            viewport={viewport}
-          />
+          <TailSection key={input.submissionId} name={`user/${input.submissionId}`}>
+            <ClaimedUserMessage
+              client={context.client}
+              sessionId={sessionId}
+              input={input}
+              viewport={viewport}
+            />
+          </TailSection>
         ) : null,
       )}
-      {pendingResponse && unsettledExecutionId && !anchoredResponse && (
-        <PendingResponseStatus
-          header={pendingResponse.header}
-          preparation={unanchoredPrepass(pendingResponse.preparation, entries, historyRevision)}
-          context={context}
-          historyRevision={historyRevision}
-          executionId={unsettledExecutionId}
-        />
-      )}
+      <TailSection name="prepass">
+        {pendingResponse && unsettledExecutionId && !anchoredResponse && (
+          <PendingResponseStatus
+            header={pendingResponse.header}
+            preparation={unanchoredPrepass(pendingResponse.preparation, entries, historyRevision)}
+            context={context}
+            historyRevision={historyRevision}
+            executionId={unsettledExecutionId}
+          />
+        )}
+      </TailSection>
     </>
   );
 }

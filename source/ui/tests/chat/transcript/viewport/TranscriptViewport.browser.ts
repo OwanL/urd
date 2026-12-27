@@ -81,3 +81,34 @@ void test(
     assert.ok((await mounted()) < 301, "returning to tail keeps mounted work bounded");
   },
 );
+
+void test("a claimed message continues its entrance when placed in history", async (t) => {
+  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  await page.goto(await fixture.url());
+  await page.locator('[data-transcript-position-version="300"]').waitFor();
+  await afterPaint(page);
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (this.querySelector(".message-user")) animation.pause();
+      return animation;
+    };
+  });
+  await page.getByText("Send", { exact: true }).click();
+  const before = await page.locator(".message-user").evaluate((bubble) => {
+    const tail = bubble.closest("[data-live-height-tail]")!;
+    const [animation] = tail.getAnimations();
+    if (!animation) throw new Error("Expected a pending entrance");
+    animation.currentTime = 70;
+    return tail.getBoundingClientRect().height;
+  });
+  assert.ok(before > 0);
+  await page.getByText("Acknowledge").click();
+  await page.locator('[data-transcript-position-version="301"]').waitFor();
+  await afterPaint(page);
+  const row = page.locator('[data-transcript-row="row-300"]');
+  const height = await row.evaluate((element) => element.getBoundingClientRect().height);
+  assert.ok(Math.abs(height - before) <= 1, `handoff jumped from ${before} to ${height}`);
+  assert.equal(await page.locator(".message-user").count(), 1);
+});

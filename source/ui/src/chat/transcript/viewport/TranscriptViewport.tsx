@@ -1,4 +1,4 @@
-import type { ComponentChildren, TargetedMouseEvent } from "preact";
+import type { ComponentChildren, RefObject, TargetedMouseEvent } from "preact";
 import {
   useCallback,
   useContext,
@@ -99,6 +99,7 @@ interface TranscriptViewportProps {
   emptyState?: ComponentChildren;
   // Seek/read failures must remain visible while reading away from the durable tail.
   notice?: ComponentChildren;
+  composerInput?: RefObject<HTMLTextAreaElement | null>;
   questions?: UserQuestionsProps;
   children?: ComponentChildren;
   renderPrepass?: RenderPrepass | undefined;
@@ -610,6 +611,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     props.streamingEpoch,
     drafts,
     editing?.draft?.target.entryId,
+    props.renderPrepass,
   );
   const hasCandidate = staging !== null;
   const report = useCallback(
@@ -805,6 +807,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     });
     observer.observe(body);
     observer.observe(viewport);
+    // Measuring a shorter draft can clamp scrollTop before its animated margin
+    // restores the viewport's old height. The field still resized on that frame.
+    if (props.composerInput?.current) observer.observe(props.composerInput.current);
     if (questionTray.current) observer.observe(questionTray.current);
     document.fonts.addEventListener("loadingdone", invalidate);
     return () => {
@@ -820,6 +825,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     measureBottom,
     measureHistory,
     measuredHistory,
+    props.composerInput,
     scroll,
   ]);
 

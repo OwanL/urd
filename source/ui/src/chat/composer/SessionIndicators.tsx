@@ -25,6 +25,7 @@ interface SessionIndicatorsProps {
   promptCache: PromptCacheState;
   compaction?: {
     offerCompact: boolean;
+    reserveCompactWidth?: boolean;
     offerCancel: boolean;
     status: "requesting" | "queued" | "running" | null;
     message: string | null;
@@ -156,7 +157,7 @@ export function SessionIndicators({
                 {context.value}
                 {compactStatus && <span class="session-context-status">{compactStatus}</span>}
               </span>
-              {showCompactionAction && (
+              {(showCompactionAction || compaction?.reserveCompactWidth) && (
                 <span class="session-context-action" aria-hidden="true">
                   {actionLabel}
                 </span>

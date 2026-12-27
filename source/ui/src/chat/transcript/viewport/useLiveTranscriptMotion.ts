@@ -9,6 +9,7 @@ import {
   type StreamingTextTarget,
 } from "../streaming/StreamingTextReveal.ts";
 import type { TranscriptItem } from "./TranscriptLayout.ts";
+import type { RenderPrepass } from "./RenderPrepass.ts";
 import type { ViewportActivity } from "./ViewportActivity.ts";
 
 interface RevealSurface {
@@ -37,6 +38,7 @@ export function useLiveTranscriptMotion(
   epoch: string | undefined,
   drafts: readonly ToolDraft[] | undefined,
   editedEntry: string | undefined,
+  renderPrepass: RenderPrepass | undefined,
 ) {
   const reveal = useRef<StreamingTextReveal | null>(null);
   const height = useRef<LiveTranscriptHeight | null>(null);
@@ -109,7 +111,7 @@ export function useLiveTranscriptMotion(
       }
     }
     (reveal.current ??= new StreamingTextReveal()).update(scrollport, targets, previous !== null);
-  }, [surface, scrollport, applied, epoch, drafts, editedEntry]);
+  }, [surface, scrollport, applied, epoch, drafts, editedEntry, renderPrepass]);
 
   useLayoutEffect(
     () => () => {
@@ -174,12 +176,23 @@ function heightTargets(
       previous !== null &&
       (entryOrder > previous.lastOrder ||
         (entryOrder === openProse && previousProse?.has(block.id) === false));
-    add(row, tool ? `tool/${entry.entry.entryId}` : `block/${block.id}`, enter);
+    // A claimed submission becomes the first block of its durable user entry.
+    const user = item.first && entry.entry.kind === "user";
+    const key = user
+      ? `tail/user/${entry.entry.entryId}`
+      : tool
+        ? `tool/${entry.entry.entryId}`
+        : `block/${block.id}`;
+    add(row, key, enter);
   }
   for (const row of root.querySelectorAll<HTMLElement>("[data-streaming-draft]"))
     add(row, `tool/${row.dataset.streamingDraft!}`, true);
   for (const tail of root.querySelectorAll<HTMLElement>("[data-live-height-tail]"))
-    add(tail, `tail/${tail.dataset.liveHeightTail}`, false);
+    add(
+      tail,
+      `tail/${tail.dataset.liveHeightTail}`,
+      tail.dataset.liveHeightTail!.startsWith("user/"),
+    );
   return targets;
 }
 

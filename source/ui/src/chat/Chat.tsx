@@ -271,18 +271,34 @@ export function Chat({
     }),
     [client, sessionId, models.options, hasNotice, disclosure, chooseModels],
   );
-  const state = deriveChatStatus(
-    chat,
-    indicatorSnapshot,
-    operations,
-    snapshot !== null,
-    canPersist,
-    pendingInputRemoval || compactionAwaitingSnapshot(indicatorSnapshot, compaction),
-    defaultSelection,
-    models.availableProviderIds,
-    queue.list?.entries[0]?.submission.llmSelection,
-  );
-  const { selection, selectionLocked, contextSelection, run } = state;
+  const statusFor = (source: SessionSnapshot | null) =>
+    deriveChatStatus(
+      chat,
+      source,
+      operations,
+      snapshot !== null,
+      canPersist,
+      pendingInputRemoval || compactionAwaitingSnapshot(source, compaction),
+      defaultSelection,
+      models.availableProviderIds,
+      queue.list?.entries[0]?.submission.llmSelection,
+    );
+  const state = statusFor(indicatorSnapshot);
+  const { selection, selectionLocked, run } = state;
+  // On a tab revisit, paint the cached board's labels with its messages. Only
+  // confirmed or held facts above can unlock actions or drive session reads.
+  const cached =
+    active &&
+    live.sessionFacts === "unconfirmed" &&
+    !live.error &&
+    !live.projection &&
+    publication?.snapshot?.sessionId === sessionId
+      ? publication
+      : null;
+  const display = facts ?? cached;
+  const displaySnapshot = display?.snapshot ?? null;
+  const labels = displaySnapshot === indicatorSnapshot ? state : statusFor(displaySnapshot);
+  const { contextSelection } = labels;
   const usageBusy = run.active || chat.pending?.status === "sending";
   const usageRefresh = `${refresh}:${usageBusy ? "" : (notice ?? "")}`;
   const promptCache = usePromptCache(
@@ -367,7 +383,7 @@ export function Chat({
   const queueMode = queueModeWithoutStart || Boolean(queueStart);
   const executionPaused = run.status === "paused";
   const composerSelection =
-    state.selectedProviderUnavailable && !executionPaused ? null : selection;
+    labels.selectedProviderUnavailable && labels.run.status !== "paused" ? null : labels.selection;
   const activeWork = watching && (run.status === "running" || run.status === "compacting");
   // A new reading anchor changes the watch, not the confirmed execution.
   const activity = activeWork ? runActivity(confirmed) : null;
@@ -488,9 +504,9 @@ export function Chat({
       composerModelPresentation(
         composerSelection,
         models.options,
-        !state.selectedProviderUnavailable,
+        !labels.selectedProviderUnavailable,
       ),
-    [composerSelection, models.options, state.selectedProviderUnavailable],
+    [composerSelection, models.options, labels.selectedProviderUnavailable],
   );
   const error = chat.error || stop?.error || startInterrupt?.error;
   const canEdit = Boolean(snapshot && canChangeHistory && !compacting);
@@ -520,19 +536,21 @@ export function Chat({
     if (!selectionLocked) selectModel(sessionId, next);
   }
 
-  const renderPrepass: RenderPrepass | undefined =
-    indicatorSnapshot &&
-    (indicatorSnapshot.pendingResponse ||
-      indicatorSnapshot.pendingInputs.some((input) => input.isClaimed))
-      ? (entries, viewport) => (
-          <PendingTranscript
-            snapshot={indicatorSnapshot}
-            entries={entries}
-            viewport={viewport}
-            context={statusContext}
-          />
-        )
-      : undefined;
+  const renderPrepass = useMemo<RenderPrepass | undefined>(() => {
+    if (
+      !indicatorSnapshot?.pendingResponse &&
+      !indicatorSnapshot?.pendingInputs.some((input) => input.isClaimed)
+    )
+      return undefined;
+    return (entries, viewport) => (
+      <PendingTranscript
+        snapshot={indicatorSnapshot}
+        entries={entries}
+        viewport={viewport}
+        context={statusContext}
+      />
+    );
+  }, [indicatorSnapshot, statusContext]);
   const renderEmptyState = () =>
     (showWorkingDirectory || workingDirectoryLocked) && snapshot ? (
       <EmptyChatOverview
@@ -659,6 +677,7 @@ export function Chat({
             responseStatusContext={statusContext}
             emptyState={renderEmptyState()}
             renderPrepass={renderPrepass}
+            composerInput={composerInput}
             questions={{
               client,
               sessionId,
@@ -712,13 +731,14 @@ export function Chat({
         indicators={
           <SessionIndicators
             contextUsage={
-              sameContextModel(contextSelection, indicatorSnapshot?.latestLlmSelection ?? null)
-                ? (indicatorSnapshot?.contextUsage ?? null)
+              sameContextModel(contextSelection, displaySnapshot?.latestLlmSelection ?? null)
+                ? (displaySnapshot?.contextUsage ?? null)
                 : null
             }
             contextWindow={contextSelection?.contextWindow ?? null}
             compaction={{
               offerCompact,
+              reserveCompactWidth: cached?.snapshot?.canCompact === true,
               offerCancel,
               status: currentCompactionStatus,
               message: compaction && "message" in compaction ? compaction.message : null,
@@ -736,7 +756,7 @@ export function Chat({
                     }
                   : undefined,
             }}
-            workingTime={indicatorSnapshot?.workingTime ?? null}
+            workingTime={displaySnapshot?.workingTime ?? null}
             agentTimeClient={client}
             active={watching}
             fenced={indicatorSnapshot?.admissionFenced ?? true}
@@ -744,7 +764,7 @@ export function Chat({
             usageActive={active && visible}
             usageBusy={usageBusy}
             usageRefresh={usageRefresh}
-            pushedUsage={facts?.metrics ?? null}
+            pushedUsage={display?.metrics ?? null}
             promptCache={promptCache}
           />
         }

@@ -15,8 +15,8 @@ export function TailSection({
   name,
   children,
 }: {
-  name: "prepass" | "status";
-  children: ComponentChildren;
+  name: "prepass" | "status" | `user/${string}`;
+  children?: ComponentChildren;
 }) {
   return (
     <div data-live-height-tail={name} style={{ display: "flow-root" }}>
@@ -88,7 +88,7 @@ export const TranscriptTail = memo(function TranscriptTail({
           </ToolDraftRow>
         );
       })}
-      <TailSection name="prepass">{renderPrepass?.(rows, viewport)}</TailSection>
+      {renderPrepass?.(rows, viewport) ?? <TailSection name="prepass" />}
     </>
   );
   return window.state.entryCount === 0 && !window.hasBefore && !window.hasAfter && emptyState ? (

@@ -20,29 +20,6 @@
   <sub>Demo showing how Urd turns 500 survey responses into a graph on a slide.</sub>
 </p>
 
-<table>
-  <tr>
-    <th width="33%">Steer parallel work</th>
-    <th width="33%">Share the browser</th>
-    <th width="33%">Track time and cost</th>
-  </tr>
-  <tr>
-    <td valign="top">
-      <!-- Demo: hover a busy tab to show the agent tree, then ask the waiting main agent a question. -->
-      Hover over a busy tab to see active agents. Ask a follow-up while they work.
-    </td>
-    <td valign="top">
-      <!-- Demo: fill a saved login, switch chats, return to a sign-in question and dock the browser. -->
-      Dock the live page beside your chat, sign in and hand it back to the agent.
-    </td>
-    <td valign="top">
-      <!-- Demo: hover over active tasks, subagents, context, working time and provider costs. -->
-      Check context and working time. Hover over a provider for
-      <a href="docs/features/usage.md">estimated API costs</a> by model.
-    </td>
-  </tr>
-</table>
-
 Urd is a local-first workspace for software development. Ask it to reproduce a bug in the
 browser, trace it through your code and test a fix. Like [Pi](https://pi.dev/), Urd lets
 you teach the agent new workflows with [skills](docs/architecture/context.md#starting-context).

@@ -19,7 +19,7 @@
 <p align="center">
   <img src="docs/demos/survey-to-slide.gif" width="100%" alt="Urd charts the five most requested features and pairs the chart with a survey quote on slide 6.">
   <br>
-  <sub>Edited demo with sample data and automated inputs. Google sign-in is simulated.</sub>
+  <sub>Sample data · Simulated Google sign-in</sub>
 </p>
 
 <table>

@@ -14,12 +14,10 @@
   <strong><a href="https://github.com/OwanL/urd/releases/download/v0.1.0-preview.7/Urd-osx-arm64-0.1.0-preview.7.tar.gz" title="Download Urd for macOS on Apple silicon (.tar.gz)">macOS</a></strong>
 </p>
 
-<p align="center">Urd groups 500 survey responses in Google Sheets, asks for approval, then adds a chart to Google Slides.</p>
-
 <p align="center">
-  <img src="docs/demos/survey-to-slide.gif" width="100%" alt="Urd charts the five most requested features and pairs the chart with a survey quote on slide 6.">
+  <img src="docs/demos/survey-to-slide.gif" width="100%" alt="Urd creates a slide summarizing the most requested features. Google sign-in is simulated." title="Edited demo with sample data and automated inputs. Google sign-in is simulated.">
   <br>
-  <sub>Sample data · Simulated Google sign-in</sub>
+  <sub>Demo showing how Urd turns 500 survey responses into one slide.</sub>
 </p>
 
 <table>

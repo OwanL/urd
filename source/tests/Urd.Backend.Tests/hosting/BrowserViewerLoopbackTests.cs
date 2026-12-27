@@ -138,6 +138,7 @@ public sealed class BrowserViewerLoopbackTests {
     await using WebApplication app = builder.Build();
     app.Use(next => new LocalBrowserGate(next, () => origin).InvokeAsync);
     app.UseWebSockets();
+    app.MapGet("/export", () => Results.File("data"u8.ToArray(), "text/csv", "export.csv"));
     app.MapGet("/fixture", () => Results.Content("""
       <!doctype html><meta charset="utf-8">
       <style>
@@ -220,7 +221,7 @@ public sealed class BrowserViewerLoopbackTests {
     var streamedFrames = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(8) { FullMode = BoundedChannelFullMode.DropOldest });
     var copies = Channel.CreateBounded<JsonElement>(1);
     Task readingFrames = ReadViewerAsync();
-    foreach ((int width, int height) in new[] { (600, 320), (1400, 900), (360, 650) }) {
+    foreach ((int width, int height) in new[] { (600, 320), (1400, 900), (1280, 1362), (360, 650) }) {
       await SendAsync($"{{\"type\":\"resize\",\"width\":{width},\"height\":{height}}}");
       await page.WaitForFunctionAsync($"innerWidth === {width} && innerHeight === {height}", null, new() { Timeout = 10000 });
       int[] bounds = await page.EvaluateAsync<int[]>("""() => [innerWidth, innerHeight, document.querySelector('#content').getBoundingClientRect().width, document.querySelector('#content').getBoundingClientRect().height]""");
@@ -235,6 +236,14 @@ public sealed class BrowserViewerLoopbackTests {
       int x = width - 160;
       await MoveTargetAsync(x, y, "red");
       await ExpectFrameAsync(width, height, x, y, SKColors.Red);
+      if (height == 1362) {
+        // A download popup returns focus to the docked page with a shorter native
+        // surface but unchanged layout. Only the control below the crop changes next.
+        IDownload download = await page.RunAndWaitForDownloadAsync(
+            () => page.EvaluateAsync("void window.open('/export', '_blank')"));
+        Assert.Null(await download.FailureAsync());
+        Assert.Equal(new[] { width, height }, await page.EvaluateAsync<int[]>("[innerWidth, innerHeight]"));
+      }
       x = width - 59;
       await MoveTargetAsync(x, y, "blue");
       await ExpectFrameAsync(width, height, x, y, SKColors.Blue);
@@ -332,10 +341,13 @@ public sealed class BrowserViewerLoopbackTests {
           while (streamedFrames.Reader.TryRead(out byte[]? received)) {
             var dimensions = ReadJpegDimensions(received);
             observedDimensions.Add(dimensions);
-            if (dimensions != (width, height))
+            if (color is not { } expected) {
+              if (dimensions == (width, height))
+                return;
               continue;
-            if (color is not { } expected)
-              return;
+            }
+            // After resize has settled, even a single cropped frame can move the click target.
+            Assert.Equal((width, height), dimensions);
             using SKBitmap bitmap = SKBitmap.Decode(received);
             if (PixelMatches(bitmap.GetPixel(x, y), expected))
               return;

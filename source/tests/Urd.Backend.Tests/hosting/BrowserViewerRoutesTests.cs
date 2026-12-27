@@ -185,8 +185,11 @@ public sealed class BrowserViewerRoutesTests {
       if (command == "Page.startScreencast") started.TrySetResult();
       return Task.FromResult<JsonElement?>(null);
     });
-    IBrowserContext context = Proxy<IBrowserContext>((method, _) => method.Name == "NewCDPSessionAsync"
-        ? Task.FromResult(devTools) : throw new NotSupportedException(method.Name));
+    IBrowserContext context = Proxy<IBrowserContext>((method, _) => method.Name switch {
+      "NewCDPSessionAsync" => Task.FromResult(devTools),
+      "add_PageClose" or "remove_PageClose" => null,
+      _ => throw new NotSupportedException(method.Name)
+    });
     IMouse mouse = Proxy<IMouse>(RecordInput);
     IKeyboard keyboard = Proxy<IKeyboard>(RecordInput);
     IPage page = Proxy<IPage>((method, args) => method.Name switch {

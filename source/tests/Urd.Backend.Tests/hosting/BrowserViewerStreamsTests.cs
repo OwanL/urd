@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Playwright;
+using SkiaSharp;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Tools;
 using Urd.Server;
@@ -394,6 +395,110 @@ public sealed class BrowserViewerStreamsTests {
       stalled.TrySetResult();
       await CancelAndDrainAsync(end, firstWatch, secondWatch);
     }
+  }
+
+  [Fact]
+  public async Task CroppedFramesAreAcknowledgedButNotSharedAndResizeWaitsForRepair() {
+    static string Jpeg(int height) {
+      using var bitmap = new SKBitmap(1280, height);
+      using var image = SKImage.FromBitmap(bitmap);
+      using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, 70);
+      return Convert.ToBase64String(encoded.AsSpan());
+    }
+    string cropped = Jpeg(713);
+    await using var browser = new ViewerPage { Viewport = new() { Width = 1280, Height = 1362 } };
+    var repair = Signal();
+    using var first = new ViewerSocket();
+    using var second = new ViewerSocket();
+    using var end = new CancellationTokenSource(TestTimeout);
+    Task firstWatch = browser.WatchAsync(first, end.Token);
+    Task secondWatch = Task.CompletedTask;
+    try {
+      await browser.ExpectAsync("Emulation.setVisibleSize:1280x1362");
+      await browser.ExpectAsync("Page.startScreencast");
+      browser.EmitFrame(1, Jpeg(1362), height: 1362);
+      await browser.ExpectAsync("Page.screencastFrameAck");
+      byte[] full = await first.Frames.Reader.ReadAsync(end.Token);
+      browser.OnCdp = command => command == "Emulation.setVisibleSize:1280x1362" ? repair.Task : Task.CompletedTask;
+      browser.EmitFrame(1, cropped, height: 713);
+      await browser.ExpectAsync("Page.screencastFrameAck");
+      await browser.ExpectAsync("Emulation.setVisibleSize:1280x1362");
+      browser.EmitFrame(1, cropped, height: 713);
+      await browser.ExpectAsync("Page.screencastFrameAck");
+      // Chromium can update the metadata a frame before the bitmap catches up.
+      browser.EmitFrame(1, cropped, height: 1362);
+      await browser.ExpectAsync("Page.screencastFrameAck");
+      secondWatch = browser.WatchAsync(second, end.Token);
+      Assert.Equal(full, await second.Frames.Reader.ReadAsync(end.Token));
+      Assert.False(first.Frames.Reader.TryRead(out _));
+      second.SendText("""{"type":"resize","width":640,"height":480}""");
+      await second.DrainReceivedAsync();
+      await browser.ExpectNoCommandAsync();
+      repair.TrySetResult();
+      await browser.ExpectResizeAsync("640x480");
+    } finally {
+      repair.TrySetResult();
+      await CancelAndDrainAsync(end, firstWatch, secondWatch);
+    }
+  }
+
+  [Fact]
+  public async Task ClosingAnotherTabRepairsAQuietSurfaceAfterResizeAndBeforeRestore() {
+    await using var browser = new ViewerPage { Viewport = new() { Width = 1280, Height = 800 } };
+    var resize = Signal();
+    var repair = Signal();
+    var followUp = Signal();
+    browser.OnInput = command => command == "640x480" ? resize.Task : Task.CompletedTask;
+    browser.OnCdp = command => command == "Emulation.setVisibleSize:640x480" ? repair.Task : Task.CompletedTask;
+    using var socket = new ViewerSocket();
+    using var end = new CancellationTokenSource(TestTimeout);
+    Task watching = browser.WatchAsync(socket, end.Token);
+    try {
+      await browser.ExpectAsync("Emulation.setVisibleSize:1280x800");
+      await browser.ExpectAsync("Page.startScreencast");
+      socket.SendText("""{"type":"resize","width":640,"height":480}""");
+      await browser.ExpectAsync("640x480");
+      browser.CloseOtherTab();
+      await browser.ExpectNoCommandAsync();
+      browser.Viewport = new() { Width = 640, Height = 480 };
+      resize.TrySetResult();
+      await browser.ExpectAsync("Page.stopScreencast");
+      await browser.ExpectAsync("Page.startScreencast");
+      await browser.ExpectAsync("Emulation.setVisibleSize:640x480");
+      browser.OnCdp = command => command == "Emulation.setVisibleSize:640x480" ? followUp.Task : Task.CompletedTask;
+      browser.CloseOtherTab();
+      browser.CloseOtherTab();
+      await browser.ExpectNoCommandAsync();
+      repair.TrySetResult();
+      await browser.ExpectAsync("Emulation.setVisibleSize:640x480");
+      socket.CloseFromClient();
+      await watching.WaitAsync(TestTimeout);
+      await browser.ExpectAsync("Page.stopScreencast");
+      await browser.ExpectNoCommandAsync();
+      followUp.TrySetResult();
+      await browser.ExpectAsync("DetachAsync");
+      await browser.ExpectAsync("1280x800");
+    } finally {
+      resize.TrySetResult();
+      repair.TrySetResult();
+      followUp.TrySetResult();
+      await CancelAndDrainAsync(end, watching);
+    }
+  }
+
+  [Fact]
+  public async Task ClosingTheViewedTabReleasesBothSubscriptions() {
+    await using var browser = new ViewerPage();
+    using var socket = new ViewerSocket();
+    using var end = new CancellationTokenSource(TestTimeout);
+    Task watching = browser.WatchAsync(socket, end.Token);
+    await browser.ExpectAsync("Page.startScreencast");
+    browser.CloseViewedTab();
+    await socket.ServerClosing.Task.WaitAsync(TestTimeout);
+    socket.CloseFromClient();
+    await watching.WaitAsync(TestTimeout);
+    Assert.Equal(WebSocketCloseStatus.NormalClosure, socket.CloseStatus);
+    await WaitUntilAsync(() => !browser.HasSubscriptions);
   }
 
   [Fact]
@@ -786,7 +891,9 @@ public sealed class BrowserViewerStreamsTests {
     private readonly Channel<string> commands = Channel.CreateUnbounded<string>();
     private readonly List<EventHandler<IDialog>> dialogHandlers = [];
     private event EventHandler<JsonElement?>? FrameReceived;
+    private event EventHandler<IPage>? PageClosed;
     private int sessionCount;
+    private bool closed;
     private readonly bool recordScreenshots;
 
     public ViewerPage(bool recordScreenshots = false, TimeProvider? clock = null, ListenForBrowserAudio? listen = null) {
@@ -807,19 +914,26 @@ public sealed class BrowserViewerStreamsTests {
         "DetachAsync" => RecordCdp("DetachAsync"),
         _ => throw new NotSupportedException(method.Name)
       });
-      IBrowserContext context = Proxy<IBrowserContext>((method, _) => {
-        if (method.Name != "NewCDPSessionAsync")
+      IBrowserContext context = Proxy<IBrowserContext>((method, args) => {
+        if (method.Name == "NewCDPSessionAsync") {
+          Interlocked.Increment(ref sessionCount);
+          return Task.FromResult(devTools);
+        }
+        if (method.Name == "add_PageClose")
+          PageClosed += (EventHandler<IPage>)args[0]!;
+        else if (method.Name == "remove_PageClose")
+          PageClosed -= (EventHandler<IPage>)args[0]!;
+        else
           throw new NotSupportedException(method.Name);
-        Interlocked.Increment(ref sessionCount);
-        return Task.FromResult(devTools);
+        return null;
       });
       IMouse mouse = Proxy<IMouse>((method, args) => method.Name is "MoveAsync" or "WheelAsync"
           ? RecordInput(string.Create(CultureInfo.InvariantCulture, $"{method.Name}:{args[0]},{args[1]}"))
           : RecordInput(method.Name));
       IKeyboard keyboard = Proxy<IKeyboard>((method, args) => RecordInput(method.Name, args[0]));
       IPage page = Proxy<IPage>((method, args) => method.Name switch {
-        "get_IsClosed" => false,
-        "get_ViewportSize" => null,
+        "get_IsClosed" => closed,
+        "get_ViewportSize" => Viewport,
         "get_Context" => context,
         "get_Mouse" => mouse,
         "get_Keyboard" => keyboard,
@@ -842,8 +956,17 @@ public sealed class BrowserViewerStreamsTests {
     public string? ScreenshotData { get; set; }
     public Func<string, Task> OnInput { get; set; } = _ => Task.CompletedTask;
     public Func<string, Task> OnCdp { get; set; } = _ => Task.CompletedTask;
-    public void EmitFrame(int sessionId, string? data = null) =>
-        FrameReceived?.Invoke(this, JsonSerializer.SerializeToElement(new { sessionId, data }));
+    public PageViewportSizeResult? Viewport { get; set; }
+    public bool HasSubscriptions => PageClosed is not null || FrameReceived is not null;
+    public void CloseViewedTab() {
+      closed = true;
+      PageClosed?.Invoke(this, registered.Page);
+    }
+    public void CloseOtherTab() => PageClosed?.Invoke(this, Proxy<IPage>((method, _) => throw new NotSupportedException(method.Name)));
+    public void EmitFrame(int sessionId, string? data = null, int? height = null) =>
+        FrameReceived?.Invoke(this, JsonSerializer.SerializeToElement(new {
+          sessionId, data, metadata = new { deviceWidth = 1280, deviceHeight = height }
+        }));
     public Task WatchAsync(WebSocket socket, CancellationToken cancellation) =>
         streams.RunAsync(Host, registered.OwnerId, registered, socket, cancellation);
 
@@ -886,6 +1009,8 @@ public sealed class BrowserViewerStreamsTests {
     private async Task<JsonElement?> RecordCdp(string command, Dictionary<string, object>? arguments = null) {
       // Tests can change the handler as soon as they observe a command.
       Func<string, Task> handleCommand = OnCdp;
+      if (command == "Emulation.setVisibleSize" && arguments is not null)
+        command = $"{command}:{arguments["width"]}x{arguments["height"]}";
       if (command == "Input.dispatchMouseEvent" && arguments is not null)
         command = string.Create(CultureInfo.InvariantCulture, $"{arguments["type"]}:{arguments["x"]}");
       // The initial screenshot races with input and teardown; only the frame tests assert it.

@@ -104,6 +104,7 @@ internal sealed class PersistentContext : IAsyncDisposable {
             : ["--disable-blink-features=AutomationControlled"],
         UserAgent = userAgent,
         ViewportSize = new ViewportSize { Width = 1280, Height = 800 },
+        DeviceScaleFactor = 1, // Viewer frames and pointer coordinates use CSS pixels.
         AcceptDownloads = true,
         Timeout = LaunchTimeoutMilliseconds
       }));

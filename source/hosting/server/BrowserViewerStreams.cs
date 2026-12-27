@@ -4,6 +4,7 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Playwright;
+using SkiaSharp;
 using Urd.Core.Tools;
 using InputKind = Urd.Server.BrowserViewerInputKind;
 
@@ -155,10 +156,17 @@ internal sealed class BrowserViewerStreams {
   // Caller holds the gate. Subscribe before checking again so a concurrent close isn't lost.
   private PageStream? CreateStream(BrowserPage<IPage> page, PageInput input) {
     var stream = new PageStream(page, input);
-    stream.CloseHandler = (_, _) => OnPageClosed(stream);
-    page.Page.Close += stream.CloseHandler;
+    // Closing a popup can crop the exposed tab. Damage below the crop may
+    // never generate a screencast frame, so don't wait for one to recover.
+    stream.CloseHandler = (_, closed) => {
+      if (closed == page.Page)
+        OnPageClosed(stream);
+      else
+        RequestAlignment(stream, tabClosed: true);
+    };
+    page.Page.Context.PageClose += stream.CloseHandler;
     if (page.Page.IsClosed) {
-      page.Page.Close -= stream.CloseHandler;
+      page.Page.Context.PageClose -= stream.CloseHandler;
       return null;
     }
     streams.Add(page.Id, stream);
@@ -179,12 +187,7 @@ internal sealed class BrowserViewerStreams {
       IPage page = stream.Page.Page;
       devTools ??= await page.Context.NewCDPSessionAsync(page);
       ICDPSession frames = devTools;
-      // A headless tab can have a smaller compositor surface than its layout viewport.
-      // Align capture on this target only, before subscribing; never resize the page to the viewer.
-      if (page.ViewportSize is { } viewport)
-        await frames.SendAsync("Emulation.setVisibleSize", new Dictionary<string, object> {
-          ["width"] = viewport.Width, ["height"] = viewport.Height
-        }).WaitAsync(PlaywrightTimeout);
+      await AlignSurfaceAsync(page, frames).WaitAsync(PlaywrightTimeout);
       ICDPSessionEvent frameEvent = devTools.Event("Page.screencastFrame");
       EventHandler<JsonElement?> handler = (_, frame) => OnFrame(stream, frames, frame);
       frameEvent.OnEvent += handler;
@@ -204,6 +207,45 @@ internal sealed class BrowserViewerStreams {
     if (devTools is not null)
       await TryCdpAsync(devTools.DetachAsync);
     return null;
+  }
+
+  // Chromium tabs share a native window, but each has its own Playwright layout.
+  // Repair only this target's capture surface, never the window or the layout itself.
+  private static Task AlignSurfaceAsync(IPage page, ICDPSession devTools) =>
+      page.ViewportSize is { } viewport
+          ? devTools.SendAsync("Emulation.setVisibleSize", new Dictionary<string, object> {
+              ["width"] = viewport.Width, ["height"] = viewport.Height
+            })
+          : Task.CompletedTask;
+
+  private void RequestAlignment(PageStream stream, bool tabClosed = false) {
+    lock (gate) {
+      if (stream.Closed || stream.Retiring is not null || stream.AlignmentQueued)
+        return;
+      // A burst of cropped frames needs one repair. A tab closing after the
+      // command was issued can undo it, so queue at most one follow-up.
+      if (!tabClosed && !stream.Aligning.IsCompleted)
+        return;
+      stream.AlignmentQueued = true;
+      stream.Aligning = RealignAsync(stream, stream.Aligning);
+      ObserveFailure(stream.Aligning);
+    }
+  }
+
+  private async Task RealignAsync(PageStream stream, Task previous) {
+    await Task.Yield();
+    await previous.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    if (await stream.Starting is not { } devTools)
+      return;
+    // Sample the latest layout after an issued resize. The next resize and teardown
+    // both wait for the actual CDP command so stale dimensions can't land later.
+    await stream.LastResize.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    lock (gate) {
+      stream.AlignmentQueued = false;
+      if (stream.Closed || stream.Retiring is not null)
+        return;
+    }
+    await QuietlyAsync(() => AlignSurfaceAsync(stream.Page.Page, devTools));
   }
 
   private static Task<JsonElement?> StartScreencastAsync(ICDPSession devTools) =>
@@ -231,7 +273,12 @@ internal sealed class BrowserViewerStreams {
       }
       ObserveFailure(AckFrameAsync(stream.Input, devTools, sessionId));
     }
-    if (DecodeFrame(payload) is not { } jpeg)
+    PageViewportSizeResult? viewport = stream.Page.Page.ViewportSize;
+    if (viewport is not null && SurfaceChanged(payload, viewport)) {
+      RequestAlignment(stream);
+      return;
+    }
+    if (DecodeFrame(payload) is not { } jpeg || IsStaleFrame(jpeg, viewport))
       return;
     lock (gate) {
       if (stream.Closed || stream.Retiring is not null)
@@ -241,6 +288,25 @@ internal sealed class BrowserViewerStreams {
       foreach (Viewer viewer in stream.Viewers)
         viewer.PublishFrame(jpeg);
     }
+  }
+
+  private static bool SurfaceChanged(JsonElement frame, PageViewportSizeResult viewport) {
+    if (!frame.TryGetProperty("metadata", out JsonElement metadata) || metadata.ValueKind != JsonValueKind.Object)
+      return false;
+    return Mismatch("deviceWidth", viewport.Width) || Mismatch("deviceHeight", viewport.Height);
+
+    bool Mismatch(string name, int expected) =>
+        metadata.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number
+        && value.TryGetDouble(out double size) && size > 0 && Math.Abs(size - expected) >= 0.5;
+  }
+
+  // Metadata can already reflect the repair while the JPEG still shows the old
+  // surface. At device scale 1, frames within the capture limit aren't scaled.
+  private static bool IsStaleFrame(byte[] jpeg, PageViewportSizeResult? viewport) {
+    if (viewport is null || viewport.Width > FrameBound || viewport.Height > FrameBound)
+      return false;
+    SKImageInfo size = SKBitmap.DecodeBounds(jpeg.AsSpan());
+    return size.Width > 0 && (size.Width != viewport.Width || size.Height != viewport.Height);
   }
 
   // Chromium streams screencast frames only on compositor damage, so a page that stays
@@ -270,6 +336,10 @@ internal sealed class BrowserViewerStreams {
     }
     if (screenshot is not { } response || DecodeFrame(response) is not { } jpeg)
       return;
+    if (IsStaleFrame(jpeg, stream.Page.Page.ViewportSize)) {
+      RequestAlignment(stream);
+      return;
+    }
     lock (gate) {
       // A compositor frame or retirement during the screenshot wins; never publish over it.
       if (stream.Closed || stream.Retiring is not null || stream.Latest is not null || IsInputBlocked(stream.Input))
@@ -318,7 +388,8 @@ internal sealed class BrowserViewerStreams {
     TaskCompletionSource retiring;
     lock (gate) {
       stream.Viewers.Remove(viewer);
-      if (stream.Viewers.Count > 0 || stream.Closed)
+      // Even a closed page needs to unsubscribe after any in-flight startup.
+      if (stream.Viewers.Count > 0)
         return;
       stream.Latest = null;
       retiring = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -339,6 +410,7 @@ internal sealed class BrowserViewerStreams {
       // A viewport change still applying must finish before admitting another generation
       // or restoring the viewport. Don't wait for unrelated input, which may open a modal.
       await stream.LastResize.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+      await stream.Aligning.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
       if (devTools is not null && !stream.Page.Page.IsClosed)
         await DetachOrParkAsync(stream.Input, devTools, stopped);
     } finally {
@@ -429,7 +501,7 @@ internal sealed class BrowserViewerStreams {
     if (streams.GetValueOrDefault(stream.Page.Id) != stream)
       return false;
     streams.Remove(stream.Page.Id);
-    stream.Page.Page.Close -= stream.CloseHandler;
+    stream.Page.Page.Context.PageClose -= stream.CloseHandler;
     stream.FirstFrameEnd?.Cancel();
     return true;
   }
@@ -555,7 +627,9 @@ internal sealed class BrowserViewerStreams {
           if (stream.Closed || interaction.PendingDialog is not null || dialog != stream.Input.DialogOpened)
             return null;
           command = stream.Input.Command;
-          if (command.IsCompleted && stream.Input.Pointer is { Abandoned: true } abandoned) {
+          if (input.Kind == InputKind.Resize && !stream.Aligning.IsCompleted) {
+            command = stream.Aligning;
+          } else if (command.IsCompleted && stream.Input.Pointer is { Abandoned: true } abandoned) {
             command = BeginCancelPointer(stream.Input, abandoned);
           } else if (command.IsCompleted) {
             issued = RunInputAsync(stream, viewer, input, dialog, cancellation);
@@ -837,6 +911,8 @@ internal sealed class BrowserViewerStreams {
     public EventHandler<IPage>? CloseHandler { get; set; }
     public Action? UnsubscribeFrames { get; set; }
     public Task LastResize { get; set; } = Task.CompletedTask;
+    public Task Aligning { get; set; } = Task.CompletedTask;
+    public bool AlignmentQueued { get; set; }
     public Task<bool> Restarting { get; set; } = Task.FromResult(true);
     public bool RestartFailed { get; set; }
     public Task<ICDPSession?> Starting { get; set; } = null!;

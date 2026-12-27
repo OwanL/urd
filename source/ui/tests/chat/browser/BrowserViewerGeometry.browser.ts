@@ -160,7 +160,7 @@ async function assertCanvasFits(page: Page) {
     Math.abs(canvas.width / canvas.height - 1280 / 720) < 0.02,
     "canvas preserves frame aspect ratio",
   );
-  const scale = Math.min(1, surface.width / 1280, surface.height / 720);
+  const scale = Math.min(1.2, surface.width / 1280, surface.height / 720);
   assert.ok(
     Math.abs(canvas.width - 1280 * scale) < 1 && Math.abs(canvas.height - 720 * scale) < 1,
     "canvas uses available surface",
@@ -308,6 +308,13 @@ void test("a temporary workspace constraint does not replace the chosen split", 
   await page.setViewportSize({ width: 1200, height: 800 });
   await afterPaint(page);
   sameRect(await rect(page, ".browser-viewer-panel"), preferred);
+});
+
+void test("a maximized viewer can enlarge the page to 120% without stretching it", async () => {
+  const page = await openViewer(1920, 1080);
+  await page.getByRole("button", { name: "Maximize viewer" }).click();
+  await mode(page, "maximized");
+  await assertCanvasFits(page);
 });
 
 void test("restore returns to the dock and split used before maximizing", async () => {

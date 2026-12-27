@@ -5,7 +5,7 @@ import { BrowserPageStream } from "./BrowserPageStream.ts";
 import type { BrowserPageStreamState } from "./BrowserPageStream.ts";
 import { copyWithGesture, useBrowserPageCopy } from "./useBrowserPageCopy.ts";
 import { frameScale, mapPoint, useBrowserPagePointer } from "./useBrowserPagePointer.ts";
-import { viewerViewport } from "./viewerViewport.ts";
+import { viewerViewport, viewerZoom } from "./viewerViewport.ts";
 
 interface BrowserPageViewProps {
   sessionId: string;
@@ -352,6 +352,7 @@ export function BrowserPageView({
         <canvas
           ref={frame}
           class="browser-page-frame"
+          style={{ zoom: viewerZoom }}
           width={1}
           height={1}
           aria-hidden="true"

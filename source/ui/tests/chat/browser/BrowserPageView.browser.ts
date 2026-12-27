@@ -20,8 +20,7 @@ before(async () => {
   await page.locator("canvas").evaluate((canvas: HTMLCanvasElement) => {
     canvas.width = 200;
     canvas.height = 100;
-    canvas.style.width = "100px";
-    canvas.style.height = "50px";
+    canvas.parentElement!.style.width = "100px";
   });
 });
 

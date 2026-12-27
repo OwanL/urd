@@ -63,10 +63,11 @@ messages, choices and tool output don't activate browser links. A closed page is
 - [Viewer streams](../../source/hosting/server/BrowserViewerStreams.cs) send JPEG frames to
   a canvas over a per-viewer WebSocket. Pointer, wheel and keyboard input return in order.
   Hiding the Urd tab disconnects it; returning requests a fresh frame.
-- Frames scale locally during drags. After resize settles, the most recently resized
-  viewer sets the page viewport, normally at least 1280 CSS pixels wide, bounded to
-  240–3840 per dimension. Pointer coordinates map to the actual frame. With no viewers
-  the page returns to 1280×800.
+- The viewer shows pages at 120% by default. Narrow panels scale down a desktop layout
+  about 1067 CSS pixels wide to fit. Frames scale locally during drags. After resize
+  settles, the most recently resized viewer sets the page viewport, bounded to 240–3840
+  per dimension. Pointer coordinates map to the actual frame. With no viewers the page
+  returns to 1280×800.
 
 ## Viewer audio
 

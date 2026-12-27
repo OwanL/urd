@@ -3,7 +3,7 @@ import test from "node:test";
 import { viewerViewport } from "../../../src/chat/browser/viewerViewport.ts";
 
 void test("fits narrow and tall surfaces uniformly when the height cap limits desktop width", () => {
-  assert.deepEqual(viewerViewport(360, 1200), { width: 1152, height: 3840 });
+  assert.deepEqual(viewerViewport(320, 1200), { width: 1024, height: 3840 });
 });
 
 void test("fits wide and short surfaces uniformly within server limits", () => {
@@ -13,10 +13,11 @@ void test("fits wide and short surfaces uniformly within server limits", () => {
   assert.deepEqual(viewerViewport(100, 10_000), { width: 240, height: 3840 });
 });
 
-void test("prefers desktop width, keeps native width when larger and rounds dimensions", () => {
-  assert.deepEqual(viewerViewport(800, 600), { width: 1280, height: 960 });
-  assert.deepEqual(viewerViewport(1600, 900), { width: 1600, height: 900 });
-  assert.deepEqual(viewerViewport(801, 600), { width: 1280, height: 959 });
+void test("zooms desktop pages by 20% in both docked and full-width viewers", () => {
+  assert.deepEqual(viewerViewport(640, 681), { width: 1067, height: 1135 });
+  assert.deepEqual(viewerViewport(800, 600), { width: 1067, height: 800 });
+  assert.deepEqual(viewerViewport(1280, 720), { width: 1067, height: 600 });
+  assert.deepEqual(viewerViewport(1920, 1080), { width: 1600, height: 900 });
 });
 
 void test("caps large surfaces without changing their aspect ratio", () => {

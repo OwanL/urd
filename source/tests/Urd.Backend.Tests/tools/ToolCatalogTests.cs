@@ -31,9 +31,9 @@ public sealed class ToolCatalogTests {
 
   [Fact]
   public async Task DeclarationsKeepTheBuiltInToolDescriptions() {
-    if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10) && !OperatingSystem.IsLinux())
       return;
-    await using IChatProcesses processes = OperatingSystem.IsWindows()
+    await using IChatProcesses processes = OperatingSystem.IsWindowsVersionAtLeast(10)
         ? new ChatProcesses(new GitBash()) : new LinuxChatProcesses("/bin/bash");
     var files = new FileMutationQueue();
     var pending = new PendingToolCalls();

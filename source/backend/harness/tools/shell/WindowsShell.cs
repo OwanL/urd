@@ -4,63 +4,49 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Security;
+using Windows.Win32.Storage.FileSystem;
+using Windows.Win32.System.JobObjects;
+using Windows.Win32.System.Threading;
 
 namespace Urd.Core.Tools;
 
 // The Windows boundary: job assignment at creation, explicit handle inheritance and job accounting.
-[SupportedOSPlatform("windows")]
+[SupportedOSPlatform("windows10.0")]
 internal static class WindowsShell {
-  private const int ExtendedLimitInformation = 9;
-  private const int BasicAccountingInformation = 1;
-  private const uint HandleInherit = 1;
-  private const uint NoFlags = 0;
-  private const uint GenericRead = 0x80000000;
-  private const uint ShareReadWrite = 3;
-  private const uint OpenExisting = 3;
   private const uint TerminationExitCode = 1;
-  private const uint PollImmediately = 0;
-  private const uint WaitObjectSignaled = 0;
-  private const uint WaitTimeout = 258;
   private const uint CleanupTimeoutMilliseconds = 10_000;
-  private const int UseStandardHandles = 0x100;
-  private const uint KillOnClose = 0x2000;
-  private const uint CreateUnicodeEnvironment = 0x400;
-  private const uint ExtendedStartupInfoPresent = 0x80000;
-  private const uint CreateNoWindow = 0x08000000;
-  private const nuint InheritedHandleList = 0x20002;
-  private const nuint JobList = 0x2000D; // PROC_THREAD_ATTRIBUTE_JOB_LIST (Windows 10+).
   private const int BrokenPipe = 109;
 
   public static SafeFileHandle CreateJob() {
-    SafeFileHandle job = CreateJobObjectW(nint.Zero, null);
-    if (job.IsInvalid) {
-      var creationError = Error("Create job");
-      job.Dispose();
-      throw creationError;
-    }
-    var limits = new JobLimits();
-    limits.Basic.LimitFlags = KillOnClose;
-    if (SetInformationJobObject(job, ExtendedLimitInformation, ref limits, Marshal.SizeOf<JobLimits>()))
+    SafeFileHandle job = PInvoke.CreateJobObject(null, null);
+    try {
+      if (job.IsInvalid)
+        throw Error("Create job");
+      var limits = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+      limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+      Check(PInvoke.SetInformationJobObject(job, JOBOBJECTINFOCLASS.JobObjectExtendedLimitInformation,
+          BytesOf(ref limits)), "Set kill-on-close job limit");
       return job;
-    var error = Error("Set kill-on-close job limit");
-    job.Dispose();
-    throw error;
+    } catch {
+      job.Dispose();
+      throw;
+    }
   }
 
   public static (SafeFileHandle Process, SafeFileHandle Output) Start(
       string executable, string command, string directory, IReadOnlyDictionary<string, string> environment,
       SafeFileHandle chatJob, SafeFileHandle callJob) {
-    var security = new SecurityAttributes { Size = Marshal.SizeOf<SecurityAttributes>(), Inherit = true };
-    if (!CreatePipe(out SafeFileHandle read, out SafeFileHandle write, ref security, 4096)) {
-      var error = Error("Create output pipe");
-      read.Dispose();
-      write.Dispose();
-      throw error;
-    }
+    var security = new SECURITY_ATTRIBUTES { nLength = (uint)Marshal.SizeOf<SECURITY_ATTRIBUTES>(), bInheritHandle = true };
+    bool created = PInvoke.CreatePipe(out SafeFileHandle read, out SafeFileHandle write, security, 4096);
     using SafeFileHandle outputWriter = write;
     try {
-      Check(SetHandleInformation(read, HandleInherit, NoFlags), "Prevent output reader inheritance");
-      using SafeFileHandle input = CreateFileW("NUL", GenericRead, ShareReadWrite, ref security, OpenExisting, NoFlags, nint.Zero);
+      Check(created, "Create output pipe");
+      Check(PInvoke.SetHandleInformation(read, (uint)HANDLE_FLAGS.HANDLE_FLAG_INHERIT, 0), "Prevent output reader inheritance");
+      using SafeFileHandle input = PInvoke.CreateFile("NUL", (uint)GENERIC_ACCESS_RIGHTS.GENERIC_READ,
+          FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE, security, FILE_CREATION_DISPOSITION.OPEN_EXISTING, 0, null);
       if (input.IsInvalid)
         throw Error("Open shell input");
       return (StartInJobs(executable, command, directory, environment, input, outputWriter, chatJob, callJob), read);
@@ -74,55 +60,47 @@ internal static class WindowsShell {
   private static SafeFileHandle StartInJobs(string executable, string command, string directory,
       IReadOnlyDictionary<string, string> environment, SafeFileHandle input, SafeFileHandle output,
       SafeFileHandle chatJob, SafeFileHandle callJob) {
-    const int attributeCount = 2;
-    int pairSize = 2 * nint.Size;
-    nint attributes = nint.Zero;
+    const uint attributeCount = 2;
     nuint size = 0;
-    InitializeProcThreadAttributeList(nint.Zero, attributeCount, NoFlags, ref size);
-    string environmentBlock = EnvironmentBlock(environment);
-    nint handles = nint.Zero;
-    nint block = nint.Zero;
+    PInvoke.InitializeProcThreadAttributeList(default, attributeCount, ref size);
+    var attributes = new LPPROC_THREAD_ATTRIBUTE_LIST(Marshal.AllocHGlobal(checked((nint)size)));
     try {
-      handles = Marshal.AllocHGlobal(2 * pairSize);
-      block = Marshal.StringToHGlobalUni(environmentBlock);
-      attributes = Marshal.AllocHGlobal(checked((int)size));
-      Check(InitializeProcThreadAttributeList(attributes, attributeCount, NoFlags, ref size), "Initialize shell attributes");
+      Check(PInvoke.InitializeProcThreadAttributeList(attributes, attributeCount, ref size), "Initialize shell attributes");
       try {
-        Marshal.WriteIntPtr(handles, input.DangerousGetHandle());
-        Marshal.WriteIntPtr(handles, nint.Size, output.DangerousGetHandle());
-        Check(UpdateProcThreadAttribute(attributes, NoFlags, InheritedHandleList, handles,
-            (nuint)pairSize, nint.Zero, nint.Zero), "Set inherited handle allowlist");
-        // Windows assigns jobs outermost first before Bash runs. Never inherit either job handle.
-        nint jobs = handles + pairSize;
-        Marshal.WriteIntPtr(jobs, chatJob.DangerousGetHandle());
-        Marshal.WriteIntPtr(jobs, nint.Size, callJob.DangerousGetHandle());
-        Check(UpdateProcThreadAttribute(attributes, NoFlags, JobList, jobs,
-            (nuint)pairSize, nint.Zero, nint.Zero), "Set chat and call jobs");
-        var startup = new StartupInfoEx {
-          Startup = new StartupInfo {
-            Size = Marshal.SizeOf<StartupInfoEx>(), Flags = UseStandardHandles,
-            Input = input.DangerousGetHandle(), Output = output.DangerousGetHandle(), ErrorOutput = output.DangerousGetHandle()
+        // Both arrays must stay at fixed addresses until deletion. Jobs are outermost first, never inherited.
+        ReadOnlySpan<HANDLE> inherited = stackalloc HANDLE[] {
+          (HANDLE)input.DangerousGetHandle(), (HANDLE)output.DangerousGetHandle()
+        };
+        ReadOnlySpan<HANDLE> jobs = stackalloc HANDLE[] {
+          (HANDLE)chatJob.DangerousGetHandle(), (HANDLE)callJob.DangerousGetHandle()
+        };
+        Check(PInvoke.UpdateProcThreadAttribute(attributes, 0, PInvoke.PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            MemoryMarshal.AsBytes(inherited), default, null), "Set inherited handle allowlist");
+        Check(PInvoke.UpdateProcThreadAttribute(attributes, 0, PInvoke.PROC_THREAD_ATTRIBUTE_JOB_LIST,
+            MemoryMarshal.AsBytes(jobs), default, null), "Set chat and call jobs");
+        var startup = new STARTUPINFOEXW {
+          StartupInfo = new STARTUPINFOW {
+            cb = (uint)Marshal.SizeOf<STARTUPINFOEXW>(), dwFlags = STARTUPINFOW_FLAGS.STARTF_USESTDHANDLES,
+            hStdInput = inherited[0], hStdOutput = inherited[1], hStdError = inherited[1]
           },
-          Attributes = attributes
+          lpAttributeList = attributes
         };
         char[] arguments = $"{Quote(executable)} -c {Quote(command)}\0".ToCharArray();
-        Check(CreateProcessW(executable, arguments, nint.Zero, nint.Zero, true,
-            CreateUnicodeEnvironment | ExtendedStartupInfoPresent | CreateNoWindow,
-            block, directory, ref startup, out ProcessInformation started), "Create Git Bash in chat and call jobs");
-        using var thread = new SafeFileHandle(started.Thread, ownsHandle: true);
-        return new SafeFileHandle(started.Process, ownsHandle: true);
+        const PROCESS_CREATION_FLAGS flags = PROCESS_CREATION_FLAGS.CREATE_UNICODE_ENVIRONMENT |
+            PROCESS_CREATION_FLAGS.EXTENDED_STARTUPINFO_PRESENT | PROCESS_CREATION_FLAGS.CREATE_NO_WINDOW;
+        Check(CreateProcessW(executable, arguments, 0, 0, true, flags, EnvironmentBlock(environment), directory,
+            ref startup, out PROCESS_INFORMATION started), "Create Git Bash in chat and call jobs");
+        using var thread = new SafeFileHandle(started.hThread, ownsHandle: true);
+        return new SafeFileHandle(started.hProcess, ownsHandle: true);
       } finally {
-        DeleteProcThreadAttributeList(attributes);
+        PInvoke.DeleteProcThreadAttributeList(attributes);
       }
     } finally {
       Marshal.FreeHGlobal(attributes);
-      Marshal.FreeHGlobal(handles);
-      Marshal.FreeHGlobal(block);
       GC.KeepAlive(chatJob);
       GC.KeepAlive(callJob);
     }
   }
-
 #pragma warning restore S3869
 
   private static string EnvironmentBlock(IReadOnlyDictionary<string, string> environment) {
@@ -153,17 +131,17 @@ internal static class WindowsShell {
   }
 
   public static int? ExitCode(SafeFileHandle process) {
-    uint wait = WaitForSingleObject(process, PollImmediately);
-    if (wait == WaitTimeout)
+    WAIT_EVENT wait = PInvoke.WaitForSingleObject(process, 0);
+    if (wait == WAIT_EVENT.WAIT_TIMEOUT)
       return null;
-    if (wait != WaitObjectSignaled)
+    if (wait != WAIT_EVENT.WAIT_OBJECT_0)
       throw Error("Wait for shell exit");
-    Check(GetExitCodeProcess(process, out uint code), "Read shell exit code");
+    Check(PInvoke.GetExitCodeProcess(process, out uint code), "Read shell exit code");
     return unchecked((int)code);
   }
 
   public static int AvailableOutput(SafeFileHandle output) {
-    if (PeekNamedPipe(output, nint.Zero, 0, nint.Zero, out uint available, nint.Zero))
+    if (PInvoke.PeekNamedPipe(output, default, out _, out uint available, out _))
       return checked((int)available);
     int error = Marshal.GetLastPInvokeError();
     if (error == BrokenPipe)
@@ -171,12 +149,13 @@ internal static class WindowsShell {
     throw new Win32Exception(error, "Inspect shell output pipe");
   }
 
-  public static void Terminate(SafeFileHandle job) => Check(TerminateJobObject(job, TerminationExitCode), "Terminate shell job");
+  public static void Terminate(SafeFileHandle job) => Check(PInvoke.TerminateJobObject(job, TerminationExitCode), "Terminate shell job");
 
   public static uint ActiveProcesses(SafeFileHandle job) {
-    Check(QueryInformationJobObject(job, BasicAccountingInformation, out JobAccounting accounting,
-        Marshal.SizeOf<JobAccounting>(), nint.Zero), "Read job process count");
-    return accounting.ActiveProcessCount;
+    var accounting = new JOBOBJECT_BASIC_ACCOUNTING_INFORMATION();
+    Check(PInvoke.QueryInformationJobObject(job, JOBOBJECTINFOCLASS.JobObjectBasicAccountingInformation,
+        BytesOf(ref accounting)), "Read job process count");
+    return accounting.ActiveProcesses;
   }
 
   public static async Task WaitForEmptyAsync(SafeFileHandle job) {
@@ -188,100 +167,17 @@ internal static class WindowsShell {
     }
   }
 
+  private static Span<byte> BytesOf<T>(ref T value) where T : unmanaged => MemoryMarshal.AsBytes(new Span<T>(ref value));
+
   private static Win32Exception Error(string operation) => new(Marshal.GetLastPInvokeError(), operation);
   private static void Check(bool success, string operation) {
     if (!success)
       throw Error(operation);
   }
 
-  [StructLayout(LayoutKind.Sequential)]
-  private struct SecurityAttributes {
-    public int Size;
-    public nint Descriptor;
-    [MarshalAs(UnmanagedType.Bool)] public bool Inherit;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct BasicLimits {
-    public long ProcessTime, JobTime;
-    public uint LimitFlags;
-    public nuint MinimumWorkingSet, MaximumWorkingSet;
-    public uint ActiveProcessLimit;
-    public nuint Affinity;
-    public uint PriorityClass, SchedulingClass;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct JobLimits {
-    public BasicLimits Basic;
-    public ulong ReadOperations, WriteOperations, OtherOperations, ReadBytes, WriteBytes, OtherBytes;
-    public nuint ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct JobAccounting {
-    public long UserTime, KernelTime, PeriodUserTime, PeriodKernelTime;
-    public uint PageFaults, TotalProcesses, ActiveProcessCount, TerminatedProcesses;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct StartupInfo {
-    public int Size;
-    public nint Reserved, Desktop, Title;
-    public int X, Y, Width, Height, CharactersX, CharactersY, Fill, Flags;
-    public short ShowWindow, ReservedSize;
-    public nint ReservedData, Input, Output, ErrorOutput;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct StartupInfoEx {
-    public StartupInfo Startup;
-    public nint Attributes;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct ProcessInformation {
-    public nint Process, Thread;
-    public uint ProcessId, ThreadId;
-  }
-
-  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  private static extern SafeFileHandle CreateJobObjectW(nint attributes, string? name);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool SetInformationJobObject(SafeFileHandle job, int informationClass, ref JobLimits limits, int size);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool QueryInformationJobObject(SafeFileHandle job, int informationClass, out JobAccounting accounting, int size, nint returnedSize);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, ref SecurityAttributes security, int size);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool SetHandleInformation(SafeFileHandle handle, uint mask, uint flags);
-  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  private static extern SafeFileHandle CreateFileW(string file, uint access, uint share, ref SecurityAttributes security, uint disposition, uint flags, nint template);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool InitializeProcThreadAttributeList(nint list, int count, uint flags, ref nuint size);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool UpdateProcThreadAttribute(nint list, uint flags, nuint attribute, nint value, nuint size, nint previous, nint returnedSize);
-  [DllImport("kernel32.dll")]
-  private static extern void DeleteProcThreadAttributeList(nint list);
-  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
+  // Pass the full STARTUPINFOEXW and pin the UTF-16 environment block without a pointer cast.
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
   private static extern bool CreateProcessW(string application, [In, Out] char[] command, nint processSecurity, nint threadSecurity,
-      [MarshalAs(UnmanagedType.Bool)] bool inherit, uint flags, nint environment, string directory, ref StartupInfoEx startup, out ProcessInformation process);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern uint WaitForSingleObject(SafeFileHandle handle, uint milliseconds);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool GetExitCodeProcess(SafeFileHandle process, out uint code);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool PeekNamedPipe(SafeFileHandle pipe, nint buffer, uint size, nint read, out uint available, nint remaining);
+      [MarshalAs(UnmanagedType.Bool)] bool inherit, PROCESS_CREATION_FLAGS flags, string environment, string directory,
+      ref STARTUPINFOEXW startup, out PROCESS_INFORMATION process);
 }

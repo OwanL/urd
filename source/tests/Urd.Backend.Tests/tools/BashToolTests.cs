@@ -10,7 +10,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 // The shell adapter owns cancellation, visible tail/spill output and completed-call handoff.
-[SupportedOSPlatform("windows")]
+[SupportedOSPlatform("windows10.0")]
 public sealed class BashToolTests {
   private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
 
@@ -18,7 +18,7 @@ public sealed class BashToolTests {
   [InlineData(0)]
   [InlineData(7)]
   public async Task ShortOutputUsesSuppliedEnvironmentAndReturnsTheExitStatus(int exitCode) {
-    if (!OperatingSystem.IsWindows())
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
       return;
     string directory = Directory.CreateTempSubdirectory("urd-bash-tool-").FullName;
     try {
@@ -45,7 +45,7 @@ public sealed class BashToolTests {
 
   [Fact]
   public async Task LargeShellOutputDoesNotPublishProgressAndPreservesTheFinalResult() {
-    if (!OperatingSystem.IsWindows())
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
       return;
     string directory = Directory.CreateTempSubdirectory("urd-bash-progress-").FullName;
     string? spill = null;
@@ -85,7 +85,7 @@ public sealed class BashToolTests {
   [InlineData(600d, 600, false)]
   [InlineData(null, 120, true)]
   public async Task LivelyOutputStopsWithoutPreventingTheNextCommandOrChatCleanup(double? timeout, int expectedSeconds, bool cancel) {
-    if (!OperatingSystem.IsWindows())
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
       return;
     string directory = Directory.CreateTempSubdirectory("urd-bash-timeout-").FullName;
     try {
@@ -127,7 +127,7 @@ public sealed class BashToolTests {
   [InlineData(false)]
   [InlineData(true)]
   public async Task OversizedOutputKeepsTheTailAndACompleteReadableSpill(bool singleLine) {
-    if (!OperatingSystem.IsWindows())
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
       return;
     string directory = Directory.CreateTempSubdirectory("urd-bash-spill-test-").FullName;
     string? spill = null;

@@ -231,9 +231,9 @@ public sealed class SubagentRunTests {
   }
 
   [Fact]
-  [SupportedOSPlatform("windows")]
+  [SupportedOSPlatform("windows10.0")]
   public async Task ManagerShutdownRetriesAFailedChildJobKill() {
-    if (!OperatingSystem.IsWindows())
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
       return;
     var client = new ScriptedChatClient((request, token) => TextUpdates([request.Purpose switch {
       "title" => ChildTitle,

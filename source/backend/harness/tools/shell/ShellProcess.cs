@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Urd.Core.Tools;
 
 // One shell and its nested job; a successful handoff leaves only the job chat-owned.
-[SupportedOSPlatform("windows")]
+[SupportedOSPlatform("windows10.0")]
 internal sealed class ShellProcess : IShellProcess {
   private readonly object stateLock = new();
   private readonly SafeFileHandle job;

@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Urd.Core.Tools;
 
 // Owns the chat job and every nested call job, including completed-call survivors.
-[SupportedOSPlatform("windows")]
+[SupportedOSPlatform("windows10.0")]
 internal sealed class ChatProcesses : IChatProcesses {
   private readonly object stateLock = new();
   private readonly GitBash bash;
@@ -17,8 +17,8 @@ internal sealed class ChatProcesses : IChatProcesses {
   public ChatProcesses(GitBash bash, Guid sessionId = default) : this(bash, TerminateJobAsync) => this.sessionId = sessionId;
 
   internal ChatProcesses(GitBash bash, Func<SafeFileHandle, Task> terminateJob) {
-    if (!OperatingSystem.IsWindows())
-      throw new PlatformNotSupportedException("Shell process ownership currently requires Windows.");
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+      throw new PlatformNotSupportedException("Shell process ownership requires Windows 10 or later.");
     ArgumentNullException.ThrowIfNull(bash);
     ArgumentNullException.ThrowIfNull(terminateJob);
     this.bash = bash;

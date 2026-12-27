@@ -8,13 +8,13 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 // Real Windows ownership checks use only children and temporary files created by these tests.
-[SupportedOSPlatform("windows")]
+[SupportedOSPlatform("windows10.0")]
 public sealed class ChatProcessesTests {
   private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
 
   [Fact]
   public async Task ChatSuppliesItsSessionWithoutChangingTheSharedEnvironment() {
-    if (!OperatingSystem.IsWindows())
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
       return;
     var environment = ShellEnvironment();
     environment["URD_SESSION_ID"] = "inherited";
@@ -30,7 +30,7 @@ public sealed class ChatProcessesTests {
 
   [Fact]
   public async Task ShellExitPreservesItsPipeHoldingChildUntilChatShutdown() {
-    if (!OperatingSystem.IsWindows())
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
       return;
     string temporary = Directory.CreateTempSubdirectory("urd-shell-").FullName;
     string directory = Directory.CreateDirectory(Path.Combine(temporary, "sp ace ☃")).FullName;
@@ -71,7 +71,7 @@ public sealed class ChatProcessesTests {
 
   [Fact]
   public async Task CancellationJoinsSlowOutputAfterTheShellHasExited() {
-    if (!OperatingSystem.IsWindows())
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
       return;
     await using var chat = new ChatProcesses(new GitBash());
     var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

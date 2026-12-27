@@ -365,11 +365,13 @@ export function Workspace({
   }, [canCheckFirstSend, localDraft]);
   const lastPaneWasNewChat = useRef(false);
   const retainingNewChat = lastPaneWasNewChat.current && !visibleSession && !!stagingSession;
+  const initialLinkPending =
+    navigation.initialLinkPending && workspace.storageIssue?.kind !== "read" && !snoozed.error;
   const showingNewChat =
     setupComplete &&
     (showingAcceptedDraft ||
       retainingNewChat ||
-      (activeId === null && (selectedId === null || tabsReady)));
+      (activeId === null && (selectedId === null || tabsReady) && !initialLinkPending));
   useLayoutEffect(() => {
     lastPaneWasNewChat.current = showingNewChat;
   }, [showingNewChat]);

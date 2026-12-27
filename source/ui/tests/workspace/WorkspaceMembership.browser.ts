@@ -185,6 +185,34 @@ void test(
   },
 );
 
+void test("shrinking a draft keeps the transcript anchored from the first frame", async (t) => {
+  const id = chatId(1);
+  const host = await startMembershipHost(t, [id]);
+  const { page, url } = await host.view(id);
+  await page.goto(url);
+  const port = page.locator("#chat-view [data-transcript]");
+  const input = page.getByRole("textbox", { name: "Message" });
+  await port.locator('[data-transcript-block="marker-39"]').waitFor();
+  assert.ok(await page.evaluate(() => CSS.supports("field-sizing", "content")));
+  await input.fill("First line\nSecond line\n");
+  await afterPaint(page);
+  // Freeze the first frame, before a later viewport resize can hide a lost anchor.
+  await input.evaluate((field) => {
+    const animate = field.animate.bind(field);
+    field.animate = (keyframes, options) => {
+      const animation = animate(keyframes, options);
+      animation.pause();
+      animation.currentTime = 0;
+      return animation;
+    };
+  });
+  const gap = () => port.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  assert.ok(Math.abs(await gap()) <= 1);
+  await input.press("Backspace");
+  await afterPaint(page);
+  assert.ok(Math.abs(await gap()) <= 1, "the last line should not jump ahead of the composer");
+});
+
 void test("a tab shows cached messages and its draft before the current tail arrives", async (t) => {
   const first = chatId(1);
   const second = chatId(2);
@@ -201,6 +229,19 @@ void test("a tab shows cached messages and its draft before the current tail arr
   await page.goto(url);
   await cached.waitFor();
   await composer.fill("Second chat draft");
+  const model = secondPane.locator(".model-picker-trigger");
+  const time = secondPane.locator(".working-time-control");
+  const context = secondPane.locator(".session-context-value");
+  await time.waitFor();
+  const labels = () =>
+    Promise.all([
+      model.innerText(),
+      time.innerText(),
+      context.innerText(),
+      secondPane.locator(".composer-accounting").evaluate((el) => el.getBoundingClientRect().width),
+    ]);
+  const confirmed = await labels();
+  assert.deepEqual(confirmed.slice(0, 3), ["model-id", "1m", "2k/100k"]);
   let refresh: Promise<void> | undefined;
   await page.route("**/api/events/*/transcript", async (route) => {
     if ((route.request().postDataJSON() as { session?: string }).session === second) await refresh;
@@ -236,6 +277,12 @@ void test("a tab shows cached messages and its draft before the current tail arr
       assert.equal(await cached.isVisible(), true);
       assert.equal(await composer.inputValue(), "Second chat draft");
       assert.equal(await send.isDisabled(), true, "cached messages cannot authorize Send");
+      assert.equal(await model.isDisabled(), true);
+      assert.equal(
+        await secondPane.locator(".session-context-indicator").getAttribute("aria-disabled"),
+        "true",
+      );
+      assert.deepEqual(await labels(), confirmed, "keep the saved model and usage during refresh");
     } finally {
       gate.resolve();
     }

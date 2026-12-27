@@ -37,6 +37,9 @@ export function useWorkspaceNavigation(
 ) {
   const [ready, setReady] = useState(false);
   const [lastUsedSelection, setLastUsedSelection] = useState<LlmSelection | null>(null);
+  const [initialLinkPending, setInitialLinkPending] = useState(
+    () => state.activeId === null && hashSessionId() !== null,
+  );
   const [error, setError] = useState<string | null>(null);
   const initialized = useRef(false);
   const discovery = useRef<WorkspaceDiscovery | null>(null);
@@ -90,6 +93,7 @@ export function useWorkspaceNavigation(
   const open = useCallback(
     (id: string) => {
       if (!canOpen(id)) return;
+      setInitialLinkPending(false);
       // Supersede any pending hash navigation, even when reselecting this tab.
       syncHash(id);
       const workspace = access.read();
@@ -99,6 +103,7 @@ export function useWorkspaceNavigation(
     [access, canOpen],
   );
   const openNewChat = useCallback(() => {
+    setInitialLinkPending(false);
     const workspace = access.read();
     if (workspace.activeId !== null) access.save({ ...workspace, activeId: null });
     syncHash(null);
@@ -123,11 +128,13 @@ export function useWorkspaceNavigation(
         if (!initialized.current) {
           initialized.current = true;
           setLastUsedSelection(latestSelection);
+          setInitialLinkPending(false);
           setReady(true);
         }
         setError(null);
       },
       failed(cause) {
+        setInitialLinkPending(false);
         setError(`Could not load chats: ${errorMessage(cause)}`);
       },
     });
@@ -190,6 +197,7 @@ export function useWorkspaceNavigation(
 
   return {
     ready,
+    initialLinkPending,
     error,
     membership,
     open,

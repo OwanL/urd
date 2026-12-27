@@ -24,6 +24,7 @@ internal sealed class BrowserPages<TPage> where TPage : class {
       do id = Guid.NewGuid(); while (pages.ContainsKey(id));
       var entry = new PageEntry(id, ownerId, page);
       entry.Node = owner.Recent.AddLast(entry);
+      owner.Opened.Add(entry);
       pages.Add(id, entry);
       owner.SelectedId = id;
 
@@ -34,6 +35,7 @@ internal sealed class BrowserPages<TPage> where TPage : class {
           victim = victim.Next!;
         evicted = Snapshot(victim.Value);
         owner.Recent.Remove(victim);
+        owner.Opened.Remove(victim.Value);
         pages.Remove(victim.Value.Id);
       }
       return new(Snapshot(entry), evicted);
@@ -44,6 +46,12 @@ internal sealed class BrowserPages<TPage> where TPage : class {
   public IReadOnlyList<BrowserPage<TPage>> List(Guid ownerId) {
     lock (gate)
       return owners.TryGetValue(ownerId, out var owner) ? owner.Recent.Select(Snapshot).ToArray() : [];
+  }
+
+  // Lists pages in registration order, without changing recency.
+  public IReadOnlyList<BrowserPage<TPage>> ListByOpenOrder(Guid ownerId) {
+    lock (gate)
+      return owners.TryGetValue(ownerId, out var owner) ? owner.Opened.Select(Snapshot).ToArray() : [];
   }
 
   public BrowserPage<TPage>? Get(Guid ownerId, Guid pageId) {
@@ -84,6 +92,7 @@ internal sealed class BrowserPages<TPage> where TPage : class {
         return null;
       var owner = owners[ownerId];
       owner.Recent.Remove(entry.Node!);
+      owner.Opened.Remove(entry);
       pages.Remove(pageId);
       if (owner.SelectedId == pageId)
         owner.SelectedId = owner.Recent.Last?.Value.Id;
@@ -105,6 +114,7 @@ internal sealed class BrowserPages<TPage> where TPage : class {
 
   private sealed class OwnerPages {
     public LinkedList<PageEntry> Recent { get; } = [];
+    public List<PageEntry> Opened { get; } = [];
     public Guid? SelectedId { get; set; }
   }
 

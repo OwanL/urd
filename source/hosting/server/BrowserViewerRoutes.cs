@@ -29,7 +29,7 @@ internal static class BrowserViewerRoutes {
 
     var pages = owners.SelectMany(owner => {
       Guid? selected = host.Pages.Selected(owner)?.Id;
-      return host.Pages.List(owner).Select(page => (Page: page, Active: page.Id == selected));
+      return host.Pages.ListByOpenOrder(owner).Select(page => (Page: page, Active: page.Id == selected));
     }).ToArray();
     BrowserPageDto?[] details = await Task.WhenAll(pages.Select(item =>
         DescribeAsync(host, item.Page, item.Active, logins?.Prompts, http.RequestAborted)));

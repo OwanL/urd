@@ -128,7 +128,11 @@ public sealed class BrowserViewerRoutesTests {
       _ => throw new NotSupportedException(method.Name)
     });
     BrowserPage<IPage> ownPage = host.Pages.Register(primary, FakePage("own")).Page;
+    BrowserPage<IPage> selectedPage = host.Pages.Register(primary, FakePage("selected")).Page;
+    BrowserPage<IPage> recentPage = host.Pages.Register(primary, FakePage("recent")).Page;
     BrowserPage<IPage> foreignPage = host.Pages.Register(foreign, FakePage("foreign")).Page;
+    Assert.True(host.Pages.Select(primary, selectedPage.Id));
+    Assert.True(host.Pages.Touch(primary, ownPage.Id));
 
     var builder = WebApplication.CreateBuilder();
     builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
@@ -140,16 +144,21 @@ public sealed class BrowserViewerRoutesTests {
     using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) {
       BaseAddress = new Uri(address), Timeout = TestTimeout
     };
-    foreach ((Guid session, Guid expectedPage) in new[] { (primary, ownPage.Id), (foreign, foreignPage.Id) }) {
+    foreach ((Guid session, Guid[] expectedPages, Guid activePage) in new[] {
+        (primary, new[] { ownPage.Id, selectedPage.Id, recentPage.Id }, selectedPage.Id),
+        (foreign, new[] { foreignPage.Id }, foreignPage.Id)
+      }) {
       using HttpResponseMessage response = await RequestAsync(client, HttpMethod.Get, $"/api/sessions/{session:D}/browser");
       Assert.Equal(HttpStatusCode.OK, response.StatusCode);
       using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-      JsonElement page = Assert.Single(body.RootElement.GetProperty("pages").EnumerateArray());
-      Assert.Equal(expectedPage, page.GetProperty("id").GetGuid());
-      Assert.Equal(session, page.GetProperty("ownerId").GetGuid());
-      Assert.True(page.GetProperty("active").GetBoolean());
-      Assert.NotEmpty(page.GetProperty("title").GetString()!);
-      Assert.StartsWith("https://example.test/", page.GetProperty("url").GetString());
+      JsonElement[] listedPages = body.RootElement.GetProperty("pages").EnumerateArray().ToArray();
+      Assert.Equal(expectedPages, listedPages.Select(page => page.GetProperty("id").GetGuid()));
+      foreach (JsonElement page in listedPages) {
+        Assert.Equal(session, page.GetProperty("ownerId").GetGuid());
+        Assert.Equal(activePage == page.GetProperty("id").GetGuid(), page.GetProperty("active").GetBoolean());
+        Assert.NotEmpty(page.GetProperty("title").GetString()!);
+        Assert.StartsWith("https://example.test/", page.GetProperty("url").GetString());
+      }
     }
     foreach ((Guid session, Guid page) in new[] { (primary, foreignPage.Id), (foreign, ownPage.Id) }) {
       using var request = new HttpRequestMessage(HttpMethod.Get, $"/browser-view/{session:D}/{page:D}");

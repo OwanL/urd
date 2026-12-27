@@ -40,6 +40,41 @@ public sealed class BrowserPagesTests {
   }
 
   [Fact]
+  public void ViewerListKeepsPageOpenOrderIndependentOfSelectionAndTouch() {
+    var pages = new BrowserPages<object>();
+    var owner = Guid.NewGuid();
+    var first = pages.Register(owner, new object()).Page;
+    var second = pages.Register(owner, new object()).Page;
+    var third = pages.Register(owner, new object()).Page;
+
+    Assert.True(pages.Select(owner, second.Id));
+    Assert.True(pages.Touch(owner, first.Id));
+
+    Assert.Equal(new[] { third.Id, second.Id, first.Id }, pages.List(owner).Select(page => page.Id));
+    Assert.Equal(new[] { first.Id, second.Id, third.Id }, pages.ListByOpenOrder(owner).Select(page => page.Id));
+  }
+
+  [Fact]
+  public void ViewerListTracksEvictionAndRemovalWithoutChangingAgentLruOrder() {
+    var pages = new BrowserPages<object>();
+    var owner = Guid.NewGuid();
+    var opener = pages.Register(owner, new object()).Page;
+    var victim = pages.Register(owner, new object()).Page;
+    var remaining = pages.Register(owner, new object()).Page;
+    Assert.True(pages.Select(owner, opener.Id));
+    Assert.True(pages.Touch(owner, remaining.Id));
+
+    var popup = pages.Register(owner, new object(), opener.Id);
+
+    Assert.Equal(victim.Id, popup.Evicted!.Id);
+    Assert.Equal(new[] { opener.Id, remaining.Id, popup.Page.Id }, pages.ListByOpenOrder(owner).Select(page => page.Id));
+    Assert.Equal(new[] { opener.Id, remaining.Id, popup.Page.Id }, pages.List(owner).Select(page => page.Id));
+    Assert.Equal(remaining.Id, pages.Remove(owner, remaining.Id)!.Id);
+    Assert.Equal(new[] { opener.Id, popup.Page.Id }, pages.ListByOpenOrder(owner).Select(page => page.Id));
+    Assert.Equal(new[] { opener.Id, popup.Page.Id }, pages.List(owner).Select(page => page.Id));
+  }
+
+  [Fact]
   public void ViewerTouchDoesNotChangeSelectionAndRemovalSelectsMostRecentSurvivor() {
     var pages = new BrowserPages<object>();
     var owner = Guid.NewGuid();

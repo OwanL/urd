@@ -15,9 +15,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/demos/survey-to-slide.gif" width="100%" alt="Urd creates a slide summarizing the most requested features. Google sign-in is simulated." title="Edited demo with sample data and automated inputs. Google sign-in is simulated.">
+  <img src="docs/demos/survey-to-slide.gif" width="100%" alt="Urd creates a slide with a chart of the five most requested features." title="Edited demo with sample data and automated inputs.">
   <br>
-  <sub>Demo showing how Urd turns 500 survey responses into one slide.</sub>
+  <sub>Demo showing how Urd turns 500 survey responses into a graph on a slide.</sub>
 </p>
 
 <table>

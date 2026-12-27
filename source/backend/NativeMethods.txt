@@ -19,3 +19,16 @@ PROCESS_INFORMATION
 WaitForSingleObject
 GetExitCodeProcess
 PeekNamedPipe
+
+CreateTransaction
+RollbackTransaction
+CommitTransaction
+TRANSACTION_DO_NOT_PROMOTE
+CreateFileTransactedW
+GetVolumeInformationByHandleW
+FILE_SUPPORTS_TRANSACTIONS
+GetFileInformationByHandle
+GetFinalPathNameByHandleW
+
+MoveFileExW
+GlobalMemoryStatusEx

@@ -7,19 +7,23 @@ internal static class AtomicFileSave {
   internal static async Task SaveAsync(string path, bool create,
       Func<Stream?, Stream, CancellationToken, Task> prepare, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
-    bool windows = OperatingSystem.IsWindows();
-    if (windows)
+    if (OperatingSystem.IsWindowsVersionAtLeast(10)) {
       AtomicSaveWindows.ValidatePath(path);
-    else if (!OperatingSystem.IsLinux())
+      PrepareDirectory(path, create);
+      await AtomicSaveWindows.SaveAsync(path, create, prepare, cancellation).ConfigureAwait(false);
+    } else if (OperatingSystem.IsLinux()) {
+      string directory = PrepareDirectory(path, create);
+      await SaveLinuxAsync(path, directory, create, prepare, cancellation).ConfigureAwait(false);
+    } else {
       throw new PlatformNotSupportedException("Atomic file saves are not supported on this platform.");
+    }
+  }
 
+  private static string PrepareDirectory(string path, bool create) {
     string directory = Path.GetDirectoryName(path) ?? throw new IOException("The target must be a file.");
     if (create)
       Directory.CreateDirectory(directory);
-    if (windows)
-      await AtomicSaveWindows.SaveAsync(path, create, prepare, cancellation).ConfigureAwait(false);
-    else
-      await SaveLinuxAsync(path, directory, create, prepare, cancellation).ConfigureAwait(false);
+    return directory;
   }
 
   [UnsupportedOSPlatform("windows")]

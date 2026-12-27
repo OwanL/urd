@@ -1,13 +1,16 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using Windows.Win32;
+using Windows.Win32.Storage.FileSystem;
 
 namespace Urd.Core.Tools;
 
 // The stage has already been flushed. Do not report success until the rename is durable.
 internal static class DurableCookieReplacement {
   internal static void Move(string staging, string path) {
-    if (OperatingSystem.IsWindows()) {
-      if (!MoveFileEx(staging, path, 0x1 | 0x8)) // REPLACE_EXISTING | WRITE_THROUGH
+    if (OperatingSystem.IsWindowsVersionAtLeast(10)) {
+      const MOVE_FILE_FLAGS flags = MOVE_FILE_FLAGS.MOVEFILE_REPLACE_EXISTING | MOVE_FILE_FLAGS.MOVEFILE_WRITE_THROUGH;
+      if (!PInvoke.MoveFileEx(staging, path, flags))
         throw new IOException("Cookie replacement failed.");
       return;
     }
@@ -25,10 +28,6 @@ internal static class DurableCookieReplacement {
       _ = close(directory);
     }
   }
-
-  [DllImport("kernel32.dll", EntryPoint = "MoveFileExW", CharSet = CharSet.Unicode, SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool MoveFileEx(string existing, string destination, int flags);
 
   [DllImport("libc", SetLastError = true)]
   private static extern int open(byte[] path, int flags);

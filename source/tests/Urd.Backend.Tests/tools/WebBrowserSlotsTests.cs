@@ -15,6 +15,14 @@ public sealed class WebBrowserSlotsTests {
     Assert.Null(WebBrowserMemory.LinuxAvailableBytes(["MemAvailable:    unknown kB"]));
   }
 
+  [Fact]
+  public void WindowsReportsAvailableMemory() {
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+      return;
+
+    Assert.NotNull(WebBrowserMemory.AvailableBytes());
+  }
+
   [Theory]
   [InlineData(null)]
   [InlineData(Threshold - 1)]

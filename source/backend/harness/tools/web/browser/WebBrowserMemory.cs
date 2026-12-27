@@ -1,14 +1,16 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Windows.Win32;
+using Windows.Win32.System.SystemInformation;
 
 namespace Urd.Core.Tools;
 
 // Sample host RAM, not the managed heap: Chromium and competing workloads live outside it.
 internal static class WebBrowserMemory {
   internal static long? AvailableBytes() {
-    if (OperatingSystem.IsWindows()) {
-      var status = new MemoryStatus { Length = Marshal.SizeOf<MemoryStatus>() };
-      return GlobalMemoryStatusEx(ref status) ? status.AvailablePhysical : null;
+    if (OperatingSystem.IsWindowsVersionAtLeast(10)) {
+      var status = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+      return PInvoke.GlobalMemoryStatusEx(ref status) ? (long)status.ullAvailPhys : null;
     }
     if (!OperatingSystem.IsLinux())
       return null;
@@ -28,14 +30,4 @@ internal static class WebBrowserMemory {
     return long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out long kib) && kib <= long.MaxValue / 1024
         ? kib * 1024 : null;
   }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct MemoryStatus {
-    public int Length, Load;
-    public long TotalPhysical, AvailablePhysical, TotalPageFile, AvailablePageFile, TotalVirtual, AvailableVirtual, AvailableExtendedVirtual;
-  }
-
-  [DllImport("kernel32.dll")]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
 }

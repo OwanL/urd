@@ -1,16 +1,17 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
+using Windows.Win32;
+using Windows.Win32.Storage.FileSystem;
+using static Windows.Win32.Foundation.GENERIC_ACCESS_RIGHTS;
+using static Windows.Win32.Storage.FileSystem.FILE_SHARE_MODE;
 
 namespace Urd.Core.Tools;
 
 // Writes the existing NTFS file's unnamed stream in a transaction, without replacing its identity.
+[SupportedOSPlatform("windows10.0")]
 internal static class AtomicSaveWindows {
-  private const uint genericRead = 0x80000000;
-  private const uint genericWrite = 0x40000000;
-  private const uint openReparsePoint = 0x00200000;
-  private const uint supportsTransactions = 0x00200000;
-  private const uint doNotPromote = 1;
   private const int transactionAlreadyAborted = 6704;
 
   internal static void ValidatePath(string path) {
@@ -22,18 +23,18 @@ internal static class AtomicSaveWindows {
   internal static async Task SaveAsync(string path, bool create,
       Func<Stream?, Stream, CancellationToken, Task> prepare, CancellationToken cancellation) {
     try {
-      using var transaction = CreateTransaction(IntPtr.Zero, IntPtr.Zero, doNotPromote, 0, 0, 0, IntPtr.Zero);
+      using var transaction = PInvoke.CreateTransaction(CreateOptions: PInvoke.TRANSACTION_DO_NOT_PROMOTE);
       if (transaction.IsInvalid)
         throw Failure("Cannot start a transactional NTFS save");
       try {
         await StageAsync($@"\\?\{path}", transaction, create, prepare, cancellation).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
       } catch {
-        if (!RollbackTransaction(transaction) && Marshal.GetLastPInvokeError() != transactionAlreadyAborted)
+        if (!PInvoke.RollbackTransaction(transaction) && Marshal.GetLastPInvokeError() != transactionAlreadyAborted)
           throw Failure("Cannot confirm rollback of the transactional file save");
         throw;
       }
-      if (!CommitTransaction(transaction))
+      if (!PInvoke.CommitTransaction(transaction))
         throw Failure("Cannot commit the transactional file save");
     } catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) {
       throw new PlatformNotSupportedException("Transactional NTFS saves are not available on this version of Windows.", error);
@@ -46,7 +47,7 @@ internal static class AtomicSaveWindows {
     CheckVolume(target);
     var info = Inspect(target);
     const FileAttributes ordinary = FileAttributes.Archive | FileAttributes.Normal | FileAttributes.Hidden;
-    if (info.Links != 1 || (info.Attributes & ~ordinary) != 0)
+    if (info.nNumberOfLinks != 1 || ((FileAttributes)info.dwFileAttributes & ~ordinary) != 0)
       throw new IOException("Transactional saves require an ordinary writable file with one hard link.");
 
     await using var stage = new FileStream(target, FileAccess.ReadWrite);
@@ -59,7 +60,7 @@ internal static class AtomicSaveWindows {
 
   private static SafeFileHandle OpenTarget(string path, SafeFileHandle transaction, bool create, out bool existing) {
     existing = true;
-    var handle = OpenTransacted(path, FileMode.Open, transaction);
+    var handle = OpenTransacted(path, FILE_CREATION_DISPOSITION.OPEN_EXISTING, transaction);
     if (!handle.IsInvalid)
       return handle;
     int error = Marshal.GetLastPInvokeError();
@@ -71,7 +72,7 @@ internal static class AtomicSaveWindows {
 
     // An outside creator between the two opens wins. Never fall back to opening its file.
     existing = false;
-    handle = OpenTransacted(path, FileMode.CreateNew, transaction);
+    handle = OpenTransacted(path, FILE_CREATION_DISPOSITION.CREATE_NEW, transaction);
     if (!handle.IsInvalid)
       return handle;
     error = Marshal.GetLastPInvokeError();
@@ -79,17 +80,19 @@ internal static class AtomicSaveWindows {
     throw Failure("Cannot create the target for a transactional NTFS save", error);
   }
 
-  private static SafeFileHandle OpenTransacted(string path, FileMode mode, SafeFileHandle transaction) =>
-    CreateFileTransacted(path, genericRead | genericWrite, FileShare.Read, IntPtr.Zero, mode, openReparsePoint,
-        IntPtr.Zero, transaction, IntPtr.Zero, IntPtr.Zero);
+  private static SafeFileHandle OpenTransacted(string path, FILE_CREATION_DISPOSITION mode, SafeFileHandle transaction) =>
+    PInvoke.CreateFileTransacted(path, (uint)(GENERIC_READ | GENERIC_WRITE), FILE_SHARE_READ, null, mode,
+        FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_OPEN_REPARSE_POINT, null, transaction);
 
-  private static FileStream OpenSnapshot(string path, WindowsFileInformation target) {
-    var handle = CreateFile(path, genericRead, FileShare.ReadWrite, IntPtr.Zero, FileMode.Open, openReparsePoint, IntPtr.Zero);
+  private static FileStream OpenSnapshot(string path, BY_HANDLE_FILE_INFORMATION target) {
+    var handle = PInvoke.CreateFile(path, (uint)GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, null,
+        FILE_CREATION_DISPOSITION.OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES.FILE_FLAG_OPEN_REPARSE_POINT, null);
     try {
       if (handle.IsInvalid)
         throw Failure("Cannot read the committed contents of the save target");
       var info = Inspect(handle);
-      if (info.Volume != target.Volume || info.IndexHigh != target.IndexHigh || info.IndexLow != target.IndexLow)
+      if (info.dwVolumeSerialNumber != target.dwVolumeSerialNumber
+          || info.nFileIndexHigh != target.nFileIndexHigh || info.nFileIndexLow != target.nFileIndexLow)
         throw new IOException("The target changed while the save was being prepared.");
       return new FileStream(handle, FileAccess.Read);
     } catch {
@@ -100,55 +103,19 @@ internal static class AtomicSaveWindows {
 
   private static void CheckVolume(SafeFileHandle handle) {
     // Check the opened file's volume, not the drive letter, which may conceal a mount or share.
-    var fileSystem = new char[16];
-    if (!GetVolumeInformationByHandle(handle, IntPtr.Zero, 0, out _, out _, out uint flags, fileSystem, (uint)fileSystem.Length))
+    Span<char> fileSystem = stackalloc char[16];
+    if (!PInvoke.GetVolumeInformationByHandle(handle, default, out _, out _, out uint flags, fileSystem))
       throw Failure("Cannot inspect the transactional save volume");
-    if ((flags & supportsTransactions) == 0 || !fileSystem.AsSpan(0, 5).SequenceEqual("NTFS\0"))
+    if ((flags & PInvoke.FILE_SUPPORTS_TRANSACTIONS) == 0 || !fileSystem[..5].SequenceEqual("NTFS\0"))
       throw new IOException("Transactional saves require a local NTFS volume with transactions enabled.");
   }
 
-  private static WindowsFileInformation Inspect(SafeFileHandle handle) =>
-    GetFileInformationByHandle(handle, out WindowsFileInformation info)
+  private static BY_HANDLE_FILE_INFORMATION Inspect(SafeFileHandle handle) =>
+    PInvoke.GetFileInformationByHandle(handle, out var info)
       ? info : throw Failure("Cannot inspect the transactional save file");
 
   private static IOException Failure(string action, int? error = null) {
     var native = new Win32Exception(error ?? Marshal.GetLastPInvokeError());
     return new IOException($"{action}: {native.Message}", native);
   }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct WindowsFileInformation {
-    internal FileAttributes Attributes;
-    internal uint CreationLow, CreationHigh, LastAccessLow, LastAccessHigh, LastWriteLow, LastWriteHigh;
-    internal uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
-  }
-
-  [DllImport("ktmw32.dll", SetLastError = true)]
-  private static extern SafeFileHandle CreateTransaction(IntPtr attributes, IntPtr unitOfWork, uint options,
-      uint isolationLevel, uint isolationFlags, uint timeout, IntPtr description);
-
-  [DllImport("ktmw32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool CommitTransaction(SafeFileHandle transaction);
-
-  [DllImport("ktmw32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool RollbackTransaction(SafeFileHandle transaction);
-
-  [DllImport("kernel32.dll", EntryPoint = "CreateFileTransactedW", CharSet = CharSet.Unicode, SetLastError = true)]
-  private static extern SafeFileHandle CreateFileTransacted(string path, uint access, FileShare share, IntPtr attributes,
-      FileMode disposition, uint flags, IntPtr template, SafeFileHandle transaction, IntPtr miniVersion, IntPtr extendedParameter);
-
-  [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
-  private static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, IntPtr attributes,
-      FileMode disposition, uint flags, IntPtr template);
-
-  [DllImport("kernel32.dll", EntryPoint = "GetVolumeInformationByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool GetVolumeInformationByHandle(SafeFileHandle file, IntPtr volumeName, uint volumeNameLength,
-      out uint serialNumber, out uint maxComponentLength, out uint flags, [Out] char[] fileSystemName, uint fileSystemNameLength);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out WindowsFileInformation info);
 }

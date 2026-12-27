@@ -123,6 +123,17 @@ public sealed class FileToolTests : IDisposable {
   }
 
   [Fact]
+  public void WindowsOpenedFilePathResolvesLongUnicodePaths() {
+    if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+      return;
+    string part = new('x', 180);
+    string folder = Directory.CreateDirectory(Path.Combine(directory, part, part, part)).FullName;
+    string path = Path.Combine(folder, "α.txt");
+    using var file = File.Create(path);
+    Assert.Equal(path, OpenedFilePath.Resolve(file.SafeFileHandle), ignoreCase: true);
+  }
+
+  [Fact]
   public void LinuxOpenedFilePathIdentifiesOpenedTarget() {
     if (!OperatingSystem.IsLinux())
       return;

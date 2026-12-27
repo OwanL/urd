@@ -5,7 +5,7 @@ import { chatId, startMembershipHost } from "../workspace/WorkspaceMembershipHos
 
 const endpoint = "**/api/hosting/vscode";
 
-void test("Open Urd in VS Code is read on General visits and retries a failed request", async (t) => {
+void test("Open in VS Code checks availability on each visit and retries on failure", async (t) => {
   const host = await startMembershipHost(t, [chatId(1)]);
   const { page, url } = await host.view(chatId(1));
   const methods: string[] = [];
@@ -45,7 +45,7 @@ void test("Open Urd in VS Code is read on General visits and retries a failed re
   await firstRead;
 
   const general = page.getByRole("region", { name: "General" });
-  const open = page.getByRole("button", { name: "Open Urd in VS Code", exact: true });
+  const open = page.getByRole("button", { name: "Open in VS Code", exact: true });
   const openRow = general.getByRole("button").first();
   await open.waitFor();
   await open.locator("img").evaluate((icon: HTMLImageElement) => icon.decode());
@@ -109,7 +109,7 @@ void test("unavailable and failed VS Code capability reads stay hidden", async (
     );
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await read;
-    assert.equal(await page.getByRole("button", { name: "Open Urd in VS Code" }).count(), 0, name);
+    assert.equal(await page.getByRole("button", { name: "Open in VS Code" }).count(), 0, name);
   }
 });
 

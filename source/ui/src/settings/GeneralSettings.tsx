@@ -74,7 +74,7 @@ function OpenUrdInVsCodeSetting({ active }: { active: boolean }) {
         onClick={() => void open()}
       >
         <img src={vsCodeIcon} width={16} height={16} alt="" draggable={false} />
-        {pending ? "Sending…" : error ? "Retry" : "Open Urd in VS Code"}
+        {pending ? "Sending…" : error ? "Retry" : "Open in VS Code"}
       </button>
       {error && (
         <div class="general-settings-feedback">

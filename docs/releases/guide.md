@@ -186,7 +186,7 @@ sidebar, supervised switching or upgrades. See [release gates](#release-qualific
 
 Local builds and portable packages for Windows x64, Linux x64 and Apple Silicon macOS include
 one desktop extension at `app/vscode/urd.vsix`. [Install it from the copy](../other-setups.md#vs-code)
-or use Linux **Settings → General → Open Urd in VS Code** or the [Windows tray](#windows-trial).
+or use Linux **Settings → General → Open in VS Code** or the [Windows tray](#windows-trial).
 Choosing a copy remembers the local folder; only **Open** or a Windows tray handoff runs it.
 The extension does not download Urd.
 

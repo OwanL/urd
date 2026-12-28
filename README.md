@@ -20,14 +20,26 @@
   <sub>Demo showing how Urd turns 500 survey responses into a graph on a slide.</sub>
 </p>
 
-Urd is a local agent harness with a lightweight, responsive UI. You can steer an agent
-mid-task, and it can keep working while you answer its questions. When it finishes,
-tool calls and subagent activity fold into a single line.
+## What is Urd?
 
-- Open the agent’s [live browser](docs/features/browser.md#handoff) from chat, sign in and hand the tab back.
-- Run [subagents in parallel](docs/architecture/sessions.md#bounded-delegation). Mix providers and pick models for small, medium and large tasks.
-- See where agents spend their time and track [estimated API costs](docs/features/usage.md) by model.
-- Add [skills](docs/architecture/context.md#starting-context) or [rebuild Urd](docs/releases/customization.md) from the included source.
+Urd is an agentic development environment similar to [Pi](https://pi.dev/), designed to make
+working with agents fast, interactive and cost-efficient.
+
+The primary agent acts as an orchestrator. It works with you to establish an approach, then
+delegates work to [subagents](docs/architecture/sessions.md#bounded-delegation) that can run
+in parallel on less expensive models.
+
+Urd supports background tool calls, leaving the primary agent free to answer questions,
+discuss changes and coordinate ongoing work without waiting for each task to finish.
+
+- **Provider management.** Mix and match providers, toggle their availability and track
+  [estimated costs](docs/features/usage.md) by provider and session.
+- **Integrated browser.** Urd runs headless Chromium with a persistent browser profile.
+  You can [take over a page](docs/features/browser.md#handoff) directly from chat, sign in and
+  hand it back. Your sign-ins persist between sessions, just as they would in a regular browser.
+- **Customization.** Every download includes [Urd’s source code](docs/releases/customization.md).
+  Built-in [build management](docs/releases/guide.md#build-management-and-hot-swap) lets you switch
+  between custom builds directly from the UI, particularly useful for home server setups.
 
 ## Quick start
 

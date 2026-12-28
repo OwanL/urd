@@ -189,7 +189,7 @@ Local builds and portable packages for Windows x64, Linux x64 and Apple Silicon 
 one desktop extension at `app/vscode/urd.vsix`. [Install it from the copy](../other-setups.md#vs-code)
 or use Linux **Settings → General → Open in VS Code** or the [Windows tray](#windows-trial).
 Choosing a copy remembers the local folder; only **Open** or a Windows tray handoff runs it.
-The extension does not download Urd.
+The bundled extension does not download Urd.
 
 On Linux the Settings action needs a graphical `Start.sh` launch with the default profile and
 stable desktop VS Code. Urd looks for the system launcher under `/usr/share/code/bin` or the
@@ -217,25 +217,41 @@ the extension. Check the editor prompt, exact origin, repeat activation without 
 and absence of the action inside the sidebar and with `--isolated-profile`. Keep the Windows
 tray handoff test separate.
 
-### Marketplace wrapper (planned)
+### Marketplace wrapper
 
-Use one thin VSIX and the same portable archives as standalone downloads. Do not produce
-a second runtime or a VSIX per platform.
+Package a local preview with Node 22 or later and `vsce` on `PATH` (tested on Linux with
+`@vscode/vsce` 4.1.1). Run **one** of these from the repository root. Neither command publishes anything.
 
-- Generate a manifest pinned to the tested release, not `latest`. Record each qualified
-  archive's exact URL, SHA-256 and byte size. Select by local desktop OS and architecture,
-  not a remote workspace. Update the VSIX for a new runtime; an independent update channel
-  needs a separate trust and compatibility decision.
-- On first open, download with progress and Cancel in the extension's Node runtime. Verify
-  before extraction and expose only complete installs. Cache by version outside the profile.
-  On failure offer **Try again** and **Choose Copy**.
-- When VS Code starts, reuse a verified normal profile or start the wrapper-managed copy
-  with `--no-open`. Keep Urd running independently. Don't automatically execute a folder
-  remembered by **Choose Copy**.
-- Qualify the sidebar on each native platform before enabling the wrapper there. Test first
-  open without manual setup or an extra browser, a chat, interrupted download recovery,
-  offline reopen and reuse of the existing profile without a second host. Measure time to
-  a usable screen, not just download size.
+```sh
+# Use the reviewed pins from source/vscode/marketplace/release.json.
+node scripts/package-vscode.mjs --pinned /tmp/urd-preview.vsix
+# Or derive pins from a qualified release directory containing all three archives and SHA256SUMS.
+node scripts/package-vscode.mjs packages/0.1.0-preview.8 /tmp/urd-preview.vsix
+```
+
+The [packager](../../scripts/package-vscode.mjs) stages a separate pre-release VSIX with
+`urdRelease` in its manifest. Verify the matching GitHub release is public and the byte sizes
+and checksums match before distributing it. Update the extension version in the packager for
+new submissions. Both variants own `urd.urd`, so installing one replaces the other in a given
+VS Code profile. Confirm publisher ownership and the identity before Marketplace submission.
+
+The Marketplace variant activates on desktop startup, shows the sidebar once and installs
+only the local platform's pinned archive. It checks the length and SHA-256 before using
+system `tar` and publishes the extracted directory by rename. The cache is under VS Code's
+extension global storage, keyed by digest, separate from the normal Urd profile. There is no
+independent runtime updater. Old copies are not deleted while they may still be running.
+Cancel stops installation across windows sharing that cache and suspends automatic setup
+until **Try again** or **Urd: Open**. The Windows and Linux handoffs use the running profile,
+not a remembered manual folder. On macOS, use native Apple silicon VS Code and open the
+sidebar from the editor. Ordinary starts reuse a verified server or launch the managed
+copy with `--no-open` without registering a system command.
+A newer runtime can upgrade the profile so older copies can no longer open it.
+
+Before publication qualify all three native desktops. Check first install in a running editor,
+progress and cancel/retry, interrupted extraction, simultaneous windows, offline reopen, a chat,
+editor exit and background restart, and handoff with and without an existing extension. Confirm
+one server, the expected origin and profile, no extra browser or PATH changes, and measure time
+to a usable screen. See also the [extension README](../../source/vscode/marketplace/README.md).
 
 ## Release qualification gates
 

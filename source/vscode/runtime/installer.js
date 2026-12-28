@@ -1,0 +1,182 @@
+'use strict';
+
+const { execFile } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { createWriteStream, promises: fs } = require('node:fs');
+const path = require('node:path');
+const { pipeline } = require('node:stream/promises');
+const { setTimeout: delay } = require('node:timers/promises');
+const { promisify } = require('node:util');
+const { StartLauncher } = require('../launcher.js');
+
+const launcher = new StartLauncher();
+const releaseHosts = new Set(['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
+
+async function responseBody(url, signal) {
+  let target = new URL(url);
+  for (let hop = 0; hop <= 5; hop++) {
+    if (target.protocol !== 'https:' || target.port || target.username || target.password ||
+        !releaseHosts.has(target.hostname)) throw new Error('Unsafe Urd download URL.');
+    const response = await fetch(target, { redirect: 'manual', signal });
+    if (response.status === 200 && response.body) return response.body;
+    await response.body?.cancel();
+    const location = response.headers.get('location');
+    if (!location || ![301, 302, 303, 307, 308].includes(response.status))
+      throw new Error(`Urd download failed (HTTP ${response.status}).`);
+    target = new URL(location, target);
+  }
+  throw new Error('Too many Urd download redirects.');
+}
+
+async function download(file, asset, signal, report) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal.reason);
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(() => controller.abort(new Error('Urd download timed out.')), 30000);
+  const hash = createHash('sha256');
+  let received = 0;
+  let lastReport = 0;
+  function progress() {
+    const now = Date.now();
+    if (received !== asset.size && now - lastReport < 100) return;
+    lastReport = now;
+    report({ phase: 'downloading', received, total: asset.size });
+  }
+  try {
+    signal?.throwIfAborted();
+    progress();
+    const body = await responseBody(asset.url, controller.signal);
+    await pipeline(body, async function* (chunks) {
+      for await (const chunk of chunks) {
+        timer.refresh();
+        received += chunk.length;
+        if (received > asset.size) throw new Error('Urd download exceeds expected size.');
+        hash.update(chunk);
+        progress();
+        yield chunk;
+      }
+    }, createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal: controller.signal });
+    if (received !== asset.size || hash.digest('hex') !== asset.sha256)
+      throw new Error('Urd download failed size or SHA-256 verification.');
+  } catch (error) {
+    controller.signal.throwIfAborted();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+    controller.abort();
+  }
+}
+
+async function extract(file, root, signal) {
+  const windows = process.platform === 'win32';
+  const tar = windows ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : '/usr/bin/tar';
+  if (!path.isAbsolute(tar)) throw new Error('Cannot locate the system tar executable.');
+  // Only Unix archives have a wrapper directory. Don't inherit TAR_OPTIONS or a user PATH.
+  const args = windows ? ['-xf', file] : ['-xzf', file, '--strip-components=1'];
+  await fs.mkdir(root, { mode: 0o700 });
+  await promisify(execFile)(tar, args, {
+    cwd: root, windowsHide: true, signal, timeout: 300000,
+    env: windows ? { SystemRoot: process.env.SystemRoot } : { PATH: '/usr/bin:/bin' },
+  });
+  await launcher.validateRoot(root, { managed: true });
+}
+
+async function ready(root) {
+  try {
+    await fs.stat(root);
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  await launcher.validateRoot(root, { managed: true });
+  return true;
+}
+
+const remove = directory => fs.rm(directory, { recursive: true, force: true, maxRetries: 3 });
+
+// Claim by renaming a non-empty directory. A waiter may only unlink the specific
+// owner's token it observed, never a successor's lock (even after suspension).
+async function release(lock, owner) {
+  if (owner) await fs.rm(path.join(lock, owner), { force: true });
+  await fs.rmdir(lock).catch(error => {
+    if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error;
+  });
+}
+
+async function recover(lock, conflict) {
+  const entries = await fs.readdir(lock).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!entries) {
+    if (['EPERM', 'EACCES'].includes(conflict.code)) throw conflict;
+    return;
+  }
+  if (!entries.length) return release(lock);
+  const [owner] = entries;
+  if (entries.length !== 1 || !/^stage-[a-zA-Z0-9]{6}$/.test(owner)) throw conflict;
+  const stat = await fs.stat(path.join(lock, owner)).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!stat || Date.now() - stat.mtimeMs <= 90000) return;
+  await release(lock, owner);
+  await remove(path.join(path.dirname(lock), owner));
+}
+
+async function claim(lock, stage, root, signal, report) {
+  const candidate = path.join(stage, 'claim');
+  await fs.mkdir(candidate);
+  while (true) {
+    signal?.throwIfAborted();
+    await fs.writeFile(path.join(candidate, path.basename(stage)), '');
+    try {
+      await fs.rename(candidate, lock);
+      return true;
+    } catch (error) {
+      if (!['ENOTEMPTY', 'EEXIST', 'EPERM', 'EACCES'].includes(error.code)) throw error;
+      await recover(lock, error);
+    }
+    report({ phase: 'waiting' });
+    await delay(500, undefined, { signal });
+    if (await ready(root)) return false;
+  }
+}
+
+async function ensureInstalled(storagePath, asset, { signal, report = () => {} } = {}) {
+  if (!/^[a-f0-9]{64}$/.test(asset.sha256) || !Number.isSafeInteger(asset.size) || asset.size <= 0)
+    throw new Error('Invalid Urd release metadata.');
+  signal?.throwIfAborted();
+  const cache = path.resolve(storagePath, 'runtime', asset.sha256);
+  const root = path.join(cache, 'copy');
+  if (await ready(root)) return root;
+  await fs.mkdir(cache, { recursive: true, mode: 0o700 });
+  const stage = await fs.mkdtemp(path.join(cache, 'stage-'));
+  const owner = path.basename(stage);
+  const lock = path.join(cache, 'lock');
+  try {
+    if (!await claim(lock, stage, root, signal, report)) return root;
+    const heartbeat = setInterval(() => {
+      const now = new Date();
+      fs.utimes(path.join(lock, owner), now, now).catch(() => {});
+    }, 10000);
+    try {
+      if (await ready(root)) return root;
+      const file = path.join(stage, 'archive');
+      const copy = path.join(stage, 'copy');
+      await download(file, asset, signal, report);
+      signal?.throwIfAborted();
+      report({ phase: 'extracting' });
+      await extract(file, copy, signal);
+      signal?.throwIfAborted();
+      await fs.rename(copy, root);
+      return root;
+    } finally {
+      clearInterval(heartbeat);
+      await release(lock, owner);
+    }
+  } finally {
+    await remove(stage);
+  }
+}
+
+module.exports = { ensureInstalled };

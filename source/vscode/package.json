@@ -29,6 +29,8 @@
   "main": "./extension.js",
   "files": [
     "extension.js",
+    "local-copy.js",
+    "sidebar.js",
     "launcher.js",
     "sidebar-html.js",
     "tray-handoff.js",

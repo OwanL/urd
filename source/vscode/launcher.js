@@ -52,14 +52,26 @@ function errorMessage(error) {
   return message.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 500) || 'Urd could not be opened.';
 }
 
-function launcherEnvironment(environment) {
+function launcherEnvironment(environment, managed = false) {
   return Object.fromEntries(Object.entries(environment).filter(([name]) => {
     const normalized = name.toUpperCase();
     // VS Code itself could have been started by a chat in a different, supervised profile.
+    if (managed && normalized.startsWith('URD_')) return false;
     return !normalized.startsWith('VSCODE_') && !normalized.startsWith('ELECTRON_') &&
       !normalized.startsWith('URD_HOST_') && normalized !== 'URD_PROFILE_ROOT' && normalized !== 'URD_SESSION_ID' &&
       normalized !== 'NODE_OPTIONS' && normalized !== 'NODE_PATH';
   }));
+}
+
+function managedLauncherEnvironment(environment, root, platform) {
+  const result = launcherEnvironment(environment, true);
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  if (root.includes(paths.delimiter)) throw new Error(`Urd's installation path cannot contain '${paths.delimiter}'.`);
+  const pathName = platform === 'win32' && Object.keys(result).find(name => name.toUpperCase() === 'PATH') || 'PATH';
+  // Skipping profile-wide CLI registration also skips the server's usual chat PATH setup.
+  result[pathName] = [paths.join(root, 'app', 'agent-bin'), result[pathName]].filter(Boolean).join(paths.delimiter);
+  result.URD_SKIP_CLI_SETUP = '1';
+  return result;
 }
 
 class StartLauncher {
@@ -79,11 +91,14 @@ class StartLauncher {
     this.startupTimeoutMs = startupTimeoutMs;
   }
 
-  async validateRoot(root) {
+  async validateRoot(root, { managed = false } = {}) {
     const normalized = normalizeCopyRoot(root, this.platform);
     const windows = this.platform === 'win32';
     const paths = windows ? path.win32 : path.posix;
-    for (const file of windows ? ['Start.exe'] : ['Start.sh', 'app/Urd.Server']) {
+    const files = windows ? ['Start.exe'] : ['Start.sh', 'app/Urd.Server'];
+    if (managed && windows) files.push('app/Urd.Server.exe');
+    if (managed) files.push('app/agent-bin/urd');
+    for (const file of files) {
       const executable = paths.join(normalized, file);
       const stat = await this.fileSystem.stat(executable).catch(() => null);
       if (!stat?.isFile()) throw new Error(`The selected folder does not contain ${file}.`);
@@ -98,38 +113,45 @@ class StartLauncher {
     return normalized;
   }
 
-  async launch(root) {
-    const normalized = await this.validateRoot(root);
-    if (this.platform !== 'win32') return this.launchUnix(normalized);
-    return this.launchWindows(normalized);
-  }
+  async launch(root, { managed = false } = {}) {
+    const normalized = await this.validateRoot(root, { managed });
+    const environment = managed
+      ? managedLauncherEnvironment(this.environment, normalized, this.platform)
+      : launcherEnvironment(this.environment);
+    const options = { cwd: normalized, env: environment, shell: false };
+    const windows = this.platform === 'win32';
+    // Start.exe only accepts its own generation. The managed package must
+    // also reconnect to a different running build without switching it.
+    if (!windows || managed) {
+      const running = await this.status(options);
+      if (running) return running;
+    }
+    if (windows) return this.launchWindows(normalized, environment, managed);
 
-  async launchUnix(root) {
-    const options = { cwd: root, env: launcherEnvironment(this.environment), shell: false };
-    const status = async () => {
-      try {
-        const { stdout } = await this.runCommand(path.posix.join(root, 'app/Urd.Server'), ['--cli', 'status'], {
-          ...options, timeout: 5000, maxBuffer: LAUNCH_OUTPUT_MAX_CHARS,
-        });
-        return parseLoopbackOrigin(stdout);
-      } catch (error) {
-        if (error.code === 1) return null; // Unverified, not necessarily stopped.
-        throw error;
-      }
-    };
-    const running = await status();
-    if (running) return running;
-
-    // Only an explicit Open starts a copy. Urd's profile leases arbitrate simultaneous launches.
+    // Urd's profile leases arbitrate simultaneous launches.
     const origin = await this.startUnix(options);
     if (origin) return origin;
     // Another window may have won the lease but not yet opened profile discovery.
     for (const wait of [0, 250, 750, 1500, 3000, 5000]) {
       if (wait) await delay(wait);
-      const verified = await status();
+      const verified = await this.status(options);
       if (verified) return verified;
     }
     throw new Error('Could not start Urd or verify a running profile. Run ./Start.sh in the selected folder to check the error.');
+  }
+
+  async status(options) {
+    const executable = this.platform === 'win32'
+      ? path.win32.join(options.cwd, 'app/Urd.Server.exe') : path.posix.join(options.cwd, 'app/Urd.Server');
+    try {
+      const { stdout } = await this.runCommand(executable, ['--cli', 'status'], {
+        ...options, windowsHide: true, timeout: 5000, maxBuffer: LAUNCH_OUTPUT_MAX_CHARS,
+      });
+      return parseLoopbackOrigin(stdout);
+    } catch (error) {
+      if (error.code === 1) return null; // Unverified, not necessarily stopped.
+      throw error;
+    }
   }
 
   async startUnix(options) {
@@ -157,18 +179,20 @@ class StartLauncher {
     }
   }
 
-  launchWindows(normalized) {
+  launchWindows(normalized, environment, managed) {
     const executable = path.win32.join(normalized, 'Start.exe');
     return new Promise((resolve, reject) => {
       let child;
       try {
         child = this.spawnProcess(executable, ['--no-open'], {
           cwd: normalized,
-          env: launcherEnvironment(this.environment),
+          env: environment,
           windowsHide: true,
           shell: false,
           stdio: ['ignore', 'pipe', 'pipe'],
+          ...(managed ? { detached: true } : {}),
         });
+        if (managed) child.unref();
       } catch (error) {
         reject(new Error(`Could not run Start.exe. ${errorMessage(error)}`));
         return;

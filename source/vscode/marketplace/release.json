@@ -1,0 +1,20 @@
+{
+  "version": "0.1.0-preview.8",
+  "assets": {
+    "linux-x64": {
+      "url": "https://github.com/OwanL/urd/releases/download/v0.1.0-preview.8/Urd-linux-x64-0.1.0-preview.8.tar.gz",
+      "size": 173723766,
+      "sha256": "16039276b2946b2ceb3606c1f7ca21c011da626fb3802634b5326669efa3cef6"
+    },
+    "osx-arm64": {
+      "url": "https://github.com/OwanL/urd/releases/download/v0.1.0-preview.8/Urd-osx-arm64-0.1.0-preview.8.tar.gz",
+      "size": 166170138,
+      "sha256": "69135f44694bbef3f76c4ac6f61f2e89e303b1703cb578b818e9180041b46803"
+    },
+    "win-x64": {
+      "url": "https://github.com/OwanL/urd/releases/download/v0.1.0-preview.8/Urd-win-x64-0.1.0-preview.8.zip",
+      "size": 221368943,
+      "sha256": "5a5f1c4a14580506662a85c2b94a48b88a4adb885dc9cd366e78a40eb045496d"
+    }
+  }
+}

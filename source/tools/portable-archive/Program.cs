@@ -7,7 +7,9 @@ using LibGit2Sharp;
 namespace PortableArchive;
 
 internal static class Program {
-  private static readonly string[] runtimeFiles = ["extension.js", "launcher.js", "sidebar-html.js", "tray-handoff.js", "icon.png", "icon.svg"];
+  private static readonly string[] runtimeFiles = [
+    "extension.js", "local-copy.js", "sidebar.js", "launcher.js", "sidebar-html.js", "tray-handoff.js", "icon.png", "icon.svg"
+  ];
   private static readonly string[] manifestFiles = ["package.json"];
   private const string VsixManifest = """
     <?xml version="1.0" encoding="utf-8"?>

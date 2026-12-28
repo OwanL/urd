@@ -4,9 +4,9 @@ launcher=$PWD/source/vscode/launcher.js
 source scripts/command-fixture.sh
 
 open_sidebar() {
-  timeout 30 "${sandbox[@]}" URD_PROFILE_ROOT="${isolated[0]}" "$(type -P node)" - "$launcher" "$1" <<'NODE'
+  timeout 30 "${sandbox[@]}" URD_PROFILE_ROOT="${isolated[0]}" "$(type -P node)" - "$launcher" "$1" "${2:-}" <<'NODE'
 const { StartLauncher } = require(process.argv[2]);
-new StartLauncher().launch(process.argv[3]).then(console.log);
+new StartLauncher().launch(process.argv[3], { managed: process.argv[4] === 'managed' }).then(console.log);
 NODE
 }
 
@@ -78,12 +78,14 @@ kill "$server"
 await_exit
 [[ -z $(server_pids "$master") ]]
 
-# Closing the extension host must leave one reachable server for the next editor window.
-open_sidebar "$master" >"$work/origin"
+# The managed launch outlives the editor without retargeting the standalone CLI.
+open_sidebar "$stage" managed >"$work/origin"
 check_ui_host
-server=$(server_pids "$master")
+server=$(server_pids "$stage")
 [[ $server =~ ^[1-9][0-9]*$ ]]
-[[ $(open_sidebar "$stage") == "$(<"$work/origin")" ]]
-[[ $(server_pids "$master") == "$server" && -z $(server_pids "$stage") ]]
+[[ $(open_sidebar "$master" managed) == "$(<"$work/origin")" ]]
+[[ $(open_sidebar "$master") == "$(<"$work/origin")" ]]
+[[ $(server_pids "$stage") == "$server" && -z $(server_pids "$master") ]]
+[[ $(<"$home/.local/bin/.urd-target") == "$master/app/Urd.Server" ]]
 kill "$server"
 timeout 30 tail --pid="$server" -s .1 -f /dev/null

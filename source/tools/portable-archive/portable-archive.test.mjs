@@ -9,7 +9,7 @@ import { gunzipSync, inflateRawSync } from 'node:zlib';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const dll = join(dir, 'bin/Release/net10.0/PortableArchive.dll');
-const runtime = ['extension.js', 'launcher.js', 'sidebar-html.js', 'tray-handoff.js', 'icon.png', 'icon.svg'];
+const runtime = ['extension.js', 'local-copy.js', 'sidebar.js', 'launcher.js', 'sidebar-html.js', 'tray-handoff.js', 'icon.png', 'icon.svg'];
 function run(...args) { return spawnSync('dotnet', [dll, ...args], { encoding: 'utf8' }); }
 function git(cwd, ...args) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });

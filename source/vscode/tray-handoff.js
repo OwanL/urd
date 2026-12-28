@@ -122,4 +122,17 @@ async function readLinuxHandoff(uri, {
   return validateLinuxHandoff(handoff, token);
 }
 
-module.exports = { readLinuxHandoff, readTrayHandoff };
+// VS Code can activate us while still asking the user to approve the URI.
+// The file alone can delay automatic setup, never authorize opening a copy.
+async function pendingHandoff(platform, environment, lastOpened) {
+  if (platform !== 'linux' && platform !== 'win32') return false;
+  try {
+    const stat = await fs.promises.lstat(handoffPath(platform, environment));
+    validateHandoffStat(stat, Date.now(), platform === 'linux' ? process.getuid?.() : undefined);
+    return Math.floor(stat.mtimeMs) > lastOpened;
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { pendingHandoff, readLinuxHandoff, readTrayHandoff };

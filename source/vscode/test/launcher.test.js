@@ -15,12 +15,15 @@ const fileSystem = { stat: async () => ({ isFile: () => true }), access: async (
 
 function fakeSpawn({ stdout = '', stderr = '', code = 0 } = {}) {
   const calls = [];
+  const children = [];
   const spawnProcess = (...args) => {
     calls.push(args);
     const child = new EventEmitter();
     child.stdout = new PassThrough();
     child.stderr = new PassThrough();
     child.kill = () => { child.killed = true; };
+    child.unref = () => { child.unreferenced = true; };
+    children.push(child);
     queueMicrotask(() => {
       child.stdout.end(stdout);
       child.stderr.end(stderr);
@@ -28,7 +31,7 @@ function fakeSpawn({ stdout = '', stderr = '', code = 0 } = {}) {
     });
     return child;
   };
-  return { calls, spawnProcess };
+  return { calls, children, spawnProcess };
 }
 
 test('uses only the selected launcher URL and keeps setup progress on stderr', async () => {
@@ -64,6 +67,70 @@ test('uses only the selected launcher URL and keeps setup progress on stderr', a
   });
 });
 
+test('managed Windows launch is detached and uses only its own chat CLI path', async () => {
+  const process = fakeSpawn({ stdout: 'http://127.0.0.1:43123\r\n' });
+  const environment = {
+    Path: 'C:\\Windows',
+    LOCALAPPDATA: 'C:\\Users\\User\\AppData\\Local',
+    URD_PROFILE_ROOT: 'C:\\Other\\profile',
+    URD_SESSION_ID: 'untrusted-session',
+    URD_HOST_STATE: 'untrusted-host',
+    URD_PORTABLE_START: 'host',
+    URD_BUILD_OUTPUT_ROOT: 'C:\\Other\\builds',
+    URD_SKIP_CLI_SETUP: '0',
+    VSCODE_IPC_HOOK: 'secret-socket',
+  };
+  const launcher = new StartLauncher({
+    spawnProcess: process.spawnProcess,
+    runCommand: async (executable, args, options) => {
+      assert.equal(executable, 'C:\\Tools\\Urd\\app\\Urd.Server.exe');
+      assert.deepEqual(args, ['--cli', 'status']);
+      assert.equal(options.cwd, 'C:\\Tools\\Urd');
+      assert.equal(options.shell, false);
+      assert.equal(options.env.URD_SKIP_CLI_SETUP, '1');
+      throw Object.assign(new Error('Could not verify a reply.'), { code: 1 });
+    },
+    fileSystem,
+    platform: 'win32',
+    environment,
+  });
+
+  assert.equal(await launcher.launch('C:\\Tools\\Urd', { managed: true }), 'http://127.0.0.1:43123');
+  const [executable, args, options] = process.calls[0];
+  assert.equal(executable, 'C:\\Tools\\Urd\\Start.exe');
+  assert.deepEqual(args, ['--no-open']);
+  assert.equal(options.detached, true);
+  assert.equal(options.env.Path, 'C:\\Tools\\Urd\\app\\agent-bin;C:\\Windows');
+  assert.equal(options.env.URD_SKIP_CLI_SETUP, '1');
+  assert.equal('URD_PROFILE_ROOT' in options.env, false);
+  assert.equal('URD_SESSION_ID' in options.env, false);
+  assert.equal('URD_HOST_STATE' in options.env, false);
+  assert.equal('URD_PORTABLE_START' in options.env, false);
+  assert.equal('URD_BUILD_OUTPUT_ROOT' in options.env, false);
+  assert.equal('VSCODE_IPC_HOOK' in options.env, false);
+  assert.ok(process.children[0].unreferenced);
+  assert.equal(environment.URD_SKIP_CLI_SETUP, '0');
+});
+
+test('managed Windows launch reuses a verified profile through its bundled CLI', async () => {
+  let starts = 0;
+  const launcher = new StartLauncher({
+    runCommand: async (executable, args, options) => {
+      assert.equal(executable, 'C:\\Tools\\Urd\\app\\Urd.Server.exe');
+      assert.deepEqual(args, ['--cli', 'status']);
+      assert.equal(options.cwd, 'C:\\Tools\\Urd');
+      assert.equal(options.env.URD_SKIP_CLI_SETUP, '1');
+      return { stdout: 'http://127.0.0.1:43210\n' };
+    },
+    spawnProcess: () => { starts++; throw new Error('A verified profile must be reused.'); },
+    fileSystem,
+    platform: 'win32',
+    environment: { LOCALAPPDATA: 'C:\\Users\\User\\AppData\\Local', PATH: 'C:\\Windows' },
+  });
+  assert.equal(await launcher.launch('C:\\Tools\\Urd', { managed: true }), 'http://127.0.0.1:43210');
+  assert.equal(starts, 0);
+});
+
 test('older launchers may exit while the detached server still holds their pipes', async () => {
   const child = new EventEmitter();
   child.stdout = new PassThrough();
@@ -87,6 +154,12 @@ test('does not spawn for a missing launcher or unsupported platform', async () =
     platform: 'win32',
   });
   await assert.rejects(missing.launch('C:\\Missing'), /does not contain Start.exe/);
+  const missingManagedServer = new StartLauncher({
+    spawnProcess: () => { spawns += 1; },
+    fileSystem: { stat: async name => ({ isFile: () => name !== 'C:\\Urd\\app\\Urd.Server.exe' }) },
+    platform: 'win32',
+  });
+  await assert.rejects(missingManagedServer.launch('C:\\Urd', { managed: true }), /does not contain app\/Urd\.Server\.exe/);
   const unsupported = new StartLauncher({ spawnProcess: () => { spawns += 1; }, platform: 'freebsd' });
   await assert.rejects(unsupported.launch('/tmp/Urd'), /requires Windows, Linux or macOS/);
   assert.equal(spawns, 0);
@@ -124,6 +197,43 @@ test('Unix requires an absolute local path and an executable launcher and server
     ...fileSystem, stat: async name => ({ isFile: () => name.endsWith('Start.sh') }),
   } });
   await assert.rejects(missing.launch(unixRoot), /does not contain app\/Urd\.Server/);
+});
+
+test('managed Unix launch requires the bundled chat CLI and filters inherited Urd state', async () => {
+  const child = foregroundServer();
+  const environment = {
+    HOME: '/test',
+    XDG_DATA_HOME: '/test/data',
+    PATH: '/usr/bin',
+    URD_PROFILE_ROOT: '/other/profile',
+    URD_SESSION_ID: 'untrusted-session',
+    URD_HOST_STATE: 'untrusted-host',
+    URD_PORTABLE_START: 'host',
+    URD_BUILD_OUTPUT_ROOT: '/other/builds',
+    URD_SKIP_CLI_SETUP: '0',
+    NODE_OPTIONS: '--require=untrusted-module',
+  };
+  const launcher = unixLauncher({ environment, spawnProcess: (executable, args, options) => {
+    assert.equal(executable, `${unixRoot}/Start.sh`);
+    assert.deepEqual(args, ['--no-open']);
+    assert.equal(options.detached, true);
+    assert.deepEqual(options.env, {
+      HOME: '/test',
+      XDG_DATA_HOME: '/test/data',
+      PATH: `${unixRoot}/app/agent-bin:/usr/bin`,
+      URD_SKIP_CLI_SETUP: '1',
+    });
+    queueMicrotask(() => child.stdout.end(`${origin}\n`));
+    return child;
+  } });
+  assert.equal(await launcher.launch(unixRoot, { managed: true }), origin);
+  assert.ok(child.unreferenced);
+  assert.equal(environment.URD_SKIP_CLI_SETUP, '0');
+
+  const missingCli = unixLauncher({ fileSystem: {
+    ...fileSystem, stat: async name => ({ isFile: () => !name.endsWith('app/agent-bin/urd') }),
+  } });
+  await assert.rejects(missingCli.launch(unixRoot, { managed: true }), /does not contain app\/agent-bin\/urd/);
 });
 
 for (const platform of ['linux', 'darwin']) {

@@ -14,7 +14,13 @@ For manual setup on Windows, Linux or macOS, use a [build](#build-from-source) t
 that file. Open **Urd** in the Activity Bar, choose the trusted folder containing `Start.exe`
 (Windows) or `Start.sh` (Linux and macOS), then select **Open Urd**.
 
-The sidebar uses the normal local profile. Closing VS Code leaves Urd running.
+The separate [Marketplace preview package](releases/guide.md#marketplace-wrapper) is for local
+trials, not part of the portable download. It opens the sidebar on first use and installs a
+verified copy automatically. Subsequent VS Code launches start Urd or reconnect in the
+background. There's no folder picker in this version.
+
+Both packages use the same normal local profile. Closing VS Code leaves Urd running.
+Launching a newer runtime can upgrade that profile beyond the reach of older standalone builds.
 See [VS Code distribution](releases/guide.md#vs-code-distribution) for platform details.
 
 ## LAN access

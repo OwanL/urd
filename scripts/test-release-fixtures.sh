@@ -4,7 +4,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$root"
 
-node --test scripts/package.test.mjs scripts/package-target.test.mjs scripts/capture-source.test.mjs scripts/*-release.test.mjs
+node --test scripts/package.test.mjs scripts/package-target.test.mjs scripts/package-vscode.test.mjs scripts/capture-source.test.mjs scripts/*-release.test.mjs
 
 (
   cd source

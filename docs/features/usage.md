@@ -179,10 +179,9 @@ the API, not a ledger accordion in the cost tooltip.
 
 The popover fetches only the selected scope. It reserves space on open and keeps the
 previous panel height while switching scopes, never the previous scope’s figures. A known
-chip total stays visible for its own scope, marked stale if its refresh failed. Missing
-details get placeholders after 600 ms.
-Inspection snapshots stay fixed until the scope changes or the popover reopens, while the
-cost chips continue refreshing.
+chip total stays visible for its own scope, marked stale if its refresh failed. Placeholders
+for missing details fade in over 50 ms without delaying results. Inspection snapshots stay
+fixed until the scope changes or the popover reopens, while the cost chips continue refreshing.
 
 Chart.js loads on demand; charts and listeners are destroyed on close. Amounts display
 without estimate markers or unknown-request suffixes. Totals and charts include available

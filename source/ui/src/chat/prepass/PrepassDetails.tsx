@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { DetailSkeleton } from "../../controls/DetailSkeleton.tsx";
 import type { PrepassDetails, PrepassResource } from "../../sessions/transcript/Prepass.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import { formatPrepassElapsed, prepassCostLabel } from "./PrepassFormatting.ts";
@@ -136,6 +135,13 @@ export function PrepassDetailsView({
     loadMore.current?.();
   };
 
+  if (details === null && error === null && !summaryError)
+    return (
+      <p class="prepass-details-note" role="status">
+        Loading…
+      </p>
+    );
+
   const settled = Boolean(details && details.state !== "running" && details.state !== "pending");
   const model = modelDisplayName(details?.modelId ?? null, modelNames);
   const elapsed =
@@ -151,13 +157,7 @@ export function PrepassDetailsView({
       {details?.error && details.error !== summaryError && (
         <p class="prepass-details-error">{details.error}</p>
       )}
-      {details === null && error === null && (
-        <DetailSkeleton
-          class="prepass-details-note"
-          label="Loading preparation details"
-          fallback="Loading…"
-        />
-      )}
+      {details === null && error === null && <p class="prepass-details-note">Loading…</p>}
       {details && (
         <>
           {category === "title" ? (

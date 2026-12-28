@@ -118,7 +118,7 @@ function UsageSnapshot({
   return (
     <div
       class={pending ? "usage-pending" : undefined}
-      style={pending ? { height: reservedHeight } : undefined}
+      style={pending && reservedHeight ? { height: `${reservedHeight}px` } : undefined}
     >
       <header class={sessionId ? "detail-card-heading" : "usage-row usage-heading"}>
         <h2 class={sessionId ? "detail-card-title" : undefined}>

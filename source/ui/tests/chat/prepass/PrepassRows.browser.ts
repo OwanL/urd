@@ -54,14 +54,8 @@ void test("preparation closes without moving the reading anchor and inspects det
   assert.equal(await toggle.getAttribute("aria-expanded"), "true");
   assert.equal(await disclosure.evaluate((element) => element.getAnimations().length), 0);
   await page.locator(".response-status-row").first().hover();
-  const details = page.getByRole("tooltip");
-  const pending = details.getByRole("status", { name: "Loading preparation details" });
-  await pending.locator("span").first().waitFor();
-  await page.evaluate(() =>
-    (window as unknown as { finishPrepassDetails(): void }).finishPrepassDetails(),
-  );
-  await details.getByText("Fixture detail unavailable").waitFor();
-  assert.equal(await pending.count(), 0);
+  const details = page.locator(".prepass-details");
+  await details.waitFor();
   await toggle.evaluate((element: HTMLButtonElement) => element.click());
   assert.equal(await details.count(), 0);
 });

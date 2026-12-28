@@ -31,7 +31,7 @@ function summary(provider: string): UsageSummary {
   };
 }
 
-void test("cost hover reserves space immediately and only shows missing details after 600 ms", async (t) => {
+void test("cost hover shows missing details immediately without animating under reduced motion", async (t) => {
   const page = await fixture.newPage(t, {
     reducedMotion: "reduce",
     viewport: { width: 320, height: 480 },
@@ -57,12 +57,8 @@ void test("cost hover reserves space immediately and only shows missing details 
     assert.equal(await dialog.getByText("$0.24", { exact: true }).count(), 1);
     const initial = await dialog.boundingBox();
     assert.ok(initial && initial.height > 140 && initial.width <= 304);
-    await page.clock.runFor(540);
-    assert.equal(await status.locator("span").count(), 0);
-    await page.clock.runFor(100);
     assert.ok(await status.locator("span").first().isVisible());
     assert.equal(await status.evaluate((el) => el.getAnimations({ subtree: true }).length), 0);
-    assert.deepEqual(await dialog.boundingBox(), initial);
     finish.resolve();
     await dialog.getByText("Overview fixture", { exact: true }).waitFor();
     assert.deepEqual(await dialog.boundingBox(), initial);
@@ -108,6 +104,7 @@ void test("a failed cost refresh keeps the matching total marked stale, even if 
 void test("usage scope changes keep the loaded panel size while the new scope loads", async (t) => {
   const page = await fixture.newPage(t, { viewport: { width: 720, height: 600 } });
   page.setDefaultTimeout(4_000);
+  const finishDay = deferred<void>();
   const finishWeek = deferred<void>();
   const rangeRequests: number[] = [];
 
@@ -120,7 +117,7 @@ void test("usage scope changes keep the loaded panel size while the new scope lo
     const range = to - from;
     rangeRequests.push(range);
     const week = range > 2 * 24 * 60 * 60 * 1_000;
-    if (week) await finishWeek.promise;
+    await (week ? finishWeek : finishDay).promise;
     await route.fulfill({ json: summary(week ? "7d fixture" : "24h fixture") });
   });
 
@@ -139,7 +136,13 @@ void test("usage scope changes keep the loaded panel size while the new scope lo
           el.setAttribute("data-detached", "");
       }).observe(el);
     });
+    const session = await panel.boundingBox();
+    assert.ok(session);
+    const status = page.getByRole("status", { name: "Loading cost details" });
     await page.getByRole("tab", { name: "24h" }).click();
+    await status.waitFor({ state: "attached" });
+    assert.deepEqual(await panel.boundingBox(), session);
+    finishDay.resolve();
     await page.getByRole("slider", { name: "Cumulative cost history" }).waitFor();
     await page.getByText("24h fixture", { exact: true }).waitFor();
     assert.equal(rangeRequests.length, 1, "only the selected 24h scope is fetched");
@@ -151,14 +154,19 @@ void test("usage scope changes keep the loaded panel size while the new scope lo
     assert.ok(loaded);
     await page.getByRole("tab", { name: "7d" }).click();
     await page.getByRole("heading", { name: "7d API cost" }).waitFor();
-    const status = page.getByRole("status", { name: "Loading cost details" });
     await status.waitFor({ state: "attached" });
     assert.equal(await page.getByRole("heading", { name: "24h API cost" }).count(), 0);
     assert.equal(await page.getByText("24h fixture", { exact: true }).count(), 0);
     assert.equal(await page.getByText("Session fixture", { exact: true }).count(), 0);
     assert.equal(await panel.getByText("$0.24", { exact: true }).count(), 0);
-    assert.deepEqual(await panel.boundingBox(), loaded);
-    await status.locator("span").first().waitFor();
+    assert.deepEqual(
+      await status.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return [style.animationDelay, style.animationDuration];
+      }),
+      ["0s", "0.05s"],
+    );
+    await afterPaint(page);
     assert.equal(rangeRequests.length, 2, "the 7d scope is fetched only after selection");
     assert.deepEqual(await panel.boundingBox(), loaded);
     assert.ok(await status.evaluate((el) => el.getAnimations({ subtree: true }).length > 0));
@@ -170,6 +178,7 @@ void test("usage scope changes keep the loaded panel size while the new scope lo
     assert.deepEqual(await panel.boundingBox(), loaded);
     assert.equal(await page.getByRole("heading", { name: "7d API cost" }).count(), 1);
   } finally {
+    finishDay.resolve();
     finishWeek.resolve();
   }
 });

@@ -157,6 +157,10 @@
   width: 18%;
 }
 
+:where(:root:not([data-reduced-motion])) .detail-skeleton {
+  animation: popover-appear 50ms ease-in;
+}
+
 :where(:root:not([data-reduced-motion])) .detail-skeleton > span {
   background-image: linear-gradient(105deg, transparent 30%, #fff1, transparent 70%);
   background-size: 240% 100%;
@@ -173,8 +177,12 @@
 }
 
 @media (forced-colors: active) {
+  .detail-skeleton,
   .detail-skeleton > span {
     animation: none;
+  }
+
+  .detail-skeleton > span {
     background: GrayText;
     forced-color-adjust: none;
   }

@@ -65,9 +65,10 @@ export function PendingInputBubble({
           : null;
 
   return (
-    <div class={`chat-pending-input${removalStatus ? " has-removal-state" : ""}`}>
+    <div class="chat-pending-input">
       <div
         ref={previewElement}
+        tabIndex={expanded ? 0 : undefined}
         role={preview === null ? "status" : undefined}
         class={`chat-pending-input-preview message-text${expanded ? " is-expanded" : ""}`}
       >

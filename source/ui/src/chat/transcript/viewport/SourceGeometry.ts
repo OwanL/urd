@@ -38,6 +38,20 @@ function exactText(piece: HTMLElement): Text | null {
   return child?.nodeType === Node.TEXT_NODE && child === piece.lastChild ? (child as Text) : null;
 }
 
+// The browser reports a UTF-16 position in rendered text. Only exact pieces
+// have a direct correspondence to bytes in the original Markdown.
+export function sourceOffsetAt(row: HTMLElement, x: number, y: number): number | undefined {
+  const caret = document.caretPositionFromPoint?.(x, y);
+  const piece = caret?.offsetNode.parentElement;
+  if (!piece || !row.contains(piece)) return;
+  const text = exactText(piece);
+  if (!text || text !== caret?.offsetNode) return;
+  return (
+    Number(piece.dataset.transcriptSourceStart) +
+    utf8.encode(text.data.slice(0, caret.offset)).length
+  );
+}
+
 function firstCharacterAt(text: Text, top: number): number {
   let low = 0;
   let high = text.length - 1;

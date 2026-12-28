@@ -15,18 +15,19 @@ import { selection } from "../../sessions/SessionClientFixtures.ts";
 const entry = { executionId: "run", entryId: "message", kind: "user", historyRevision: 1 } as const;
 const client = new SessionClient(new URL(location.href));
 const viewport = new ViewportActivity();
-const text = "Example prompt";
-const source = { start: 0, end: text.length };
+const lines = Number(new URLSearchParams(location.search).get("lines"));
+const text = lines ? "Walk 🌿 to the next crossing.\n".repeat(lines).trim() : "Example prompt";
+const source = { start: 0, end: new TextEncoder().encode(text).length };
 const from = {
   message: { executionId: "run", messageId: "message", role: "user", historyRevision: 1 },
   segmentIndex: 0,
   utf8Offset: 0,
 } as const;
 const facts =
-  location.search === "?read"
+  location.search === "?read" || lines
     ? {
         from,
-        availableThrough: { ...from, utf8Offset: text.length },
+        availableThrough: { ...from, utf8Offset: source.end },
         isClosed: true,
         finalOutputCommitted: false,
       }
@@ -55,11 +56,12 @@ function Fixture() {
     );
   });
   return (
-    <div style={{ position: "absolute", insetInline: 0, paddingBottom: 24 }}>
+    <div data-transcript="" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
       <input aria-label="Outside editor" />
       <button type="button" onClick={() => setMounted(!mounted)}>
         Toggle row
       </button>
+      {lines > 0 && <style>{`.message-user p { white-space: pre-wrap; }`}</style>}
       {mounted && (
         <MessageEditingContext.Provider
           value={{
@@ -101,7 +103,7 @@ function Fixture() {
                 kind: "markdown",
                 source,
                 contentStamp: entry.entryId,
-                geometry: { textUtf8Bytes: text.length, lineBreaks: 0 },
+                geometry: { textUtf8Bytes: source.end, lineBreaks: Math.max(0, lines - 1) },
                 contexts: [{ kind: "paragraph", sourceStart: 0 }],
                 text: [{ context: 1, kind: "text", text, source }],
                 values: [],
@@ -110,6 +112,7 @@ function Fixture() {
           />
         </MessageEditingContext.Provider>
       )}
+      {lines > 0 && <div style={{ height: 600 }} />}
     </div>
   );
 }

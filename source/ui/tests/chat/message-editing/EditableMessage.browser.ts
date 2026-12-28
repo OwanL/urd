@@ -5,7 +5,7 @@ import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("EditableMessageFixture");
 
-void test("a failed edit read replaces loading with the error and keeps Send disabled", async (t) => {
+void test("a failed edit read replaces loading with the error and keeps the original readable", async (t) => {
   const page = await fixture.newPage(t);
   const release = deferred<void>();
   await page.route("**/api/sessions/chat/content?*", async (route) => {
@@ -23,8 +23,11 @@ void test("a failed edit read replaces loading with the error and keeps Send dis
   await status.filter({ hasText: "HTTP 500" }).waitFor();
   assert.doesNotMatch(await status.innerText(), /Loading/);
   const draft = page.getByRole("textbox", { name: "Edit message" });
-  assert.equal(await draft.isEditable(), false);
-  assert.equal(await page.getByRole("button", { name: "Send edited message" }).isDisabled(), true);
+  assert.equal(await draft.count(), 0);
+  await page.getByText("Example prompt").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Send edited message" }).count(), 0);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await status.waitFor({ state: "detached" });
 });
 
 void test("a valid edit ignores composition and held Enter until a fresh press sends it", async (t) => {
@@ -116,6 +119,9 @@ void test("the prompt opens editing without a floating action on mouse, touch or
     "the hidden edit action needs a visible cue",
   );
   await page.emulateMedia({ forcedColors: "none" });
+  await prompt.evaluate((node) =>
+    Promise.all(node.getAnimations().map((motion) => motion.finished)),
+  );
   assert.deepEqual(await prompt.boundingBox(), bubble);
   await page.keyboard.press("Space");
   await editor.waitFor();
@@ -185,4 +191,164 @@ void test("the prompt opens editing without a floating action on mouse, touch or
   const oneLine = (await touchEditor.boundingBox())!;
   await touchEditor.fill("First line\nSecond line");
   assert.ok((await touchEditor.boundingBox())!.height > oneLine.height, "grow on the second line");
+});
+
+void test("loading retains the multiline prompt and editing keeps the caret in view", async (t) => {
+  const page = await fixture.newPage(t, { viewport: { width: 900, height: 540 } });
+  page.setDefaultTimeout(3000);
+  const port = page.locator("[data-transcript]");
+  const position = () => port.evaluate((node) => node.scrollTop);
+  const prompt = page.locator(".message-user").filter({ hasText: "Walk" });
+  const input = page.getByRole("textbox", { name: "Edit message" });
+  const outside = page.getByRole("textbox", { name: "Outside editor" });
+  for (const scenario of [
+    "long",
+    "middle",
+    "fitting",
+    "clipped",
+    "manual scroll",
+    "focus moved",
+    "keyboard",
+  ]) {
+    const long = scenario === "long" || scenario === "middle" || scenario === "keyboard";
+    const lines = long ? 45 : 12;
+    const clipped = !long && scenario !== "fitting";
+    await page.goto(await fixture.url(`?lines=${lines}`));
+    if (scenario === "long") {
+      await page.evaluate(() => {
+        const animate = Element.prototype.animate;
+        Element.prototype.animate = function (frames, options) {
+          const motion = animate.call(this, frames, options);
+          if (this.matches(".message-user")) motion.pause();
+          return motion;
+        };
+      });
+    }
+    if (scenario === "middle")
+      await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
+    const text = await prompt.innerText();
+    const release = deferred<void>();
+    await page.route(
+      "**/api/sessions/chat/content?*",
+      async (route) => {
+        await release.promise;
+        const message = {
+          executionId: "run",
+          messageId: "message",
+          role: "user",
+          historyRevision: 1,
+        };
+        await route.fulfill({
+          json: { from: { message, segmentIndex: 0, utf8Offset: 0 }, text, hasMore: false },
+        });
+      },
+      { times: 1 },
+    );
+    await prompt.evaluate((node) => node.scrollIntoView({ block: "end" }));
+    if (clipped || scenario === "middle") await port.evaluate((node) => (node.scrollTop = 150));
+    const action = page.getByRole("button", { name: "Edit message" });
+    if (scenario === "keyboard") await action.focus();
+    const initial = await position();
+    const box = (await prompt.boundingBox())!;
+    const index = text.indexOf("next", scenario === "middle" ? 270 : text.lastIndexOf("Walk"));
+    const click = await prompt.evaluate((node, offset) => {
+      const text = node.querySelector("[data-transcript-source-mapping]")!.firstChild!;
+      const range = document.createRange();
+      range.setStart(text, offset);
+      range.setEnd(text, offset + 1);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+    }, index);
+    try {
+      if (scenario === "keyboard") await page.keyboard.press("Enter");
+      else await page.mouse.click(click.x, click.y);
+      await page.getByRole("status").filter({ hasText: "Loading" }).waitFor();
+      assert.deepEqual(await prompt.boundingBox(), box);
+      assert.equal(await input.count(), 0);
+      if (scenario === "focus moved")
+        await outside.evaluate((node) => node.focus({ preventScroll: true }));
+    } finally {
+      release.resolve();
+    }
+    await input.waitFor();
+    if (scenario === "focus moved") {
+      assert.ok(await outside.evaluate((node) => document.activeElement === node));
+      assert.equal(await position(), initial);
+      continue;
+    }
+    const surface = page.locator(".message-editor");
+    if (scenario === "middle")
+      assert.equal(
+        await surface.evaluate((node) => node.getAnimations({ subtree: true }).length),
+        0,
+      );
+    if (scenario === "long") {
+      const widths = await surface.evaluate((node) => {
+        const motion = node
+          .getAnimations()
+          .find((animation) =>
+            (animation.effect as KeyframeEffect).getKeyframes().some((frame) => frame.width),
+          );
+        if (!motion) return [];
+        return [0, 0.5, 1].map((portion) => {
+          motion.currentTime = Number(motion.effect!.getTiming().duration) * portion;
+          return node.getBoundingClientRect().width;
+        });
+      });
+      assert.ok(widths.length && Math.abs(widths[0]! - box.width) < 1, "expand from the bubble");
+      assert.ok(
+        widths[0]! < widths[1]! && widths[1]! < widths[2]!,
+        "the editor should widen smoothly",
+      );
+    }
+    await surface.evaluate((node) =>
+      node.getAnimations().forEach((animation) => animation.finish()),
+    );
+    const editor = (await surface.boundingBox())!;
+    assert.ok(editor.y >= 0 && editor.y + editor.height <= 541, JSON.stringify(editor));
+    if (scenario === "long") {
+      assert.ok(
+        Math.abs(editor.y + editor.height - box.y - box.height) < 2,
+        "keep the bottom edge",
+      );
+      assert.ok(editor.height > 490, "use the visible message rather than shrinking it to 40vh");
+    }
+    const caret = scenario === "keyboard" ? text.length : index;
+    const field = await input.evaluate((node: HTMLTextAreaElement) => ({
+      focused: node === document.activeElement,
+      caret: node.selectionStart,
+      top: node.scrollTop,
+      height: node.clientHeight,
+      line: parseFloat(getComputedStyle(node).lineHeight),
+    }));
+    assert.ok(field.focused);
+    assert.equal(field.caret, caret, scenario);
+    const y = (text.slice(0, caret).split("\n").length - 1) * field.line - field.top;
+    assert.ok(y >= -1 && y + field.line <= field.height + 1, `caret offscreen: ${y}`);
+    const ready = await position();
+    if (clipped) assert.ok(ready < initial);
+    if (scenario === "fitting") assert.equal(ready, initial);
+    if (long) {
+      const slot = (await page.locator(".editable-message").boundingBox())!;
+      assert.equal(slot.height, editor.height, "do not reserve an empty scroll region");
+    }
+    await page.keyboard.type(" Please");
+    assert.equal(await input.inputValue(), `${text.slice(0, caret)} Please${text.slice(caret)}`);
+    assert.equal(await position(), ready);
+    const scroll = scenario === "manual scroll";
+    if (scroll) await port.evaluate((node) => (node.scrollTop += 40));
+    await page.keyboard.press("Escape");
+    await prompt.waitFor();
+    if (scenario === "long") {
+      assert.ok(
+        await prompt.evaluate((node) => node.getAnimations().length > 0),
+        "collapse on cancel",
+      );
+      await prompt.evaluate((node) =>
+        node.getAnimations().forEach((animation) => animation.finish()),
+      );
+      assert.deepEqual(await prompt.boundingBox(), box);
+    }
+    assert.equal(await position(), scroll ? ready + 40 : initial);
+  }
 });

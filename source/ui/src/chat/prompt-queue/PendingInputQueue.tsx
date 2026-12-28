@@ -13,6 +13,7 @@ export function PendingInputQueue({
   removals,
   queue,
   ready,
+  focusComposer,
 }: {
   client: SessionClient;
   sessionId: string;
@@ -21,6 +22,7 @@ export function PendingInputQueue({
   removals: readonly PendingInputRemovalState[];
   queue: ReturnType<typeof usePromptQueue>;
   ready: boolean;
+  focusComposer(): void;
 }) {
   const pendingInputs = snapshot?.pendingInputs ?? [];
   const pendingExecutionId =
@@ -41,6 +43,17 @@ export function PendingInputQueue({
       !pendingInputs.some((input) => input.submissionId === removal.submissionId),
   );
 
+  // Removal immediately hides or disables the button. Move keyboard focus now,
+  // not when a late response could interrupt the user's next action.
+  function restoreKeyboardFocus() {
+    if (document.activeElement?.matches(":focus-visible")) focusComposer();
+  }
+
+  function removeQueued(id: string | null) {
+    restoreKeyboardFocus();
+    void queue.remove(id);
+  }
+
   function renderPendingInput(input: PendingInputPreview) {
     const executionId = pendingExecutionId;
     const removal = executionId
@@ -49,6 +62,7 @@ export function PendingInputQueue({
     const onRemove =
       executionId && input.canRemove
         ? () => {
+            restoreKeyboardFocus();
             void commands.removePendingInput(sessionId, executionId, input.submissionId);
           }
         : undefined;
@@ -81,20 +95,15 @@ export function PendingInputQueue({
   return (
     <section class="chat-pending-inputs" aria-label="Queued inputs">
       <div class="chat-pending-inputs-label">
-        <span>
-          {held
-            ? `Queue held${count ? ` · ${count}` : ""}`
-            : count
-              ? `Queued · ${count}`
-              : "Queue update"}
-        </span>
+        {held && <span>Queue held</span>}
+        {!held && !durableInputs.length && <span>{count ? "Queued" : "Queue update"}</span>}
         {durableInputs.length > 0 && (
           <button
             type="button"
             class="chat-pending-input-check"
             aria-label={inputs.length ? "Clear durable queue" : "Clear queue"}
             disabled={!ready || queue.change?.failed === false}
-            onClick={() => void queue.remove(null)}
+            onClick={() => removeQueued(null)}
           >
             Clear queue
           </button>
@@ -117,7 +126,7 @@ export function PendingInputQueue({
             }
             removeLabel={`Remove queued input: ${preview.slice(0, 80)}`}
             disabled={!ready || queue.change?.failed === false}
-            onRemove={() => void queue.remove(submissionId)}
+            onRemove={() => removeQueued(submissionId)}
           />
         );
       })}

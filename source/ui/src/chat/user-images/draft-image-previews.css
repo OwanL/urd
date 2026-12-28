@@ -28,6 +28,14 @@
   block-size: 100%;
 }
 
+.draft-image-card > .stored-user-image-spinner {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  background: #171717b3;
+  box-shadow: 0 0 0 2px #171717b3;
+}
+
 .draft-image-card img {
   display: block;
   width: 100%;

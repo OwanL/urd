@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { ActivityNode } from "../../../src/sessions/SessionActivity.ts";
+import { afterPaint } from "../../support/AfterPaint.ts";
 import { deferred } from "../../support/Deferred.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 import { focused } from "../../support/ChromeControlsSupport.ts";
@@ -290,6 +291,30 @@ void describe("Composer controls", { concurrency: 3 }, () => {
       return top - composer.getBoundingClientRect().top;
     });
     assert.ok(inset > 1, `first line is ${inset}px from the outer edge`);
+  });
+
+  void test("narrowing a wrapped draft follows the end caret unless reading earlier lines", async (t) => {
+    const page = await composerSizing.newPage(t, { viewport: { width: 840, height: 600 } });
+    await page.goto(await composerSizing.url());
+    const input = page.getByRole("textbox", { name: "Message" });
+    await input.focus();
+    await page.keyboard.insertText("A long wrapping paragraph. ".repeat(40) + "\nLast line");
+    const lastLineVisible = () =>
+      input.evaluate(
+        (el) =>
+          el.scrollHeight - el.clientHeight - el.scrollTop <
+          parseFloat(getComputedStyle(el).lineHeight) / 2,
+      );
+    await afterPaint(page);
+    assert.ok(await lastLineVisible());
+    await page.setViewportSize({ width: 500, height: 600 });
+    await afterPaint(page);
+    assert.ok(await lastLineVisible(), "the final line should still be visible after rewrapping");
+
+    await input.evaluate((el) => (el.scrollTop = 20));
+    await page.setViewportSize({ width: 320, height: 480 });
+    await afterPaint(page);
+    assert.equal(await input.evaluate((el) => el.scrollTop), 20);
   });
 
   void test("composer grows to a cap without changing the edge on focus", async (t) => {

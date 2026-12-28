@@ -8,7 +8,6 @@ import { maxUserImages, imageLimitError } from "./ImagePaste.ts";
 interface PendingImage {
   id: string;
   blob: Blob;
-  url: string;
   error?: string;
 }
 
@@ -106,7 +105,7 @@ export class ImageUploadQueue {
         this.pasteError = imageLimitError;
         continue;
       }
-      this.images.push({ id: newUuid(), blob, url: URL.createObjectURL(blob) });
+      this.images.push({ id: newUuid(), blob });
       count++;
     }
     this.update();
@@ -120,8 +119,7 @@ export class ImageUploadQueue {
       this.request = null;
     }
     this.pasteError = null;
-    const [removed] = this.images.splice(index, 1);
-    URL.revokeObjectURL(removed!.url);
+    this.images.splice(index, 1);
     this.update();
   }
 
@@ -134,14 +132,13 @@ export class ImageUploadQueue {
   retry(id: string) {
     const image = this.images[0];
     if (image?.id !== id || !image.error) return;
-    this.images[0] = { id, blob: image.blob, url: image.url };
+    this.images[0] = { id, blob: image.blob };
     this.update();
   }
 
   dispose() {
     this.request?.abort();
     this.request = null;
-    for (const image of this.images) URL.revokeObjectURL(image.url);
     this.images = [];
   }
 
@@ -163,7 +160,6 @@ export class ImageUploadQueue {
         throw new Error("Image could not be added to the draft.");
       }
       this.images.shift();
-      URL.revokeObjectURL(image.url);
     } catch (error) {
       this.unobserved.delete(image.id);
       if (request.signal.aborted) return;

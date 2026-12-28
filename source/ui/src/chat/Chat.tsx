@@ -577,6 +577,7 @@ export function Chat({
         removals={removals}
         queue={queue}
         ready={Boolean(observed)}
+        focusComposer={() => composerInput.current?.focus({ preventScroll: true })}
       />
       {(deferredPrompt || deferredError) && (
         <div class="chat-status" role="status">

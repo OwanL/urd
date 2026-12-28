@@ -28,11 +28,11 @@ function fitText(field: HTMLTextAreaElement) {
   field.style.height = `${field.scrollHeight}px`;
 }
 
-// The keyboard can clip the last line without a new keystroke. Only follow
-// the caret if it was at the end and the user hadn't scrolled up in the draft.
-function keepEndCaretVisible(field: HTMLTextAreaElement, previousHeight: number) {
+// Rewrapping can move the last line even when the field stays at its height cap.
+// Compare with the old scroll range so reading earlier lines doesn't snap to the end.
+function keepEndCaretVisible(field: HTMLTextAreaElement, previousEnd: number) {
   if (document.activeElement !== field || field.selectionStart !== field.value.length) return;
-  const below = field.scrollHeight - field.scrollTop - previousHeight;
+  const below = previousEnd - field.scrollTop;
   if (below < parseFloat(getComputedStyle(field).lineHeight) / 2)
     field.scrollTop = field.scrollHeight;
 }
@@ -44,6 +44,9 @@ export function useComposerSizing(input: RefObject<HTMLTextAreaElement | null>, 
     if (!field) return;
     if (!nativeSizing) fitText(field);
     let previous = field.getBoundingClientRect();
+    let scrollEnd = field.scrollHeight - previous.height;
+    // Remounting a draft puts the caret at the end but leaves the first line showing.
+    if (scrollEnd > 0 && field.selectionStart === field.value.length) field.scrollTop = scrollEnd;
     let previousValue = field.value;
     let instantValue: string | null = null;
 
@@ -59,13 +62,16 @@ export function useComposerSizing(input: RefObject<HTMLTextAreaElement | null>, 
       const changed = field.value !== previousValue;
       previous = size;
       previousValue = field.value;
+      const lastEnd = scrollEnd;
+      scrollEnd = field.scrollHeight - size.height;
+      if (!changed && last.width && size.width && scrollEnd > lastEnd)
+        keepEndCaretVisible(field, lastEnd);
       if (!size.width || size.width !== last.width) {
         cancelMotion(field);
         return;
       }
       const delta = size.height - last.height;
       if (Math.abs(delta) < 1) return;
-      if (!changed && delta < 0) keepEndCaretVisible(field, last.height);
       if (!changed || instantValue === field.value || prefersReducedMotion()) {
         cancelMotion(field);
         return;

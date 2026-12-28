@@ -1,6 +1,6 @@
 import { createContext } from "preact";
 import type { ComponentChildren } from "preact";
-import { useContext, useLayoutEffect, useRef } from "preact/hooks";
+import { useCallback, useContext, useLayoutEffect, useRef } from "preact/hooks";
 import type { LlmSelection } from "../../providers/LlmSelection.ts";
 import type { MessageEditDraft } from "../../sessions/inputs/MessageEdit.ts";
 import type {
@@ -8,13 +8,13 @@ import type {
   TranscriptTextFacts,
   UserImage,
 } from "../../sessions/transcript/Messages.ts";
-import type { MessageEditing } from "./MessageEditing.ts";
 import { submissionTextError } from "../../sessions/inputs/UserMessageSubmission.ts";
-
 import { useTextComposition } from "../useTextComposition.ts";
 import { DraftImagePreviews } from "../user-images/DraftImagePreviews.tsx";
 import { imageLimitError, imageModelError, maxUserImages } from "../user-images/ImagePaste.ts";
 import type { ImageUploads } from "../user-images/useImageUploads.ts";
+import type { MessageEditing } from "./MessageEditing.ts";
+import { editOrigin, focusEditText, resizeBubble, revealEditor } from "./MessageEditLayout.ts";
 import "./message-editing.css";
 
 interface MessageEditingContextValue {
@@ -44,7 +44,9 @@ export function EditableMessage({
   const context = useContext(MessageEditingContext);
   const shell = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const height = useRef<number | undefined>(undefined);
+  const original = useRef<ReturnType<typeof editOrigin> | null>(null);
+  const closing = useRef<DOMRect | undefined>(undefined);
+  const reveal = useRef<ReturnType<typeof revealEditor>>(undefined);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const focusFrom = useRef<Element | null | undefined>(undefined);
   const returnFocus = useRef(false);
@@ -54,15 +56,33 @@ export function EditableMessage({
     target.entryId === entry.entryId &&
     target.historyRevision === entry.historyRevision;
   useLayoutEffect(() => {
-    if (editing || !returnFocus.current) return;
+    if (editing) return;
+    if (closing.current) {
+      const bubble = shell.current?.querySelector<HTMLElement>(".message-user");
+      if (bubble) resizeBubble(bubble, closing.current);
+      closing.current = undefined;
+    }
+    original.current = null;
+    if (!returnFocus.current) return;
+    const move = reveal.current;
+    if (move) move.port.scrollTop = move.before;
+    reveal.current = undefined;
     returnFocus.current = false;
     if (document.activeElement === shell.current) button.current?.focus({ preventScroll: true });
   }, [editing]);
+  const openEditor = useCallback((editor: HTMLElement, input: HTMLTextAreaElement) => {
+    const from = original.current;
+    if (from) reveal.current = revealEditor(editor, from.scrollTop);
+    focusEditText(input, from?.point);
+    if (from?.bubble) resizeBubble(editor, from.bubble, input);
+  }, []);
   if (!context || entry.kind !== "user") return <>{children}</>;
-  const begin = () => {
-    if (!context.canEdit || context.draft) return;
-    height.current = shell.current?.getBoundingClientRect().height;
-    shell.current?.focus({ preventScroll: true });
+  const begin = (click?: MouseEvent) => {
+    const node = shell.current;
+    if (!context.canEdit || context.draft || !node) return;
+    reveal.current = undefined;
+    original.current = editOrigin(node, click);
+    node.focus({ preventScroll: true });
     focusFrom.current = document.activeElement;
     void context.controller.open(context.sessionId, entry, text, images ?? []);
   };
@@ -71,7 +91,11 @@ export function EditableMessage({
       ref={shell}
       class="editable-message"
       tabIndex={-1}
-      style={editing && height.current ? { minHeight: `${height.current}px` } : undefined}
+      style={
+        editing && original.current?.visible !== undefined
+          ? { "--edit-visible-height": `${original.current.visible}px` }
+          : undefined
+      }
       onPointerDown={(event) => {
         pointer.current = { x: event.clientX, y: event.clientY };
       }}
@@ -88,36 +112,41 @@ export function EditableMessage({
         )
           return;
         const start = pointer.current;
-        if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) begin();
+        if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 5) return;
+        begin(event);
       }}
     >
+      {(!editing || context.draft?.status === "loading") && children}
       {editing && context.draft ? (
         <InlineMessageEditor
           context={context}
           draft={context.draft}
+          onReady={openEditor}
           takeFocus={() => {
             const previous = focusFrom.current;
             focusFrom.current = undefined;
             return previous !== undefined && document.activeElement === previous;
           }}
           onCancel={() => {
+            closing.current = shell.current
+              ?.querySelector(".message-editor")
+              ?.getBoundingClientRect();
+            const move = reveal.current;
+            if (move && move.port.scrollTop !== move.after) reveal.current = undefined;
             returnFocus.current = Boolean(shell.current?.contains(document.activeElement));
             if (returnFocus.current) shell.current?.focus({ preventScroll: true });
             context.controller.cancel(context.sessionId);
           }}
         />
       ) : (
-        <>
-          {children}
-          <button
-            ref={button}
-            class="message-edit-action"
-            type="button"
-            aria-label="Edit message"
-            disabled={!context.canEdit || Boolean(context.draft)}
-            onClick={begin}
-          />
-        </>
+        <button
+          ref={button}
+          class="message-edit-action"
+          type="button"
+          aria-label="Edit message"
+          disabled={!context.canEdit || Boolean(context.draft)}
+          onClick={() => begin()}
+        />
       )}
     </div>
   );
@@ -128,10 +157,12 @@ export function InlineMessageEditor({
   draft,
   onCancel,
   takeFocus,
+  onReady,
 }: {
   context: MessageEditingContextValue;
   draft: MessageEditDraft;
   onCancel: () => void;
+  onReady?: (editor: HTMLElement, input: HTMLTextAreaElement) => void;
   takeFocus?: () => boolean;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
@@ -168,10 +199,10 @@ export function InlineMessageEditor({
       input.current.closest<HTMLElement>("[data-chat-session]")?.hidden
     )
       return;
-    if (document.activeElement !== editor.current) return;
-    input.current.focus({ preventScroll: true });
-    input.current.setSelectionRange(input.current.value.length, input.current.value.length);
-  }, [editing]);
+    if (!editor.current || document.activeElement !== editor.current) return;
+    if (onReady) onReady(editor.current, input.current);
+    else focusEditText(input.current);
+  }, [editing, onReady]);
   const send = () => {
     if (!canSend || context.uploads.pending()) return;
     const element = editor.current;
@@ -191,16 +222,28 @@ export function InlineMessageEditor({
       });
     });
   };
+  const cancelOnEscape = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !isComposing(event) && !draft.submission) {
+      event.preventDefault();
+      onCancel();
+    }
+  };
+  if (draft.status === "loading")
+    return (
+      <div ref={editor} tabIndex={-1} onKeyDown={cancelOnEscape} class="message-edit-loading">
+        <div class="message-editor-actions" aria-busy={!draft.error}>
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <div role="status">{draft.error ?? "Loading message…"}</div>
+        </div>
+      </div>
+    );
   return (
     <div
       ref={editor}
       tabIndex={-1}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !isComposing(event) && !draft.submission) {
-          event.preventDefault();
-          onCancel();
-        }
-      }}
+      onKeyDown={cancelOnEscape}
       class="message message-user message-editor"
       data-message-editor=""
       aria-busy={draft.status === "saving"}
@@ -248,11 +291,7 @@ export function InlineMessageEditor({
         </button>
       </div>
       <div role="status">
-        {draft.status === "loading" && draft.error === null
-          ? "Loading message…"
-          : draft.status === "saving"
-            ? "Stopping work and sending…"
-            : null}
+        {draft.status === "saving" ? "Stopping work and sending…" : null}
         {draft.status === "uncertain" && context.checkingReceipt ? (
           <span>Checking receipt…</span>
         ) : (

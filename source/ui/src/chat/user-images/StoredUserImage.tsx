@@ -25,17 +25,35 @@ function drain() {
 export function StoredUserImage({
   sessionId,
   image,
+  upload,
   paused,
 }: {
   sessionId: string;
-  image: UserImage;
+  image: UserImage | undefined;
+  upload?: Blob | undefined;
   paused: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState<boolean>();
+  const [preview, setPreview] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
-  const { imageId, width, height } = image;
+  const imageId = image?.imageId;
+
+  // The keyed card, not the upload queue, owns the preview until the stored copy decodes.
+  const pasted = useRef<Blob | undefined>(undefined);
+  if (paused || visible === false || source || failed) pasted.current = undefined;
+  else if (upload) pasted.current = upload;
+  const blob = pasted.current;
+  useLayoutEffect(() => {
+    if (!blob) {
+      setPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [blob]);
 
   useLayoutEffect(() => {
     const element = host.current;
@@ -48,16 +66,14 @@ export function StoredUserImage({
   }, []);
 
   useLayoutEffect(() => {
-    if (!visible || paused) return;
+    if (!visible || paused || !imageId) return;
+    const path = userImageUrl(sessionId, imageId);
     const controller = new AbortController();
     const { signal } = controller;
     let sourceUrl: string | null = null;
     async function load() {
       try {
-        const blob = await readStoredUserImage(
-          new URL(userImageUrl(sessionId, imageId), window.location.origin),
-          signal,
-        );
+        const blob = await readStoredUserImage(new URL(path, window.location.origin), signal);
         signal.throwIfAborted();
         sourceUrl = URL.createObjectURL(blob);
         await decodeImage(sourceUrl);
@@ -85,11 +101,14 @@ export function StoredUserImage({
     <div
       ref={host}
       class="stored-user-image"
-      style={{
-        "--user-image-width": `${width}px`,
-        "--user-image-ratio": width / height,
-      }}
+      style={
+        image && {
+          "--user-image-width": `${image.width}px`,
+          "--user-image-ratio": image.width / image.height,
+        }
+      }
     >
+      {blob && preview && <img src={preview} alt="Pasted image" />}
       {source && !failed ? (
         <img key={source} src={source} alt="Attached image" onError={() => setFailed(true)} />
       ) : null}

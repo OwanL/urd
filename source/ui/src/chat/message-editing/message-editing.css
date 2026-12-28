@@ -2,8 +2,18 @@
   position: relative;
 }
 
-.editable-message:has(> .message-editor) {
-  padding-bottom: 12px;
+.editable-message > .message-editor {
+  display: flex;
+  flex-direction: column;
+  max-height: min(100cqh, max(40vh + 64px, var(--edit-visible-height, 100cqh)));
+}
+
+.editable-message > .message-editor textarea {
+  max-height: none;
+}
+
+.editable-message > .message-editor > :not(textarea) {
+  flex: none;
 }
 
 /* Keep a native keyboard action without wrapping selectable text and links in a button. */
@@ -39,7 +49,6 @@
 
 .message-user.message-editor {
   width: 100%;
-  padding-block: 12px;
 }
 
 .message-editor textarea {
@@ -62,6 +71,14 @@
     field-sizing: content;
     resize: none;
   }
+}
+
+.message-editor .message-editor-measure {
+  position: absolute;
+  visibility: hidden;
+  height: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .message-editor-actions {
@@ -112,4 +129,37 @@
 
 .message-editor [role="status"]:empty {
   display: none;
+}
+
+.editable-message:has(> .message-edit-loading) > .message-user {
+  border-color: var(--accent);
+}
+
+.editable-message > .message-edit-loading {
+  position: sticky;
+  bottom: 0;
+  height: 0;
+  display: flex;
+  align-items: flex-end;
+}
+
+.message-edit-loading .message-editor-actions {
+  width: fit-content;
+  margin: 0 0 0 auto;
+  padding-right: 10px;
+  border-radius: var(--radius-9);
+  align-items: center;
+  font-size: 12px;
+  background: var(--surface-input);
+}
+
+/* A quick read should never flash a loading label between prompt and editor. */
+.message-edit-loading .message-editor-actions[aria-busy="true"]:not(:focus-within) {
+  animation: show-edit-progress 150ms step-end;
+}
+
+@keyframes show-edit-progress {
+  from {
+    visibility: hidden;
+  }
 }

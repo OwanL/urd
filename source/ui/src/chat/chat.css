@@ -43,8 +43,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  width: min(90%, 42rem);
-  margin: 12px 0 12px auto;
+  width: min(93%, 42rem);
+  margin: 4px 0 12px auto;
 }
 
 .chat-pending-inputs-label {
@@ -52,21 +52,29 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding-right: 8px;
+  padding-right: 4px;
+  margin-bottom: -3px;
   color: var(--text-secondary);
   font-size: 12px;
+}
+
+.chat-pending-inputs-label button {
+  padding-inline: 7px;
+  text-decoration: none;
 }
 
 .chat-pending-input {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 2px 8px;
+  gap: 2px 5px;
   min-width: 0;
-  padding: 7px 8px 7px 12px;
-  border-radius: var(--radius-9) var(--radius-9) var(--radius-3) var(--radius-9);
+  max-width: 100%;
+  align-self: flex-end;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--radius-12) var(--radius-12) var(--radius-4) var(--radius-12);
   background: var(--surface-input);
-  color: var(--text-secondary);
+  color: var(--accent);
   font-size: 13px;
 }
 
@@ -89,7 +97,7 @@
 .chat-pending-input-preview {
   display: -webkit-box;
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -97,8 +105,47 @@
 
 .chat-pending-input-preview.is-expanded {
   display: block;
-  overflow: visible;
+  max-height: min(40cqh, 15rem);
+  container-type: scroll-state;
+  margin-block: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
   -webkit-line-clamp: unset;
+}
+
+/* Fade only edges with more text, without taking space away from the preview. */
+@media (forced-colors: none) {
+  .chat-pending-input-preview.is-expanded {
+    &::before,
+    &::after {
+      display: block;
+      position: sticky;
+      height: 14px;
+      pointer-events: none;
+    }
+    @container scroll-state(scrollable: top) {
+      &::before {
+        content: "";
+        top: 0;
+        margin-bottom: -14px;
+        background: linear-gradient(var(--surface-input), transparent);
+      }
+    }
+    @container scroll-state(scrollable: bottom) {
+      &::after {
+        content: "";
+        bottom: 0;
+        margin-top: -14px;
+        background: linear-gradient(transparent, var(--surface-input));
+      }
+    }
+  }
+}
+
+.chat-pending-input-preview.is-expanded + .chat-pending-input-actions {
+  flex-direction: column;
+  align-self: stretch;
+  justify-content: space-between;
 }
 
 .chat-pending-input .icon-button,
@@ -144,14 +191,8 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .chat-pending-input-actions {
+  .chat-pending-input:not(:hover, :focus-within) .chat-pending-input-remove {
     opacity: 0;
-  }
-
-  .chat-pending-input:hover .chat-pending-input-actions,
-  .chat-pending-input:focus-within .chat-pending-input-actions,
-  .chat-pending-input.has-removal-state .chat-pending-input-actions {
-    opacity: 1;
   }
 }
 

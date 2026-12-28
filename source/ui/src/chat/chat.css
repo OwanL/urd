@@ -11,6 +11,13 @@
   display: none;
 }
 
+/* Leave the input and its footprint in place. The first confirmed labels
+   arrive with the history instead of replacing provisional values. */
+.chat-view[data-awaiting-history]
+  :is(.composer-selections, .composer-accounting, .composer-overflow) {
+  visibility: hidden;
+}
+
 .chat-status {
   flex: none;
   padding: 1px 0;

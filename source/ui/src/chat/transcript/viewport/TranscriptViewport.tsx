@@ -129,6 +129,7 @@ interface Surface {
 const initialWorkBudget = 96;
 const mountedWorkBudget = 1050;
 const edgeMargin = 320;
+const gestureGapMs = 160;
 // scrollTop can be fractional while the scroll extent is rounded.
 const scrollRoundingTolerance = 1;
 const latest: TranscriptTarget = { kind: "tail" };
@@ -216,7 +217,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const selectionDrag = useRef<{ y: number } | null>(null);
   const [draggingSelection, setDraggingSelection] = useState(false);
   const [interactionVersion, setInteractionVersion] = useState(0);
-  const [loadingEdge, setLoadingEdge] = useState<Direction | null>(null);
+  const edgePlaceholder = useRef<HTMLDivElement>(null);
   const markedStage = useRef(0);
   const restoreFocus = useRef<FocusPoint | null>(null);
   const measuredFallback = useRef<Surface | null>(null);
@@ -238,6 +239,28 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const [scroll, setScroll] = useState<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const interactive = active && visible;
+  // Reserve native scroll space only beyond a window we're actually extending.
+  // Never count it as measured history or as a target for a scrollbar seek.
+  const pendingEdge =
+    committed &&
+    loadingAdjacent &&
+    !props.historyUnavailable &&
+    !inSpacer &&
+    (loadingAdjacent === "before"
+      ? committed.range.start === 0 && committed.segment.window.hasBefore
+      : committed.range.end === committed.segment.items.length && committed.segment.window.hasAfter)
+      ? loadingAdjacent
+      : null;
+  // A previously visited page already occupies a measured spacer. Only the
+  // part of the placeholder beyond that spacer adds to the scroll range.
+  const extraSpace = useCallback(
+    (edge: Direction) => {
+      const placeholder = edgePlaceholder.current;
+      if (placeholder?.dataset.edge !== edge) return 0;
+      return Math.max(0, placeholder.offsetHeight - measuredHistory[edge]);
+    },
+    [measuredHistory],
+  );
   const questionTray = useRef<HTMLDivElement>(null);
   const [hasQuestion, setHasQuestion] = useState(false);
   const [questionVisible, setQuestionVisible] = useState(false);
@@ -646,10 +669,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       const bounds = element.getBoundingClientRect();
       return bounds.bottom > top && bounds.top < bottom;
     });
-    // A long question can fill the entire viewport. Anchor to the last durable
-    // row above it so scrolling within the question also detaches from latest.
-    const row =
-      first ?? (questionTray.current && !questionTray.current.hidden ? rows.at(-1) : null);
+    // A placeholder can fill the port. Keep the signed distance to the nearest
+    // real row so the arriving window can restore travel beyond that row.
+    // A long question similarly uses the last durable row above the tray.
+    const edge = edgePlaceholder.current?.dataset.edge;
+    let row = first;
+    if (!row && edge === "before" && rows[0] && rows[0].getBoundingClientRect().top >= bottom)
+      row = rows[0];
+    if (!row && (edge === "after" || (questionTray.current && !questionTray.current.hidden)))
+      row = rows.at(-1);
     const item = row && surface.segment.items[Number(row.dataset.transcriptIndex)];
     return row && item ? captureReadingPoint(row, item, top) : null;
   }
@@ -680,10 +708,17 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       if (!row) return;
       const offset =
         (keptReading ? reading.current.viewportOffset : (destination?.offset ?? 0)) + shift;
-      programScroll(node, node.scrollTop + anchorPoint(row, anchor) - top - offset);
+      let next = node.scrollTop + anchorPoint(row, anchor) - top - offset;
+      if (props.historyUnavailable) {
+        // A measured spacer can still extend beyond the failed page. Leave the
+        // reader on real rows, not in the empty space behind the placeholder.
+        const last = node.scrollHeight - node.clientHeight - measuredHistory.after;
+        next = Math.max(measuredHistory.before, Math.min(next, last));
+      }
+      programScroll(node, next);
       if (active && shift && keptReading) report({ ...reading.current, viewportOffset: offset });
     },
-    [active, programScroll, props.seekingLatest, report],
+    [active, measuredHistory, programScroll, props.historyUnavailable, props.seekingLatest, report],
   );
 
   const measureHistory = useCallback(
@@ -699,8 +734,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         range.start === 0 && !segment.window.hasBefore,
         coversTail(surface),
       );
-      host.style.paddingTop = `${measuredHistory.before}px`;
-      host.style.paddingBottom = `${measuredHistory.after}px`;
+      host.style.paddingTop = `max(${measuredHistory.before}px, var(--loading-before, 0px))`;
+      host.style.paddingBottom = `max(${measuredHistory.after}px, var(--loading-after, 0px))`;
     },
     [measuredHistory],
   );
@@ -762,6 +797,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     props.drafts,
     measureBottom,
     measureHistory,
+    pendingEdge,
     spacerPosition,
   ]);
 
@@ -836,15 +872,19 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         segment: { items, window },
       } = surface;
       if (inSpacer) return;
-      const top = node.scrollTop - measuredHistory.before;
-      const bottom = node.scrollHeight - node.clientHeight - node.scrollTop - measuredHistory.after;
-      setLoadingEdge(
-        loadingAdjacent && (loadingAdjacent === "before" ? top : bottom) <= 1
-          ? loadingAdjacent
-          : null,
-      );
+      const top = node.scrollTop - measuredHistory.before - extraSpace("before");
+      const bottom =
+        node.scrollHeight -
+        node.clientHeight -
+        node.scrollTop -
+        measuredHistory.after -
+        extraSpace("after");
       // Start network reads earlier without mounting extra DOM or changing selection growth.
-      const lead = props.extendedReadAhead && !selectionDrag.current ? 2000 : edgeMargin;
+      const lead = selectionDrag.current
+        ? edgeMargin
+        : props.extendedReadAhead
+          ? Math.max(2000, 3 * node.clientHeight)
+          : Math.max(edgeMargin, node.clientHeight);
       const before = range.start > 0 ? top < edgeMargin : window.hasBefore && top < lead;
       const after =
         range.end < items.length ? bottom < edgeMargin : window.hasAfter && bottom < lead;
@@ -910,6 +950,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     },
     [
       appliedWindow,
+      extraSpace,
       inSpacer,
       loadingAdjacent,
       measuredHistory,
@@ -1012,22 +1053,41 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (previous > maximumTop && Math.abs(top - maximumTop) < 1) return;
     const direction = top < previous ? "before" : "after";
     heading.current = direction;
-    const wanted = measuredHistory.positionAt(top, node.scrollHeight);
-    if (wanted) {
-      const input = gesture.current;
-      const nearMounted = Math.abs(top - previous) <= 2 * node.clientHeight;
-      if (
-        (selectionDrag.current && selectedRange(surface.viewport.node)) ||
-        (input?.direction === direction && input.until > performance.now() && nearMounted)
-      ) {
-        // Wheel and touch progress through adjacent pages; only a direct jump needs a seek.
-        top =
-          direction === "before"
-            ? measuredHistory.before
-            : node.scrollHeight - node.clientHeight - measuredHistory.after;
-        programScroll(node, top);
+    // A touch fling keeps scrolling long after the last touchmove. Don't
+    // mistake its momentum over measured history for a scrollbar jump.
+    const input = gesture.current;
+    const now = performance.now();
+    const continuing = input?.direction === direction && input.until > now;
+    if (continuing) input.until = now + gestureGapMs;
+    const before = extraSpace("before");
+    const after = extraSpace("after");
+    const first = before + measuredHistory.before;
+    const last = maximumTop - after - measuredHistory.after;
+    const wanted =
+      top < before
+        ? null
+        : measuredHistory.positionAt(top - before, node.scrollHeight - before - after);
+    if (
+      props.historyUnavailable ||
+      (selectionDrag.current && selectedRange(surface.viewport.node))
+    ) {
+      // Neither a failed read nor an active selection can fill a gap. If a
+      // selection started with placeholders in view, keep its rows still.
+      const limit = direction === "before" ? Math.min(previous, first) : Math.max(previous, last);
+      if (direction === "before" ? top < limit : top > limit) {
+        programScroll(node, limit);
         top = node.scrollTop;
-      } else {
+        if (props.historyUnavailable && top === previous) return;
+      }
+    } else if (wanted) {
+      const placeholder = edgePlaceholder.current;
+      const withinPage =
+        placeholder &&
+        (placeholder.dataset.edge === "before"
+          ? first - top > 0 && first - top <= placeholder.offsetHeight + 1
+          : top - last > 0 && top - last <= placeholder.offsetHeight + 1);
+      const overlaps = top + node.clientHeight > first && top < last + node.clientHeight;
+      if (!continuing || (!overlaps && !withinPage)) {
         if (protectedFromReplacement(surface.viewport.node) || props.beforeNavigate?.() === false) {
           align(node, surface);
           return;
@@ -1050,11 +1110,12 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     (node: HTMLDivElement, direction: Direction, explicit = false) => {
       if (!interactive || !committed) return;
       const dragging = selectionDrag.current && selectedRange(committed.viewport.node);
-      const clamped =
+      const limit = extraSpace(direction) + (dragging ? measuredHistory[direction] : 0);
+      const distance =
         direction === "before"
-          ? node.scrollTop <= (dragging ? measuredHistory.before : 0) + 1
-          : node.scrollHeight - node.clientHeight - node.scrollTop <=
-            (dragging ? measuredHistory.after : 0) + 1;
+          ? node.scrollTop
+          : node.scrollHeight - node.clientHeight - node.scrollTop;
+      const clamped = distance <= limit + 1;
       // Native scrolling emits no scroll event when the port is already clamped.
       if (!clamped) return;
       if (
@@ -1082,6 +1143,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     },
     [
       committed,
+      extraSpace,
       inSpacer,
       interactive,
       measuredHistory,
@@ -1095,6 +1157,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (!scroll || !interactive) return;
     const doc = scroll.ownerDocument;
     const down = (event: MouseEvent) => {
+      gesture.current = null;
       const target = event.target;
       if (
         event.button === 0 &&
@@ -1171,7 +1234,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         )
           return;
       }
-      gesture.current = { direction, until: performance.now() + 160 };
+      gesture.current = { direction, until: performance.now() + gestureGapMs };
       atLoadedEdge(scroll, direction, true);
     };
     const wheel = (event: WheelEvent) => {
@@ -1252,6 +1315,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         class={pending ? "transcript-surface transcript-stage" : "transcript-surface"}
         ref={surface.viewport.attach}
         data-transcript-staging={pending ? "" : undefined}
+        data-loading-edge={pending ? undefined : (pendingEdge ?? undefined)}
         aria-hidden={pending || !active || undefined}
         inert={pending || !active}
       >
@@ -1306,6 +1370,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               <TailSection name="status">{props.children}</TailSection>
             )}
           </ToolHandoffBoundary>
+          {!pending && pendingEdge && (
+            <TranscriptSkeleton edge={pendingEdge} host={edgePlaceholder} />
+          )}
         </div>
       </div>
     );
@@ -1342,13 +1409,16 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             const port = event.currentTarget;
             if (event.target !== port || event.altKey || event.ctrlKey || event.metaKey) return;
             if (event.key === "Home" || event.key === "End") {
+              gesture.current = null;
               const before = event.key === "Home";
               // Resolve the current native bound in one step. A smooth keyboard
               // animation cannot be retargeted when an adjacent page changes it.
               event.preventDefault();
               atLoadedEdge(port, before ? "before" : "after", true);
               port.scrollTo({
-                top: before ? 0 : port.scrollHeight - port.clientHeight,
+                top: before
+                  ? extraSpace("before")
+                  : port.scrollHeight - port.clientHeight - extraSpace("after"),
                 behavior: "instant",
               });
             } else if (
@@ -1370,6 +1440,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             enabled={interactive}
           >
             <div class="transcript-presentation">
+              {interactive && !committed && !props.historyUnavailable && <TranscriptSkeleton />}
               {[
                 committed && renderSurface(committed, false),
                 staging && renderSurface(staging, true),
@@ -1391,11 +1462,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         {interactive && spacerPosition && !props.historyUnavailable && (
           <div class="transcript-edge-loading" role="status">
             Loading history…
-          </div>
-        )}
-        {interactive && !spacerPosition && loadingAdjacent && loadingEdge === loadingAdjacent && (
-          <div class="transcript-edge-loading" data-edge={loadingEdge} role="status">
-            {loadingEdge === "before" ? "Loading older messages…" : "Loading newer messages…"}
           </div>
         )}
         {!committed && !staging && props.children}
@@ -1435,6 +1501,41 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         )}
       </div>
     </>
+  );
+}
+
+function TranscriptSkeleton({
+  edge,
+  host,
+}: {
+  edge?: Direction;
+  host?: RefObject<HTMLDivElement | null>;
+}) {
+  const label =
+    edge === "before"
+      ? "Loading older messages"
+      : edge === "after"
+        ? "Loading newer messages"
+        : "Loading history";
+  return (
+    <div
+      class="transcript-skeleton"
+      ref={host ?? null}
+      data-edge={edge}
+      role="status"
+      aria-label={label}
+    >
+      {Array.from({ length: edge ? 12 : 6 }, (_, turn) => (
+        <div key={turn} aria-hidden="true">
+          <div class="transcript-skeleton-user" />
+          <span />
+          <span />
+          <span />
+          <span />
+          {turn % 2 === 1 && <span />}
+        </div>
+      ))}
+    </div>
   );
 }
 

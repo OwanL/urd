@@ -375,12 +375,27 @@ export function Workspace({
   useLayoutEffect(() => {
     lastPaneWasNewChat.current = showingNewChat;
   }, [showingNewChat]);
-  // Baseline the restored tab strip before animating user or workspace changes.
-  const tabsMotionReady = useRef(false);
-  const animateTabs =
-    tabsReady && (tabsMotionReady.current || shownActiveId !== null || showingNewChat);
+  // With no outgoing pane to protect, restore the selected tab just like a click.
+  // The real draft can be edited while its first transcript is being measured.
+  const restored = useRef(false);
+  const restoring = tabsReady && !restored.current && !showingNewChat;
+  const { begin } = handoff;
   useLayoutEffect(() => {
-    if (animateTabs) tabsMotionReady.current = true;
+    if (restoring && destination && !shownActiveId) begin(destination);
+  }, [restoring, destination, shownActiveId, begin]);
+  // Don't paint or animate a strip made entirely of provisional “New chat” titles.
+  const disconnected = events.connectionState === "disconnected";
+  const awaitingTitles =
+    restoring &&
+    activeId &&
+    !disconnected &&
+    !events.error &&
+    !events.knownStatuses[activeId] &&
+    openTabs.every((id) => chats[id]?.titleProvenance === "placeholder");
+  const animateTabs =
+    tabsReady && !awaitingTitles && (restored.current || shownActiveId !== null || showingNewChat);
+  useLayoutEffect(() => {
+    if (animateTabs) restored.current = true;
   }, [animateTabs]);
   // The old pane is still mounted during the render that reveals the new pane.
   const outgoingInput = promotedId && !showingNewChat ? newChat.input.current : null;
@@ -407,7 +422,6 @@ export function Workspace({
     connected ? events.streamId : null,
     events.healthRevision,
   );
-  const disconnected = events.connectionState === "disconnected";
   const connectionLabel = disconnected
     ? "Disconnected from"
     : events.connected
@@ -440,7 +454,7 @@ export function Workspace({
   );
   const view = (
     <main ref={viewport} class="workspace">
-      <header class="top-strip">
+      <header class="top-strip" data-awaiting-titles={awaitingTitles || undefined}>
         <ChatTabs
           key={compact ? "menu" : "strip"}
           compact={compact}

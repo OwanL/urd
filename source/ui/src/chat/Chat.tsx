@@ -872,6 +872,9 @@ export function Chat({
       hidden={!active && !staging}
       inert={staging}
       data-chat-session={sessionId}
+      data-awaiting-history={
+        (active && !live.ready && !live.error && !live.projection) || undefined
+      }
       class={staging ? "chat-view transcript-chat-candidate" : "chat-view"}
       role="tabpanel"
       aria-labelledby={`tab-${sessionId}`}

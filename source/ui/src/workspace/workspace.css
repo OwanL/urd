@@ -21,6 +21,22 @@
   flex: none;
 }
 
+.top-strip[data-awaiting-titles] .chat-tab-bar {
+  visibility: hidden;
+}
+
+/* Avoid flashing the connection notice on fast loads. Errors and recovery
+   actions always appear immediately. */
+.connection-feedback:not([hidden], .is-disconnected, :has(button)) {
+  animation: await-workspace 250ms step-end;
+}
+
+@keyframes await-workspace {
+  from {
+    visibility: hidden;
+  }
+}
+
 .empty-workspace {
   flex: 1;
 }

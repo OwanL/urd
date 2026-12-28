@@ -47,6 +47,41 @@ public sealed class ProviderCommandTests {
   }
 
   [Fact]
+  public async Task OpenCodeGoPresetReadsUsageOnlyForItsOwnBinding() {
+    if (!ProfileDiscovery.Supported) return;
+    using var database = new TemporaryDatabase();
+    var options = RunningServer.OptionsFor(database);
+    var handler = new ScriptedOpenAIHandler("""
+        {"usage":{
+          "rolling":{"status":"ok","percent":12,"resetsAt":"2026-11-21T15:00:00Z"},
+          "weekly":{"status":"rate-limited","percent":100,"resetsAt":"2026-11-23T00:00:00Z"},
+          "monthly":{"status":"ok","percent":50,"resetsAt":"2026-12-01T00:00:00Z"}
+        }}
+        """, "application/json");
+    await using var server = new RunningServer(options,
+        createProviders: (store, callback) => new ProviderManager(store, callback, handler));
+    await server.WaitForReadyAsync();
+    string root = options.DataRoot;
+    var go = await Run(root, ["add", "opencode-go"]);
+    string id = go.GetProperty("id").GetString()!;
+    const string endpoint = "https://opencode.ai/inference/go/openai/v1/";
+    Assert.Equal(endpoint, go.GetProperty("endpoint").GetString());
+    Assert.Equal("OpenCode Go", go.GetProperty("name").GetString());
+    Assert.Equal("custom", go.GetProperty("route").GetString());
+    Assert.Equal("apiKey", go.GetProperty("authentication").GetString());
+    await Run(root, ["set-key", id, endpoint, "openAIChatCompletions"], Secret);
+    var usage = await Run(root, ["go-usage", id]);
+    Assert.Equal(12, usage.GetProperty("rolling").GetProperty("percent").GetInt32());
+    Assert.Equal("rate-limited", usage.GetProperty("weekly").GetProperty("status").GetString());
+    Assert.Equal(12, usage.GetProperty("monthly").GetProperty("resetsAt").GetDateTimeOffset().Month);
+    var other = await Run(root, ["add", "ollama"]);
+    await Run(root, ["go-usage", other.GetProperty("id").GetString()!], fails: true);
+    var request = Assert.Single(handler.Requests);
+    Assert.Equal(new Uri("https://opencode.ai/inference/go/v1/usage"), request.Uri);
+    Assert.Equal("Bearer " + Secret, request.Authorization);
+  }
+
+  [Fact]
   public async Task OnlyExplicitRefreshFetchesModelsAndOnlyCurrentSuggestionsApply() {
     if (!ProfileDiscovery.Supported)
       return;

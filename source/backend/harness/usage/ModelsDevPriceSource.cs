@@ -79,7 +79,7 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
     }
   }
 
-  private static ModelCatalogMetadata ReadMetadata(string provider, string modelId, string? canonicalId, JsonElement model) {
+  internal static ModelCatalogMetadata ReadMetadata(string provider, string modelId, string? canonicalId, JsonElement model) {
     string? release = Text(Get(model, "release_date"));
     string? series = Text(Get(model, "family"));
     return new(provider, modelId, canonicalId,

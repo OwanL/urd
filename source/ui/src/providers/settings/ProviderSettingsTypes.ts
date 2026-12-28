@@ -34,7 +34,7 @@ export type ProviderSettingsClient = Pick<
 
 export type ConnectionDraft = CustomProviderSettings;
 
-export type ProviderChoice = ProviderRoute | "ollama";
+export type ProviderChoice = ProviderRoute | "ollama" | "openCodeGo";
 export type ConnectionBindingDraft = Omit<ConnectionDraft, "name">;
 
 export interface AddDraft extends ConnectionBindingDraft {

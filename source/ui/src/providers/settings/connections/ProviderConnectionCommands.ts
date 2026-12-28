@@ -1,5 +1,6 @@
 import type { ProviderConnection } from "../../ProviderConnection.ts";
 import { recordConnection, removeConnection } from "./ProviderConnectionRecords.ts";
+import { openCodeGoPreset } from "../../OpenCodeGo.ts";
 import { providerHostname } from "./ProviderConnectionPresentation.ts";
 import type { RunProviderCommand } from "../ProviderSettingsCommand.ts";
 import type {
@@ -44,6 +45,7 @@ export function connectionCommands(
         if (choice === "chatGpt") return client.createChatGpt("api.openai.com");
         if (choice === "gitHubCopilot") return client.createGitHubCopilot("GitHub Copilot");
         if (choice === "openAI") return client.createOpenAI("api.openai.com");
+        if (choice === "openCodeGo") return client.createCustom(openCodeGoPreset);
         return client.createCustom({
           ...draft,
           name: choice === "ollama" ? "Ollama" : providerHostname(draft.endpoint),

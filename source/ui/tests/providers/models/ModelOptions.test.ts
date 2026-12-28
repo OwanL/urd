@@ -3,6 +3,7 @@ import test from "node:test";
 import { ModelOptions, selectModelOption } from "../../../src/providers/models/ModelOptions.ts";
 import { replaceProviderOptions } from "../../../src/providers/models/useModelOptions.ts";
 import type { ProviderConnection } from "../../../src/providers/ProviderConnection.ts";
+import { openCodeGoPreset } from "../../../src/providers/OpenCodeGo.ts";
 import type { ProviderModelCatalog } from "../../../src/providers/ProviderModels.ts";
 import type { ModelSettings } from "../../../src/providers/ModelSettings.ts";
 
@@ -371,9 +372,10 @@ void test("catalog reasoning capabilities distinguish missing, empty and provide
   const chatGpt = { ...firstConnection, route: "chatGpt" } as const;
   const copilot = { ...secondConnection, route: "gitHubCopilot" } as const;
   const custom = { ...firstConnection, id: "custom" };
+  const go = { ...firstConnection, ...openCodeGoPreset, id: "go", name: "Renamed" };
   const openAI = { ...firstConnection, id: "openai", route: "openAI" } as const;
   const models = new ModelOptions({
-    listAvailable: async () => [chatGpt, copilot, custom, openAI],
+    listAvailable: async () => [chatGpt, copilot, custom, openAI, go],
     getModels: async (connectionId) => ({
       connectionId,
       refreshedAt: null,
@@ -429,6 +431,7 @@ void test("catalog reasoning capabilities distinguish missing, empty and provide
       [],
       undefined,
       undefined,
+      ["minimal", "max"],
     ],
   );
   const empty = options.find(({ modelId }) => modelId === "empty")!;

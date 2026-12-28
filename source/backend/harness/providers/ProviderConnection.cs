@@ -11,6 +11,8 @@ public sealed record ProviderConnection(
   // Compatible URLs alone are not authorization to open a socket or send a plan credential.
   internal bool SupportsResponsesSocket => Api == LlmApi.OpenAIResponses && Endpoint.AbsoluteUri == OpenAIEndpoint.AbsoluteUri &&
       (Route, Authentication) is (ProviderRoute.ChatGpt, AuthenticationMethod.OAuth) or (ProviderRoute.OpenAI, AuthenticationMethod.ApiKey);
+  internal bool IsOpenCodeGo => Route == ProviderRoute.Custom && Api == LlmApi.OpenAIChatCompletions &&
+      Authentication == AuthenticationMethod.ApiKey && Endpoint.AbsoluteUri == OpenCodeGoRequest.InferenceEndpoint.AbsoluteUri;
   internal bool IsOpenRouter => Route == ProviderRoute.Custom && Api == LlmApi.OpenAIChatCompletions &&
       Authentication == AuthenticationMethod.ApiKey && Endpoint.AbsoluteUri == "https://openrouter.ai/api/v1/";
   internal bool IsGemini => Route == ProviderRoute.Custom && Api == LlmApi.OpenAIChatCompletions &&

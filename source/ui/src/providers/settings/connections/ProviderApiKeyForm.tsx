@@ -1,5 +1,6 @@
 import type { ProviderConnection } from "../../ProviderConnection.ts";
 import type { ProviderSettingsState } from "../useProviderSettings.ts";
+import { isOpenCodeGo } from "../../OpenCodeGo.ts";
 
 export function ProviderApiKeyForm({
   state,
@@ -31,6 +32,13 @@ export function ProviderApiKeyForm({
             onInput={(event) => state.actions.setApiKey(event.currentTarget.value)}
           />
         </label>
+        {isOpenCodeGo(connection) && (
+          <p class="provider-settings-secondary">
+            <a href="https://opencode.ai/console" target="_blank" rel="noopener noreferrer">
+              Create a personal key in OpenCode Console ↗
+            </a>
+          </p>
+        )}
         <button type="submit" disabled={!state.apiKey}>
           Save key
         </button>

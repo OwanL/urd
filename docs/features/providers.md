@@ -3,9 +3,9 @@
 The local server manages saved **ChatGPT subscription**, **GitHub Copilot**,
 **OpenAI API-key** and **custom OpenAI-compatible** connections. ChatGPT uses Responses;
 Copilot uses Responses, Chat Completions or Anthropic Messages per model. Custom endpoints
-use Responses or Chat Completions, with an API key or no authentication. The Ollama setup
-uses the custom Chat Completions route. Urd owns chat history and tool execution for every
-connection.
+use Responses or Chat Completions, with an API key or no authentication. The Ollama and
+[OpenCode Go](#opencode-go) presets use the custom Chat Completions route. Urd owns chat
+history and tool execution for every connection.
 
 - **Set up a connection:** [CLI](../development/server.md#configure-a-profile) or [browser settings](#browser-settings). For sign-in failures see [GitHub Copilot](#github-copilot-device-sign-in), [ChatGPT](#chatgpt-flow) and [profile keys](profile-secrets.md).
 - **Change a route:** [source responsibilities](#source-responsibilities), [HTTP contract](#local-http-contract), [inference](#shared-model-requests) and [qualification](#qualification-and-open-gates).
@@ -131,9 +131,34 @@ use `models/user`, not the public directory. A denied or paginated response does
 the last good catalog. Urd skips rows whose advertised endpoints exclude Chat Completions
 or whose listed inputs or outputs exclude text. It reads image input, the smaller of the model
 and top-provider context limits, and the top provider's output limit. These fields do not prove
-tool support or billing terms. Other compatible routes retain their configured `models` path.
-For llama.cpp listings, Urd reads the runtime window when advertised, never `n_ctx_train`.
+tool support or billing terms. Except for OpenCode Go, other compatible routes retain their
+configured `models` path. For llama.cpp listings, Urd reads the runtime window when advertised,
+never `n_ctx_train`.
 OpenAI-compatible catalogs are limited to 8 MiB and 16,384 rows.
+
+## OpenCode Go
+
+Choose **OpenCode Go** during setup or in Settings → Providers. Sign in to the
+[OpenCode Console](https://opencode.ai/console) with your usual login, including Google,
+then create a personal API key in the workspace with the Go subscription. Enter the key
+in Urd, not your Google credentials. If your plan allows a
+[service account key](https://opencode.ai/docs/console/api/#service-accounts), grant
+**Models › Read** for discovery as well as inference access.
+
+From the CLI, run `urd providers add opencode-go`, use protected input as described in
+`urd providers set-key --help`, then run `urd providers refresh <id>` to load the catalog.
+`urd providers go-usage <id>` reads current five-hour, weekly and monthly limits without
+sending a prompt.
+
+The keyed Chat Completions preset uses `https://opencode.ai/inference/go/openai/v1/`.
+Urd sends its own user agent and a stable `x-opencode-session` per chat. Discovery reads
+[Go's catalog](https://opencode.ai/docs/console/api/models/) at `/inference/go/v1/models`
+with the saved key. Every `chat` entry is selectable, including free variants and models
+whose native API differs. Go translates those requests. Decision and embedding entries
+aren't chat models. If Go temporarily returns IDs without model types, refresh fails and
+Urd retains the last good catalog. A listing doesn't guarantee tool support, regional
+availability or remaining allowance. If **Use balance** is enabled in Console, requests
+past the [Go limits](https://opencode.ai/docs/console/go/) can spend workspace credit.
 
 ## Bucket suggestions
 
@@ -352,7 +377,7 @@ factories and explicit strict-function schema settings on the plan namespace pat
 ### Reasoning and image support
 
 Protocol support for a reasoning effort does not establish support by a particular model.
-ChatGPT plan and Copilot account catalogs advertise per-model `reasoningEfforts` in provider
+ChatGPT, OpenCode Go and Copilot catalogs advertise per-model `reasoningEfforts` in provider
 spelling. Urd intersects advertised levels with the selected transport's supported levels;
 `xhigh` is saved as `extraHigh` and is distinct from `max`. Copilot Anthropic Messages requires
 `supportsAdaptiveThinking: true` as well as advertised levels. It sends `thinking.type: adaptive`
@@ -512,9 +537,13 @@ or live latency.
 Copilot uses the owner-selected VS Code Chat integration despite its undocumented, unsupported
 standalone endpoints. A historical account check covered token exchange, catalog and basic
 `claude-haiku-4.5` text; tools, images, continuation, cancellation, rate limits and other accounts
-and policies remain unqualified. Catalog visibility is not entitlement. API-key and custom routes
-need their own model/project and billing qualification; standalone Anthropic and native Ollama
-adapters are not delivered.
+and policies remain unqualified. Catalog visibility is not entitlement.
+
+An isolated OpenCode Go check matched every chat ID and name in one authenticated catalog
+against the browser picker, read the subscription meters and completed a streamed tool call
+and follow-up on `hy4-flash`. This doesn't qualify other models, images or overage billing.
+Other API-key and custom routes need their own model/project and billing qualification;
+standalone Anthropic and native Ollama adapters are not delivered.
 
 A ChatGPT loopback OAuth callback reaches `127.0.0.1` on the browser device. A LAN client cannot
 assume that is the backend; remote onboarding needs a separately qualified flow. Qualification

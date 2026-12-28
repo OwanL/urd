@@ -480,6 +480,18 @@ public sealed class ProviderManager : IDisposable {
     }
   }
 
+  internal async Task<OpenCodeGoUsage> GetOpenCodeGoUsageAsync(Guid connectionId, CancellationToken cancellationToken) {
+    ProviderState state;
+    using (await gate.AcquireAsync(cancellationToken)) {
+      ThrowIfStopping();
+      state = storage.GetMetadata(connectionId);
+      if (!state.Connection.IsOpenCodeGo)
+        throw new ArgumentException("Expected an OpenCode Go connection.", nameof(connectionId));
+    }
+    return await requests.RunRequestAsync(connectionId, (current, token) => OpenCodeGoUsage.ReadAsync(client, current, token),
+        cancellationToken, state.Generation);
+  }
+
   public Task<ProviderModelTestResult> TestModelAsync(Guid connectionId, string modelId,
       CancellationToken cancellationToken = default) {
     if (string.IsNullOrWhiteSpace(modelId) || modelId.Length > 256 || modelId.Any(char.IsControl))

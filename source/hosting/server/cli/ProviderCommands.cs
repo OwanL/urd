@@ -11,15 +11,17 @@ internal sealed class ProviderCommands(ProviderManager providers, PreferenceMana
   public Task<IReadOnlyList<ProviderConnection>> List(CancellationToken cancellationToken) =>
       providers.ListAsync(cancellationToken);
 
-  [Command("providers add", "Add openai, chatgpt, github-copilot or ollama (existing local server, no key).",
+  [Command("providers add", "Add openai, chatgpt, github-copilot, opencode-go (Console API key) or ollama (existing local server, no key).",
       ChangesProfile = true)]
   public Task<ProviderConnection> Add(string kind, string? name = null) => kind switch {
     "openai" => providers.AddOpenAIAsync(name ?? "OpenAI"),
     "chatgpt" => providers.AddChatGptAsync(name ?? "ChatGPT"),
     "github-copilot" => providers.AddGitHubCopilotAsync(name ?? "GitHub Copilot"),
+    "opencode-go" => providers.AddCustomAsync(new(name ?? "OpenCode Go", LlmApi.OpenAIChatCompletions,
+        OpenCodeGoRequest.InferenceEndpoint, AuthenticationMethod.ApiKey)),
     "ollama" => providers.AddCustomAsync(new(name ?? "Ollama", LlmApi.OpenAIChatCompletions,
         new UriBuilder(Uri.UriSchemeHttp, System.Net.IPAddress.Loopback.ToString(), 11434, "v1").Uri, AuthenticationMethod.None)),
-    _ => throw new CliException("Expected openai, chatgpt, github-copilot or ollama. See providers add-custom.")
+    _ => throw new CliException("Expected openai, chatgpt, github-copilot, opencode-go or ollama. See providers add-custom.")
   };
 
   [Command("providers add-custom", "Add a custom provider. " + CustomInput, ChangesProfile = true)]
@@ -126,6 +128,10 @@ internal sealed class ProviderCommands(ProviderManager providers, PreferenceMana
     if (!await providers.ConfirmBucketSuggestionsAsync(id, input.Value, preferences, cancellationToken))
       throw new CliException("Suggestions changed. Review providers suggestions again.");
   }
+
+  [Command("providers go-usage", "Fetch current OpenCode Go subscription usage and reset times.")]
+  public Task<OpenCodeGoUsage> GoUsage(Guid id, CancellationToken cancellationToken) =>
+      providers.GetOpenCodeGoUsageAsync(id, cancellationToken);
 
   [Command("providers test", "Send one live model request. May spend tokens; does not verify tool use.")]
   public async Task<object> Test(Guid id, string modelId, CancellationToken cancellationToken) {

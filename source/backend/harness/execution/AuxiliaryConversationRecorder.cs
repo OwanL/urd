@@ -8,6 +8,8 @@ internal sealed class AuxiliaryConversationRecorder(SessionExecutionRecorder par
     AuxiliaryConversationStorage storage, Guid conversationId, string purpose) {
   private (char? Output, char? Reasoning) pendingPreview;
 
+  internal Guid ConversationId => conversationId;
+
   internal Task<bool> StartRequestAsync(Guid requestId) =>
     parent.RecordChangeAsync(() => storage.StartRequest(parent.Identity, conversationId, requestId),
       afterSave: () => pendingPreview = parent.ReadPendingPreview(purpose));

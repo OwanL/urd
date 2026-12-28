@@ -5,6 +5,7 @@ using System.Text.Json;
 using OpenAI;
 using OpenAI.Models;
 using Urd.Core.Preferences;
+using Urd.Core.Usage;
 
 #pragma warning disable OPENAI001 // The pinned SDK's model client.
 
@@ -21,7 +22,9 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient) {
       ct.ThrowIfCancellationRequested();
       var client = new OpenAIModelClient(ProviderSdkAuthentication.Create(connection, credentials), Options(connection));
       var options = new RequestOptions { CancellationToken = ct, BufferResponse = false };
-      if (connection.IsOpenRouter)
+      if (connection.IsOpenCodeGo)
+        options.AddPolicy(new OpenCodeGoRequest(), PipelinePosition.BeforeTransport);
+      else if (connection.IsOpenRouter)
         options.AddPolicy(new OpenRouterUserModelsPolicy(), PipelinePosition.BeforeTransport);
       var result = await client.GetModelsAsync(options).ConfigureAwait(false);
       using var response = result.GetRawResponse();
@@ -30,7 +33,7 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient) {
         return ReadPlanModels(document.RootElement, connection);
 
       ProviderModel[] discovered = ReadModels(document.RootElement, connection);
-      if (connection.IsOpenRouter) return discovered;
+      if (connection.IsOpenRouter || connection.IsOpenCodeGo) return discovered;
       return await OllamaModelMetadata.EnrichAsync(httpClient, connection, discovered, ct).ConfigureAwait(false);
     } catch (Exception error) when (CanClassify(error, ct)) {
       ct.ThrowIfCancellationRequested();
@@ -55,7 +58,7 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient) {
   }
 
   private OpenAIClientOptions Options(ProviderConnection connection) => new() {
-    Endpoint = connection.Endpoint,
+    Endpoint = connection.IsOpenCodeGo ? OpenCodeGoRequest.AccountEndpoint : connection.Endpoint,
     Transport = new HttpClientPipelineTransport(httpClient),
     RetryPolicy = new ClientRetryPolicy(0)
   };
@@ -85,7 +88,7 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient) {
 
   private static ProviderModel[] ReadModels(JsonElement envelope, ProviderConnection connection) {
     JsonElement data = RequireArray(envelope, "data");
-    if (connection.IsOpenRouter && Property(Property(envelope, "links"), "next").ValueKind
+    if ((connection.IsOpenRouter || connection.IsOpenCodeGo) && Property(Property(envelope, "links"), "next").ValueKind
         is not (JsonValueKind.Null or JsonValueKind.Undefined))
       throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse);
 
@@ -100,6 +103,7 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient) {
   }
 
   private static ProviderModel? ReadModel(ProviderConnection connection, JsonElement row, string id) {
+    if (connection.IsOpenCodeGo) return ReadOpenCodeGoModel(row, id);
     bool llamaCpp = connection.Route == ProviderRoute.Custom && connection.Api == LlmApi.OpenAIChatCompletions &&
         Property(row, "owned_by") is { ValueKind: JsonValueKind.String } owner && owner.ValueEquals("llamacpp");
     if (!connection.IsOpenRouter && !llamaCpp)
@@ -124,6 +128,28 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient) {
     string? display = name.ValueKind == JsonValueKind.String ? name.GetString() : null;
     return new(id, ModelChoice.IsValidModelId(display) ? display! : id, context,
         MaxOutputTokens: PositiveInteger(top, "max_completion_tokens"), SupportsImages: images);
+  }
+
+  private static ProviderModel? ReadOpenCodeGoModel(JsonElement row, string id) {
+    // An ID-only fallback catalog cannot distinguish chat from decisions and embeddings.
+    JsonElement type = Property(row, "type");
+    if (type.ValueKind != JsonValueKind.String) throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse);
+    // Go translates every chat model, including models whose native API isn't Chat Completions.
+    if (!type.ValueEquals("chat")) return null;
+    JsonElement capabilities = Property(row, "capabilities");
+    JsonElement limits = Property(row, "limit");
+    JsonElement reasoning = Property(capabilities, "reasoning");
+    JsonElement levels = Property(reasoning, "effort");
+    string[] efforts = levels.ValueKind == JsonValueKind.Array && Property(reasoning, "supported").ValueKind != JsonValueKind.False
+        ? levels.EnumerateArray().Where(level => level.ValueKind == JsonValueKind.String)
+            .Select(level => level.GetString()!).Where(ModelReasoning.IsKnownWireEffort).Distinct().ToArray() : [];
+    string? name = Property(row, "name") is { ValueKind: JsonValueKind.String } display ? display.GetString() : null;
+    string? canonical = Property(row, "canonical_id") is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+    ModelCatalogMetadata metadata = ModelsDevPriceSource.ReadMetadata("opencode-go", id,
+        ModelPriceSnapshot.ValidCanonicalId(canonical) ? canonical : null, row);
+    return new(id, ModelChoice.IsValidModelId(name) ? name! : id, PositiveInteger(limits, "context"),
+        MaxOutputTokens: PositiveInteger(limits, "output"), ReasoningEfforts: efforts, SupportsImages: metadata.SupportsImages,
+        ReleaseDate: metadata.ReleaseDate, ModelSeries: metadata.ModelSeries, CanonicalModelId: metadata.CanonicalModelId);
   }
 
   private static bool? Lists(JsonElement model, string property, string expected) {

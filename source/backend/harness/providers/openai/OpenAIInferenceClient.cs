@@ -162,9 +162,12 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
             progress.Socket = socketRun;
           }
         }
-        GitHubCopilotRequest? copilotRequest = state.Connection.Route == ProviderRoute.GitHubCopilot
-            ? new(history) : null;
-        client = CreateClient(state, options.ModelId!, progress, turnClient ?? httpClient, copilotRequest,
+        PipelinePolicy? providerHeaders = state.Connection switch {
+          { Route: ProviderRoute.GitHubCopilot } => new GitHubCopilotRequest(history),
+          { IsOpenCodeGo: true } => new OpenCodeGoRequest(sessionId ?? Guid.NewGuid()),
+          _ => null
+        };
+        client = CreateClient(state, options.ModelId!, progress, turnClient ?? httpClient, providerHeaders,
             turnClient is null ? promptCache : null);
         if (estimate is not null && input is not null)
           estimate.Prepare(ContextEstimateInput(history, input, scope), options, input);
@@ -315,7 +318,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
   }
 
   private static IChatClient CreateClient(ProviderState state, string model, InferenceStreamProgress progress,
-      HttpClient httpClient, GitHubCopilotRequest? copilotRequest, PromptCacheCapture? promptCache) {
+      HttpClient httpClient, PipelinePolicy? providerHeaders, PromptCacheCapture? promptCache) {
     var connection = state.Connection;
     var authentication = ProviderSdkAuthentication.Create(connection, state.Credentials);
     return connection.Api switch {
@@ -333,8 +336,8 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       if (promptCache is not null)
         options.AddPolicy(promptCache, PipelinePosition.BeforeTransport);
       options.AddPolicy(progress, PipelinePosition.BeforeTransport);
-      if (copilotRequest is not null)
-        options.AddPolicy(copilotRequest, PipelinePosition.BeforeTransport);
+      if (providerHeaders is not null)
+        options.AddPolicy(providerHeaders, PipelinePosition.BeforeTransport);
       return options;
     }
   }

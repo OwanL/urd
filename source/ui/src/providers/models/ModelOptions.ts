@@ -1,6 +1,7 @@
 import type { ProviderClient } from "../ProviderClient.ts";
 import type { ProviderConnection } from "../ProviderConnection.ts";
 import { providerLabel } from "../ProviderLabel.ts";
+import { isOpenCodeGo } from "../OpenCodeGo.ts";
 import type { LlmSelection } from "../LlmSelection.ts";
 import type { ProviderModelCatalog } from "../ProviderModels.ts";
 import type { ModelSettings } from "../ModelSettings.ts";
@@ -115,13 +116,14 @@ function mapModels(
   );
   const label = providerLabel(connection);
   const copilot = connection.route === "gitHubCopilot";
+  const hasEffortCatalog = connection.route === "chatGpt" || isOpenCodeGo(connection);
   const options: ModelOption[] = [];
   for (const model of catalog.models) {
     const modelApi = copilot ? model.api : null;
     if (copilot && modelApi == null) continue;
     const reasoningEfforts = copilot
       ? copilotReasoningEfforts(modelApi, model.reasoningEfforts, model.supportsAdaptiveThinking)
-      : connection.route === "chatGpt" && model.reasoningEfforts != null
+      : hasEffortCatalog && model.reasoningEfforts != null
         ? advertisedReasoningEfforts(model.reasoningEfforts)
         : undefined;
     const modelSettings = settingsByModel.get(model.id);

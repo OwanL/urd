@@ -98,6 +98,9 @@ internal sealed class ProviderRequests(
     try {
       CancellationToken token = request.Cancellation.Token;
       ChatOptions prepared = UsageStream.PrepareOptions(options, out UsageContext context);
+      // A standalone request (e.g. compaction) keeps its own Go session across retries.
+      if (expectedBinding.IsOpenCodeGo && prepared.AdditionalProperties?.ContainsKey(ModelConversation.SessionIdProperty) != true)
+        (prepared.AdditionalProperties ??= new())[ModelConversation.SessionIdProperty] = Guid.NewGuid();
       Func<DateTimeOffset?, Task>? publishRetry = TakeRetryStatus(prepared);
       string? imageModel = options.ModelId is { Length: > 0 and <= 256 } modelId && !modelId.Any(char.IsControl)
           && input.Any(message => message.Contents.Any(ContainsImage)) ? modelId : null;

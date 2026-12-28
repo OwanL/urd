@@ -87,7 +87,64 @@ public sealed class ProviderManagerTests {
     }
   }
 
+  [Fact]
+  public async Task OpenCodeGoRefreshMirrorsAllChatModelsRegardlessOfNativeApiOrPlanMetadata() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
+    string listing = """
+        {"data":[
+          {"id":"native","type":"chat","name":"New Model","canonical_id":"maker/new","family":"new",
+           "release_date":"2026-08-04","limit":{"context":1000000,"output":64000},
+           "modalities":{"input":["text","image/png"]},"capabilities":{"reasoning":{"effort":["max","low","max","future"]}},
+           "api":{"messages":{"base_url":"https://other.invalid/"}}},
+          {"id":"free","type":"chat","go":{"monthly_usage":null},"api":{"responses":{}}},
+          {"id":"future","type":"chat","name":"New Model","capabilities":{"tools":{"supported":false}}},
+          {"id":"classify","type":"decision"},{"id":"vector","type":"embedding"}
+        ]}
+        """;
+    using var handler = new ControlledProviderHandler((request, _) => {
+      Assert.Equal(new Uri("https://opencode.ai/inference/go/v1/models"), request.RequestUri);
+      Assert.Equal("Bearer synthetic-managed-key", request.Headers.Authorization?.ToString());
+      Assert.StartsWith("Urd/", request.Headers.UserAgent.ToString(), StringComparison.Ordinal);
+      Assert.False(request.Headers.Contains("x-opencode-session"));
+      return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+        Content = new StringContent(listing, Encoding.UTF8, "application/json")
+      });
+    });
+    var manager = Manager(store, handler);
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(new("Renamed", LlmApi.OpenAIChatCompletions,
+          new("https://opencode.ai/inference/go/openai/v1"), AuthenticationMethod.ApiKey));
+      await manager.SetApiKeyAsync(connection, "synthetic-managed-key");
+      await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      var cached = (await manager.GetModelCatalogAsync(connection.Id)).Models;
+      Assert.Equal(["native", "free", "future"], cached.Select(model => model.Id));
+      Assert.Equal(["New Model", "free", "New Model"], cached.Select(model => model.Name));
+      Assert.All(cached, model => Assert.True(model.CanSelect(connection)));
+      Assert.Equal(1_000_000, cached[0].ContextWindow);
+      Assert.Equal(64_000, cached[0].MaxOutputTokens);
+      Assert.Equal(["max", "low"], cached[0].ReasoningEfforts);
+      Assert.True(cached[0].SupportsImages);
+      Assert.Equal("maker/new", cached[0].CanonicalModelId);
+      Assert.Equal("new", cached[0].ModelSeries);
+      Assert.Equal("2026-08-04", cached[0].ReleaseDate);
+      Assert.Empty(cached[1].ReasoningEfforts!);
+
+      listing = """{"data":[{"id":"replacement","name":"Latest","type":"chat"}]}""";
+      await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      listing = """{"data":[{"id":"untyped"}]}""";
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => manager.RefreshModelCatalogAsync(connection.Id));
+      Assert.Equal(ProviderFailure.InvalidProviderResponse, failure.Failure);
+      Assert.Equal("replacement", Assert.Single((await manager.GetModelCatalogAsync(connection.Id)).Models).Id);
+    } finally {
+      await CloseAsync(manager);
+    }
+  }
+
   [Theory]
+  [InlineData("https://opencode.ai/inference/go/openai/v1/", AuthenticationMethod.None)]
+  [InlineData("https://opencode.ai/inference/openai/v1/", AuthenticationMethod.ApiKey)]
+  [InlineData("https://opencode.ai.invalid/inference/go/openai/v1/", AuthenticationMethod.ApiKey)]
   [InlineData("https://openrouter.ai/api/v1/", AuthenticationMethod.None)]
   [InlineData("https://openrouter.ai/prefix/v1/", AuthenticationMethod.ApiKey)]
   [InlineData("https://openrouter.ai.invalid/api/v1/", AuthenticationMethod.ApiKey)]

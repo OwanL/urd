@@ -159,6 +159,8 @@ internal sealed class SessionLoop(SessionExecutionRecorder parent,
         new UsageContext(parent.Identity.SessionId, parent.Identity.ExecutionId, purpose) {
           WaitForResume = parent.WaitForResumeAsync
         };
+    if (selection.Connection.IsOpenCodeGo)
+      options.AdditionalProperties[ModelConversation.SessionIdProperty] = recorder.ConversationId;
     IReadOnlyList<ChatMessage> adapted = LlmMessageProjection.AdaptForModel(messages, selection.SupportsImages);
     LlmResponseRunner.Result response;
     try {

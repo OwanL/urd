@@ -22,6 +22,11 @@ const choices = [
     hint: "Pay for API usage separately from your ChatGPT plan.",
   },
   {
+    choice: "openCodeGo",
+    label: "OpenCode Go",
+    hint: "Use a personal API key from your Go workspace.",
+  },
+  {
     choice: "ollama",
     label: "Ollama",
     hint: "Connect to a running Ollama server.",

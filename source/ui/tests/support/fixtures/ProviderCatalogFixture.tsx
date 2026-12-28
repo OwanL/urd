@@ -9,6 +9,7 @@ import { useProviderSettings } from "../../../src/providers/settings/useProvider
 
 const client = new ProviderClient(new URL(location.href));
 const refreshPreferences = async () => {};
+const onboarding = new URLSearchParams(location.search).has("onboarding");
 
 function Fixture() {
   const models = useModelOptions(client);
@@ -24,7 +25,11 @@ function Fixture() {
   );
   return (
     <main>
-      <ProviderSettings state={state} />
+      <ProviderSettings
+        state={state}
+        initialScreen={onboarding ? "chooser" : "overview"}
+        onboarding={onboarding}
+      />
       <ModelPicker
         models={models.options}
         modelKey={selected}

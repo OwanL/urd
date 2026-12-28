@@ -110,12 +110,18 @@ public sealed class SessionLoopTests {
     }
     var runner = new SessionLoop(fixture.Session.Recorder, _ => client, [], fixture.Session.WorkingDirectory);
 
-    string answer = await runner.RunAsync("title", TestLlmSelection.DefaultResolution,
+    var go = TestLlmSelection.Create(new(Guid.NewGuid(), "Go", ProviderRoute.Custom, LlmApi.OpenAIChatCompletions,
+        OpenCodeGoRequest.InferenceEndpoint, AuthenticationMethod.ApiKey));
+    string answer = await runner.RunAsync("title", new(go, false),
         [new(ChatRole.User, "name this session")], Evaluate, CancellationToken.None).WaitAsync(TestTimeout);
 
     Assert.Equal("second", answer);
     Assert.Equal(2, client.Calls);
     Assert.Equal(2, evaluations);
+    var first = client.Options[0]!.AdditionalProperties!;
+    Guid conversation = Assert.IsType<Guid>(first[ModelConversation.SessionIdProperty]);
+    Assert.NotEqual(Assert.IsType<UsageContext>(first[UsageContext.PropertyName]).SessionId, conversation);
+    Assert.Equal(conversation, client.Options[1]!.AdditionalProperties![ModelConversation.SessionIdProperty]);
     ChatMessage correction = client.Requests[1][^1];
     Assert.Equal(ChatRole.User, correction.Role);
     Assert.Equal("The session name must be short.", correction.Text);

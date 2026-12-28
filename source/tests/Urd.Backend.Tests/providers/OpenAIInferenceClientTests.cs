@@ -154,6 +154,45 @@ public sealed class OpenAIInferenceClientTests {
   }
 
   [Fact]
+  public async Task OpenCodeGoSendsOneSessionHeaderPerConversationOnlyOnTheKeyedGoRoute() {
+    var state = new ProviderState(new(Guid.NewGuid(), "Renamed", ProviderRoute.Custom, LlmApi.OpenAIChatCompletions,
+        new Uri("https://opencode.ai/inference/go/openai/v1/"), AuthenticationMethod.ApiKey),
+        7, 2, null, new("synthetic-key", null, null, null, null, []), false, null);
+    var sessions = new List<string?>();
+    using var handler = new ControlledProviderHandler((request, _) => {
+      string? session = request.Headers.TryGetValues("x-opencode-session", out var values) ? Assert.Single(values) : null;
+      sessions.Add(session);
+      if (session is not null) {
+        Assert.Equal(new Uri("https://opencode.ai/inference/go/openai/v1/chat/completions"), request.RequestUri);
+        Assert.Equal("Bearer synthetic-key", request.Headers.Authorization?.ToString());
+        Assert.StartsWith("Urd/", request.Headers.UserAgent.ToString(), StringComparison.Ordinal);
+      }
+      return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+        RequestMessage = request, Content = new StringContent(ChatStream(), System.Text.Encoding.UTF8, "text/event-stream")
+      });
+    });
+    using var http = new HttpClient(handler);
+    var client = new OpenAIInferenceClient(http);
+    async Task SendAsync(ProviderState target, Guid? id) {
+      var options = Options();
+      if (id.HasValue) options.AdditionalProperties = new() { [ModelConversation.SessionIdProperty] = id.Value };
+      await foreach (var _ in client.GetStreamingResponseAsync(target, History(), options, default)) { /* Drain the exchange. */ }
+    }
+    Guid first = Guid.NewGuid();
+    await SendAsync(state, first);
+    await SendAsync(state, first);
+    await SendAsync(state, Guid.NewGuid());
+    await SendAsync(state, null);
+    await SendAsync(state with { Connection = state.Connection with { Endpoint = new("https://other.invalid/v1/") } }, first);
+    Assert.False(string.IsNullOrWhiteSpace(sessions[0]));
+    Assert.Equal(sessions[0], sessions[1]);
+    Assert.NotEqual(sessions[0], sessions[2]);
+    Assert.False(string.IsNullOrWhiteSpace(sessions[3]));
+    Assert.Null(sessions[4]);
+    Assert.All(handler.Requests, request => Assert.DoesNotContain(ModelConversation.SessionIdProperty, request.Body));
+  }
+
+  [Fact]
   public async Task OpenAIApiKeyRouteDoesNotSendSessionIdentity() {
     Guid sessionId = Guid.NewGuid();
     var options = Options();

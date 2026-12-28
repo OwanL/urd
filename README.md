@@ -54,6 +54,7 @@ Urd will open in your browser and guide you through the initial setup.
 
 - ChatGPT (plans with Codex access)
 - GitHub Copilot
+- [OpenCode Go](docs/features/providers.md#opencode-go) (workspace API key)
 - OpenAI API (API key)
 - Ollama
 - Other OpenAI-compatible endpoints (Responses or Chat Completions)

@@ -12,11 +12,10 @@ import { SessionClient } from "../../src/sessions/SessionClient.ts";
 import type { UserQuestion } from "../../src/sessions/inputs/UserQuestion.ts";
 import { SessionEvents } from "../../src/sessions/SessionEvents.ts";
 import { readTranscript } from "../support/ReadTranscript.ts";
-import { ServerProcess } from "../support/ServerProcess.ts";
+import { shareTestServers } from "../support/TestServers.ts";
 import { startLocalModelServer, type ModelRequest } from "../support/LocalModelServer.ts";
 
-const servers = ServerProcess.group();
-test.after(() => servers.stop());
+const testServers = shareTestServers();
 
 // Primary prepasses use separate providers; a child shares its bucket provider with its prepasses.
 async function setup(t: TestContext) {
@@ -28,7 +27,7 @@ async function setup(t: TestContext) {
   t.after(() => auxiliary.close());
   const titles = await startLocalModelServer();
   t.after(() => titles.close());
-  const server = await servers.start();
+  const server = await testServers.start();
   t.after(() => server.stop());
   const directory = await mkdtemp(join(tmpdir(), "urd-agent-communication-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

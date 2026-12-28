@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { deferred } from "../../../support/Deferred.ts";
 import { chromiumFixture } from "../../../support/ChromiumFixture.ts";
 import { afterPaint } from "../../../support/AfterPaint.ts";
 import { transcriptPort, visibleTranscriptText } from "../TranscriptFrames.ts";
-import { startTranscriptHost, waitForRun } from "../TranscriptHost.ts";
+import { transcriptHostFixture, waitForRun } from "../TranscriptHost.ts";
 
 const chromium = chromiumFixture();
 
-async function runAnchorArrivalCase(
-  t: TestContext,
-  scenario: "past-text" | "continued-scroll" | "failed-scroll" | "reversed-scroll" | "drag-upgrade",
-) {
-  const host = await startTranscriptHost(t);
+// The transcript is read-only. Each case gets fresh browser storage and a new watch.
+const getHost = transcriptHostFixture();
+let history: ReturnType<typeof createHistory> | undefined;
+
+async function createHistory() {
+  const host = await getHost();
   const session = await host.create();
   const lines = Array.from({ length: 1200 }, (_, i) => `history-line-${i}`);
   await waitForRun(
@@ -22,12 +24,33 @@ async function runAnchorArrivalCase(
       text: `\`\`\`text\n${lines.join("\n")}\n\`\`\``,
     }),
   );
+  return { host, session, lines };
+}
+
+async function runAnchorArrivalCase(
+  t: TestContext,
+  scenario: "past-text" | "continued-scroll" | "failed-scroll" | "reversed-scroll" | "drag-upgrade",
+) {
+  const { host, session, lines } = await (history ??= createHistory());
   const page = await host.browserPage(
     await chromium.newContext(t, {
       viewport: { width: 1280, height: 800 },
       reducedMotion: "reduce",
     }),
     session,
+    async (page) => {
+      // Exercise read-ahead regardless of machine load. A fast first window can still
+      // include the tail after one older read, leaving no newer edge to hold.
+      if (scenario !== "continued-scroll" && scenario !== "failed-scroll") return;
+      await page.route(
+        "**/api/events/*/transcript",
+        async (route) => {
+          await delay(180);
+          await route.continue();
+        },
+        { times: 1 },
+      );
+    },
   );
   const port = page.locator(transcriptPort);
   await visibleTranscriptText(page, lines.at(-1)!);
@@ -100,7 +123,7 @@ async function runAnchorArrivalCase(
       }, edge);
     let top = await distance();
     for (let step = 0; step < 30 && top > 1; step++) {
-      await page.mouse.wheel(0, -Math.min(600, top));
+      await page.mouse.wheel(0, -top);
       await afterPaint(page);
       top = await distance();
     }
@@ -206,7 +229,7 @@ async function runAnchorArrivalCase(
       hold = true;
       let bottom = await distance("after");
       for (let step = 0; step < 30 && (hold || bottom > 1); step++) {
-        await page.mouse.wheel(0, Math.min(500, Math.max(1, bottom)));
+        await page.mouse.wheel(0, Math.max(1, bottom));
         await afterPaint(page);
         bottom = await distance("after");
       }

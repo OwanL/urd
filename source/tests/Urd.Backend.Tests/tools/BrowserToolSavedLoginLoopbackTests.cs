@@ -66,21 +66,24 @@ public sealed class BrowserToolSavedLoginLoopbackTests(BrowserTestDriver driver)
     Assert.Equal(password, await page.Locator("#secret").InputValueAsync());
   }
 
-  [Theory]
-  [InlineData("https://login.example.test", "https://other.example.test")]
-  [InlineData("http://login.example.test", "http://login.example.test:8080")]
-  [InlineData("http://login.example.test:8080", "https://login.example.test:8080")]
-  [InlineData("https://login.example.test", "http://login.example.test")]
-  public async Task FillSavedLoginRejectsMismatchedOriginWithoutCallingTheFillService(string pageOrigin, string savedOrigin) {
+  [Fact]
+  public async Task FillSavedLoginRejectsMismatchedOriginWithoutCallingTheFillService() {
     var fill = new RecordingLoginFill("filled");
     SetSavedLoginFill(fill);
-    await NavigateToAsync(pageOrigin + "/sign-in");
+    await CheckAsync("https://login.example.test", "https://other.example.test", "http://login.example.test");
+    await CheckAsync("http://login.example.test", "http://login.example.test:8080");
+    await CheckAsync("http://login.example.test:8080", "https://login.example.test:8080");
 
-    ToolOutput result = await CallAsync("fill_saved_login", ("origin", savedOrigin));
-
-    Assert.Equal("site-changed", result.Text);
-    Assert.Empty(fill.Pages);
-    Assert.Empty(fill.Origins);
+    async Task CheckAsync(string pageOrigin, params string[] savedOrigins) {
+      await NavigateToAsync(pageOrigin + "/sign-in");
+      Assert.Equal(pageOrigin + "/sign-in", Page.Url);
+      foreach (string origin in savedOrigins) {
+        ToolOutput result = await CallAsync("fill_saved_login", ("origin", origin));
+        Assert.Equal("site-changed", result.Text);
+        Assert.Empty(fill.Pages);
+        Assert.Empty(fill.Origins);
+      }
+    }
   }
 
   [Theory]

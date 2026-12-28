@@ -110,16 +110,21 @@ window.fetch = async (input, init) => {
   return new Response(null, { status: 404 });
 };
 
+// Every viewer uses the same 16:9 frame. Encode it once, not on every tab switch.
+const frame = new Promise<Blob>((resolve) => {
+  const image = document.createElement("canvas");
+  image.width = 1280;
+  image.height = 720;
+  image.getContext("2d")!.fillRect(0, 0, image.width, image.height);
+  image.toBlob((blob) => resolve(blob!));
+});
+
 BrowserPageStream.prototype.send = () => true;
 BrowserPageStream.prototype.close = () => {};
 BrowserPageStream.prototype.open = function () {
   const handlers = (this as unknown as { handlers: BrowserPageStreamHandlers }).handlers;
   handlers.stateChange("open", null);
-  const image = document.createElement("canvas");
-  image.width = 1280;
-  image.height = 720;
-  image.getContext("2d")!.fillRect(0, 0, image.width, image.height);
-  image.toBlob((blob) => handlers.frame(blob!));
+  void frame.then((image) => handlers.frame(image));
 };
 
 function Fixture() {

@@ -10,8 +10,10 @@ import type { UserMessageSubmission } from "../../src/sessions/inputs/UserMessag
 import { RequestError } from "../../src/http/RequestError.ts";
 import { PreferencesClient } from "../../src/preferences/PreferencesClient.ts";
 import { readTranscript } from "../support/ReadTranscript.ts";
-import { ServerProcess } from "../support/ServerProcess.ts";
+import { shareTestServers } from "../support/TestServers.ts";
 import { startLocalModelServer } from "../support/LocalModelServer.ts";
+
+const testServers = shareTestServers();
 
 function beforeDeadline<T>(operation: Promise<T>, deadline: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -33,7 +35,7 @@ void test(
   async (t) => {
     const model = await startLocalModelServer();
     t.after(() => model.close());
-    const server = await ServerProcess.start();
+    const server = await testServers.start();
     t.after(() => server.stop());
     const connection = await model.install(server.origin);
     const client = new SessionClient(server.origin);

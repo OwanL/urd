@@ -4,7 +4,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
-[Collection(nameof(BrowserTestDriver.Snapshots))]
+[Collection(nameof(BrowserTestDriver.Navigation))]
 public sealed class BrowserToolLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
   public async Task ActionResultRepeatsOnlyWhatChangedOnThePage() {

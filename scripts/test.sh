@@ -98,8 +98,7 @@ if (( status == 0 )) && run stage-ui stage_ui; then
   # Many independent collections wait on real I/O. Allow a second collection per
   # core without removing xUnit's bound on concurrent tests.
   start backend-tests dotnet test "$URD_TEST_SERVER_ASSEMBLY" --nologo --logger 'console;verbosity=normal' -- xUnit.MaxParallelThreads=2x
-  # Let backend collections make progress while many Chromium renderers are runnable.
-  start ui-chromium nice -n 6 npm --prefix source/ui run test:browser
+  start ui-chromium nice -n 1 npm --prefix source/ui run test:browser
   start ui-integration npm --prefix source/ui run test:integration
 else
   printf 'SKIP backend, Chromium and integration tests: build or staging failed\n' >&2

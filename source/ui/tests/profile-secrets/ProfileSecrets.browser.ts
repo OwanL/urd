@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright";
+import { startTestServer } from "../support/TestServers.ts";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 import { deferred } from "../support/Deferred.ts";
 const settings = viteBrowserFixture("ProviderCatalogFixture");
@@ -127,8 +128,7 @@ void test("onboarding can continue without secure storage only to credential-fre
 });
 
 void test("profile secrets deny foreign-origin access in Chromium", async (t) => {
-  const { ServerProcess } = await import("../support/ServerProcess.ts");
-  const host = await ServerProcess.start();
+  const host = await startTestServer();
   t.after(() => host.stop());
   const page = await settings.newPage(t);
   const target = new URL("/api/profile-secrets", host.origin).href;

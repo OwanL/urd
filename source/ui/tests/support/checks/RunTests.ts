@@ -29,10 +29,10 @@ for (const file of files) {
 }
 if (process.exitCode) process.exit(process.exitCode);
 
-// Chromium owns one shared browser. Other suites go directly to Node's runner.
+// Run integration files together so independent server profiles share one .NET process.
 const results = run({
   files: kind === "browser" ? [resolve(import.meta.dirname, "../BrowserTests.ts")] : files,
-  isolation: kind === "test" ? "none" : "process",
+  isolation: kind === "browser" ? "process" : "none",
 });
 results.on("test:fail", () => {
   process.exitCode = 1;

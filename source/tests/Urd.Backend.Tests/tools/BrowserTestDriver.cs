@@ -7,9 +7,6 @@ namespace Urd.Backend.Tests.Tools;
 // xUnit serializes cases within each collection. Each collection gets its own driver so
 // independent groups can run concurrently. Only stateless pages share a profile within a group.
 public sealed class BrowserTestDriver : IAsyncLifetime, IBrowserLaunchSource {
-  [CollectionDefinition(nameof(Snapshots))]
-  public sealed class Snapshots : ICollectionFixture<BrowserTestDriver> { }
-
   [CollectionDefinition(nameof(Navigation))]
   public sealed class Navigation : ICollectionFixture<BrowserTestDriver> { }
 

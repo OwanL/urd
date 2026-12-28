@@ -304,6 +304,12 @@ void test("a tab shows cached messages and its draft before the current tail arr
       gate.resolve();
     }
     await send.and(page.locator(":enabled")).waitFor();
+    // Send tracks the confirmed session. The refreshed rows commit on a separate frame.
+    await destination
+      .locator(
+        `.transcript-surface:not([data-transcript-staging]) [data-transcript-block="marker-${size - 1}"]`,
+      )
+      .waitFor();
     const position = await destination.evaluate((port) => {
       const rows = port.querySelectorAll<HTMLElement>("[data-transcript-block]");
       return {

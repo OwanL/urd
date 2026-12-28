@@ -10,6 +10,6 @@ namespace Urd.Backend.Tests.Support;
 public sealed class TestCollectionOrder : ITestCollectionOrderer {
   public IEnumerable<ITestCollection> OrderTestCollections(IEnumerable<ITestCollection> testCollections) =>
       testCollections.OrderByDescending(collection => collection.DisplayName is
-          nameof(BrowserTestDriver.Snapshots) or nameof(BrowserTestDriver.Navigation) or nameof(BrowserTestDriver.Pages)
+          nameof(BrowserTestDriver.Navigation) or nameof(BrowserTestDriver.Pages)
           or BrowserLoginFormCases.Name);
 }

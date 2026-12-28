@@ -23,7 +23,7 @@ async function fixture(t) {
     const commands = new Map();
     const errors = [];
     const messages = [];
-    let sidebar, handler;
+    let sidebar, handler, focusChanged;
     const api = {
       workspace: { isTrusted: options.trusted ?? true },
       commands: {
@@ -32,6 +32,7 @@ async function fixture(t) {
       },
       window: {
         registerWebviewViewProvider: (_, provider) => { sidebar = provider; },
+        onDidChangeWindowState: callback => { focusChanged = callback; },
         registerUriHandler: value => { handler = value; },
         showErrorMessage: async message => errors.push(message),
       },
@@ -49,8 +50,9 @@ async function fixture(t) {
       ...options,
     });
     const webview = { html: '', postMessage: value => messages.push(value) };
-    const resolve = () => sidebar.resolveWebviewView({ webview, onDidDispose: () => {}, onDidChangeVisibility: () => {} });
-    return { sidebar, commands, handler, resolve, webview, errors, messages };
+    const view = { webview, visible: true, onDidDispose: () => {}, onDidChangeVisibility: fn => { view.changed = fn; } };
+    const resolve = () => sidebar.resolveWebviewView(view);
+    return { sidebar, commands, handler, resolve, webview, errors, messages, view, focus: () => focusChanged({ focused: true }) };
   }
   return { storage, values, focused, installs, launches, start };
 }
@@ -160,6 +162,51 @@ test('Cancel stops an active download and an already waiting window sharing the 
   await Promise.all([first.sidebar.operation, second.sidebar.operation]);
   for (const app of [first, second]) assert.match(app.webview.html, /Installation cancelled/);
   assert.deepEqual(launches, []);
+});
+
+test('a cancelled window picks up a retry in another window when first shown or refocused', async t => {
+  const { start, storage, launches } = await fixture(t);
+  await fs.writeFile(path.join(storage, 'install-cancelled'), '');
+  const first = start();
+  const background = start();
+  const visible = start();
+  const hidden = start();
+  await Promise.all([first, background, visible, hidden].map(app => app.sidebar.operation));
+  visible.resolve();
+  hidden.resolve();
+  hidden.view.visible = false;
+  assert.match(visible.webview.html, /Installation cancelled/);
+  assert.equal(launches.length, 0);
+  await first.commands.get('urd.open')();
+  background.resolve();
+  await t.waitFor(() => assert.match(background.webview.html, /<iframe/));
+  visible.focus();
+  hidden.focus();
+  await t.waitFor(() => assert.match(visible.webview.html, /<iframe/));
+  assert.match(hidden.webview.html, /Installation cancelled/);
+  assert.equal(launches.length, 3);
+  hidden.view.visible = true;
+  hidden.view.changed();
+  await t.waitFor(() => assert.match(hidden.webview.html, /<iframe/));
+});
+
+test('showing a cancelled window during cleanup waits for its aborted install before rejoining', async t => {
+  const { start, launches } = await fixture(t);
+  let finish;
+  const app = start({ install: (_, asset, { signal }) => {
+    if (finish) return '/managed';
+    return new Promise((resolve, reject) => { finish = () => reject(signal.reason); });
+  } });
+  await t.waitFor(() => assert.ok(finish));
+  await app.commands.get('urd.cancelInstall')();
+  const other = start();
+  await other.sidebar.operation;
+  await other.commands.get('urd.open')();
+  app.resolve();
+  assert.match(app.webview.html, /Installation cancelled/);
+  finish();
+  await t.waitFor(() => assert.match(app.webview.html, /<iframe/));
+  assert.equal(launches.length, 2);
 });
 
 test('a failed download is escaped, with one retry shared by duplicate commands', async t => {

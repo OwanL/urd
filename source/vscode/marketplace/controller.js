@@ -28,6 +28,9 @@ class ManagedCopy extends Sidebar {
   }
 
   start() {
+    this.context.subscriptions.push(this.vscode.window.onDidChangeWindowState(state => {
+      if (state.focused) this.resumeSharedRetry();
+    }));
     // New windows share storage but can activate simultaneously. Claim the
     // first reveal once, independently of which window installs the runtime.
     this.revealOnce().catch(error => console.warn('Could not reveal Urd:', errorMessage(error)));
@@ -52,11 +55,26 @@ class ManagedCopy extends Sidebar {
       this.open(false);
     }
     super.resolveWebviewView(view);
+    this.resumeSharedRetry();
     view.onDidChangeVisibility(() => {
       if (!view.visible || this.view !== view) return;
       if (this.managedRoot && this.origin) this.open(false);
       else if (this.phase === 'downloading') this.render();
+      else this.resumeSharedRetry();
     });
+  }
+
+  // Another window may have retried while this one was hidden or still cancelling.
+  // Rejoin on demand without polling or clearing a user's cancellation.
+  async resumeSharedRetry() {
+    if (!this.view?.visible || this.origin || (this.phase !== 'cancelled' && !this.download?.signal.aborted)) return;
+    await this.operation;
+    if (this.phase !== 'cancelled') return;
+    try {
+      await fs.stat(this.cancelFile);
+    } catch (error) {
+      if (error.code === 'ENOENT' && this.view?.visible && this.phase === 'cancelled') this.open(true);
+    }
   }
 
   statusHtml() {

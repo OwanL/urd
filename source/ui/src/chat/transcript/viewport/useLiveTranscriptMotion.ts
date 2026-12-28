@@ -130,7 +130,7 @@ function heightTargets(
   editedEntry: string | undefined,
 ): LiveHeightTarget[] {
   const targets: LiveHeightTarget[] = [];
-  const add = (row: HTMLElement, key: string, enter: boolean) => {
+  const add = (row: HTMLElement, key: string, enter: boolean, continuationOf?: string) => {
     const content = row.firstElementChild;
     if (!(content instanceof HTMLElement) || !content.hasAttribute("data-live-height-content"))
       return;
@@ -145,6 +145,7 @@ function heightTargets(
       row,
       content,
       enter,
+      ...(continuationOf && { continuationOf }),
       ...(entryFloor && { entryFloor: header }),
       ...(preview && { preview }),
     });
@@ -176,14 +177,12 @@ function heightTargets(
       previous !== null &&
       (entryOrder > previous.lastOrder ||
         (entryOrder === openProse && previousProse?.has(block.id) === false));
-    // A claimed submission becomes the first block of its durable user entry.
-    const user = item.first && entry.entry.kind === "user";
-    const key = user
-      ? `tail/user/${entry.entry.entryId}`
-      : tool
-        ? `tool/${entry.entry.entryId}`
-        : `block/${block.id}`;
-    add(row, key, enter);
+    const key = tool ? `tool/${entry.entry.entryId}` : `block/${block.id}`;
+    if (entry.entry.kind === "user" && block.kind !== "workedFor") {
+      const pending = `tail/user/${entry.entry.entryId}`;
+      if (item.first) add(row, pending, enter);
+      else add(row, key, enter, pending);
+    } else add(row, key, enter);
   }
   for (const row of root.querySelectorAll<HTMLElement>("[data-streaming-draft]"))
     add(row, `tool/${row.dataset.streamingDraft!}`, true);

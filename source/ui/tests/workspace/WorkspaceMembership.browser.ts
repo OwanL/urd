@@ -211,6 +211,23 @@ void test("shrinking a draft keeps the transcript anchored from the first frame"
   await input.press("Backspace");
   await afterPaint(page);
   assert.ok(Math.abs(await gap()) <= 1, "the last line should not jump ahead of the composer");
+
+  await input.fill("First line\n");
+  await port.evaluate((el) => {
+    el.scrollTop -= 250;
+  });
+  const jump = page.getByRole("button", { name: "Jump to latest" });
+  await jump.waitFor();
+  const scrollTop = () => port.evaluate((el) => el.scrollTop);
+  const detached = await scrollTop();
+  await input.press("Backspace");
+  await afterPaint(page);
+  const after = await scrollTop();
+  assert.ok(
+    Math.abs(after - detached) <= 1,
+    `reading position changed from ${detached} to ${after}`,
+  );
+  assert.ok(await jump.isVisible(), "resizing must not resume following");
 });
 
 void test("a tab shows cached messages and its draft before the current tail arrives", async (t) => {

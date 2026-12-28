@@ -139,8 +139,12 @@
     background:
       linear-gradient(to bottom, var(--surface-page), transparent) top / 100% min(12px, 15%)
         no-repeat,
-      linear-gradient(to top, var(--surface-page), transparent) bottom / 100% min(18px, 15%)
-        no-repeat;
+      linear-gradient(to top, var(--surface-page), transparent) bottom / 100%
+        var(--bottom-fade, min(18px, 15%)) no-repeat;
+  }
+
+  .transcript-viewport:has([data-from-composer]) {
+    --bottom-fade: 0px;
   }
 
   .transcript-viewport:has(:focus-visible)::after {
@@ -176,8 +180,25 @@
 }
 
 .transcript-messages {
+  --transcript-bottom-space: 28px;
   display: flow-root;
-  padding: 16px 0 28px;
+  padding: 16px 0 var(--transcript-bottom-space);
+}
+
+/* The row moves within the bottom padding as it grows, without moving the scroll boundary. */
+@property --composer-offset {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+[data-from-composer] {
+  overflow-clip-margin: var(--transcript-bottom-space);
+}
+
+[data-from-composer] > [data-live-height-content] {
+  position: relative;
+  top: var(--composer-offset);
 }
 
 .transcript-block {

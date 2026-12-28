@@ -28,13 +28,23 @@ function history(count: number): TranscriptWindow {
   return textWindow(count, rows.slice(0, count), blocks.slice(0, count));
 }
 const preview = "Could we stop for lunch?\nSomewhere quiet.";
+const split = location.search === "?split";
+const messageBlocks = (split ? preview.split("\n") : [preview]).map((text, order) => {
+  const { block } = textRowAndBlock(300, text, 300);
+  const id = `${block.id}-${order}`;
+  return { ...block, id, kind: "markdown" as const, markdown: { ...block.markdown!, id, order } };
+});
 const pending = snapshot({
   sessionId: "fixture",
   historyRevision: 300,
   pendingInputs: [{ submissionId: "row-300", preview, isClaimed: true }],
 });
 const client = {
-  getPendingUserMessagePresentation: async () => ({ markdown: [], images: [], truncated: true }),
+  getPendingUserMessagePresentation: async () => ({
+    markdown: split ? messageBlocks.map((block) => block.markdown) : [],
+    images: [],
+    truncated: !split,
+  }),
 } as unknown as SessionClient;
 function Fixture() {
   const [sending, setSending] = useState(false);
@@ -55,15 +65,24 @@ function Fixture() {
       <button
         onClick={() => {
           const next = history(301);
-          const { row, block } = textRowAndBlock(300, preview, 300);
+          const { row } = textRowAndBlock(300, preview, 300);
           setCurrent({
             ...next,
             state: { ...next.state, historyRevision: 300 },
             rows: [
               ...next.rows.slice(0, -1),
-              { ...row, entry: { ...row.entry, entry: { ...row.entry.entry, kind: "user" } } },
+              {
+                ...row,
+                entry: {
+                  ...row.entry,
+                  entry: { ...row.entry.entry, kind: "user" },
+                  ...(!split && {
+                    response: { modelId: "test", reasoningEffort: "", startedAt: null },
+                  }),
+                },
+              },
             ],
-            blocks: [...next.blocks.slice(0, -1), { ...block, kind: "markdown" }],
+            blocks: [...next.blocks.slice(0, -1), ...messageBlocks],
           });
         }}
       >
@@ -73,6 +92,12 @@ function Fixture() {
         <TranscriptViewport
           client={client}
           sessionId="fixture"
+          responseStatusContext={{
+            client,
+            sessionId: "fixture",
+            modelNames: new Map(),
+            visible: true,
+          }}
           window={current}
           appliedWindow={applied}
           streamingEpoch="fixture"

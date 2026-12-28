@@ -45,7 +45,7 @@ export function ClaimedUserMessage({
       ))}
       {showPreview && (preview || !images.length) && (
         <div class="message message-user">
-          <div class="markdown-renderer">
+          <div class="markdown-renderer transcript-markdown">
             {preview ? (
               <span data-text-kind="literal">
                 {preview}

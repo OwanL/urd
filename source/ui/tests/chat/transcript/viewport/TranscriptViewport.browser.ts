@@ -82,33 +82,181 @@ void test(
   },
 );
 
+function pauseMessageAnimations() {
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = function (frames, options) {
+    const animation = animate.call(this, frames, options);
+    if (this.querySelector(".message-user")) animation.pause();
+    return animation;
+  };
+}
+
+void test("an outgoing bubble rises from the bottom edge of the scrolling conversation", async (t) => {
+  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  await page.goto(await fixture.url());
+  const port = page.locator('[data-transcript-position-version="300"]');
+  await port.waitFor();
+  await afterPaint(page);
+  await page.evaluate(pauseMessageAnimations);
+  await page.getByText("Send", { exact: true }).click();
+  const bubble = port.locator(".message-user");
+  await bubble.waitFor({ state: "attached" });
+  await afterPaint(page);
+  const inset = () =>
+    bubble.evaluate(
+      (node) =>
+        node.closest("[data-transcript]")!.getBoundingClientRect().bottom -
+        node.getBoundingClientRect().top,
+    );
+  assert.ok(
+    Math.abs(await inset()) <= 1,
+    "the bubble starts at the composer, not above the bottom padding",
+  );
+  await bubble.evaluate((node) => {
+    node.closest("[data-live-height-tail]")!.getAnimations()[0]!.currentTime = 28;
+  });
+  await afterPaint(page);
+  const distance = await bubble.evaluate((node) => {
+    const row = node.closest("[data-live-height-tail]")!;
+    const progress = row.getAnimations()[0]!.effect!.getComputedTiming().progress!;
+    const padding = getComputedStyle(row.closest(".transcript-messages")!).paddingBottom;
+    return progress * (node.getBoundingClientRect().height + parseFloat(padding));
+  });
+  assert.ok(Math.abs((await inset()) - distance) <= 1, "the padding follows the same easing");
+  assert.ok(
+    await bubble.evaluate((node) => {
+      const { left, width } = node.getBoundingClientRect();
+      const { bottom } = node.closest("[data-transcript]")!.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(left + width / 2, bottom - 1));
+    }),
+    "no strip of background cuts off the bottom of the entering bubble",
+  );
+});
+
 void test("a claimed message continues its entrance when placed in history", async (t) => {
   const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
   await page.goto(await fixture.url());
   await page.locator('[data-transcript-position-version="300"]').waitFor();
   await afterPaint(page);
-  await page.evaluate(() => {
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function (frames, options) {
-      const animation = animate.call(this, frames, options);
-      if (this.querySelector(".message-user")) animation.pause();
-      return animation;
-    };
-  });
+  await page.evaluate(pauseMessageAnimations);
   await page.getByText("Send", { exact: true }).click();
+  const textSize = () =>
+    page.locator(".message-user").evaluate((bubble) => {
+      const text = bubble.querySelector("[data-text-kind]")!;
+      return getComputedStyle(text).fontSize;
+    });
+  const previewSize = await textSize();
   const before = await page.locator(".message-user").evaluate((bubble) => {
     const tail = bubble.closest("[data-live-height-tail]")!;
     const [animation] = tail.getAnimations();
     if (!animation) throw new Error("Expected a pending entrance");
-    animation.currentTime = 70;
+    animation.currentTime = 50;
     return tail.getBoundingClientRect().height;
   });
   assert.ok(before > 0);
+  await afterPaint(page);
+  const top = () =>
+    page.locator(".message-user").evaluate((bubble) => bubble.getBoundingClientRect().top);
+  const claimedTop = await top();
   await page.getByText("Acknowledge").click();
   await page.locator('[data-transcript-position-version="301"]').waitFor();
   await afterPaint(page);
   const row = page.locator('[data-transcript-row="row-300"]');
   const height = await row.evaluate((element) => element.getBoundingClientRect().height);
   assert.ok(Math.abs(height - before) <= 1, `handoff jumped from ${before} to ${height}`);
+  assert.equal(await row.locator(".response-header").count(), 1);
+  const elapsed = await row.evaluate((element) => element.getAnimations()[0]!.currentTime);
+  assert.equal(elapsed, 50, "adding the response header must not restart the entrance");
+  assert.ok(
+    Math.abs((await top()) - claimedTop) <= 1,
+    "the bubble itself stays in place at handoff",
+  );
+  await row.evaluate((element) => {
+    element.getAnimations()[0]!.currentTime = 66;
+  });
+  await afterPaint(page);
+  assert.ok((await top()) < claimedTop - 1, "the bubble keeps rising on the next frame");
+  assert.equal(await textSize(), previewSize);
   assert.equal(await page.locator(".message-user").count(), 1);
+});
+
+void test("splitting an entering message does not move it away from the composer", async (t) => {
+  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  await page.goto(await fixture.url("?split"));
+  await page.locator('[data-transcript-position-version="300"]').waitFor();
+  await page.evaluate(pauseMessageAnimations);
+  await page.getByText("Send", { exact: true }).click();
+  const bubbles = page.locator(".message-user");
+  await bubbles.nth(1).evaluate((bubble) => {
+    const tail = bubble.closest("[data-live-height-tail]")!;
+    tail.getAnimations()[0]!.currentTime = 20;
+  });
+  await afterPaint(page);
+  const top = () => bubbles.first().evaluate((bubble) => bubble.getBoundingClientRect().top);
+  const before = await top();
+  const edge = await page
+    .locator("[data-transcript]")
+    .evaluate((port) => port.getBoundingClientRect().bottom);
+  assert.ok(before > edge - 42 && before < edge);
+  await page.getByText("Acknowledge").click();
+  await page.locator('[data-transcript-position-version="301"]').waitFor();
+  await afterPaint(page);
+  const after = await top();
+  assert.ok(Math.abs(after - before) <= 1, `the bubble moved from ${before} to ${after}`);
+  for (const time of [24, 42, 70, 130]) {
+    await bubbles.evaluateAll((nodes, time) => {
+      for (const node of nodes)
+        node.closest("[data-transcript-row]")!.getAnimations()[0]!.currentTime = time;
+    }, time);
+    await afterPaint(page);
+    const [first, second] = await bubbles.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { top, bottom, left, width } = node.getBoundingClientRect();
+        const y = Math.min(
+          bottom,
+          node.closest("[data-transcript]")!.getBoundingClientRect().bottom,
+        );
+        const visible =
+          y - top < 2 || node.contains(document.elementFromPoint(left + width / 2, y - 1));
+        return { top, bottom, visible };
+      }),
+    );
+    assert.ok(
+      second!.top >= Math.min(edge, first!.bottom) - 1,
+      "the next block must not cover the first",
+    );
+    assert.ok(first!.visible && second!.visible, `no strip clips the blocks at ${time}ms`);
+  }
+});
+
+void test("placing a multi-block message preserves the visible part of each block", async (t) => {
+  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  await page.goto(await fixture.url("?split"));
+  await page.locator('[data-transcript-position-version="300"]').waitFor();
+  await page.evaluate(pauseMessageAnimations);
+  await page.getByText("Send", { exact: true }).click();
+  const bubbles = page.locator(".message-user");
+  await bubbles.nth(1).evaluate((bubble) => {
+    const tail = bubble.closest("[data-live-height-tail]")!;
+    for (const animation of tail.getAnimations()) animation.finish();
+  });
+  await afterPaint(page);
+  const geometry = (selector: string) =>
+    page.locator(selector).evaluateAll((blocks) =>
+      blocks.map((block) => {
+        const { top, height } = block.getBoundingClientRect();
+        return { top, height };
+      }),
+    );
+  const before = await geometry(".message-user");
+  assert.equal(before.length, 2);
+  await page.getByText("Acknowledge").click();
+  await page.locator('[data-transcript-position-version="301"]').waitFor();
+  await afterPaint(page);
+  const placed = await geometry('[data-transcript-row="row-300"]');
+  assert.equal(placed.length, before.length);
+  for (const [index, { top, height }] of before.entries()) {
+    assert.ok(Math.abs(placed[index]!.top - top) <= 1, `block ${index} moved`);
+    assert.ok(Math.abs(placed[index]!.height - height) <= 1, `block ${index} resized`);
+  }
 });

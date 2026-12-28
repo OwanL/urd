@@ -50,9 +50,17 @@ discuss changes and coordinate ongoing work without waiting for each task to fin
 
 Urd will open in your browser and guide you through the initial setup.
 
-## Guides
+## Supported providers
 
-[Chat](docs/features/transcript.md#chat-basics) · [VS Code](docs/other-setups.md#vs-code) ·
+- ChatGPT (plans with Codex access)
+- GitHub Copilot
+- OpenAI API (API key)
+- Ollama
+- Other OpenAI-compatible endpoints (Responses or Chat Completions)
+
+## Documentation
+
+[Chat](docs/features/transcript.md#chat-basics) · [Providers](docs/features/providers.md) · [VS Code](docs/other-setups.md#vs-code) ·
 [Other setups](docs/other-setups.md) · [CLI](docs/development/server.md#local-cli) · [Development](docs/README.md)
 
 [GNU AGPL v3](LICENSE)

@@ -7,6 +7,7 @@ import type {
   TranscriptMarkdown,
 } from "../../../sessions/transcript/TranscriptProtocol.ts";
 import { BrowserLink, browserPageId, type BrowserLinkSource } from "../../browser/BrowserLink.tsx";
+import { markdownScroll } from "./MarkdownScroll.ts";
 import { transcriptMarkdownValue } from "./TranscriptMarkdownModel.ts";
 import "../../../markdown-rendering/markdown-renderer.css";
 import "./markdown.css";
@@ -78,6 +79,11 @@ function renderTranscriptMarkdown({
       "data-continues-before": flag(id, "continuesBefore"),
       "data-continues-after": flag(id, "continuesAfter"),
     };
+    const split = attributes["data-continues-before"] || attributes["data-continues-after"];
+    const scrollRef =
+      split && (c.kind === "code" || c.kind === "table")
+        ? markdownScroll(`${markdown.identity.entryId}/${c.kind}/${c.sourceStart}`)
+        : null;
     const content = () => contents(id);
     switch (c.kind) {
       case "document":
@@ -115,7 +121,7 @@ function renderTranscriptMarkdown({
       }
       case "code":
         return (
-          <pre {...attributes} tabIndex={0} aria-label="Code">
+          <pre {...attributes} ref={scrollRef} tabIndex={0} aria-label="Code">
             <code data-language={value(id, "language")}>{content()}</code>
           </pre>
         );
@@ -170,8 +176,14 @@ function renderTranscriptMarkdown({
         return <div {...attributes}>{content()}</div>;
       case "table":
         return (
-          <div className="markdown-renderer-table" tabIndex={0} role="region" aria-label="Table">
-            <table {...attributes}>
+          <div
+            className="markdown-renderer-table"
+            ref={scrollRef}
+            tabIndex={0}
+            role="region"
+            aria-label="Table"
+          >
+            <table {...attributes} style={{ "--table-columns": c.detail }}>
               <tbody>{content()}</tbody>
             </table>
           </div>

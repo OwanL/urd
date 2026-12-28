@@ -16,6 +16,22 @@
   margin-bottom: 0;
 }
 
+/* A slice boundary inside a code fence or table isn't a message break. */
+.message-assistant:has(:is(pre, table)[data-continues-before="true"]) {
+  padding-top: 0;
+}
+.message-assistant:has(:is(pre, table)[data-continues-after="true"]) {
+  padding-bottom: 0;
+}
+/* Only the last fragment draws the shared horizontal scrollbar. */
+.message-assistant pre[data-continues-after="true"],
+.message-assistant .markdown-renderer-table:has(> table[data-continues-after="true"]) {
+  margin-bottom: 0;
+  scrollbar-width: none;
+}
+.transcript-markdown table[data-continues-after="true"] {
+  border-bottom: 0;
+}
 .transcript-markdown [data-continues-before="true"] {
   margin-top: 0;
 }
@@ -24,6 +40,17 @@
 }
 .transcript-markdown li[data-continues-before="true"] {
   list-style-type: none;
+}
+.transcript-markdown pre:is([data-continues-before="true"], [data-continues-after="true"]) {
+  > code {
+    width: max-content;
+  }
+  /* Extend the scroll range without resizing the measured code. */
+  &::after {
+    content: "";
+    display: block;
+    width: var(--fence-width, 0);
+  }
 }
 .transcript-markdown pre[data-continues-before="true"] {
   border-top: 0;
@@ -41,7 +68,11 @@
   padding-inline: clamp(4px, 4cqi - 10px, 0.8em);
 }
 
-/* Separate blocks of a long table need the same fixed column widths. */
+/* Separate blocks of a long table need the same fixed column widths.
+   Scroll the table instead of squeezing short values onto multiple lines. */
+.message-assistant table:is([data-continues-before="true"], [data-continues-after="true"]) {
+  min-width: calc(6em * var(--table-columns, 1));
+}
 .message-assistant table[data-continues-before="false"][data-continues-after="false"] {
   table-layout: auto;
 }

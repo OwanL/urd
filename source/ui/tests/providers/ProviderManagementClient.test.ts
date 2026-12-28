@@ -81,6 +81,21 @@ const mutations: {
     status: 201,
   },
   {
+    name: "create OpenCode Go OAuth",
+    call: (c) => c.createOpenCodeGo("OpenCode Go"),
+    path: "/opencode-go",
+    body: { name: "OpenCode Go" },
+    response: {
+      ...connection,
+      name: "OpenCode Go",
+      route: "openCodeGo",
+      api: "openAIChatCompletions",
+      endpoint: "https://opencode.ai/inference/go/openai/v1/",
+      authentication: "oAuth",
+    },
+    status: 201,
+  },
+  {
     name: "create OpenAI",
     call: (c) => c.createOpenAI("OpenAI"),
     path: "/openai",

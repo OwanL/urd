@@ -11,17 +11,19 @@ internal sealed class ProviderCommands(ProviderManager providers, PreferenceMana
   public Task<IReadOnlyList<ProviderConnection>> List(CancellationToken cancellationToken) =>
       providers.ListAsync(cancellationToken);
 
-  [Command("providers add", "Add openai, chatgpt, github-copilot, opencode-go (Console API key) or ollama (existing local server, no key).",
+  [Command("providers add", "Add openai, chatgpt, github-copilot, opencode-go-oauth (browser sign-in), " +
+      "opencode-go (Console API key) or ollama (existing local server, no key).",
       ChangesProfile = true)]
   public Task<ProviderConnection> Add(string kind, string? name = null) => kind switch {
     "openai" => providers.AddOpenAIAsync(name ?? "OpenAI"),
     "chatgpt" => providers.AddChatGptAsync(name ?? "ChatGPT"),
     "github-copilot" => providers.AddGitHubCopilotAsync(name ?? "GitHub Copilot"),
+    "opencode-go-oauth" => providers.AddOpenCodeGoAsync(name ?? "OpenCode Go"),
     "opencode-go" => providers.AddCustomAsync(new(name ?? "OpenCode Go", LlmApi.OpenAIChatCompletions,
         OpenCodeGoRequest.InferenceEndpoint, AuthenticationMethod.ApiKey)),
     "ollama" => providers.AddCustomAsync(new(name ?? "Ollama", LlmApi.OpenAIChatCompletions,
         new UriBuilder(Uri.UriSchemeHttp, System.Net.IPAddress.Loopback.ToString(), 11434, "v1").Uri, AuthenticationMethod.None)),
-    _ => throw new CliException("Expected openai, chatgpt, github-copilot, opencode-go or ollama. See providers add-custom.")
+    _ => throw new CliException("Expected openai, chatgpt, github-copilot, opencode-go-oauth, opencode-go or ollama. See providers add-custom.")
   };
 
   [Command("providers add-custom", "Add a custom provider. " + CustomInput, ChangesProfile = true)]
@@ -66,7 +68,7 @@ internal sealed class ProviderCommands(ProviderManager providers, PreferenceMana
     return await providers.SetApiKeyAsync(connection, secret.Value);
   }
 
-  [Command("providers sign-in", "Start or resume a user handoff. Prints the private authorization URL and any device code.")]
+  [Command("providers sign-in", "Start or resume a user handoff. Prints the private authorization URL and any user code.")]
   public Task<ProviderSignIn> SignIn(Guid id) => providers.BeginSignInAsync(id);
 
   [Command("providers sign-in-status", "Check a sign-in attempt without revealing the handoff.")]

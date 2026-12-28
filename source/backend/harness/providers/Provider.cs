@@ -64,16 +64,24 @@ internal readonly struct Provider(ProviderConnection connection, ProviderRequest
   }
 
   internal Task<ProviderCredentials> RefreshCredentialsAsync(ProviderState state, ChatGptAuthentication chatGpt,
-      GitHubCopilotAuthentication copilot, CancellationToken token) => IsCopilot
-      ? copilot.RefreshAsync(state.Registration!, state.Credentials!, token)
-      : chatGpt.RefreshAsync(state.Registration!, state.Credentials!, token);
+      GitHubCopilotAuthentication copilot, OpenCodeGoAuthentication go, CancellationToken token) => Connection.Route switch {
+    ProviderRoute.GitHubCopilot => copilot.RefreshAsync(state.Registration!, state.Credentials!, token),
+    ProviderRoute.OpenCodeGo => go.RefreshAsync(state.Registration!, state.Credentials!, token),
+    ProviderRoute.ChatGpt => chatGpt.RefreshAsync(state.Registration!, state.Credentials!, token),
+    _ => throw new ProviderOperationException(ProviderFailure.ConnectionChanged)
+  };
 
   internal bool EndpointChanged(ProviderCredentials previous, ProviderCredentials current) => IsCopilot &&
       GitHubCopilotAuthentication.GetEndpoint(previous) != GitHubCopilotAuthentication.GetEndpoint(current);
 
-  internal bool RequiresSignIn(Exception failure, bool signInRejected) => failure is not ProfileSecretException && (IsCopilot
-      ? signInRejected || failure is ProviderOperationException { Failure: ProviderFailure.AuthenticationRequired }
-      : failure is not ProviderOperationException { Failure: ProviderFailure.ProviderUnavailable or ProviderFailure.ConnectionChanged });
+  internal bool RequiresSignIn(Exception failure, bool signInRejected) => Connection.Route switch {
+    ProviderRoute.OpenCodeGo => failure is not ProviderOperationException { Failure: ProviderFailure.ConnectionChanged },
+    ProviderRoute.GitHubCopilot => failure is not ProfileSecretException &&
+        (signInRejected || failure is ProviderOperationException { Failure: ProviderFailure.AuthenticationRequired }),
+    _ => failure is not ProfileSecretException and not ProviderOperationException {
+      Failure: ProviderFailure.ProviderUnavailable or ProviderFailure.ConnectionChanged
+    }
+  };
 
   internal (ProviderState State, ChatOptions Options) SelectInference(ProviderState state, ChatOptions options,
       LlmApi? expectedModelApi) {

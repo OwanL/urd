@@ -26,6 +26,7 @@ export function connectionCommands(
     ProviderSettingsClient,
     | "createChatGpt"
     | "createGitHubCopilot"
+    | "createOpenCodeGo"
     | "createOpenAI"
     | "createCustom"
     | "updateCustom"
@@ -44,8 +45,9 @@ export function connectionCommands(
       () => {
         if (choice === "chatGpt") return client.createChatGpt("api.openai.com");
         if (choice === "gitHubCopilot") return client.createGitHubCopilot("GitHub Copilot");
+        if (choice === "openCodeGo") return client.createOpenCodeGo("OpenCode Go");
         if (choice === "openAI") return client.createOpenAI("api.openai.com");
-        if (choice === "openCodeGo") return client.createCustom(openCodeGoPreset);
+        if (choice === "openCodeGoApiKey") return client.createCustom(openCodeGoPreset);
         return client.createCustom({
           ...draft,
           name: choice === "ollama" ? "Ollama" : providerHostname(draft.endpoint),

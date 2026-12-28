@@ -56,7 +56,7 @@ public sealed class GitHubCopilotAuthenticationTests {
       }
     });
     var authentication = new GitHubCopilotAuthentication(client, clientId, clock);
-    GitHubCopilotDeviceFlow flow = await authentication.BeginAsync(CancellationToken.None);
+    ProviderDeviceFlow flow = await authentication.BeginAsync(CancellationToken.None);
     Assert.Equal(userCode, flow.UserCode);
     Assert.Equal(verificationUrl, flow.VerificationUrl.AbsoluteUri);
     Assert.DoesNotContain(deviceCode, flow.ToString(), StringComparison.Ordinal);
@@ -89,7 +89,7 @@ public sealed class GitHubCopilotAuthenticationTests {
       _ => throw new InvalidOperationException("Account mismatch must stop the token exchange.")
     }));
     var authentication = new GitHubCopilotAuthentication(client, clientId, clock);
-    GitHubCopilotDeviceFlow flow = await authentication.BeginAsync(CancellationToken.None);
+    ProviderDeviceFlow flow = await authentication.BeginAsync(CancellationToken.None);
     Task<ProviderAuthentication?> completion = authentication.CompleteAsync(flow, new(clientId, "7", "new-login"),
         CancellationToken.None);
     await AdvancePollAsync(clock, 2);
@@ -119,7 +119,7 @@ public sealed class GitHubCopilotAuthenticationTests {
       return OAuthToken();
     });
     var authentication = new GitHubCopilotAuthentication(client, clientId, clock);
-    GitHubCopilotDeviceFlow flow = await authentication.BeginAsync(cancel.Token);
+    ProviderDeviceFlow flow = await authentication.BeginAsync(cancel.Token);
     Task<ProviderAuthentication?> completion = authentication.CompleteAsync(flow, null, cancel.Token);
     await AdvancePollAsync(clock, 2);
     await inFlight.Task.WaitAsync(TestTimeout);
@@ -143,7 +143,7 @@ public sealed class GitHubCopilotAuthenticationTests {
       return Task.FromResult(Device(expires: 2));
     });
     var authentication = new GitHubCopilotAuthentication(client, clientId, clock);
-    GitHubCopilotDeviceFlow flow = await authentication.BeginAsync(CancellationToken.None);
+    ProviderDeviceFlow flow = await authentication.BeginAsync(CancellationToken.None);
     Task<ProviderAuthentication?> completion = authentication.CompleteAsync(flow, null, CancellationToken.None);
     await AdvancePollAsync(clock, 2);
     Assert.Null(await completion.WaitAsync(TestTimeout));
@@ -169,7 +169,7 @@ public sealed class GitHubCopilotAuthenticationTests {
       return Device();
     });
     var authentication = new GitHubCopilotAuthentication(client, " ");
-    GitHubCopilotDeviceFlow flow = await authentication.BeginAsync(CancellationToken.None);
+    ProviderDeviceFlow flow = await authentication.BeginAsync(CancellationToken.None);
     Assert.Equal(userCode, flow.UserCode);
   }
 
@@ -286,7 +286,7 @@ public sealed class GitHubCopilotAuthenticationTests {
     using var unusedChatGptTransport = new DelegateHandler((_, _) => throw new InvalidOperationException("Unexpected ChatGPT request."));
     var signIns = new ProviderSignIns(store.Providers, new(unusedChatGptTransport), gate,
         () => throw new InvalidOperationException("Unexpected ChatGPT callback."), _ => Task.CompletedTask,
-        new(client, clientId, clock), RefreshAsync);
+        new(client, clientId, clock), new(client), RefreshAsync);
     try {
       ProviderSignIn first = await signIns.BeginAsync(id).WaitAsync(TestTimeout);
       Assert.Equal(ProviderSignInStatus.Pending, first.Status);

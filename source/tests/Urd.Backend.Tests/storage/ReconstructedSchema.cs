@@ -111,8 +111,8 @@ internal static class ReconstructedSchema {
       if (source >= version)
         sql.AppendLine(reverse);
     }
-    if (version == 46)
-      sql.AppendLine(RestoreProviderRoute(database));
+    if (version is 46 or 80)
+      sql.AppendLine(RestoreProviderRoute(database, version));
     if (version <= 37)
       sql.AppendLine(RestoreSenderForeignKey(database));
     sql.AppendLine(changes);
@@ -138,17 +138,30 @@ internal static class ReconstructedSchema {
       """;
   }
 
-  private static string RestoreProviderRoute(TemporaryDatabase database) {
+  private static string RestoreProviderRoute(TemporaryDatabase database, int version) {
     string connections = database.SchemaSql("provider_connections");
-    string legacy = connections.Replace("route IN (0, 1, 2, 3)", "route IN (0, 1, 2)", StringComparison.Ordinal);
+    string priorRoutes = version == 46 ? "route IN (0, 1, 2)" : "route IN (0, 1, 2, 3)";
+    string legacy = connections.Replace("route IN (0, 1, 2, 3, 4)", priorRoutes, StringComparison.Ordinal);
     Assert.NotEqual(connections, legacy);
+    legacy = RemoveOpenCodeGoConstraint(legacy);
+    string laterColumns = version == 46 ? """
+        ALTER TABLE provider_connections DROP COLUMN credentials_protected;
+        ALTER TABLE model_settings DROP COLUMN family_explicit;
+        """ : string.Empty;
     return $"""
       DROP TABLE model_settings;
       DROP TABLE provider_connections;
       {legacy};
       {database.SchemaSql("model_settings")};
-      ALTER TABLE provider_connections DROP COLUMN credentials_protected;
-      ALTER TABLE model_settings DROP COLUMN family_explicit;
+      {laterColumns}
       """;
+  }
+
+  private static string RemoveOpenCodeGoConstraint(string schema) {
+    int checkStart = schema.IndexOf("CHECK (route <> 4 OR", StringComparison.Ordinal);
+    Assert.True(checkStart >= 0);
+    int checkEnd = schema.IndexOf(")),", checkStart, StringComparison.Ordinal);
+    Assert.True(checkEnd >= checkStart);
+    return schema.Remove(checkStart, checkEnd + 3 - checkStart);
   }
 }

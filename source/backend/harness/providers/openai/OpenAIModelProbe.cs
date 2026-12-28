@@ -23,7 +23,7 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient) {
       var client = new OpenAIModelClient(ProviderSdkAuthentication.Create(connection, credentials), Options(connection));
       var options = new RequestOptions { CancellationToken = ct, BufferResponse = false };
       if (connection.IsOpenCodeGo)
-        options.AddPolicy(new OpenCodeGoRequest(), PipelinePosition.BeforeTransport);
+        options.AddPolicy(new OpenCodeGoRequest(credentials?.OpenCodeOrgId), PipelinePosition.BeforeTransport);
       else if (connection.IsOpenRouter)
         options.AddPolicy(new OpenRouterUserModelsPolicy(), PipelinePosition.BeforeTransport);
       var result = await client.GetModelsAsync(options).ConfigureAwait(false);

@@ -373,9 +373,15 @@ void test("catalog reasoning capabilities distinguish missing, empty and provide
   const copilot = { ...secondConnection, route: "gitHubCopilot" } as const;
   const custom = { ...firstConnection, id: "custom" };
   const go = { ...firstConnection, ...openCodeGoPreset, id: "go", name: "Renamed" };
+  const openCodeOAuth = {
+    ...go,
+    id: "go-oauth",
+    route: "openCodeGo",
+    authentication: "oAuth",
+  } as const;
   const openAI = { ...firstConnection, id: "openai", route: "openAI" } as const;
   const models = new ModelOptions({
-    listAvailable: async () => [chatGpt, copilot, custom, openAI, go],
+    listAvailable: async () => [chatGpt, copilot, custom, openAI, go, openCodeOAuth],
     getModels: async (connectionId) => ({
       connectionId,
       refreshedAt: null,
@@ -431,6 +437,7 @@ void test("catalog reasoning capabilities distinguish missing, empty and provide
       [],
       undefined,
       undefined,
+      ["minimal", "max"],
       ["minimal", "max"],
     ],
   );

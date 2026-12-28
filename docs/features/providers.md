@@ -1,13 +1,13 @@
 # Provider management
 
-The local server manages saved **ChatGPT subscription**, **GitHub Copilot**,
+The local server manages saved **ChatGPT subscription**, **GitHub Copilot**, **OpenCode Go**,
 **OpenAI API-key** and **custom OpenAI-compatible** connections. ChatGPT uses Responses;
-Copilot uses Responses, Chat Completions or Anthropic Messages per model. Custom endpoints
-use Responses or Chat Completions, with an API key or no authentication. The Ollama and
-[OpenCode Go](#opencode-go) presets use the custom Chat Completions route. Urd owns chat
-history and tool execution for every connection.
+Copilot uses Responses, Chat Completions or Anthropic Messages per model. [OpenCode Go](#opencode-go)
+uses Chat Completions with browser sign-in or a workspace API key. Custom endpoints use
+Responses or Chat Completions, with an API key or no authentication. Urd owns chat history
+and tool execution for every connection.
 
-- **Set up a connection:** [CLI](../development/server.md#configure-a-profile) or [browser settings](#browser-settings). For sign-in failures see [GitHub Copilot](#github-copilot-device-sign-in), [ChatGPT](#chatgpt-flow) and [profile keys](profile-secrets.md).
+- **Set up a connection:** [CLI](../development/server.md#configure-a-profile) or [browser settings](#browser-settings). For sign-in failures see [OpenCode Go](#opencode-go), [GitHub Copilot](#github-copilot-device-sign-in), [ChatGPT](#chatgpt-flow) and [profile keys](profile-secrets.md).
 - **Change a route:** [source responsibilities](#source-responsibilities), [HTTP contract](#local-http-contract), [inference](#shared-model-requests) and [qualification](#qualification-and-open-gates).
 - **Trace a reply:** [transport fallback](#responses-transport-and-fallback), [validation](#stream-validation-and-diagnostics), [replay](#native-history-and-replay) and [pause and retry](../architecture/provider-resilience.md).
 
@@ -93,6 +93,7 @@ Paths below start with `/api/providers`:
 | GET `/available` | Saved connections that are locally usable without a new sign-in; no network request |
 | POST `/chatgpt` | `{name}` → 201 connection |
 | POST `/github-copilot` | `{name}` → 201 connection |
+| POST `/opencode-go` | `{name}` → 201 connection with OpenCode Go browser sign-in |
 | POST `/openai` | `{name}` → 201 connection |
 | POST `/custom` | `{name, api, endpoint, authentication}` → 201 connection |
 | GET `/{id}` | Connection |
@@ -138,26 +139,38 @@ OpenAI-compatible catalogs are limited to 8 MiB and 16,384 rows.
 
 ## OpenCode Go
 
-Choose **OpenCode Go** during setup or in Settings → Providers. Sign in to the
-[OpenCode Console](https://opencode.ai/console) with your usual login, including Google,
-then create a personal API key in the workspace with the Go subscription. Enter the key
-in Urd, not your Google credentials. If your plan allows a
+Choose **Sign in with OpenCode Go** during setup or in Settings → Providers, then
+**Continue in browser**. Sign in to OpenCode Console if needed. Console may label the
+request **Unknown app**. Only approve a request you started in Urd, and check that the
+account is correct and the code matches Urd's. If prompted, choose the workspace with
+your Go subscription. Urd loads models after approval. From the CLI, use
+`urd providers add opencode-go-oauth`, then
+`urd providers sign-in <id>` and `urd providers sign-in-status <attempt-id>`. Keep the
+handoff private.
+
+Urd uses the Console device flow as client `urd`, not another harness's client ID. This
+isn't a documented Urd-specific integration. Only the confirmation code goes to the
+browser; the server polls, binds the account and workspace and protects both tokens with
+the profile key. Refresh tokens are single-use. Sign in again if rotation can't be confirmed.
+Disconnect attempts remote revocation and clears local tokens. Add a separate connection
+to change account or workspace.
+
+For **Use an OpenCode Go API key**, create a personal key in the subscribed workspace in
+[OpenCode Console](https://opencode.ai/console). If your plan allows a
 [service account key](https://opencode.ai/docs/console/api/#service-accounts), grant
-**Models › Read** for discovery as well as inference access.
+**Models › Read** for discovery as well as inference access. From the CLI, use
+`urd providers add opencode-go`, provide protected input as described in `urd providers set-key --help`,
+then run `urd providers refresh <id>`. Existing key connections stay on this route.
 
-From the CLI, run `urd providers add opencode-go`, use protected input as described in
-`urd providers set-key --help`, then run `urd providers refresh <id>` to load the catalog.
+Both options use `https://opencode.ai/inference/go/openai/v1/` for Chat Completions.
 `urd providers go-usage <id>` reads current five-hour, weekly and monthly limits without
-sending a prompt.
-
-The keyed Chat Completions preset uses `https://opencode.ai/inference/go/openai/v1/`.
-Urd sends its own user agent and a stable `x-opencode-session` per chat. Discovery reads
-[Go's catalog](https://opencode.ai/docs/console/api/models/) at `/inference/go/v1/models`
-with the saved key. Every `chat` entry is selectable, including free variants and models
-whose native API differs. Go translates those requests. Decision and embedding entries
-aren't chat models. If Go temporarily returns IDs without model types, refresh fails and
-Urd retains the last good catalog. A listing doesn't guarantee tool support, regional
-availability or remaining allowance. If **Use balance** is enabled in Console, requests
+sending a prompt. Urd sends its own user agent and a stable `x-opencode-session` per chat.
+Discovery reads [Go's catalog](https://opencode.ai/docs/console/api/models/) at
+`/inference/go/v1/models` with the selected credential. Every `chat` entry is selectable,
+including free variants and models whose native API differs. Go translates those requests.
+Decision and embedding entries aren't chat models. If Go temporarily returns IDs without
+model types, refresh fails and Urd retains the last good catalog. A listing doesn't guarantee
+tool support, regional availability or remaining allowance. If **Use balance** is enabled in Console, requests
 past the [Go limits](https://opencode.ai/docs/console/go/) can spend workspace credit.
 
 ## Bucket suggestions
@@ -447,8 +460,9 @@ never replayed to repair context. Private reasoning is not appended to public tr
 credential availability, catalog discovery and model entitlement:
 
 - **Add provider** shares its chooser with onboarding. ChatGPT subscription sign-in and
-  OpenAI API-key billing are separate. The Ollama preset creates a custom connection at
-  `http://127.0.0.1:11434/v1` with Chat Completions and no key. The endpoint must be
+  OpenAI API-key billing are separate, as are OpenCode Go sign-in and its API-key preset.
+  The Ollama preset creates a custom connection at `http://127.0.0.1:11434/v1` with Chat
+  Completions and no key. The endpoint must be
   reachable **from the server**. Urd discovers models; it doesn't install them or verify
   tool support. Rejected custom creation retains the draft.
 - The main list contains connections with credentials or no authentication, including expired
@@ -539,7 +553,12 @@ standalone endpoints. A historical account check covered token exchange, catalog
 `claude-haiku-4.5` text; tools, images, continuation, cancellation, rate limits and other accounts
 and policies remain unqualified. Catalog visibility is not entitlement.
 
-An isolated OpenCode Go check matched every chat ID and name in one authenticated catalog
+An isolated OpenCode Go browser sign-in with client `urd` completed device approval and
+account binding, discovered 34 selectable chat models, read all three usage meters and
+received a successful revocation response on disconnect. No inference request was sent.
+Refresh rotation and inference with OAuth have synthetic coverage only.
+
+A separate OpenCode Go API-key check matched every chat ID and name in one authenticated catalog
 against the browser picker, read the subscription meters and completed a streamed tool call
 and follow-up on `hy4-flash`. This doesn't qualify other models, images or overage billing.
 Other API-key and custom routes need their own model/project and billing qualification;

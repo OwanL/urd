@@ -215,7 +215,7 @@ public sealed class GitHubCopilotProviderTests {
       }
     });
     using var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
-        copilotClientId: ClientId, copilotClock: clock);
+        copilotClientId: ClientId, deviceClock: clock);
     try {
       ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
       ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id).WaitAsync(TestTimeout);

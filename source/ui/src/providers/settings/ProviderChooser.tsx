@@ -17,13 +17,18 @@ const choices = [
     hint: "Use Copilot access provided by your GitHub account or organization.",
   },
   {
+    choice: "openCodeGo",
+    label: "Sign in with OpenCode Go",
+    hint: "Choose the workspace with your Go subscription.",
+  },
+  {
     choice: "openAI",
     label: "Use an OpenAI API key",
     hint: "Pay for API usage separately from your ChatGPT plan.",
   },
   {
-    choice: "openCodeGo",
-    label: "OpenCode Go",
+    choice: "openCodeGoApiKey",
+    label: "Use an OpenCode Go API key",
     hint: "Use a personal API key from your Go workspace.",
   },
   {

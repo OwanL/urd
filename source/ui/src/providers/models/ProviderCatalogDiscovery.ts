@@ -16,7 +16,7 @@ interface DiscoveryEntry {
   generation: number;
   state?: CatalogDiscoveryState | undefined;
   pending?: { readonly generation: number; readonly result: Promise<boolean> } | undefined;
-  copilotSignIn?: boolean;
+  serverSignInPending?: boolean;
   replacement?: CatalogDiscoveryState | undefined;
 }
 
@@ -42,7 +42,7 @@ export class ProviderCatalogDiscovery {
 
   ensure(id: string): Promise<boolean> {
     const entry = this.entry(id);
-    if (entry.copilotSignIn) return Promise.resolve(false);
+    if (entry.serverSignInPending) return Promise.resolve(false);
     if (entry.pending) {
       const { generation } = entry;
       if (entry.pending.generation === generation) return entry.pending.result;
@@ -57,7 +57,7 @@ export class ProviderCatalogDiscovery {
 
   retry(id: string): Promise<boolean> {
     const entry = this.entries.get(id);
-    if (!entry || entry.pending || entry.copilotSignIn || entry.state?.phase !== "failed")
+    if (!entry || entry.pending || entry.serverSignInPending || entry.state?.phase !== "failed")
       return Promise.resolve(false);
     return this.start(id, entry);
   }
@@ -72,7 +72,7 @@ export class ProviderCatalogDiscovery {
 
   private retire(id: string, replacement?: CatalogDiscoveryState): void {
     const entry = this.entry(id);
-    entry.copilotSignIn = false;
+    entry.serverSignInPending = false;
     if (entry.pending) {
       entry.generation++;
       entry.replacement = replacement;
@@ -83,10 +83,10 @@ export class ProviderCatalogDiscovery {
     }
   }
 
-  observeCopilotSignIn(signIn: ProviderSignIn): void {
+  observeServerRefreshedSignIn(signIn: ProviderSignIn): void {
     const id = signIn.connectionId;
     const entry = this.entry(id);
-    entry.copilotSignIn = signIn.status === "pending" || signIn.status === "completing";
+    entry.serverSignInPending = signIn.status === "pending" || signIn.status === "completing";
     if (signIn.status !== "completed") return;
     const state: CatalogDiscoveryState = signIn.catalogRefreshFailed
       ? { phase: "failed", message: "Signed in, but models could not be refreshed." }

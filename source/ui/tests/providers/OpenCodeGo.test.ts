@@ -19,4 +19,13 @@ void test("OpenCode Go has a fixed custom binding and matches it without the edi
   assert.equal(isOpenCodeGo({ ...connection, endpoint: "https://other.example/v1/" }), false);
   assert.equal(isOpenCodeGo({ ...connection, api: "openAIResponses" }), false);
   assert.equal(isOpenCodeGo({ ...connection, authentication: "none" }), false);
+
+  const oauth: ProviderConnection = {
+    ...connection,
+    route: "openCodeGo",
+    authentication: "oAuth",
+  };
+  assert.equal(isOpenCodeGo(oauth), true);
+  assert.equal(isOpenCodeGo({ ...oauth, authentication: "apiKey" }), false);
+  assert.equal(isOpenCodeGo({ ...oauth, route: "chatGpt" }), false);
 });

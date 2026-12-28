@@ -16,7 +16,7 @@ export interface CustomProviderSettings {
   readonly authentication: "none" | "apiKey";
 }
 
-export type ProviderRoute = "openAI" | "chatGpt" | "gitHubCopilot" | "custom";
+export type ProviderRoute = "openAI" | "chatGpt" | "gitHubCopilot" | "openCodeGo" | "custom";
 type OpenAILlmApi = "openAIResponses" | "openAIChatCompletions";
 export type LlmApi = OpenAILlmApi | "anthropicMessages";
 export type AuthenticationMethod = "none" | "apiKey" | "oAuth";

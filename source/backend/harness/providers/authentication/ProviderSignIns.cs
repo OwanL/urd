@@ -7,8 +7,8 @@ namespace Urd.Core.Providers;
 // Coordinates ephemeral sign-in attempts using the manager's shared admission guard.
 internal sealed class ProviderSignIns(
     ProviderStorage storage, ChatGptAuthentication authentication, AsyncLock gate, Func<Uri> callbackUri,
-    Func<Guid, Task> cancelRequests, GitHubCopilotAuthentication copilot,
-    Func<Guid, CancellationToken, Task<ProviderModelCatalog>> refreshCopilotCatalog) {
+    Func<Guid, Task> cancelRequests, GitHubCopilotAuthentication copilot, OpenCodeGoAuthentication go,
+    Func<Guid, CancellationToken, Task<ProviderModelCatalog>> refreshCatalog) {
   private readonly Dictionary<Guid, ProviderSignInAttempt> attempts = [];
   private bool stopping;
   internal event Action? CredentialsSaved;
@@ -26,7 +26,12 @@ internal sealed class ProviderSignIns(
       state.RequireCredentialsAvailable();
 
       if (!attempts.TryGetValue(connectionId, out attempt!) || attempt.Finished.Task.IsCompleted) {
-        attempt = new(state);
+        attempt = new(state, state.Connection.Route switch {
+          ProviderRoute.GitHubCopilot => copilot,
+          ProviderRoute.OpenCodeGo when state.Connection.IsOpenCodeGo => go,
+          ProviderRoute.ChatGpt => null,
+          _ => throw new ProviderOperationException(ProviderFailure.ConnectionChanged)
+        });
         attempts[connectionId] = attempt;
         start = true;
       }
@@ -35,7 +40,7 @@ internal sealed class ProviderSignIns(
     if (start)
       _ = RunAsync(attempt);
     ProviderSignIn ready = await attempt.Ready.Task;
-    if (!attempt.IsCopilot)
+    if (attempt.Device is null)
       return ready;
 
     using var held = await gate.AcquireAsync();
@@ -90,39 +95,46 @@ internal sealed class ProviderSignIns(
   private async Task RunAsync(ProviderSignInAttempt attempt) {
     CancellationToken token = attempt.Cancellation.Token;
     Guid connectionId = attempt.ConnectionId;
+    IDeviceAuthentication? device = attempt.Device;
+    ProviderCredentials? unusedGrant = null;
     try {
-      ProviderAuthentication? result = attempt.IsCopilot
-          ? await SignInWithCopilotAsync(attempt, token) : await SignInWithChatGptAsync(attempt, token);
+      ProviderAuthentication? result = device is not null
+          ? await SignInWithDeviceAsync(device, attempt, token) : await SignInWithChatGptAsync(attempt, token);
+      // A Console session is already live. Revoke it if persistence loses a race or fails.
+      if (device == go)
+        unusedGrant = result?.Credentials;
       Task cancelled;
       using (await gate.AcquireAsync()) {
         token.ThrowIfCancellationRequested();
-        if (result is null || (attempt.IsCopilot && copilot.IsExpired(attempt.ExpiresAt))) {
+        if (result is null || device?.IsExpired(attempt.ExpiresAt) == true) {
           attempt.Status = ProviderSignInStatus.Expired;
           return;
         }
-        if (stopping || attempt.Status != (attempt.IsCopilot ? ProviderSignInStatus.Pending : ProviderSignInStatus.Completing))
+        if (stopping || attempt.Status != (device is not null ? ProviderSignInStatus.Pending : ProviderSignInStatus.Completing))
           throw new OperationCanceledException(token);
+        ProviderCredentials? previous = device == go && attempt.Registration is not null ? storage.Get(connectionId).Credentials : null;
         storage.SetCredentials(connectionId, attempt.Generation, result.Registration, result.Credentials);
+        unusedGrant = previous?.RefreshToken != result.Credentials.RefreshToken ? previous : null;
         attempt.CredentialsSaved = true;
-        attempt.Status = attempt.IsCopilot ? ProviderSignInStatus.Completing : ProviderSignInStatus.Completed;
+        attempt.Status = device is not null ? ProviderSignInStatus.Completing : ProviderSignInStatus.Completed;
         cancelled = cancelRequests(connectionId);
       }
       await cancelled;
-      if (attempt.IsCopilot) {
+      if (device is not null) {
         token.ThrowIfCancellationRequested();
-        await refreshCopilotCatalog(connectionId, token);
+        await refreshCatalog(connectionId, token);
         using var held = await gate.AcquireAsync();
         attempt.Status = ProviderSignInStatus.Completed;
       }
     } catch (OperationCanceledException) when (token.IsCancellationRequested || stopping) {
       using var held = await gate.AcquireAsync();
-      if (attempt.IsCopilot && attempt.CredentialsSaved)
+      if (attempt.Device is not null && attempt.CredentialsSaved)
         attempt.Status = ProviderSignInStatus.Completed;
       else
         attempt.Status = attempt.Cancelled ? ProviderSignInStatus.Cancelled : ProviderSignInStatus.Expired;
     } catch (Exception failure) {
       using var held = await gate.AcquireAsync();
-      if (attempt.IsCopilot && attempt.CredentialsSaved) {
+      if (attempt.Device is not null && attempt.CredentialsSaved) {
         attempt.Status = ProviderSignInStatus.Completed;
         attempt.CatalogRefreshFailed = !token.IsCancellationRequested;
       } else {
@@ -134,23 +146,24 @@ internal sealed class ProviderSignIns(
         };
       }
     } finally {
-      await FinishAsync(attempt);
+      await FinishAsync(attempt, unusedGrant);
       if (attempt.CredentialsSaved)
         CredentialsSaved?.Invoke();
     }
   }
 
-  private async Task<ProviderAuthentication?> SignInWithCopilotAsync(ProviderSignInAttempt attempt, CancellationToken token) {
-    GitHubCopilotDeviceFlow flow = await copilot.BeginAsync(token);
+  private async Task<ProviderAuthentication?> SignInWithDeviceAsync(IDeviceAuthentication device,
+      ProviderSignInAttempt attempt, CancellationToken token) {
+    ProviderDeviceFlow flow = await device.BeginAsync(token);
     using (await gate.AcquireAsync(token)) {
       token.ThrowIfCancellationRequested();
       attempt.ExpiresAt = flow.ExpiresAt;
       attempt.VerificationUrl = flow.VerificationUrl;
       attempt.UserCode = flow.UserCode;
-      if (!copilot.IsExpired(flow.ExpiresAt))
+      if (!device.IsExpired(flow.ExpiresAt))
         attempt.Ready.TrySetResult(attempt.Snapshot());
     }
-    return await copilot.CompleteAsync(flow, attempt.Registration, token);
+    return await device.CompleteAsync(flow, attempt.Registration, token);
   }
 
   private async Task<ProviderAuthentication> SignInWithChatGptAsync(ProviderSignInAttempt attempt, CancellationToken token) {
@@ -168,16 +181,18 @@ internal sealed class ProviderSignIns(
     return await ChatGptAuthentication.CompleteAsync(flow, callback, token);
   }
 
-  private async Task FinishAsync(ProviderSignInAttempt attempt) {
+  private async Task FinishAsync(ProviderSignInAttempt attempt, ProviderCredentials? unusedGrant) {
     try {
       try {
         await attempt.Cancellation.CancelAsync();
+        if (unusedGrant is not null)
+          await go.RevokeAsync(unusedGrant, CancellationToken.None);
       } finally {
         attempt.Flow?.Dispose();
       }
     } catch (Exception) {
       using var held = await gate.AcquireAsync();
-      if (!(attempt.IsCopilot && attempt.CredentialsSaved)) {
+      if (!(attempt.Device is not null && attempt.CredentialsSaved)) {
         attempt.Status = ProviderSignInStatus.Failed;
         attempt.Error = "SignInCleanupFailed";
       }

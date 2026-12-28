@@ -51,6 +51,10 @@ export class ProviderClient {
     return requestJson(this.url("/github-copilot"), "POST", { name });
   }
 
+  createOpenCodeGo(name: string): Promise<ProviderConnection> {
+    return requestJson(this.url("/opencode-go"), "POST", { name });
+  }
+
   createOpenAI(name: string): Promise<ProviderConnection> {
     return requestJson(this.url("/openai"), "POST", { name });
   }

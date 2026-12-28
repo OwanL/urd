@@ -68,6 +68,43 @@ void test("a local refresh timeout is a confirmed failure and can be retried", a
   assert.equal(requests, 2);
 });
 
+void test("OpenCode Go sign-in uses the server-refreshed catalog without starting a second refresh", async () => {
+  let requests = 0;
+  const discovery = new ProviderCatalogDiscovery(async () => {
+    requests++;
+    return {
+      ...emptyCatalog,
+      connectionId: "go",
+      refreshedAt: "2026-11-28T01:00:00Z",
+    };
+  });
+  discovery.observeServerRefreshedSignIn({
+    id: "attempt",
+    connectionId: "go",
+    status: "pending",
+    authorizationUrl: "https://opencode.ai/console",
+    userCode: "ABCD-EFGH",
+    expiresAt: "2026-11-28T02:00:00Z",
+    error: null,
+  });
+  assert.equal(await discovery.ensure("go"), false);
+  assert.equal(requests, 0);
+
+  discovery.observeServerRefreshedSignIn({
+    id: "attempt",
+    connectionId: "go",
+    status: "completed",
+    authorizationUrl: null,
+    userCode: null,
+    catalogRefreshFailed: false,
+    expiresAt: "2026-11-28T02:00:00Z",
+    error: null,
+  });
+  assert.equal(discovery.get("go")?.phase, "succeeded");
+  assert.equal(await discovery.ensure("go"), true);
+  assert.equal(requests, 0);
+});
+
 void test("no-auth disconnect suppresses discovery until the binding changes", async () => {
   let requests = 0;
   const discovery = new ProviderCatalogDiscovery(async () => {

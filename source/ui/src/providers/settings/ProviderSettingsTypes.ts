@@ -20,6 +20,7 @@ export type ProviderSettingsClient = Pick<
   | "confirmBucketSuggestions"
   | "createChatGpt"
   | "createGitHubCopilot"
+  | "createOpenCodeGo"
   | "createOpenAI"
   | "createCustom"
   | "updateCustom"
@@ -34,7 +35,7 @@ export type ProviderSettingsClient = Pick<
 
 export type ConnectionDraft = CustomProviderSettings;
 
-export type ProviderChoice = ProviderRoute | "ollama" | "openCodeGo";
+export type ProviderChoice = ProviderRoute | "ollama" | "openCodeGoApiKey";
 export type ConnectionBindingDraft = Omit<ConnectionDraft, "name">;
 
 export interface AddDraft extends ConnectionBindingDraft {

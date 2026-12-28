@@ -26,6 +26,8 @@ public sealed record LlmSelection(
         || Connection.Endpoint is not { IsAbsoluteUri: true } endpoint
         || (endpoint.Scheme != Uri.UriSchemeHttps && endpoint.Scheme != Uri.UriSchemeHttp))
       throw new ArgumentException("The selected connection binding is invalid.");
+    if (Connection.Route == ProviderRoute.OpenCodeGo && !Connection.IsOpenCodeGo)
+      throw new ArgumentException("The selected OpenCode Go connection binding is invalid.");
     if (Connection.Route == ProviderRoute.GitHubCopilot) {
       if (Connection.Api != LlmApi.OpenAIResponses || Connection.Authentication != AuthenticationMethod.OAuth)
         throw new ArgumentException("The selected Copilot connection binding is invalid.");

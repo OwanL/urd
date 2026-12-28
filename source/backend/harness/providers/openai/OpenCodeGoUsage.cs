@@ -9,7 +9,9 @@ internal sealed record OpenCodeGoUsage(OpenCodeGoLimit Rolling, OpenCodeGoLimit 
     if (!state.Connection.IsOpenCodeGo)
       throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
     using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(OpenCodeGoRequest.AccountEndpoint, "usage"));
-    request.Headers.Authorization = new("Bearer", state.Credentials!.ApiKey);
+    request.Headers.Authorization = new("Bearer", ProviderSdkAuthentication.BearerToken(state.Connection, state.Credentials));
+    if (state.Credentials?.OpenCodeOrgId is { } orgId)
+      request.Headers.Add("x-org-id", orgId);
     request.Headers.UserAgent.ParseAdd(OpenCodeGoRequest.UserAgent);
     try {
       using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);

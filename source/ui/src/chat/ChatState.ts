@@ -1,3 +1,4 @@
+import { isOpenCodeGo } from "../providers/OpenCodeGo.ts";
 import { sameContextModel, type LlmSelection } from "../providers/LlmSelection.ts";
 import type { MessageEditDraft } from "../sessions/inputs/MessageEdit.ts";
 import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
@@ -347,12 +348,14 @@ export function isSelection(value: unknown): value is LlmSelection | null {
   if (!isRecord(value) || !isRecord(value.connection)) return false;
   const connection = value.connection;
   const copilot = connection.route === "gitHubCopilot";
+  const openCodeGo = connection.route === "openCodeGo";
   return (
     isId(connection.id) &&
     typeof connection.name === "string" &&
     (connection.route === "openAI" ||
       connection.route === "chatGpt" ||
       connection.route === "gitHubCopilot" ||
+      connection.route === "openCodeGo" ||
       connection.route === "custom") &&
     (copilot
       ? connection.api === "openAIResponses" &&
@@ -360,8 +363,10 @@ export function isSelection(value: unknown): value is LlmSelection | null {
         (value.modelApi === "openAIResponses" ||
           value.modelApi === "openAIChatCompletions" ||
           value.modelApi === "anthropicMessages")
-      : (connection.api === "openAIResponses" || connection.api === "openAIChatCompletions") &&
-        value.modelApi == null) &&
+      : openCodeGo
+        ? isOpenCodeGo(connection) && value.modelApi == null
+        : (connection.api === "openAIResponses" || connection.api === "openAIChatCompletions") &&
+          value.modelApi == null) &&
     isId(connection.endpoint) &&
     (connection.authentication === "none" ||
       connection.authentication === "apiKey" ||

@@ -11,15 +11,15 @@ public sealed record ProviderConnection(
   // Compatible URLs alone are not authorization to open a socket or send a plan credential.
   internal bool SupportsResponsesSocket => Api == LlmApi.OpenAIResponses && Endpoint.AbsoluteUri == OpenAIEndpoint.AbsoluteUri &&
       (Route, Authentication) is (ProviderRoute.ChatGpt, AuthenticationMethod.OAuth) or (ProviderRoute.OpenAI, AuthenticationMethod.ApiKey);
-  internal bool IsOpenCodeGo => Route == ProviderRoute.Custom && Api == LlmApi.OpenAIChatCompletions &&
-      Authentication == AuthenticationMethod.ApiKey && Endpoint.AbsoluteUri == OpenCodeGoRequest.InferenceEndpoint.AbsoluteUri;
+  internal bool IsOpenCodeGo => Api == LlmApi.OpenAIChatCompletions && Endpoint.AbsoluteUri == OpenCodeGoRequest.InferenceEndpoint.AbsoluteUri &&
+      (Route, Authentication) is (ProviderRoute.Custom, AuthenticationMethod.ApiKey) or (ProviderRoute.OpenCodeGo, AuthenticationMethod.OAuth);
   internal bool IsOpenRouter => Route == ProviderRoute.Custom && Api == LlmApi.OpenAIChatCompletions &&
       Authentication == AuthenticationMethod.ApiKey && Endpoint.AbsoluteUri == "https://openrouter.ai/api/v1/";
   internal bool IsGemini => Route == ProviderRoute.Custom && Api == LlmApi.OpenAIChatCompletions &&
       Authentication == AuthenticationMethod.ApiKey && Endpoint.AbsoluteUri == "https://generativelanguage.googleapis.com/v1beta/openai/";
 }
 
-public enum ProviderRoute { OpenAI, ChatGpt, Custom, GitHubCopilot }
+public enum ProviderRoute { OpenAI, ChatGpt, Custom, GitHubCopilot, OpenCodeGo }
 public enum LlmApi { OpenAIResponses, OpenAIChatCompletions, AnthropicMessages }
 public enum AuthenticationMethod { None, ApiKey, OAuth }
 

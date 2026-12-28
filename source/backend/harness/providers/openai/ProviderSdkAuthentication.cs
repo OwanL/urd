@@ -11,6 +11,12 @@ internal static class ProviderSdkAuthentication {
   internal static AuthenticationPolicy Create(ProviderConnection connection, ProviderCredentials? credentials) {
     if (connection.Authentication == AuthenticationMethod.None)
       return KeylessAuthenticationPolicy.Instance;
+    return ApiKeyAuthenticationPolicy.CreateBearerAuthorizationPolicy(new ApiKeyCredential(BearerToken(connection, credentials)));
+  }
+
+  internal static string BearerToken(ProviderConnection connection, ProviderCredentials? credentials) {
+    if (connection.Route == ProviderRoute.OpenCodeGo && !connection.IsOpenCodeGo)
+      throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
     string? token = connection.Authentication switch {
       AuthenticationMethod.ApiKey => credentials?.ApiKey,
       AuthenticationMethod.OAuth when credentials?.RequiresSignIn == false => credentials.AccessToken,
@@ -18,7 +24,7 @@ internal static class ProviderSdkAuthentication {
     };
     if (string.IsNullOrWhiteSpace(token))
       throw new ProviderOperationException(ProviderFailure.AuthenticationRequired);
-    return ApiKeyAuthenticationPolicy.CreateBearerAuthorizationPolicy(new ApiKeyCredential(token));
+    return token;
   }
 }
 

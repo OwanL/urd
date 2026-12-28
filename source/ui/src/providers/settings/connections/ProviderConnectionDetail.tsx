@@ -1,11 +1,13 @@
 import "./provider-connection-detail.css";
 import { Icon } from "../../../controls/Icon.tsx";
 import type { ProviderConnection } from "../../ProviderConnection.ts";
+import { usesDeviceSignIn } from "../../ProviderSignIn.ts";
 import { credentialState, providerReady, signInPending } from "../../ProviderConnectionStatus.ts";
 import { authorizationLink } from "./ProviderSignInTab.ts";
 import {
   copilotSignInError,
   credentialsUnavailableMessage,
+  openCodeGoSignInError,
 } from "../ProviderSettingsPresentation.ts";
 import { ProviderApiKeyForm } from "./ProviderApiKeyForm.tsx";
 import { ProviderModelCatalog } from "../models/ProviderModelCatalog.tsx";
@@ -35,9 +37,15 @@ export function ProviderConnectionDetail({
   const canSignIn =
     status === "noCredentials" || status === "signInRequired" || status === "planAccessMissing";
   const copilot = connection.route === "gitHubCopilot";
-  const oauth = copilot || connection.route === "chatGpt";
+  const openCodeGo = connection.route === "openCodeGo";
+  const deviceSignIn = usesDeviceSignIn(connection.route);
+  const oauth = deviceSignIn || connection.route === "chatGpt";
   const url = authorizationLink(signIn?.authorizationUrl ?? null);
-  const signInError = copilot ? copilotSignInError(signIn?.error ?? null) : signIn?.error;
+  const signInError = copilot
+    ? copilotSignInError(signIn?.error ?? null)
+    : openCodeGo
+      ? openCodeGoSignInError(signIn?.error ?? null)
+      : signIn?.error;
   const ready = providerReady(connection, credential) && !pendingSignIn;
   const discovery = state.discovery.get(connection.id);
 
@@ -65,7 +73,7 @@ export function ProviderConnectionDetail({
         <div class="provider-settings-auth">
           {signInError && <p class="provider-settings-error">{signInError}</p>}
           {signIn &&
-            !(copilot && signInError) &&
+            !(deviceSignIn && signInError) &&
             ["expired", "failed", "cancelled"].includes(signIn.status) && (
               <p
                 class={
@@ -91,21 +99,29 @@ export function ProviderConnectionDetail({
           )}
           {pendingSignIn ? (
             <>
-              {credentialsReady && copilot && signIn.status === "pending" && signIn.userCode && (
-                <label class="provider-settings-field provider-settings-device-code">
-                  Code to enter on GitHub
-                  <input
-                    type="text"
-                    value={signIn.userCode}
-                    size={signIn.userCode.length}
-                    readOnly
-                    onFocus={(event) => event.currentTarget.select()}
-                  />
-                </label>
+              {credentialsReady &&
+                deviceSignIn &&
+                signIn.status === "pending" &&
+                signIn.userCode && (
+                  <label class="provider-settings-field provider-settings-device-code">
+                    {copilot ? "Code to enter on GitHub" : "Code to confirm on OpenCode Console"}
+                    <input
+                      type="text"
+                      value={signIn.userCode}
+                      size={signIn.userCode.length}
+                      readOnly
+                      onFocus={(event) => event.currentTarget.select()}
+                    />
+                  </label>
+                )}
+              {credentialsReady && openCodeGo && signIn.status === "pending" && (
+                <p class="provider-settings-secondary">
+                  OpenCode may show “Unknown app”. Only approve if the code matches.
+                </p>
               )}
               <div class="provider-settings-actions">
                 {credentialsReady &&
-                  (copilot || state.blockedSignIns[connection.id]) &&
+                  (deviceSignIn || state.blockedSignIns[connection.id]) &&
                   signIn.status === "pending" &&
                   url && (
                     <a
@@ -138,7 +154,11 @@ export function ProviderConnectionDetail({
                   void actions.beginSignIn(connection, inSetup);
                 }}
               >
-                {copilot ? "Sign in with GitHub" : "Sign in with ChatGPT"}
+                {copilot
+                  ? "Sign in with GitHub"
+                  : openCodeGo
+                    ? "Sign in with OpenCode Go"
+                    : "Sign in with ChatGPT"}
               </button>
             )
           )}

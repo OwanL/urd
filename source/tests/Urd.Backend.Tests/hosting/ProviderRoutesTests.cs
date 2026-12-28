@@ -316,6 +316,36 @@ public sealed class ProviderRoutesTests {
   }
 
   [Fact]
+  public async Task GoSignInUsesConsoleWithoutRevealingTheDeviceCredential() {
+    using var database = new TemporaryDatabase();
+    var handler = new ScriptedOpenAIHandler($$"""
+        {"device_code":"{{Secret}}","user_code":"ABCD-EFGH","verification_uri":"/console/device",
+         "expires_in":600,"interval":60}
+        """, "application/json");
+    await using var server = new RunningServer(RunningServer.OptionsFor(database),
+        createProviders: (store, callback) => new ProviderManager(store, callback, handler));
+    await server.WaitForReadyAsync();
+    ProviderConnection connection = await PostAsync<ProviderConnection>(server.Client, "/api/providers/opencode-go",
+        new { name = "Work" }, HttpStatusCode.Created);
+    Assert.Equal(ProviderRoute.OpenCodeGo, connection.Route);
+    Assert.Equal(AuthenticationMethod.OAuth, connection.Authentication);
+    Assert.True(connection.IsOpenCodeGo);
+    Assert.Equal("Work", connection.Name);
+    using var started = await SendAsync(server.Client, HttpMethod.Post, PathFor(connection, "/sign-in"));
+    string body = await started.Content.ReadAsStringAsync();
+    Assert.DoesNotContain(Secret, body);
+    ProviderSignIn signIn = JsonSerializer.Deserialize<ProviderSignIn>(body, json)!;
+    Assert.Equal(ProviderSignInStatus.Pending, signIn.Status);
+    Assert.Equal("ABCD-EFGH", signIn.UserCode);
+    Assert.Equal("https://opencode.ai/console/device?user_code=ABCD-EFGH&client_id=urd", signIn.AuthorizationUrl?.AbsoluteUri);
+    ProviderSignIn cancelled = await PostAsync<ProviderSignIn>(server.Client, $"/api/providers/sign-ins/{signIn.Id:D}/cancel");
+    Assert.Equal(ProviderSignInStatus.Cancelled, cancelled.Status);
+    Assert.Null(cancelled.UserCode);
+    Assert.Null(cancelled.AuthorizationUrl);
+    Assert.Equal("https://opencode.ai/console/auth/device/code", Assert.Single(handler.Requests).Uri.AbsoluteUri);
+  }
+
+  [Fact]
   public async Task OAuthCallbackClosesPageOnlyAfterSuccessfulSignIn() {
     using var database = new TemporaryDatabase();
     using var identity = new FakeOpenAIIdentity();

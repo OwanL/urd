@@ -27,6 +27,12 @@ export function copilotSignInError(error: string | null): string | null {
   }
 }
 
+export function openCodeGoSignInError(error: string | null): string | null {
+  if (error === "SignInRejected")
+    return "Sign-in rejected. Check the OpenCode account and workspace, then try again.";
+  return null;
+}
+
 export const credentialsUnavailableMessage =
   "Credential storage is unavailable. Unlock the OS vault and retry in Settings.";
 

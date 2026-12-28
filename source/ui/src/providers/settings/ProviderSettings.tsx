@@ -7,6 +7,7 @@ import { useProfileSecrets } from "../../profile-secrets/useProfileSecrets.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import type { ProviderConnection } from "../ProviderConnection.ts";
 import { providerLabel } from "../ProviderLabel.ts";
+import { usesDeviceSignIn } from "../ProviderSignIn.ts";
 import { ConnectionForm } from "./connections/ConnectionForm.tsx";
 import { ProviderBucketSuggestions } from "./models/ProviderBucketSuggestions.tsx";
 import { ProviderChooser } from "./ProviderChooser.tsx";
@@ -147,7 +148,7 @@ export function ProviderSettings({
       if (withoutCredentials) actions.editAdd({ authentication: "none" });
       actions.select(null);
       show({ screen: "custom", withoutCredentials });
-    } else create(choice === "chatGpt" || choice === "gitHubCopilot");
+    } else create(choice === "chatGpt" || usesDeviceSignIn(choice));
   };
 
   const showSecrets =

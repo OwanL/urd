@@ -4,10 +4,29 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 public static class DatabaseSchema {
-  public const int CurrentVersion = 80;
+  public const int CurrentVersion = 81;
   private const int SchemaVersion = CurrentVersion;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
+
+  private const string ProviderConnectionColumns = """
+      connection_id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      route INTEGER NOT NULL CHECK (route IN (0, 1, 2, 3, 4)),
+      api INTEGER NOT NULL CHECK (api IN (0, 1)),
+      endpoint TEXT NOT NULL,
+      authentication INTEGER NOT NULL CHECK (authentication IN (0, 1, 2)),
+      generation INTEGER NOT NULL CHECK (generation >= 0),
+      credential_version INTEGER NOT NULL CHECK (credential_version >= 0),
+      registration_json TEXT,
+      credentials_json TEXT,
+      disconnecting INTEGER NOT NULL CHECK (disconnecting IN (0, 1)),
+      catalog_json TEXT,
+      credentials_protected BLOB,
+      CHECK (route <> 4 OR (authentication = 2 AND api = 1
+          AND endpoint = 'https://opencode.ai/inference/go/openai/v1/')),
+      CHECK (route <> 2 OR authentication IN (0, 1))
+      """;
 
   // Keep the large payloads at the end of execution_tools, including on upgrades.
   private const string BackgroundCallsSchema = """
@@ -519,7 +538,27 @@ public static class DatabaseSchema {
       DROP TABLE previous_session_prepass_title;
       """,
       SessionPrepassTitleIndex
-    ]
+    ],
+    [80] = [$$"""
+        CREATE TABLE next_provider_connections (
+        {{ProviderConnectionColumns}}
+        ) STRICT;
+        INSERT INTO next_provider_connections SELECT * FROM provider_connections ORDER BY rowid;
+        CREATE TABLE next_model_settings (
+            connection_id TEXT NOT NULL REFERENCES next_provider_connections(connection_id) ON DELETE CASCADE,
+            model_id TEXT NOT NULL,
+            family INTEGER NOT NULL CHECK (family IN (0, 1, 2, 3)),
+            supports_images INTEGER NOT NULL CHECK (supports_images IN (0, 1)),
+            context_window INTEGER CHECK (context_window IS NULL OR context_window > 0),
+            family_explicit INTEGER NOT NULL DEFAULT 1 CHECK (family_explicit IN (0, 1)),
+            PRIMARY KEY (connection_id, model_id)
+        ) STRICT;
+        INSERT INTO next_model_settings SELECT * FROM model_settings;
+        DROP TABLE model_settings;
+        DROP TABLE provider_connections;
+        ALTER TABLE next_provider_connections RENAME TO provider_connections;
+        ALTER TABLE next_model_settings RENAME TO model_settings;
+        """]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -972,20 +1011,7 @@ public static class DatabaseSchema {
       {{RequestReferenceIndexes}}
       {{RunReferenceIndexes}}
       CREATE TABLE provider_connections (
-          connection_id TEXT PRIMARY KEY NOT NULL,
-          name TEXT NOT NULL,
-          route INTEGER NOT NULL CHECK (route IN (0, 1, 2, 3)),
-          api INTEGER NOT NULL CHECK (api IN (0, 1)),
-          endpoint TEXT NOT NULL,
-          authentication INTEGER NOT NULL CHECK (authentication IN (0, 1, 2)),
-          generation INTEGER NOT NULL CHECK (generation >= 0),
-          credential_version INTEGER NOT NULL CHECK (credential_version >= 0),
-          registration_json TEXT,
-          credentials_json TEXT,
-          disconnecting INTEGER NOT NULL CHECK (disconnecting IN (0, 1)),
-          catalog_json TEXT,
-          credentials_protected BLOB,
-          CHECK (route <> 2 OR authentication IN (0, 1))
+          {{ProviderConnectionColumns}}
       ) STRICT;
       {{ProfileKeyBindingTable}}
       {{ProfileKeyBackendColumn}}

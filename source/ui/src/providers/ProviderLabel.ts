@@ -7,6 +7,8 @@ export function providerLabel(connection: ProviderConnection): string {
       return "OpenAI";
     case "gitHubCopilot":
       return "GitHub Copilot";
+    case "openCodeGo":
+      return "OpenCode Go";
     case "custom":
       return connection.name;
   }

@@ -164,7 +164,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         }
         PipelinePolicy? providerHeaders = state.Connection switch {
           { Route: ProviderRoute.GitHubCopilot } => new GitHubCopilotRequest(history),
-          { IsOpenCodeGo: true } => new OpenCodeGoRequest(sessionId ?? Guid.NewGuid()),
+          { IsOpenCodeGo: true } => new OpenCodeGoRequest(state.Credentials?.OpenCodeOrgId, sessionId ?? Guid.NewGuid()),
           _ => null
         };
         client = CreateClient(state, options.ModelId!, progress, turnClient ?? httpClient, providerHeaders,

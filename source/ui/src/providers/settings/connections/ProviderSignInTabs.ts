@@ -1,6 +1,6 @@
 import type { ProviderConnection } from "../../ProviderConnection.ts";
 import type { ProviderCredentialStatus } from "../../ProviderCredentials.ts";
-import type { ProviderSignIn } from "../../ProviderSignIn.ts";
+import { usesDeviceSignIn, type ProviderSignIn } from "../../ProviderSignIn.ts";
 import { credentialState, signInPending } from "../../ProviderConnectionStatus.ts";
 import type { credentialCommands } from "./ProviderCredentialCommands.ts";
 import type { ProviderSettingsSnapshot } from "../ProviderSettingsTypes.ts";
@@ -78,7 +78,7 @@ export function providerSignInTabs({
       !setupVisible ||
       !visible ||
       selectedId !== null ||
-      (add.choice !== "chatGpt" && add.choice !== "gitHubCopilot")
+      (add.choice !== "chatGpt" && !usesDeviceSignIn(add.choice))
     )
       return;
 

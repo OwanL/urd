@@ -51,6 +51,7 @@ const defaultClient: Omit<ProviderSettingsClient, "catalogDiscovery"> = {
   confirmBucketSuggestions: unsupported("confirmBucketSuggestions"),
   createChatGpt: unsupported("createChatGpt"),
   createGitHubCopilot: unsupported("createGitHubCopilot"),
+  createOpenCodeGo: unsupported("createOpenCodeGo"),
   createOpenAI: unsupported("createOpenAI"),
   createCustom: unsupported("createCustom"),
   updateCustom: unsupported("updateCustom"),

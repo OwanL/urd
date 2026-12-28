@@ -62,10 +62,15 @@ public sealed class ProviderCommandTests {
         createProviders: (store, callback) => new ProviderManager(store, callback, handler));
     await server.WaitForReadyAsync();
     string root = options.DataRoot;
+    var oauth = await Run(root, ["add", "opencode-go-oauth"]);
+    Assert.Equal("openCodeGo", oauth.GetProperty("route").GetString());
+    Assert.Equal("oAuth", oauth.GetProperty("authentication").GetString());
     var go = await Run(root, ["add", "opencode-go"]);
     string id = go.GetProperty("id").GetString()!;
     const string endpoint = "https://opencode.ai/inference/go/openai/v1/";
     Assert.Equal(endpoint, go.GetProperty("endpoint").GetString());
+    Assert.Equal(endpoint, oauth.GetProperty("endpoint").GetString());
+    await Run(root, ["set-key", oauth.GetProperty("id").GetString()!, endpoint, "openAIChatCompletions"], Secret, fails: true);
     Assert.Equal("OpenCode Go", go.GetProperty("name").GetString());
     Assert.Equal("custom", go.GetProperty("route").GetString());
     Assert.Equal("apiKey", go.GetProperty("authentication").GetString());

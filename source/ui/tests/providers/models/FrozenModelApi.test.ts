@@ -15,9 +15,18 @@ void test("picker freezes Copilot protocol without rewriting the provider bindin
     endpoint: "https://api.individual.githubcopilot.com/",
     authentication: "oAuth",
   };
-  const custom: ProviderConnection = {
+  const openCodeGo: ProviderConnection = {
     ...copilot,
     id: "10000000-0000-0000-0000-000000000002",
+    name: "OpenCode Go",
+    route: "openCodeGo",
+    api: "openAIChatCompletions",
+    endpoint: "https://opencode.ai/inference/go/openai/v1/",
+    authentication: "oAuth",
+  };
+  const custom: ProviderConnection = {
+    ...copilot,
+    id: "10000000-0000-0000-0000-000000000003",
     name: "Custom",
     route: "custom",
     endpoint: "https://fixture.invalid/",
@@ -33,7 +42,7 @@ void test("picker freezes Copilot protocol without rewriting the provider bindin
     ],
   });
   const options = new ModelOptions({
-    listAvailable: async () => [copilot, custom],
+    listAvailable: async () => [copilot, openCodeGo, custom],
     getModels: async (id) => readCatalog(id),
     getModelSettings: async () => [],
   });
@@ -42,6 +51,8 @@ void test("picker freezes Copilot protocol without rewriting the provider bindin
     cached.options?.map(({ selection }) => [selection.connection.id, selection.modelId]),
     [
       [copilot.id, "model"],
+      [openCodeGo.id, "model"],
+      [openCodeGo.id, "no-protocol"],
       [custom.id, "model"],
       [custom.id, "no-protocol"],
     ],
@@ -57,7 +68,12 @@ void test("picker freezes Copilot protocol without rewriting the provider bindin
     isSelection({ ...oldSelection, connection: { ...copilot, api: "anthropicMessages" } }),
     false,
   );
-  const legacy = cached.options![1]!.selection;
+  const openCodeSelection = cached.options![1]!.selection;
+  assert.equal(openCodeSelection.connection, openCodeGo);
+  assert.equal(openCodeSelection.modelApi, undefined);
+  assert.equal(isSelection(openCodeSelection), true);
+  assert.equal(isSelection({ ...openCodeSelection, modelApi: "openAIChatCompletions" }), false);
+  const legacy = cached.options![3]!.selection;
   assert.equal(legacy.modelApi, undefined);
   assert.equal(isSelection(legacy), true);
   assert.equal(isSelection({ ...legacy, modelApi: "anthropicMessages" }), false);

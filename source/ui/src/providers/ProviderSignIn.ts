@@ -1,3 +1,5 @@
+import type { ProviderRoute } from "./ProviderConnection.ts";
+
 // Ephemeral sign-in status; authorization URLs contain public OAuth parameters, not tokens.
 export interface ProviderSignIn {
   readonly id: string;
@@ -8,6 +10,12 @@ export interface ProviderSignIn {
   readonly catalogRefreshFailed?: boolean;
   readonly expiresAt: string;
   readonly error: string | null;
+}
+
+export function usesDeviceSignIn(
+  route: string,
+): route is Extract<ProviderRoute, "gitHubCopilot" | "openCodeGo"> {
+  return route === "gitHubCopilot" || route === "openCodeGo";
 }
 
 export type ProviderSignInStatus =

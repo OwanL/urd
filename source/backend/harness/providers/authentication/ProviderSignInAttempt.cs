@@ -1,13 +1,13 @@
 namespace Urd.Core.Providers;
 
 // Manager-owned lifetime of one sign-in, including its callback and final cleanup.
-internal sealed class ProviderSignInAttempt(ProviderState state) {
+internal sealed class ProviderSignInAttempt(ProviderState state, IDeviceAuthentication? device) {
   internal Guid Id { get; } = Guid.NewGuid();
   internal Guid ConnectionId { get; } = state.Connection.Id;
   internal long Generation { get; } = state.Generation;
   internal ProviderRegistration? Registration { get; } = state.Registration;
-  internal bool IsCopilot { get; } = state.Connection.Route == ProviderRoute.GitHubCopilot;
-  internal ProviderCancellation Cancellation { get; } = new(state.Connection.Route == ProviderRoute.GitHubCopilot
+  internal IDeviceAuthentication? Device { get; } = device;
+  internal ProviderCancellation Cancellation { get; } = new(device is not null
       ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(10));
   internal TaskCompletionSource<ProviderSignIn> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
   internal TaskCompletionSource<string> Callback { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -6,6 +6,8 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaProviderTests {
+  private const string OpenCodeGoEndpoint = "https://opencode.ai/inference/go/openai/v1/";
+
   [Fact]
   public void McpServerStoragePersistsOpaqueProtectedPayloads() {
     using var database = new TemporaryDatabase();
@@ -48,23 +50,95 @@ public sealed class DatabaseSchemaProviderTests {
   }
 
   [Fact]
-  public void FreshProviderSchemaEnforcesRouteAndApiConstraints() {
+  public void FreshProviderSchemaEnforcesOpenCodeGoRouteAndKeepsCustomApiKey() {
     using var database = new TemporaryDatabase();
     database.Seed();
     AssertRouteAndApiConstraints(database);
   }
 
+  [Fact]
+  public void Schema80UpgradePreservesProviderDataAndRecoversFromFailure() {
+    using var database = new TemporaryDatabase();
+    database.Seed();
+    database.RecreateSchema(80, """
+      INSERT INTO provider_connections
+          (connection_id, name, route, api, endpoint, authentication, generation, credential_version,
+           registration_json, credentials_json, disconnecting, catalog_json, credentials_protected)
+      VALUES ('custom', 'Custom', 2, 1, 'https://custom.example.invalid/v1/', 1, 7, 8,
+          'registration', NULL, 1, 'catalog', x'001122334455');
+      INSERT INTO model_settings
+          (connection_id, model_id, family, supports_images, context_window, family_explicit)
+      VALUES ('custom', 'custom-model', 3, 1, 32768, 0);
+      CREATE VIEW next_model_settings AS SELECT 'preserved' AS value;
+      """); // raw-sql: seed schema-80 provider data, protected bytes, model settings and a retry obstruction
+    // raw-sql: schema 80 rejects OpenCodeGo before the route migration
+    database.AssertConstraintsReject("""
+      INSERT INTO provider_connections
+          (connection_id, name, route, api, endpoint, authentication, generation, credential_version, disconnecting)
+      VALUES ('go-before-upgrade', 'OpenCodeGo', 4, 1, 'https://opencode.ai/inference/go/openai/v1/', 2, 0, 0, 0);
+      """);
+
+    database.AssertMigrationFails(80, "next_model_settings");
+    Assert.Equal("preserved", database.Scalar("SELECT value FROM next_model_settings;")); // raw-sql: the obstruction survives rollback
+    Assert.Null(database.SchemaObjectType("next_provider_connections"));
+    const string retainedProviderAfterFailure = """
+        SELECT COUNT(*) FROM provider_connections WHERE connection_id = 'custom' AND route = 2 AND api = 1
+            AND authentication = 1 AND credentials_protected = x'001122334455';
+        """;
+    Assert.Equal(1L, database.Scalar(retainedProviderAfterFailure)); // raw-sql: protected credential and custom API-key route survive rollback
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM model_settings WHERE connection_id = 'custom' AND model_id = 'custom-model';")); // raw-sql: dependent settings survive rollback
+    database.Execute("DROP VIEW next_model_settings;");
+
+    using UrdStore upgraded = database.OpenCurrent();
+    const string retainedProvider = """
+        SELECT COUNT(*) FROM provider_connections WHERE connection_id = 'custom' AND name = 'Custom'
+            AND route = 2 AND api = 1 AND endpoint = 'https://custom.example.invalid/v1/' AND authentication = 1
+            AND generation = 7 AND credential_version = 8 AND registration_json = 'registration'
+            AND credentials_json IS NULL AND disconnecting = 1 AND catalog_json = 'catalog'
+            AND credentials_protected = x'001122334455';
+        """;
+    Assert.Equal(1L, database.Scalar(retainedProvider)); // raw-sql: upgrade preserves every provider field and protected credential
+    const string retainedModelSetting = """
+        SELECT COUNT(*) FROM model_settings WHERE connection_id = 'custom' AND model_id = 'custom-model'
+            AND family = 3 AND supports_images = 1 AND context_window = 32768 AND family_explicit = 0;
+        """;
+    Assert.Equal(1L, database.Scalar(retainedModelSetting)); // raw-sql: provider-specific settings survive reconstruction
+    AssertProviderForeignKey(database);
+    database.AssertForeignKeysValid();
+    AssertRouteAndApiConstraints(database);
+  }
+
+  private static void AssertProviderForeignKey(TemporaryDatabase database) {
+    const string providerKey = """
+        SELECT COUNT(*) FROM pragma_foreign_key_list('model_settings') WHERE "from" = 'connection_id'
+            AND "table" = 'provider_connections' AND "to" = 'connection_id' AND on_delete = 'CASCADE';
+        """;
+    Assert.Equal(1L, database.Scalar(providerKey)); // raw-sql: SQLite must bind the foreign key to the renamed table
+  }
+
   private static void AssertRouteAndApiConstraints(TemporaryDatabase database) {
-    database.Execute("""
+    // raw-sql: legacy routes and the exact OpenCodeGo OAuth tuple are accepted
+    database.Execute($"""
       INSERT INTO provider_connections
           (connection_id, name, route, api, endpoint, authentication, generation, credential_version, disconnecting)
       VALUES ('copilot', 'Copilot', 3, 0, 'https://example.invalid', 0, 0, 0, 0);
-      """); // raw-sql: route 3 is accepted on fresh and upgraded databases
+      INSERT INTO provider_connections
+          (connection_id, name, route, api, endpoint, authentication, generation, credential_version, disconnecting)
+      VALUES ('open-code-go', 'OpenCodeGo', 4, 1, '{OpenCodeGoEndpoint}', 2, 0, 0, 0);
+      INSERT INTO provider_connections
+          (connection_id, name, route, api, endpoint, authentication, generation, credential_version, disconnecting)
+      VALUES ('custom-api-key', 'Custom', 2, 1, 'https://custom.example.invalid/v1/', 1, 0, 0, 0);
+      """);
     database.AssertConstraintsReject(
-        "UPDATE provider_connections SET route = 4 WHERE connection_id = 'copilot';",
-        "UPDATE provider_connections SET api = 2 WHERE connection_id = 'copilot';");
+        "UPDATE provider_connections SET route = 5 WHERE connection_id = 'copilot';",
+        "UPDATE provider_connections SET api = 2 WHERE connection_id = 'copilot';",
+        "UPDATE provider_connections SET authentication = 0 WHERE connection_id = 'open-code-go';",
+        "UPDATE provider_connections SET api = 0 WHERE connection_id = 'open-code-go';",
+        "UPDATE provider_connections SET endpoint = 'https://opencode.ai/inference/go/openai/v1' WHERE connection_id = 'open-code-go';",
+        "UPDATE provider_connections SET authentication = 2 WHERE connection_id = 'custom-api-key';");
     database.Execute("UPDATE provider_connections SET api = 1 WHERE connection_id = 'copilot';");
-    Assert.Equal(1L, database.Scalar("SELECT api FROM provider_connections WHERE connection_id = 'copilot';")); // raw-sql: verify the existing API constraint is unchanged
+    Assert.Equal(1L, database.Scalar("SELECT api FROM provider_connections WHERE connection_id = 'copilot';")); // raw-sql: route 3 keeps the existing API constraint behavior
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM provider_connections WHERE connection_id = 'custom-api-key' AND route = 2 AND api = 1 AND authentication = 1;")); // raw-sql: custom route remains valid with API-key auth value 1
   }
 
   [Fact]
@@ -94,7 +168,7 @@ public sealed class DatabaseSchemaProviderTests {
         """;
     Assert.Equal(1L, database.Scalar(retainedConnection)); // raw-sql: compare every column of the deliberately opaque migration fixture
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM model_settings WHERE connection_id = 'connection' AND model_id = 'model' AND family = 3 AND supports_images = 1 AND context_window = 12345;")); // raw-sql: migration retains the dependent row and its values
-    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM pragma_foreign_key_list('model_settings') WHERE \"from\" = 'connection_id' AND \"table\" = 'provider_connections' AND \"to\" = 'connection_id' AND on_delete = 'CASCADE';")); // raw-sql: SQLite must bind the foreign key to the renamed table
+    AssertProviderForeignKey(database);
     database.AssertForeignKeysValid();
     database.AssertConstraintsReject("""
       PRAGMA foreign_keys = ON;

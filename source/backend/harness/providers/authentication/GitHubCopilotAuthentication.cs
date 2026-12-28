@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace Urd.Core.Providers;
 
 // Borrows the manager's redirect-disabled transport. GitHub OAuth tokens go only to the fixed GitHub REST endpoints.
-internal sealed class GitHubCopilotAuthentication(HttpClient client, string? clientId, TimeProvider? clock = null) {
+internal sealed class GitHubCopilotAuthentication(HttpClient client, string? clientId, TimeProvider? clock = null) : IDeviceAuthentication {
   internal const string DefaultClientId = "Iv1.b507a08c87ecfe98";
   private const int MaximumResponseBytes = 64 * 1024;
   private const int MaximumTokenLength = 16 * 1024;
@@ -21,9 +21,9 @@ internal sealed class GitHubCopilotAuthentication(HttpClient client, string? cli
   private readonly string configuredClientId = string.IsNullOrWhiteSpace(clientId) ? DefaultClientId : clientId.Trim();
 
   internal static Uri DefaultEndpoint { get; } = new("https://api.individual.githubcopilot.com/");
-  internal bool IsExpired(DateTimeOffset expiresAt) => time.GetUtcNow() >= expiresAt;
+  public bool IsExpired(DateTimeOffset expiresAt) => time.GetUtcNow() >= expiresAt;
 
-  internal async Task<GitHubCopilotDeviceFlow> BeginAsync(CancellationToken cancellationToken) {
+  public async Task<ProviderDeviceFlow> BeginAsync(CancellationToken cancellationToken) {
     DateTimeOffset requestedAt = time.GetUtcNow();
     using HttpRequestMessage request = Form(deviceCodeEndpoint, ("client_id", configuredClientId), ("scope", "read:user"));
     using JsonDocument response = await ReadAsync(request, cancellationToken).ConfigureAwait(false);
@@ -41,7 +41,7 @@ internal sealed class GitHubCopilotAuthentication(HttpClient client, string? cli
         time.GetUtcNow().AddSeconds(Math.Min(interval, MaximumDeviceLifetimeSeconds)), interval);
   }
 
-  internal async Task<ProviderAuthentication?> CompleteAsync(GitHubCopilotDeviceFlow flow,
+  public async Task<ProviderAuthentication?> CompleteAsync(ProviderDeviceFlow flow,
       ProviderRegistration? registration, CancellationToken cancellationToken) {
     cancellationToken.ThrowIfCancellationRequested();
     TimeSpan remaining = flow.ExpiresAt - time.GetUtcNow();
@@ -109,7 +109,7 @@ internal sealed class GitHubCopilotAuthentication(HttpClient client, string? cli
     return endpoint ?? DefaultEndpoint;
   }
 
-  private async Task<string?> PollAsync(GitHubCopilotDeviceFlow flow, CancellationToken cancellationToken) {
+  private async Task<string?> PollAsync(ProviderDeviceFlow flow, CancellationToken cancellationToken) {
     long interval = flow.IntervalSeconds;
     DateTimeOffset next = flow.FirstPollAt;
     while (next < flow.ExpiresAt) {

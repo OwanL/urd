@@ -1,6 +1,6 @@
 import { RequestError } from "../../http/RequestError.ts";
 import type { ProviderCredentialStatus } from "../ProviderCredentials.ts";
-import type { ProviderSignIn } from "../ProviderSignIn.ts";
+import { usesDeviceSignIn, type ProviderSignIn } from "../ProviderSignIn.ts";
 import {
   reconcileConnections,
   type ConnectionReadState,
@@ -111,10 +111,10 @@ export async function readProviderSettings(client: ReadClient, cycle: ReadCycle)
       next.status === "completed" &&
       snapshot().selectedId === next.connectionId &&
       snapshot().connections.some(
-        ({ id, route }) => id === next.connectionId && route === "gitHubCopilot",
+        ({ id, route }) => id === next.connectionId && usesDeviceSignIn(route),
       )
     ) {
-      // The catalog read earlier in this pass may have preceded Copilot's sign-in refresh.
+      // The catalog read earlier in this pass may have preceded the sign-in refresh.
       await observeCatalog(next.connectionId);
       if (!isCurrent()) return;
     }

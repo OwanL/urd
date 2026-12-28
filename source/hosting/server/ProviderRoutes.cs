@@ -28,6 +28,7 @@ internal static class ProviderRoutes {
     routes.MapPost("/openai", (Delegate)((HttpContext http) => AddAsync(http, providers.AddOpenAIAsync)));
     routes.MapPost("/chatgpt", (Delegate)((HttpContext http) => AddAsync(http, providers.AddChatGptAsync)));
     routes.MapPost("/github-copilot", (Delegate)((HttpContext http) => AddAsync(http, providers.AddGitHubCopilotAsync)));
+    routes.MapPost("/opencode-go", (Delegate)((HttpContext http) => AddAsync(http, providers.AddOpenCodeGoAsync)));
     routes.MapPost("/custom", async (HttpContext http) => {
       CustomProviderSettings settings = await ReadAsync<CustomProviderSettings>(http);
       ProviderConnection connection = await providers.AddCustomAsync(settings);

@@ -1,6 +1,6 @@
 import type { ModelSettings } from "../ModelSettings.ts";
 import type { ProviderConnection } from "../ProviderConnection.ts";
-import type { ProviderSignIn } from "../ProviderSignIn.ts";
+import { usesDeviceSignIn, type ProviderSignIn } from "../ProviderSignIn.ts";
 import {
   canOfferBuckets,
   offerBucketsAfterRefresh,
@@ -192,8 +192,8 @@ export class ProviderSettingsController {
         const id = connection.id;
         const signIn = update.signIns[id];
         if (!signIn || signIn === previousSignIns[id]) continue;
-        if (connection.route === "gitHubCopilot")
-          this.client.catalogDiscovery.observeCopilotSignIn(signIn);
+        if (usesDeviceSignIn(connection.route))
+          this.client.catalogDiscovery.observeServerRefreshedSignIn(signIn);
         if (connection.route === "chatGpt" && signIn.status === "completed")
           this.client.catalogDiscovery.invalidate(id);
       }

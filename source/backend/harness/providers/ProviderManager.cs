@@ -22,6 +22,7 @@ public sealed class ProviderManager : IDisposable {
   private readonly HttpClient client;
   private readonly ChatGptAuthentication authentication;
   private readonly GitHubCopilotAuthentication copilot;
+  private readonly OpenCodeGoAuthentication go;
   private readonly string copilotClientId;
   private readonly OpenAIModelProbe modelProbe;
   private readonly GitHubCopilotModels copilotModels;
@@ -46,7 +47,7 @@ public sealed class ProviderManager : IDisposable {
   internal ProviderManager(UrdStore store, Func<Uri> callbackUri, HttpMessageHandler handler, Uri? issuer = null,
       ModelPriceCatalog? prices = null, Func<string, Guid?, CancellationToken, Task<WebSocket>>? connectSocket = null,
       Action<ProviderDiagnostic>? diagnose = null, TimeProvider? retryClock = null,
-      string? copilotClientId = null, TimeProvider? copilotClock = null, TimeProvider? readClock = null,
+      string? copilotClientId = null, TimeProvider? deviceClock = null, TimeProvider? readClock = null,
       ResponsesSocketConnector? sockets = null) {
     ArgumentNullException.ThrowIfNull(store);
     ArgumentNullException.ThrowIfNull(callbackUri);
@@ -61,7 +62,8 @@ public sealed class ProviderManager : IDisposable {
     authentication = new(handler, issuer);
     this.copilotClientId = string.IsNullOrWhiteSpace(copilotClientId)
         ? GitHubCopilotAuthentication.DefaultClientId : copilotClientId.Trim();
-    copilot = new(client, this.copilotClientId, copilotClock);
+    copilot = new(client, this.copilotClientId, deviceClock);
+    go = new(client, deviceClock);
     modelProbe = new(client);
     clock = retryClock ?? TimeProvider.System;
     copilotModels = new(client);
@@ -69,7 +71,7 @@ public sealed class ProviderManager : IDisposable {
     requests = new(gate, storage, modelSettings, inference, new(client),
         GetCredentialsAsync, ThrowIfStopping, EnsureAvailable, RequireCurrentGrant, store.Usage, prices, clock, diagnose,
         () => HealthAttention?.Invoke());
-    signIns = new(storage, authentication, gate, callbackUri, InvalidateConnectionRequests, copilot, RefreshCopilotCatalogAsync);
+    signIns = new(storage, authentication, gate, callbackUri, InvalidateConnectionRequests, copilot, go, RefreshAfterSignInAsync);
   }
 
   // The client borrows this manager. Construction performs no network or credential access.
@@ -128,6 +130,9 @@ public sealed class ProviderManager : IDisposable {
 
   public Task<ProviderConnection> AddGitHubCopilotAsync(string name) => AddAsync(new(Guid.NewGuid(), ValidateName(name),
       ProviderRoute.GitHubCopilot, LlmApi.OpenAIResponses, GitHubCopilotAuthentication.DefaultEndpoint, AuthenticationMethod.OAuth));
+
+  public Task<ProviderConnection> AddOpenCodeGoAsync(string name) => AddAsync(new(Guid.NewGuid(), ValidateName(name),
+      ProviderRoute.OpenCodeGo, LlmApi.OpenAIChatCompletions, OpenCodeGoRequest.InferenceEndpoint, AuthenticationMethod.OAuth));
 
   public Task<ProviderConnection> AddCustomAsync(CustomProviderSettings settings) {
     settings = ValidateCustom(settings);
@@ -339,7 +344,7 @@ public sealed class ProviderManager : IDisposable {
   internal Task<ProviderModelCatalog> RefreshOrObserveModelCatalogAsync(Guid connectionId, CancellationToken cancellationToken) =>
       RefreshModelCatalogAsync(connectionId, CatalogRefreshMode.ObserveActive, cancellationToken);
 
-  private Task<ProviderModelCatalog> RefreshCopilotCatalogAsync(Guid connectionId, CancellationToken cancellationToken) =>
+  private Task<ProviderModelCatalog> RefreshAfterSignInAsync(Guid connectionId, CancellationToken cancellationToken) =>
       RefreshModelCatalogAsync(connectionId, CatalogRefreshMode.AfterSignIn, cancellationToken);
 
   public async Task<ProviderModelRefreshOperation> StartModelCatalogRefreshAsync(Guid connectionId,
@@ -592,18 +597,25 @@ public sealed class ProviderManager : IDisposable {
     Guid id = state.Connection.Id;
     var provider = new Provider(state.Connection, requests);
     bool signInRejected = false;
+    ProviderCredentials? unsavedGoRotation = null;
     try {
       using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-      ProviderCredentials credentials = await provider.RefreshCredentialsAsync(state, authentication, copilot, timeout.Token);
+      ProviderCredentials credentials = await provider.RefreshCredentialsAsync(state, authentication, copilot, go, timeout.Token);
       signInRejected = credentials.RequiresSignIn;
+      if (state.Connection.Route == ProviderRoute.OpenCodeGo && !signInRejected)
+        unsavedGoRotation = credentials;
       bool endpointChanged = provider.EndpointChanged(state.Credentials!, credentials);
       using var held = await gate.AcquireAsync();
       if (!storage.SaveRefresh(id, state.Generation, state.CredentialVersion, credentials, endpointChanged))
         throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
+      unsavedGoRotation = null;
       if (endpointChanged || !state.Credentials!.Scopes.ToHashSet(StringComparer.Ordinal).SetEquals(credentials.Scopes))
         requests.InvalidateHealth(id);
       completion.TrySetResult(storage.Get(id));
     } catch (Exception failure) {
+      // A concurrent sign-in can supersede this grant after Console rotated the token.
+      if (unsavedGoRotation is not null)
+        await go.RevokeAsync(unsavedGoRotation, CancellationToken.None);
       // A lost refresh acknowledgement may have rotated the remote token; require explicit recovery.
       using var held = await gate.AcquireAsync();
       if (provider.RequiresSignIn(failure, signInRejected)) {
@@ -629,11 +641,13 @@ public sealed class ProviderManager : IDisposable {
       using (await gate.AcquireAsync())
         state = storage.Get(id);
       bool? revoked = null;
-      if (state.Connection.Route == ProviderRoute.ChatGpt && state.Registration is not null &&
+      if (state.Connection.Route is ProviderRoute.ChatGpt or ProviderRoute.OpenCodeGo && state.Registration is not null &&
           !string.IsNullOrEmpty(state.Credentials?.RefreshToken)) {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         try {
-          revoked = await authentication.RevokeAsync(state.Registration, state.Credentials, timeout.Token);
+          revoked = state.Connection.Route == ProviderRoute.OpenCodeGo
+              ? await go.RevokeAsync(state.Credentials, timeout.Token)
+              : await authentication.RevokeAsync(state.Registration, state.Credentials, timeout.Token);
         } catch (Exception) {
           revoked = false;
         }
@@ -732,15 +746,21 @@ public sealed class ProviderManager : IDisposable {
 
   private bool RequiresSignIn(ProviderState state) =>
       signInRequired.TryGetValue(state.Connection.Id, out long generation) && generation == state.Generation ||
-      state.Connection.Route == ProviderRoute.GitHubCopilot &&
-      (state.Registration is { } registration && !string.Equals(copilotClientId, registration.ClientId, StringComparison.Ordinal) ||
-       state.Credentials is { } credentials && !GitHubCopilotAuthentication.HasGrant(credentials));
+      state.Connection.Route switch {
+        ProviderRoute.GitHubCopilot => state.Registration is { } registration && copilotClientId != registration.ClientId ||
+            state.Credentials is { } credentials && !GitHubCopilotAuthentication.HasGrant(credentials),
+        ProviderRoute.OpenCodeGo => state.Credentials is not null && !HasPlanAccess(state),
+        _ => false
+      };
 
   private static bool HasPlanAccess(ProviderState state) => state.Credentials is { } credentials &&
-      (state.Connection.Route == ProviderRoute.GitHubCopilot
-          ? state.Registration is not null && GitHubCopilotAuthentication.HasGrant(credentials)
-          : credentials.Scopes.Contains("resource.invoke", StringComparer.Ordinal) &&
-            credentials.Scopes.Contains("chatgpt.tokens.use.direct", StringComparer.Ordinal));
+      state.Connection.Route switch {
+        ProviderRoute.GitHubCopilot => state.Registration is not null && GitHubCopilotAuthentication.HasGrant(credentials),
+        ProviderRoute.OpenCodeGo => state.Connection.IsOpenCodeGo && OpenCodeGoAuthentication.HasGrant(state.Registration, credentials),
+        ProviderRoute.ChatGpt => credentials.Scopes.Contains("resource.invoke", StringComparer.Ordinal) &&
+            credentials.Scopes.Contains("chatgpt.tokens.use.direct", StringComparer.Ordinal),
+        _ => false
+      };
 
   private static async Task ObserveCompletion(Task? task) {
     if (task is null)

@@ -20,7 +20,8 @@ internal static class PrimarySessionGuidance {
       - For engineering work, think like a skeptical senior engineer. Before committing to a consequential or hard-to-reverse approach, have an independent reviewer subagent challenge your plan and assumptions when delegation is available (regardless of ordinary delegation overhead); otherwise verify key assumptions yourself.
       - Consult the user before making unsettled, preference-dependent choices (UI/UX layout, visual style, product behavior, or consequential design trade-offs) unless already specified, established by precedent, or explicitly delegated. Lead with a clear recommendation and concrete options or previews.
       - Show rather than describe when visuals communicate faster: screenshots for appearance, charts/diagrams for patterns, short animations for motion/timing, or the integrated browser for interactive mockups, comparisons, and HTML reports.
-      - For proposed UI changes, prefer prototyping inside existing screens/components over standalone lookalikes, and prefer delegating self-contained mockup builds and visual checks to a smaller capable subagent (requesting the artifact path or URL and findings instead of reloading images). Use absolute paths for local media in chat.
+      - When presenting images or animations to the user, embed them inline using Markdown and absolute file paths, e.g. `![Preview](/tmp/preview.gif)`, rather than just linking to them.
+      - For proposed UI changes, prefer prototyping inside existing screens/components over standalone lookalikes, and prefer delegating self-contained mockup builds and visual checks to a smaller capable subagent (requesting the artifact path or URL and findings instead of reloading images).
 
       # Delegation
 

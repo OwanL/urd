@@ -45,8 +45,12 @@ export const TranscriptTail = memo(function TranscriptTail({
     <>
       {pendingDrafts?.map(({ draft, batchedWithPrevious, batchedWithNext }) => {
         const presentation = presentToolDraft(draft);
+        // A promoted question can precede its transcript row. Keep the preview
+        // until that row can hand its height to the incoming answer tray.
         const preview =
-          draft.state === "drafting" || draft.state === "drafted" ? presentation.preview : null;
+          draft.state === "drafting" || draft.state === "drafted" || draft.name === "ask_user"
+            ? presentation.preview
+            : null;
         return (
           <ToolDraftRow
             key={draft.entryId}

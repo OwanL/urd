@@ -35,9 +35,9 @@ const drafts: ToolDraft[] = [
     boot: "boot",
     version: 1,
     executionId: "execution",
-    requestId: "next",
-    callId: "draft-call",
-    entryId: "draft",
+    requestId: "request",
+    callId: "call-2",
+    entryId: "call-2",
     name: "bash",
     order: 0,
     state: "drafting",
@@ -109,6 +109,7 @@ const transcripts = {
   group,
   restarted: group,
   draft: group,
+  promoted: calls("completed", "completed", "running"),
   running: calls("running"),
   pending: calls("pending"),
   text: transcriptWindow([promptRow, openText], [promptBlock, block], 1),
@@ -164,7 +165,7 @@ function Fixture() {
         >
           {queued && (
             <section class="chat-pending-inputs" aria-label="Queued inputs">
-              <div class="chat-pending-inputs-label">Queued · 1</div>
+              <div class="chat-pending-inputs-label">Queued</div>
               <PendingInputBubble preview="Queued message" removalStatus={undefined} />
             </section>
           )}

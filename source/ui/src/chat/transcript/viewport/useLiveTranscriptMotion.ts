@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from "preact/hooks";
+import type { RefObject } from "preact";
+import { useCallback, useLayoutEffect, useRef } from "preact/hooks";
 import type { ToolDraft } from "../../../sessions/SessionEvents.ts";
 import type { TranscriptWindow } from "../../../sessions/transcript/TranscriptProtocol.ts";
 import { LiveTranscriptHeight, type LiveHeightTarget } from "./LiveTranscriptHeight.ts";
@@ -39,6 +40,7 @@ export function useLiveTranscriptMotion(
   drafts: readonly ToolDraft[] | undefined,
   editedEntry: string | undefined,
   renderPrepass: RenderPrepass | undefined,
+  questionTray: RefObject<HTMLElement | null>,
 ) {
   const reveal = useRef<StreamingTextReveal | null>(null);
   const height = useRef<LiveTranscriptHeight | null>(null);
@@ -89,7 +91,7 @@ export function useLiveTranscriptMotion(
     // First paint, reconnect, and manual history changes seed the motion state.
     (height.current ??= new LiveTranscriptHeight()).update(
       scrollport,
-      heightTargets(root, items, previous, editedEntry),
+      heightTargets(root, items, previous, editedEntry, !!questionTray.current?.hidden),
       previous !== null,
     );
     if (!supportsStreamingReveal()) return;
@@ -111,7 +113,7 @@ export function useLiveTranscriptMotion(
       }
     }
     (reveal.current ??= new StreamingTextReveal()).update(scrollport, targets, previous !== null);
-  }, [surface, scrollport, applied, epoch, drafts, editedEntry, renderPrepass]);
+  }, [surface, scrollport, applied, epoch, drafts, editedEntry, renderPrepass, questionTray]);
 
   useLayoutEffect(
     () => () => {
@@ -121,6 +123,7 @@ export function useLiveTranscriptMotion(
     },
     [],
   );
+  return useCallback(() => height.current?.releaseQuestionPreview(), []);
 }
 
 function heightTargets(
@@ -128,9 +131,15 @@ function heightTargets(
   items: readonly TranscriptItem[],
   previous: LiveTail | null,
   editedEntry: string | undefined,
+  trayHidden: boolean,
 ): LiveHeightTarget[] {
   const targets: LiveHeightTarget[] = [];
-  const add = (row: HTMLElement, key: string, enter: boolean, continuationOf?: string) => {
+  const add = (
+    row: HTMLElement,
+    key: string,
+    enter: boolean,
+    options?: Pick<LiveHeightTarget, "continuationOf" | "awaitingQuestion">,
+  ) => {
     const content = row.firstElementChild;
     if (!(content instanceof HTMLElement) || !content.hasAttribute("data-live-height-content"))
       return;
@@ -145,7 +154,7 @@ function heightTargets(
       row,
       content,
       enter,
-      ...(continuationOf && { continuationOf }),
+      ...options,
       ...(entryFloor && { entryFloor: header }),
       ...(preview && { preview }),
     });
@@ -181,7 +190,9 @@ function heightTargets(
     if (entry.entry.kind === "user" && block.kind !== "workedFor") {
       const pending = `tail/user/${entry.entry.entryId}`;
       if (item.first) add(row, pending, enter);
-      else add(row, key, enter, pending);
+      else add(row, key, enter, { continuationOf: pending });
+    } else if (trayHidden && entry.tool?.name === "ask_user" && !entry.tool.isClosed) {
+      add(row, key, enter, { awaitingQuestion: true });
     } else add(row, key, enter);
   }
   for (const row of root.querySelectorAll<HTMLElement>("[data-streaming-draft]"))

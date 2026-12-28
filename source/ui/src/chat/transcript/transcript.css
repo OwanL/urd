@@ -206,20 +206,6 @@
   min-width: 0;
 }
 
-.transcript-edge-loading {
-  position: absolute;
-  inset: 8px auto auto 50%;
-  z-index: 1;
-  transform: translateX(-50%);
-  padding: 4px 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-6);
-  background: var(--surface-popover);
-  color: var(--text-secondary);
-  font-size: 12px;
-  pointer-events: none;
-}
-
 .transcript-skeleton {
   display: flex;
   flex-direction: column;
@@ -232,24 +218,31 @@
   user-select: none;
 }
 
-/* Allow two screens of travel while a page loads. Reuse any measured padding
-   on this side without counting the placeholder itself as measured history. */
+/* Start with room for a fling. The scrollport extends this as the reader
+   travels, without counting the placeholder as measured history. */
 .transcript-surface[data-loading-edge="before"] {
-  --loading-before: 200cqh;
+  --loading-before: max(400cqh, var(--loading-extent, 0px));
 }
 
 .transcript-surface[data-loading-edge="after"] {
-  --loading-after: 200cqh;
+  --loading-after: max(400cqh, var(--loading-extent, 0px));
 }
 
-.transcript-surface[data-loading-edge] > .transcript-messages {
+.transcript-messages:has(> .transcript-skeleton[data-edge]) {
   position: relative;
 }
 
 .transcript-skeleton[data-edge] {
   position: absolute;
   inset-inline: 0;
+  gap: 0;
   padding: 0;
+}
+
+/* Recycle complete pairs of turns outside the visible part of the gap. */
+.transcript-skeleton[data-edge] > div {
+  flex: 0 0 max(224px, 25cqh);
+  translate: 0 var(--loading-shift, 0px);
 }
 
 .transcript-skeleton[data-edge="before"] {

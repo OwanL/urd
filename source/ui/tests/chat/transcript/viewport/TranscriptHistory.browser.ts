@@ -29,7 +29,13 @@ async function createHistory() {
 
 async function runAnchorArrivalCase(
   t: TestContext,
-  scenario: "past-text" | "continued-scroll" | "failed-scroll" | "reversed-scroll" | "drag-upgrade",
+  scenario:
+    | "past-text"
+    | "long-scroll"
+    | "continued-scroll"
+    | "failed-scroll"
+    | "reversed-scroll"
+    | "drag-upgrade",
 ) {
   const { host, session, lines } = await (history ??= createHistory());
   const page = await host.browserPage(
@@ -39,9 +45,14 @@ async function runAnchorArrivalCase(
     }),
     session,
     async (page) => {
-      // Exercise read-ahead regardless of machine load. A fast first window can still
-      // include the tail after one older read, leaving no newer edge to hold.
-      if (scenario !== "continued-scroll" && scenario !== "failed-scroll") return;
+      // Force read-ahead even on a warm host. Otherwise the first window can
+      // cover the whole fling or leave no newer edge to hold on reversal.
+      if (
+        scenario !== "continued-scroll" &&
+        scenario !== "failed-scroll" &&
+        scenario !== "long-scroll"
+      )
+        return;
       await page.route(
         "**/api/events/*/transcript",
         async (route) => {
@@ -137,6 +148,75 @@ async function runAnchorArrivalCase(
       "paging must not seek to the global beginning",
     );
 
+    const loadingOlder = port.getByRole("status", { name: "Loading older messages" });
+    const firstLoadingLine = () =>
+      loadingOlder.evaluate((node) => {
+        const bounds = node.closest("[data-transcript]")!.getBoundingClientRect();
+        for (const line of node.querySelectorAll("span")) {
+          const rect = line.getBoundingClientRect();
+          if (rect.top >= bounds.top && rect.bottom <= bounds.bottom) return rect.top;
+        }
+        throw new Error("The loading screen is empty");
+      });
+
+    if (scenario === "long-scroll") {
+      const edge = await anchor();
+      // Measured trailing space survives page changes and includes the borders
+      // between code blocks, unlike an estimate from the height of one line.
+      const fromEnd = () =>
+        port.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+      const initial = await fromEnd();
+      const rows = await loadingOlder.locator("span").count();
+      // Mix fast flings and small steps while the first request is still pending.
+      let travel = 0;
+      for (const pixels of [1800, 1800, 800, 1800, 470, 470]) {
+        await page.mouse.wheel(0, -pixels);
+        await afterPaint(page);
+        travel += pixels;
+        const moved = -(await distance());
+        assert.ok(Math.abs(moved - travel) <= 1, `stopped at ${moved}px of ${travel}px`);
+        await firstLoadingLine();
+      }
+      assert.equal(
+        await loadingOlder.locator("span").count(),
+        rows,
+        "recycle the placeholder rows",
+      );
+      const line = await loadingOlder.evaluateHandle((node) => {
+        const bounds = node.closest("[data-transcript]")!.getBoundingClientRect();
+        return [...node.querySelectorAll("span")].find((el) => {
+          const top = el.getBoundingClientRect().top;
+          return top > bounds.top + 105 && top < bounds.bottom;
+        })!;
+      });
+      const lineTop = () => line.evaluate((el) => el.getBoundingClientRect().top);
+      const original = await lineTop();
+      await page.mouse.wheel(0, 105);
+      await afterPaint(page);
+      travel -= 105;
+      assert.ok(Math.abs((await lineTop()) - original + 105) <= 1, "skeleton moves with the wheel");
+      assert.ok(Math.abs((await distance()) + travel) <= 1);
+      // An intermediate page can change the nearest real row while the same
+      // placeholders are still on screen. Don't jump when that page lands.
+      const heldTop = await firstLoadingLine();
+      const intermediate: number[] = [];
+      await page.route("**/api/events/*/transcript", async (route) => {
+        if ((await distance()) > -travel + 1) intermediate.push(await firstLoadingLine());
+        await route.fallback();
+      });
+      release.resolve();
+      await loadingOlder.waitFor({ state: "hidden" });
+      await afterPaint(page);
+      assert.ok(intermediate.length, "expected another page past the first arrival");
+      for (const top of intermediate)
+        assert.ok(Math.abs(top - heldTop) <= 1, `loading row moved from ${heldTop} to ${top}`);
+      assert.ok((await anchor()).line < edge.line, "older text replaces the skeleton");
+      const delta = (await fromEnd()) - initial;
+      assert.ok(Math.abs(delta - travel) <= 1, `restored ${delta}px of ${travel}px`);
+      await assertBounded();
+      return;
+    }
+
     if (scenario === "past-text") {
       const edge = await anchor();
       const height = await port.evaluate((node) => node.clientHeight);
@@ -148,17 +228,9 @@ async function runAnchorArrivalCase(
       await page.mouse.wheel(0, 100);
       await afterPaint(page);
       assert.ok(Math.abs((await distance()) + travel) <= 1, "scroll past the last real row");
-      const loading = port.getByRole("status", { name: "Loading older messages" });
-      const visibleShapes = await loading.evaluate((node) => {
-        const bounds = node.closest("[data-transcript]")!.getBoundingClientRect();
-        return [...node.querySelectorAll("span")].some((line) => {
-          const rect = line.getBoundingClientRect();
-          return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
-        });
-      });
-      assert.ok(visibleShapes, "a full screen past the edge must not be blank");
+      await firstLoadingLine();
       release.resolve();
-      await loading.waitFor({ state: "hidden" });
+      await loadingOlder.waitFor({ state: "hidden" });
       await afterPaint(page);
       assert.ok((await anchor()).line < edge.line, "older rows should now fill the view");
       // The old edge is now offscreen. Measure that same line rather than
@@ -344,6 +416,77 @@ async function runAnchorArrivalCase(
     await page.mouse.up();
   }
 }
+
+void test(
+  "a fling to the measured bottom shows loading rows until the last page arrives",
+  { timeout: 30_000 },
+  async (t) => {
+    const { host, session, lines } = await (history ??= createHistory());
+    const page = await host.browserPage(
+      await chromium.newContext(t, { viewport: { width: 1000, height: 740 } }),
+      session,
+    );
+    const port = page.locator(transcriptPort);
+    await visibleTranscriptText(page, lines.at(-1)!);
+    await port.hover();
+    // Travel far enough that one wheel event can skip the entire adjacent page.
+    const measured = () =>
+      port.evaluate((node) => {
+        const surface = node.querySelector(".transcript-surface:not([data-transcript-staging])")!;
+        return (
+          parseFloat(getComputedStyle(surface).paddingBottom) > 5 * node.clientHeight &&
+          !node.querySelector("[data-loading-edge], [data-transcript-staging]")
+        );
+      });
+    for (let i = 0; i < 60 && !(await measured()); i++) {
+      await page.mouse.wheel(0, -460);
+      await afterPaint(page);
+    }
+    assert.ok(await measured(), "expected measured history below the mounted page");
+    const extent = await port.evaluate((node) => node.scrollHeight);
+    const release = deferred<void>();
+    await page.route("**/api/events/*/transcript", async (route) => {
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      const request = page.waitForRequest("**/api/events/*/transcript");
+      await page.mouse.wheel(0, 40_000);
+      await request;
+      await afterPaint(page);
+      const visibleBars = () =>
+        port.evaluate((node) => {
+          const view = node.getBoundingClientRect();
+          return [...node.querySelectorAll(".transcript-skeleton span")].filter((bar) => {
+            const rect = bar.getBoundingClientRect();
+            return rect.top >= view.top && rect.bottom <= view.bottom;
+          }).length;
+        });
+      assert.ok((await visibleBars()) > 0, "a measured seek must not leave the transcript blank");
+      assert.equal(await page.getByText("Loading history…").count(), 0);
+      await port.evaluate((node) => node.scrollBy(0, -900));
+      await afterPaint(page);
+      assert.ok((await visibleBars()) > 0, "reversing within the same gap still shows rows");
+      await port.evaluate((node) => node.scrollTo(0, node.scrollHeight));
+      await afterPaint(page);
+      assert.equal(await port.evaluate((node) => node.scrollHeight), extent, "no artificial range");
+    } finally {
+      release.resolve();
+    }
+    await visibleTranscriptText(page, lines.at(-1)!);
+    await afterPaint(page);
+    assert.ok(
+      await port.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop <= 1),
+    );
+    assert.equal(await port.locator(".transcript-skeleton").count(), 0);
+  },
+);
+
+void test(
+  "scrolling through multiple pending pages keeps the full distance with bounded placeholders",
+  { timeout: 30_000 },
+  (t) => runAnchorArrivalCase(t, "long-scroll"),
+);
 
 void test(
   "scrolling a full screen into unloaded history keeps the distance travelled on arrival",

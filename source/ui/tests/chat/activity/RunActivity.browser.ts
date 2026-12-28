@@ -54,6 +54,20 @@ void test("a draft interrupts the opening bend without a jump or a stale label",
   await stage("draft");
   assert.equal(await line.getAttribute("aria-hidden"), "true");
   assert.equal(await height(), peak);
+  const draft = page.locator("[data-streaming-draft]");
+  const visible = await draft.evaluate((node) => {
+    for (const animation of node.getAnimations()) animation.currentTime = 0;
+    return Number(getComputedStyle(node).opacity);
+  });
+  assert.ok(visible > 0, "opening a draft must not reserve invisible space during the wait");
+  assert.equal(await line.locator(".run-activity-caption").isVisible(), false);
+  await stage("promoted");
+  const tool = page.locator('[data-transcript-row="call-2"]');
+  assert.equal(
+    await tool.evaluate((node) => getComputedStyle(node).opacity),
+    "1",
+    "promotion must not restart the wait entrance",
+  );
   await page.clock.runFor(180);
   const closing = await height();
   assert.ok(closing > 0 && closing < peak);

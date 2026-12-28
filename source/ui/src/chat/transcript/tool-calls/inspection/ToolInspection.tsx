@@ -64,6 +64,7 @@ export function ToolInspection({
   const transcript = detail.value ?? preview;
   const outputRow = useRef<HTMLDivElement>(null);
   const outputRoot = useRef<HTMLElement>(null);
+  const footer = useRef<HTMLElement>(null);
   const height = useRef<LiveTranscriptHeight | null>(null);
   const reveal = useRef<StreamingTextReveal | null>(null);
   const sawRunning = useRef(false);
@@ -117,6 +118,12 @@ export function ToolInspection({
     },
     [],
   );
+
+  // Late output can push the keyboard controls below a short popover's scrollport.
+  useLayoutEffect(() => {
+    if (footer.current?.querySelector(":focus-visible"))
+      footer.current.scrollIntoView({ block: "nearest" });
+  }, [transcript, expanded, failed]);
 
   const presentation = useMemo(
     () =>
@@ -187,7 +194,7 @@ export function ToolInspection({
           <div class="tool-inspection-artifact">Loading…</div>
         )
       )}
-      <footer class="tool-inspection-footer">
+      <footer ref={footer} class="tool-inspection-footer">
         <button
           type="button"
           class="tool-inspection-raw-toggle"

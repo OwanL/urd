@@ -6,6 +6,7 @@ export interface LiveHeightTarget {
   readonly continuationOf?: string;
   readonly entryFloor?: HTMLElement;
   readonly preview?: HTMLElement;
+  readonly awaitingQuestion?: boolean;
 }
 
 interface Entrance {
@@ -28,7 +29,7 @@ interface HeightState {
   overflowPriority: string;
 }
 
-const duration = 180;
+export const liveHeightTiming = { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" };
 const tolerance = 0.25;
 
 function playback(animation?: Animation | null) {
@@ -181,12 +182,14 @@ export class LiveTranscriptHeight {
       const state = replaced || !previous ? this.create(target, size) : previous;
       const contentWidthChanged = previous && Math.abs(previous.width - size.width) > tolerance;
       const changed = previous && Math.abs(previous.height - size.height) > tolerance;
+      const release = previous?.target.awaitingQuestion && !target.awaitingQuestion;
       state.target = target;
       state.height = size.height;
       state.width = size.width;
       this.states.set(target.key, state);
       if (
         !animate ||
+        release ||
         widthChanged ||
         contentWidthChanged ||
         this.reduced() ||
@@ -206,6 +209,12 @@ export class LiveTranscriptHeight {
         // A new viewport with the same geometry must not restart the easing.
         this.start(state, previous.from, previous.to, entrance, preview, clock);
       }
+    }
+  }
+
+  releaseQuestionPreview(): void {
+    for (const state of this.states.values()) {
+      if (state.target.awaitingQuestion) this.finish(state);
     }
   }
 
@@ -327,13 +336,15 @@ export class LiveTranscriptHeight {
     const { row, entryFloor } = state.target;
     state.entrance = entrance;
     if (entrance) row.setAttribute("data-from-composer", "");
-    if (from > to && entryFloor && !state.target.preview && preview) {
+    const closingPreview = from > to && !state.target.preview && preview;
+    if (closingPreview && (entryFloor || state.target.awaitingQuestion)) {
       // Preview text has already left the layout. Keep a visual copy under the
       // header so the same height animation clips the text, not empty space.
       const outgoing = preview.hasAttribute("data-live-height-outgoing")
         ? preview
         : clonePreview(preview);
-      outgoing.style.insetBlockStart = `${entryFloor.getBoundingClientRect().bottom - row.getBoundingClientRect().top}px`;
+      if (entryFloor)
+        outgoing.style.insetBlockStart = `${entryFloor.getBoundingClientRect().bottom - row.getBoundingClientRect().top}px`;
       row.appendChild(outgoing);
       outgoing.scrollTop = outgoing.scrollHeight;
       state.outgoing = outgoing;
@@ -344,12 +355,15 @@ export class LiveTranscriptHeight {
     state.from = Math.max(0, from);
     state.to = Math.max(0, to);
     const animation = row.animate(heightFrames(state.from, state.to, entrance), {
-      duration,
-      easing: entrance ? "ease-out" : "cubic-bezier(0.2, 0, 0, 1)",
+      ...liveHeightTiming,
+      ...(entrance && { easing: "ease-out" }),
       fill: "both",
     });
     if (clock?.startTime != null) animation.startTime = clock.startTime;
     else if (clock) animation.currentTime = clock.elapsed;
+    // The question is fetched separately. Transfer the space to its tray on arrival
+    // instead of collapsing the preview and then pushing the transcript back up.
+    if (closingPreview && state.target.awaitingQuestion) animation.pause();
     state.animation = animation;
     animation.onfinish = () => {
       if (state.animation === animation) this.finish(state);

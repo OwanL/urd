@@ -11,6 +11,12 @@ import { promptBlock, promptRow, transcriptWindow } from "../TranscriptFixtureDa
 import "../../../../src/base.css";
 
 const client = new SessionClient(new URL(location.origin));
+const question = location.search === "?question";
+const write = location.search === "?write";
+const name = question ? "ask_user" : write ? "write" : "read";
+const head = question
+  ? JSON.stringify({ question: "Which route? ".repeat(50) })
+  : JSON.stringify({ path: "file.txt", ...(write && { content: "line\n".repeat(12) }) });
 const target = { kind: "tail" } as const;
 const draft: ToolDraft = {
   session: "session",
@@ -20,11 +26,11 @@ const draft: ToolDraft = {
   requestId: "request",
   callId: "call",
   entryId: "entry",
-  name: "read",
+  name,
   order: 0,
   state: "drafting",
-  argumentBytes: 19,
-  head: '{"path":"file.txt"}',
+  argumentBytes: head.length,
+  head,
   tail: "",
 };
 function row(entryId: string, order: number): TranscriptRow {
@@ -37,14 +43,14 @@ function row(entryId: string, order: number): TranscriptRow {
       tool: {
         requestId: entryId === "entry" ? "request" : "seed-request",
         callId: entryId === "entry" ? "call" : `${entryId}-call`,
-        name: "read",
+        name,
         started: true,
         interrupted: false,
         background: false,
         batchedWithPrevious: false,
         batchedWithNext: false,
-        outcome: "completed",
-        isClosed: true,
+        outcome: question ? null : "completed",
+        isClosed: !question,
         startedAt: null,
         endedAt: null,
       },
@@ -53,7 +59,7 @@ function row(entryId: string, order: number): TranscriptRow {
     fold: null,
     managedImages: [],
     toolLabel: {
-      icon: "read",
+      icon: question ? "askUser" : write ? "write" : "read",
       title: entryId === "entry" ? "file.txt" : "another.txt",
       detail: null,
       path: "file.txt",
@@ -94,7 +100,7 @@ function Fixture() {
       <button onClick={() => setMode("multi-draft")}>Prepare simultaneous</button>
       <button onClick={() => setMode("multi-promoted")}>Promote simultaneously</button>
       <button onClick={() => setMode("draft")}>Reset</button>
-      <div style={{ display: "grid", height: "400px", width: "720px" }}>
+      <div style={{ display: "grid", height: write ? "215px" : "400px", width: "720px" }}>
         <TranscriptViewport
           active
           client={client}
@@ -105,6 +111,9 @@ function Fixture() {
           appliedWindow={applied}
           streamingEpoch="watch"
           drafts={drafts}
+          {...(question && {
+            questions: { client, sessionId: "session", connected: true, notice: mode },
+          })}
           validateViewport={() => true}
           onApplied={setApplied}
           onIncomplete={() => {}}

@@ -142,6 +142,15 @@ button.subagent-title:hover .subagent-title-text {
   font-variant-numeric: tabular-nums;
 }
 
+/* Reserve a short cost with button padding and a seconds label while details load. */
+.subagent-surface[data-subagent-state="naming"] .subagent-cost-missing {
+  min-width: min(4ch + 6px, 27%);
+}
+
+.subagent-surface[data-subagent-state="naming"] .subagent-cost-missing + .subagent-elapsed {
+  min-width: min(2ch, 27%);
+}
+
 .subagent-elapsed,
 .subagent-metric-control {
   display: inline-flex;
@@ -301,14 +310,8 @@ button.subagent-title:hover .subagent-title-text {
     animation: subagent-title-arrival 420ms ease-out both;
   }
 
-  .subagent-surface[data-subagent-flash]::after {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background: #262626;
-    pointer-events: none;
-    content: "";
-    animation: tool-row-flash 400ms ease-out forwards;
+  .subagent-surface[data-subagent-flash] {
+    animation: tool-row-flash 400ms ease-out;
   }
 }
 

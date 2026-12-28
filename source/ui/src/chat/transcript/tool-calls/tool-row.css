@@ -189,22 +189,14 @@ button.tool-row-icon:hover {
 }
 
 :where(:root:not([data-reduced-motion])) {
-  .tool-row-flash {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background: #262626;
-    pointer-events: none;
-    animation: tool-row-flash 400ms ease-out forwards;
+  .tool-row[data-tool-flash] {
+    animation: tool-row-flash 400ms ease-out;
   }
 }
 
 @keyframes tool-row-flash {
   from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
+    background-color: #262626;
   }
 }
 

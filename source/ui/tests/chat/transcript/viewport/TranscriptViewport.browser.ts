@@ -82,6 +82,50 @@ void test(
   },
 );
 
+void test("a transiently shorter row does not detach the following transcript", async (t) => {
+  const page = await fixture.newPage(t, { reducedMotion: "reduce" });
+  await page.goto(await fixture.url());
+  const port = page.getByRole("region", { name: "Conversation" });
+  const tail = port.locator('[data-transcript-block="row-299"]');
+  await tail.waitFor();
+  await afterPaint(page);
+  await tail.evaluate((row) => {
+    // A layout read between removing a preview and restoring its space for an
+    // animation can clamp scrollTop, even though the final height hasn't changed.
+    row.style.display = "none";
+    row.getBoundingClientRect();
+    row.style.removeProperty("display");
+  });
+  await afterPaint(page);
+  await page.getByRole("button", { name: "Append" }).click();
+  await page.locator('[data-transcript-position-version="301"]').waitFor();
+  await afterPaint(page);
+  const jump = page.getByRole("button", { name: "Jump to latest" });
+  const assertAtTail = async () => {
+    const gap = await port.evaluate(
+      (node) => node.scrollHeight - node.clientHeight - node.scrollTop,
+    );
+    assert.ok(Math.abs(gap) <= 1, `the transcript stopped ${gap}px above the latest message`);
+    assert.equal(await jump.count(), 0);
+  };
+  await assertAtTail();
+
+  // A lasting collapse must still move the new bottom into view, without blank space.
+  const before = await port.evaluate((node) => node.scrollTop);
+  await tail.evaluate((row) => (row.style.display = "none"));
+  await afterPaint(page);
+  const after = await port.evaluate((node) => node.scrollTop);
+  assert.ok(after < before, "the old scroll range was retained after the row collapsed");
+  await assertAtTail();
+  await tail.evaluate((row) => row.style.removeProperty("display"));
+  await afterPaint(page);
+  await assertAtTail();
+
+  // Even a short, direct scroll up should still detach.
+  await port.evaluate((node) => (node.scrollTop -= 8));
+  await jump.waitFor();
+});
+
 function pauseMessageAnimations() {
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (frames, options) {

@@ -46,6 +46,12 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
     await outgoing.waitFor();
     await incoming.waitFor();
     assert.equal(await outgoing.getAttribute("aria-hidden"), "true");
+    assert.equal(
+      await outgoing.locator("[data-tool-title]").isVisible(),
+      false,
+      "the old header must not paint over the command as its preview closes",
+    );
+    assert.equal(await incoming.evaluate((node) => getComputedStyle(node).opacity), "1");
     await page
       .locator("[data-tool-handoff-outgoing], [data-tool-handoff-incoming]")
       .evaluateAll((nodes) =>
@@ -80,6 +86,18 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
       .locator('[data-fixture-stage="closed-labeled"][data-fixture-applied-draft="none"]')
       .waitFor();
     assert.equal(await row.getAttribute("data-tool-status"), "completed");
+    const flash = await row.evaluate((node) => {
+      const animation = node
+        .getAnimations({ subtree: true })
+        .find((a) => a instanceof CSSAnimation && a.animationName === "tool-row-flash");
+      const effect = animation?.effect;
+      return (
+        effect instanceof KeyframeEffect &&
+        effect.target === node &&
+        effect.getKeyframes().some((frame) => frame.backgroundColor)
+      );
+    });
+    assert.ok(flash, "completion should highlight the background without covering the command");
     assert.equal(await running.count(), 0);
     assert.equal(await row.locator("[data-tool-title]").innerText(), "printf abcdefg…");
   });

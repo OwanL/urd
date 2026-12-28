@@ -213,6 +213,50 @@ void describe("subagent title", { concurrency: 2 }, () => {
     await page.locator("output").getByText("child", { exact: true }).waitFor();
   });
 
+  void test("loading details keeps the model aligned with reserved metric widths", async (t) => {
+    const { page, url } = await setup(t, 360);
+    const details = deferred<void>();
+    t.after(() => details.resolve());
+    const response = {
+      ...subagentCall("Fixture child", false),
+      elapsedMilliseconds: 0,
+      cost: {
+        own: { usd: 0.1, partial: false },
+        descendants: { usd: 0, partial: false },
+        total: { usd: 0.1, partial: false },
+        hasDescendants: false,
+      },
+    };
+    await page.route(callUrl, async (route) => {
+      await details.promise;
+      return route.fulfill({ json: response });
+    });
+    await page.goto(url);
+    const model = page.locator(".subagent-model"),
+      line = page.locator(".subagent-line"),
+      title = page.getByRole("button", { name: "Starting subagent…", exact: true });
+    await title.waitFor();
+    const before = await model.evaluate((element) => element.getBoundingClientRect().x);
+    for (const width of [245, 160]) {
+      await page.setViewportSize({ width, height: 480 });
+      assert.ok(
+        await line.evaluate((element) => element.scrollWidth <= element.clientWidth),
+        `pending header fits at ${width}px`,
+      );
+      assert.equal(await title.isVisible(), true, `pending title remains visible at ${width}px`);
+      assert.equal(await page.locator(".subagent-cost").isVisible(), true);
+      assert.equal(await page.locator(".subagent-elapsed").isVisible(), true);
+      if (width === 160) assert.equal(await model.isVisible(), false);
+    }
+    await page.setViewportSize({ width: 360, height: 480 });
+    details.resolve();
+    await page.getByRole("button", { name: "Fixture child", exact: true }).waitFor();
+    await page.locator(".subagent-cost").getByRole("button").waitFor();
+    await page.locator(".subagent-elapsed").getByText("0s", { exact: true }).waitFor();
+    const after = await model.evaluate((element) => element.getBoundingClientRect().x);
+    assert.ok(Math.abs(after - before) <= 4, `model shifted ${before}px → ${after}px`);
+  });
+
   void test("a visible call waits for its child before loading details", async (t) => {
     const { page, url } = await setup(t);
     let reads = 0;

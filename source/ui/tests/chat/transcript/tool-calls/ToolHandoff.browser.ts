@@ -1,9 +1,89 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Page } from "playwright";
+import { deferred } from "../../../support/Deferred.ts";
 import { viteBrowserFixture } from "../../../support/ViteBrowserFixture.ts";
 
 const browser = viteBrowserFixture("ToolHandoffFixture");
+
+void test("a promoted question keeps the preview's space until its answer tray arrives", async (t) => {
+  const page = await browser.newPage(t);
+  page.setDefaultTimeout(5000);
+  const show = deferred<void>();
+  t.after(() => show.resolve());
+  const question = {
+    id: "test",
+    askingSessionId: "session",
+    question: "Which route? ".repeat(50),
+    context: null,
+    answers: ["West", "East"],
+    sourceTitle: null,
+    background: false,
+  };
+  let incoming = false;
+  await page.route("**/api/sessions/session/user-questions", async (route) => {
+    if (!incoming) return route.fulfill({ json: [] });
+    await show.promise;
+    return route.fulfill({ json: [question] });
+  });
+  await page.goto(await browser.url("?question"));
+  const draft = page.locator("[data-streaming-draft]");
+  await draft.waitFor();
+  await draft.evaluate(async (node) => Promise.all(node.getAnimations().map((a) => a.finished)));
+  const before = (await draft.boundingBox())!;
+  const tool = page.locator('[data-transcript-row="entry"]');
+  incoming = true;
+  await page.getByRole("button", { name: "Promote", exact: true }).click();
+  await tool.waitFor();
+  await tool.evaluate(async (node) =>
+    Promise.all(
+      node
+        .getAnimations()
+        .filter((a) => a.playState !== "paused")
+        .map((a) => a.finished),
+    ),
+  );
+  assert.ok(
+    (await tool.boundingBox())!.height >= before.height - 1,
+    "preview collapsed before the tray was ready",
+  );
+  show.resolve();
+  await page.getByRole("button", { name: "West" }).waitFor();
+  assert.ok((await tool.boundingBox())!.height < before.height - 1);
+});
+
+void test("a tall preview stays visible as a promoted row collapses at the scroll limit", async (t) => {
+  const page = await browser.newPage(t, { reducedMotion: "no-preference" });
+  await page.goto(await browser.url("?write"));
+  const draft = page.locator("[data-streaming-draft]");
+  await draft.waitFor();
+  await draft.evaluate(async (node) => Promise.all(node.getAnimations().map((a) => a.finished)));
+  const port = page.locator(".transcript-scrollport");
+  assert.ok(await port.evaluate((node) => node.scrollTop > 0));
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (this.closest('[data-transcript-kind="tool"]')) animation.pause();
+      return animation;
+    };
+  });
+  await page.getByRole("button", { name: "Promote", exact: true }).click();
+  const tool = page.locator('[data-transcript-kind="tool"]');
+  await tool.waitFor();
+  assert.ok((await tool.boundingBox())!.height > 140, "preview space retained");
+  assert.ok(
+    await tool.locator("[data-tool-handoff-outgoing] .tool-row-draft-preview").isVisible(),
+    "a native scroll clamp must not leave the preview space blank",
+  );
+
+  await page.getByRole("button", { name: "Reset" }).click();
+  await draft.waitFor();
+  await recordHandoffs(page);
+  await page.getByRole("button", { name: "Move and promote" }).click();
+  await page.locator('[data-transcript-row="other"]').waitFor();
+  assert.equal(await handoffsSeen(page), false, "skip a moved row even when scrollTop clamps");
+});
 
 void test("tool promotion cross-fades in place, with accessible and bounded overlay", async (t) => {
   const page = await browser.newPage(t);

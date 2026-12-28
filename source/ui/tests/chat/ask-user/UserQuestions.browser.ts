@@ -394,6 +394,32 @@ void describe("user questions", { concurrency: true }, () => {
     assert.equal(await page.getByText("Question A?").count(), 0);
   });
 
+  void test("a live question grows into the followed tail and keyboard focus settles it", async (t) => {
+    const page = await openFixture(t, { reducedMotion: "no-preference" });
+    await page.getByText("Message 25", { exact: true }).waitFor();
+    const sizes = await page.evaluate(async (question) => {
+      const tray = document.querySelector<HTMLElement>(".user-question-tray")!;
+      const arrival = new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (tray.hidden) return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(tray, { attributes: true });
+      });
+      window.questionFixture.show([question]);
+      await arrival;
+      const initial = tray.offsetHeight;
+      const choice = tray.querySelector("button")!;
+      choice.focus();
+      return { initial, focused: choice === document.activeElement, final: tray.offsetHeight };
+    }, long);
+    assert.ok(sizes.initial < sizes.final, JSON.stringify(sizes));
+    assert.ok(sizes.focused);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => window.questionFixture.lastAnswer === "Yes");
+  });
+
   void test("a pending question arriving while detached preserves the composer and reading anchor", async (t) => {
     const page = await openFixture(t, {
       viewport: { width: 760, height: 600 },

@@ -15,6 +15,7 @@ import type { QuietPhase } from "../../activity/RunActivity.ts";
 import { RunActivityLine } from "../../activity/RunActivityLine.tsx";
 import {
   adjacentCoverage,
+  readAheadCoverage,
   type AdjacentCoverage,
   type TranscriptUnderfill,
 } from "../../../sessions/transcript/TranscriptCoverage.ts";
@@ -124,6 +125,7 @@ interface Surface {
   readonly destination: Destination;
   readonly preferCanonical: boolean;
   readonly range: BlockRange;
+  readonly continueAt?: Direction;
 }
 
 const initialWorkBudget = 96;
@@ -156,8 +158,12 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     stagedDrafts,
   } = props;
   const [measuredHistory] = useState(() => new MeasuredTranscript());
-  const [spacerPosition, setSpacerPosition] = useState<TranscriptPosition | null>(null);
-  const inSpacer = spacerPosition !== null;
+  const [spacerSeek, setSpacerSeek] = useState<{
+    position: TranscriptPosition;
+    edge: Direction;
+  } | null>(null);
+  const spacerPosition = spacerSeek?.position;
+  const inSpacer = spacerSeek !== null;
   const requestedSpacer = useRef<TranscriptAnchor | null>(null);
   const editing = useContext(MessageEditingContext);
   const pausedEditing = useMemo(
@@ -169,6 +175,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     [window],
   );
   const area = useRef<HTMLDivElement>(null);
+  const followRange = useRef<HTMLDivElement>(null);
   const reading = useRef<TranscriptPosition>(position ?? followLatest);
   const incomingPosition = useRef<TranscriptPosition | undefined | null>(null);
   if (incomingPosition.current !== position) {
@@ -218,6 +225,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const [draggingSelection, setDraggingSelection] = useState(false);
   const [interactionVersion, setInteractionVersion] = useState(0);
   const edgePlaceholder = useRef<HTMLDivElement>(null);
+  const spacerPlaceholder = useRef<HTMLDivElement>(null);
+  const [loadingExtent, setLoadingExtent] = useState(0);
+  const loadingOrigin = useRef<number | null>(null);
   const markedStage = useRef(0);
   const restoreFocus = useRef<FocusPoint | null>(null);
   const measuredFallback = useRef<Surface | null>(null);
@@ -312,7 +322,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     (fallback: TranscriptPosition) => {
       const pending = requestedSpacer.current;
       requestedSpacer.current = null;
-      setSpacerPosition(null);
+      setSpacerSeek(null);
       if (pending) onSeek(fallback.target ?? latest);
     },
     [onSeek],
@@ -321,7 +331,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   useLayoutEffect(() => {
     if (!props.seekingLatest) return;
     requestedSpacer.current = null;
-    setSpacerPosition(null);
+    setSpacerSeek(null);
   }, [props.seekingLatest]);
 
   useEffect(() => {
@@ -528,7 +538,16 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         setStaging({ ...staging, range: more });
       });
     }
-    if (adjacent) {
+    // A reader can pass an entire incoming window. Move the anchor to its
+    // far edge instead of asking for an ever larger window around the old one.
+    const advance =
+      adjacent &&
+      adjacent === pendingEdge &&
+      onLoadAdjacent &&
+      active &&
+      deficit >= viewportHeight &&
+      (adjacent === "before" ? destination.index > range.start : destination.index < range.end - 1);
+    if (adjacent && !advance) {
       onIncomplete(
         proposed.window,
         measuredUnderfill(adjacent, destination, range, deficit, height),
@@ -584,11 +603,12 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       // Retained state can lay out shorter than the stage. For clipped history,
       // keep the measured DOM until the live rows cover the reading position.
       const checkLiveCoverage =
-        keepHost && (range.start > 0 || proposed.window.hasBefore || !coversTail(measured));
-      measuredFallback.current = checkLiveCoverage ? measured : null;
-      setSurface(
-        keepHost ? { ...measured, key: committed.key, viewport: committed.viewport } : measured,
-      );
+        keepHost &&
+        !advance &&
+        (range.start > 0 || proposed.window.hasBefore || !coversTail(measured));
+      const page = advance && adjacent ? { ...measured, continueAt: adjacent } : measured;
+      measuredFallback.current = checkLiveCoverage ? page : null;
+      setSurface(keepHost ? { ...page, key: committed.key, viewport: committed.viewport } : page);
       if (!checkLiveCoverage) setStaging(null);
       if (cold && !active) {
         // Commit the held switch with the same measured host, not a newly rendered list.
@@ -610,6 +630,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     validateViewport,
     onIncomplete,
     onApplied,
+    pendingEdge,
+    onLoadAdjacent,
     committed,
     active,
     stagedDrafts,
@@ -627,7 +649,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     interactive && followsLatest && !props.seekingLatest && committed && coversTail(committed)
       ? committed
       : null;
-  useLiveTranscriptMotion(
+  const releaseQuestionPreview = useLiveTranscriptMotion(
     streamingSurface,
     scroll,
     appliedWindow,
@@ -635,6 +657,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     drafts,
     editing?.draft?.target.entryId,
     props.renderPrepass,
+    questionTray,
   );
   const hasCandidate = staging !== null;
   const report = useCallback(
@@ -650,12 +673,46 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     [onPositionChange, hasCandidate],
   );
 
-  const programScroll = useCallback((node: HTMLElement, top: number) => {
-    const before = node.scrollTop;
-    if (Math.abs(before - top) > 0.25) node.scrollTop = top;
-    lastTop.current = node.scrollTop;
-    if (node.scrollTop !== before) programmatic.current = node.scrollTop;
+  const positionLoadingRows = useCallback((node: HTMLElement, movement = 0) => {
+    const placeholder = edgePlaceholder.current ?? spacerPlaceholder.current;
+    const turn = placeholder?.firstElementChild;
+    if (!placeholder || !turn) return;
+    const before = placeholder.dataset.edge === "before";
+    const bounds = node.getBoundingClientRect();
+    const gap = placeholder.getBoundingClientRect();
+    const travel = before ? gap.bottom - bounds.top : bounds.bottom - gap.top;
+    // Refill before the next fling can hit the native scroll boundary.
+    const reserve = Math.max(bounds.height * 4, movement * 2);
+    if (edgePlaceholder.current && gap.height - travel < reserve)
+      setLoadingExtent(Math.ceil(travel + reserve * 2));
+    // Four turns span at least one viewport. Keep a group on either side
+    // so recycling never changes a visible shape, even when reversing.
+    const group = turn.getBoundingClientRect().height * 4;
+    if (!group) return;
+    // Keep the pattern anchored to the opposite end of the scrollport.
+    // An intermediate page moves the gap, not the reader or the visible rows.
+    const distance = before
+      ? node.scrollHeight - node.clientHeight - node.scrollTop
+      : node.scrollTop;
+    const edge = Math.round(distance - travel);
+    if (loadingOrigin.current === null || travel <= 0) loadingOrigin.current = edge;
+    const phase = (edge - loadingOrigin.current) % group;
+    const skip = Math.max(0, Math.floor((travel + phase) / group) - 1) * group - phase;
+    const shift = `${before ? -skip : skip}px`;
+    if (placeholder.style.getPropertyValue("--loading-shift") !== shift)
+      placeholder.style.setProperty("--loading-shift", shift);
   }, []);
+
+  const programScroll = useCallback(
+    (node: HTMLElement, top: number) => {
+      const before = node.scrollTop;
+      if (Math.abs(before - top) > 0.25) node.scrollTop = top;
+      lastTop.current = node.scrollTop;
+      if (node.scrollTop !== before) programmatic.current = node.scrollTop;
+      positionLoadingRows(node);
+    },
+    [positionLoadingRows],
+  );
 
   const measureBottom = useCallback((node: HTMLElement) => {
     setAtBottom(node.scrollHeight - node.clientHeight - node.scrollTop <= scrollRoundingTolerance);
@@ -693,10 +750,17 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       const top = node.getBoundingClientRect().top;
       const previous = portOrigin.current;
       portOrigin.current = { key: surface.key, top };
+      const range = followRange.current!;
       if (following) {
-        programScroll(node, node.scrollHeight - node.clientHeight);
+        // A transiently shorter row or taller viewport can clamp scrollTop before
+        // scroll fires. Keep the followed range on the wrapper so the presentation
+        // inside still measures at its natural height, even after a lasting collapse.
+        programScroll(node, range.firstElementChild!.scrollHeight - node.clientHeight);
+        range.style.minHeight =
+          node.scrollTop > 0 ? `calc(100cqh + ${Math.ceil(node.scrollTop)}px)` : "";
         return;
       }
+      range.style.minHeight = "";
       const anchor = destination ? destination.anchor : reading.current.target;
       const keptReading = sameTarget(anchor, reading.current.target);
       const shift =
@@ -741,6 +805,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   );
 
   useLayoutEffect(() => {
+    if (!pendingEdge) {
+      loadingOrigin.current = null;
+      if (loadingExtent) setLoadingExtent(0);
+    }
     if (!committed || !scroll || !visible) return;
     const fallback = measuredFallback.current;
     if (fallback && surface?.segment === fallback.segment) {
@@ -761,11 +829,12 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     appliedSurface.current = committed;
     if (pending || !spacerPosition)
       align(scroll, committed, pending ? committed.destination : undefined);
+    else positionLoadingRows(scroll);
     measureBottom(scroll);
     if (!pending) return;
     if (spacerPosition && sameTarget(committed.target, spacerPosition.target)) {
       requestedSpacer.current = null;
-      setSpacerPosition(null);
+      setSpacerSeek(null);
     }
     const focus = restoreFocus.current;
     restoreFocus.current = null;
@@ -777,6 +846,12 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     } else if (active) {
       const saved = remember(scroll, committed);
       if (saved) report(saved);
+      if (saved?.target && committed.continueAt)
+        onLoadAdjacent?.(
+          committed.segment.window,
+          saved.target,
+          readAheadCoverage(committed.continueAt),
+        );
     }
     markTranscript("viewport-commit");
     if (active) markTranscriptPaint();
@@ -797,7 +872,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     props.drafts,
     measureBottom,
     measureHistory,
+    positionLoadingRows,
     pendingEdge,
+    loadingExtent,
+    onLoadAdjacent,
     spacerPosition,
   ]);
 
@@ -1092,10 +1170,13 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           align(node, surface);
           return;
         }
-        setSpacerPosition(wanted);
+        // A reversal can still be inside the same gap. Use the measured
+        // position, not the direction of the last scroll, to place its rows.
+        setSpacerSeek({ position: wanted, edge: top < first ? "before" : "after" });
         return;
       }
     }
+    positionLoadingRows(node, Math.abs(top - previous));
     const saved = remember(node, surface);
     // Cancel a far seek if the reader returns to the mounted rows before it applies.
     if (spacerPosition) leaveSpacer(saved ?? reading.current);
@@ -1269,7 +1350,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       scroll.focus({ preventScroll: true });
     heading.current = null;
     requestedSpacer.current = null;
-    setSpacerPosition(null);
+    setSpacerSeek(null);
     onSeek(latest);
     report(followLatest);
     if (scroll && committed && coversTail(committed)) {
@@ -1301,6 +1382,12 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     const startsHistory = !content.window.hasBefore && range.start === 0;
     const endsHistory = coversTail(surface);
     const rowActive = interactive && !pending;
+    // Paint only within the outgoing window's measured padding. The replacement
+    // must be measured and aligned without borrowing that scroll extent.
+    const spacerEdge =
+      rowActive && !props.historyUnavailable && surface === appliedSurface.current
+        ? spacerSeek?.edge
+        : undefined;
     const surfaceDrafts = pending ? (stagedDrafts ?? drafts) : drafts;
     const tail =
       endsHistory && surfaceDrafts?.length
@@ -1316,6 +1403,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         ref={surface.viewport.attach}
         data-transcript-staging={pending ? "" : undefined}
         data-loading-edge={pending ? undefined : (pendingEdge ?? undefined)}
+        style={{ "--loading-extent": loadingExtent ? `${loadingExtent}px` : undefined }}
         aria-hidden={pending || !active || undefined}
         inert={pending || !active}
       >
@@ -1338,7 +1426,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                   drafts={endsHistory ? surfaceDrafts : undefined}
                   items={content.items}
                   range={range}
-                  editTarget={editing?.draft?.target}
+                  editTarget={
+                    editing?.draft?.status === "loading" ? undefined : editing?.draft?.target
+                  }
                   client={client}
                   sessionId={sessionId}
                   viewport={surface.viewport}
@@ -1373,6 +1463,13 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           {!pending && pendingEdge && (
             <TranscriptSkeleton edge={pendingEdge} host={edgePlaceholder} />
           )}
+          {spacerEdge && (
+            <TranscriptSkeleton
+              edge={spacerEdge}
+              host={spacerPlaceholder}
+              measuredHeight={measuredHistory[spacerEdge]}
+            />
+          )}
         </div>
       </div>
     );
@@ -1381,7 +1478,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   function toggleInlineWork(entry: TranscriptEntryRef, offset: number) {
     if (props.beforeNavigate?.() === false) return;
     requestedSpacer.current = null;
-    setSpacerPosition(null);
+    setSpacerSeek(null);
     // Seek from the top of the visible conversation, not from a disclosure below it.
     // The new window spends its bounded lookahead after the seek anchor.
     const position = offset > 0 && scroll && committed ? remember(scroll, committed) : null;
@@ -1439,31 +1536,30 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             root={scroll}
             enabled={interactive}
           >
-            <div class="transcript-presentation">
-              {interactive && !committed && !props.historyUnavailable && <TranscriptSkeleton />}
-              {[
-                committed && renderSurface(committed, false),
-                staging && renderSurface(staging, true),
-              ]}
-              {/* Keep one live question editor across staged swaps and trips through history. */}
-              {active && props.questions && (
-                <UserQuestions
-                  key={props.questions.sessionId}
-                  {...props.questions}
-                  viewport={committed?.viewport}
-                  trayRef={questionTray}
-                  onQuestionAvailability={updateQuestionAvailability}
-                  hidden={!!committed && !coversTail(committed)}
-                />
-              )}
+            <div ref={followRange}>
+              <div class="transcript-presentation">
+                {interactive && !committed && !props.historyUnavailable && <TranscriptSkeleton />}
+                {[
+                  committed && renderSurface(committed, false),
+                  staging && renderSurface(staging, true),
+                ]}
+                {/* Keep one live question editor across staged swaps and trips through history. */}
+                {active && props.questions && (
+                  <UserQuestions
+                    key={props.questions.sessionId}
+                    {...props.questions}
+                    viewport={committed?.viewport}
+                    trayRef={questionTray}
+                    followPort={streamingSurface ? scroll : null}
+                    releasePreview={releaseQuestionPreview}
+                    onQuestionAvailability={updateQuestionAvailability}
+                    hidden={!!committed && !coversTail(committed)}
+                  />
+                )}
+              </div>
             </div>
           </ToolRowInteractionsProvider>
         </div>
-        {interactive && spacerPosition && !props.historyUnavailable && (
-          <div class="transcript-edge-loading" role="status">
-            Loading history…
-          </div>
-        )}
         {!committed && !staging && props.children}
         {interactive && pinnedWork?.row.fold && props.onToggleFold && (
           <div class="transcript-pinned-work">
@@ -1507,9 +1603,11 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 function TranscriptSkeleton({
   edge,
   host,
+  measuredHeight,
 }: {
   edge?: Direction;
   host?: RefObject<HTMLDivElement | null>;
+  measuredHeight?: number;
 }) {
   const label =
     edge === "before"
@@ -1522,6 +1620,7 @@ function TranscriptSkeleton({
       class="transcript-skeleton"
       ref={host ?? null}
       data-edge={edge}
+      style={measuredHeight === undefined ? undefined : { height: `${measuredHeight}px` }}
       role="status"
       aria-label={label}
     >

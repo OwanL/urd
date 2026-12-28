@@ -190,13 +190,13 @@ export function ToolRow({
       data-tool-row-kind={draftRow ? "draft" : completion ? "completion" : "call"}
       data-tool-call-id={tool?.callId}
       data-tool-status={tool && status}
+      data-tool-flash={flash || undefined}
       data-tool-background={tool?.background}
       data-batched-with-previous={batchedWithPrevious}
       data-batched-with-next={next}
       data-inspection-open={open || undefined}
     >
       {(batchedWithPrevious || next) && <ToolRail previous={batchedWithPrevious} next={next} />}
-      {tool && flash && <span class="tool-row-flash" aria-hidden="true" />}
       {tool ? (
         <button
           ref={iconButton}

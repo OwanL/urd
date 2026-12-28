@@ -1,11 +1,13 @@
 interface Snapshot {
   readonly entryId: string;
   readonly rect: DOMRect;
+  readonly anchor: Element;
+  readonly offset: number;
   readonly clone: HTMLElement;
 }
 
 const duration = 180;
-// Compare in viewport coordinates, allowing only subpixel layout rounding.
+// Allow only subpixel layout rounding.
 const positionTolerance = 1;
 
 export class ToolHandoff {
@@ -43,7 +45,7 @@ export class ToolHandoff {
       return;
     }
     for (const snapshot of snapshots) {
-      if (!eligible.has(snapshot.entryId)) continue;
+      if (!eligible.has(snapshot.entryId) || !snapshot.anchor.isConnected) continue;
       const row = root.querySelector<HTMLElement>(
         `[data-transcript-row="${CSS.escape(snapshot.entryId)}"][data-transcript-kind="tool"],` +
           `[data-transcript-row="${CSS.escape(snapshot.entryId)}"][data-transcript-kind="toolCompletion"]`,
@@ -51,9 +53,10 @@ export class ToolHandoff {
       const content = row?.firstElementChild;
       if (!row || !(content instanceof HTMLElement) || !this.visible(row)) continue;
       const rect = row.getBoundingClientRect();
+      const offset = rect.top - snapshot.anchor.getBoundingClientRect().top;
       if (
         Math.abs(rect.left - snapshot.rect.left) > positionTolerance ||
-        Math.abs(rect.top - snapshot.rect.top) > positionTolerance ||
+        Math.abs(offset - snapshot.offset) > positionTolerance ||
         Math.abs(rect.width - snapshot.rect.width) > positionTolerance
       )
         continue;
@@ -94,7 +97,12 @@ export class ToolHandoff {
         element.removeAttribute("data-streaming-draft");
         element.removeAttribute("data-streaming-field");
       }
-      this.snapshots.push({ entryId, rect: node.getBoundingClientRect(), clone });
+      // Promotion can clamp scrollTop and recycle rows at the other end of the
+      // window. Measure from the last durable block before the draft group.
+      const anchor = node.parentElement?.previousElementSibling ?? this.root;
+      const rect = node.getBoundingClientRect();
+      const offset = rect.top - anchor.getBoundingClientRect().top;
+      this.snapshots.push({ entryId, rect, anchor, offset, clone });
     }
     // A snapshot without a corresponding live update is not a handoff.
     queueMicrotask(() => {
@@ -154,19 +162,24 @@ export class ToolHandoff {
     const preview = clone.querySelector<HTMLElement>(
       "[data-live-height-preview], [data-live-height-outgoing]",
     );
-    if (preview) preview.scrollTop = preview.scrollHeight;
+    // Fade the closing preview below the new header without superimposing
+    // the old title (such as Terminal) on the command itself.
+    if (preview) {
+      const header = clone.querySelector<HTMLElement>(".tool-call-header");
+      if (header) header.style.visibility = "hidden";
+      preview.scrollTop = preview.scrollHeight;
+    }
     content.setAttribute("data-tool-handoff-incoming", "");
     const outgoing = clone.animate([{ opacity: 1 }, { opacity: 0 }], {
       duration,
       easing: "ease-out",
     });
-    const incoming = content.animate([{ opacity: 0 }, { opacity: 1 }], {
-      duration,
-      easing: "ease-out",
-    });
+    const incoming = preview
+      ? null
+      : content.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: "ease-out" });
     const finish = () => {
       outgoing.cancel();
-      incoming.cancel();
+      incoming?.cancel();
       clone.remove();
       content.removeAttribute("data-tool-handoff-incoming");
       row.style.position = position;

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { afterPaint } from "../../../support/AfterPaint.ts";
+import { deferred } from "../../../support/Deferred.ts";
 import { viteBrowserFixture } from "../../../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("TranscriptToolRowsFixture");
@@ -110,6 +112,39 @@ void test("only the tool icon opens inspection, and late previews keep its attac
   await page.keyboard.press("Escape");
   await card.waitFor({ state: "detached" });
   assert.ok(await inspect.evaluate((button) => button.matches(":focus")));
+});
+
+void test("late inspection detail keeps keyboard focus visible in a short popup", async (t) => {
+  const page = await fixture.newPage(t);
+  const pending = deferred<void>();
+  t.after(() => pending.resolve());
+  await page.route("**/api/sessions/session/tool-calls/request/call?**", async (route) => {
+    const full = new URL(route.request().url()).searchParams.get("full") === "true";
+    if (full) await pending.promise;
+    await route.fulfill({
+      json: {
+        input: '{"path":"file.txt"}',
+        output: full ? `Full output\n${"More lines\n".repeat(80)}` : "Preview",
+        truncated: !full,
+        projectionFinal: true,
+      },
+    });
+  });
+  await page.goto(await fixture.url());
+  await page.locator('[data-tool-call-id="call"] .tool-row-icon').focus();
+  const card = page.getByRole("dialog", { name: "Tool call details" });
+  await card.getByRole("button", { name: "Show more" }).press("Enter");
+  await card.getByText("Loading full tool call…").waitFor();
+  await page.setViewportSize({ width: 260, height: 190 });
+  await afterPaint(page);
+  pending.resolve();
+  await card.getByText(/Full output/).waitFor();
+  await afterPaint(page);
+  const button = card.getByRole("button", { name: "Show less" });
+  assert.ok(await button.evaluate((el) => el.matches(":focus")));
+  const bounds = (await card.boundingBox())!;
+  const box = (await button.boundingBox())!;
+  assert.ok(box.y >= bounds.y && box.y + box.height <= bounds.y + bounds.height);
 });
 
 void test("transcript rows use only exact draft matches when projected labels are absent", async (t) => {

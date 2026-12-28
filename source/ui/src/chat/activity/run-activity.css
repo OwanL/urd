@@ -64,9 +64,28 @@
     transition: opacity 232ms ease-in-out;
   }
 
-  [data-wait-leaving] ~ .transcript-block:not(:focus-within),
-  [data-wait-leaving] ~ .transcript-tail > .tool-call-motion:not(:focus-within) {
+  /* Tools already animate their own preview and promotion. Replaying the
+     wait entrance on each replacement hides a row that was already visible. */
+  [data-wait-leaving]
+    ~ .transcript-block:not(
+      :focus-within,
+      [data-transcript-kind="tool"],
+      [data-transcript-kind="toolCompletion"]
+    ) {
     animation: activity-arrival 380ms ease-out;
+  }
+
+  /* Keep retracting the rail and its space, but never paint the old waiting
+     label and sweep on top of a live tool. */
+  [data-wait-leaving]
+    ~ :is(
+      [data-transcript-kind="tool"],
+      [data-transcript-kind="toolCompletion"],
+      .transcript-tail:has(> .tool-call-motion)
+    )
+    ~ .run-activity
+    :is(.run-activity-caption, svg > g) {
+    visibility: hidden;
   }
 }
 

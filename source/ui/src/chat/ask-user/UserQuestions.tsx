@@ -2,8 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
 import { Icon } from "../../controls/Icon.tsx";
 import { RequestError } from "../../http/RequestError.ts";
+import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
+import { liveHeightTiming } from "../transcript/viewport/LiveTranscriptHeight.ts";
 import type { ViewportActivity } from "../transcript/viewport/ViewportActivity.ts";
 import { QuestionPrompt } from "./QuestionPrompt.tsx";
 import "./user-questions.css";
@@ -65,10 +67,14 @@ export function UserQuestions({
   viewport,
   hidden,
   trayRef,
+  followPort,
+  releasePreview,
   onQuestionAvailability,
 }: UserQuestionsProps & {
   viewport?: ViewportActivity | undefined;
   hidden?: boolean;
+  followPort?: HTMLElement | null;
+  releasePreview?: () => void;
   trayRef?: RefObject<HTMLDivElement | null>;
 }) {
   const [loaded, setQuestions] = useState<UserQuestion[] | null>(null);
@@ -195,6 +201,37 @@ export function UserQuestions({
   }
 
   const open = !!(question || readFailed || visibleAnswerError);
+
+  // Only grow an incoming question, not an initial read, page change or return to the tail.
+  const empty = loaded !== null && !open;
+  const wasEmpty = useRef(false);
+  useLayoutEffect(() => {
+    const arriving = wasEmpty.current && hasQuestion;
+    wasEmpty.current = empty;
+    const tray = trayRef?.current;
+    if (!open || !tray || tray.hidden) return;
+    releasePreview?.();
+    if (!arriving || !followPort || prefersReducedMotion()) return;
+
+    // Start where the outgoing preview ended. Keyboard focus exposes the full editor.
+    const { height, top } = tray.getBoundingClientRect();
+    const bottom = followPort.getBoundingClientRect().bottom;
+    const visible = Math.max(0, bottom - top);
+    if (visible >= height) return;
+    const animation = tray.animate(
+      [
+        { height: `${visible}px`, overflow: "clip" },
+        { height: `${height}px`, overflow: "clip" },
+      ],
+      liveHeightTiming,
+    );
+    const settle = () => animation.cancel();
+    tray.addEventListener("focusin", settle, { once: true });
+    return () => {
+      tray.removeEventListener("focusin", settle);
+      settle();
+    };
+  }, [empty, open, hasQuestion, followPort, trayRef, hidden, releasePreview]);
 
   return (
     <div ref={trayRef ?? null} class="user-question-tray" hidden={hidden || !open}>

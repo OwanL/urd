@@ -618,6 +618,7 @@ export function ChatTabs({
     <div
       class={`chat-tab-bar${compact ? " is-compact" : ""}${launcherVisible ? " has-working-sessions" : ""}${attachedTab ? " has-working-tab" : ""}`}
       data-animate={motion.animateChanges || undefined}
+      data-switcher-open={switcherOpen || undefined}
     >
       <div class="working-sessions-anchor">
         <WorkingSessionsMenu

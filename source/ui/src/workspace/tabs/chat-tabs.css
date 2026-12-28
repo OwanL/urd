@@ -338,6 +338,28 @@
   margin-inline-start: var(--strip-gap);
 }
 
+.chat-tab-bar[data-switcher-open]
+  :is(.working-sessions-anchor, .working-tab-slot, .chat-tabs-frame, .chat-tab-list-semantics) {
+  display: none;
+}
+
+.chat-switcher .chat-switcher-toggle {
+  width: auto;
+  min-width: 44px;
+  height: 44px;
+}
+
+.chat-switcher-toggle[aria-expanded="true"] {
+  gap: 8px;
+  padding-inline: 10px;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.chat-switcher-toggle[aria-expanded="true"] .icon {
+  rotate: 90deg;
+}
+
 /* Background activity belongs to the menu, not the displayed chat. */
 .chat-switcher-badge {
   position: absolute;

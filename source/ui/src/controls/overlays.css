@@ -20,6 +20,7 @@
 .popover {
   position: fixed;
   inset: auto;
+  left: var(--popover-left);
   box-sizing: border-box;
   width: max-content;
   max-width: min(var(--popover-max-width, 28rem), calc(100vw - 16px));

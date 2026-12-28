@@ -47,6 +47,28 @@ const hide = () => page.getByRole("menuitem", { name: "Hide model" });
 const hidden = () => page.getByRole("button", { name: /^Hidden models/ });
 const focused = (locator: Locator) =>
   locator.evaluate((element) => element === document.activeElement);
+async function assertDetailsBeside(row: Locator) {
+  const picker = await page.locator(".model-picker-popover").boundingBox();
+  const anchor = await row.boundingBox();
+  const details = await page.locator(".model-picker-details").boundingBox();
+  assert.ok(picker && anchor && details);
+  const viewport = page.viewportSize()!;
+  assert.ok(details.x >= picker.x + picker.width, "details must stay to the right of the list");
+  assert.ok(details.x + details.width <= viewport.width, "details run off the right edge");
+  assert.ok(details.y >= 0 && details.y + details.height <= viewport.height);
+  assert.ok(
+    Math.abs(details.y - Math.max(8, anchor.y - details.height)) < 1,
+    "card follows the row",
+  );
+  assert.ok(
+    await page
+      .locator(".model-picker-details-content")
+      .evaluate(
+        (card) => card.scrollHeight <= card.clientHeight && card.scrollWidth <= card.clientWidth,
+      ),
+    "details are cut off",
+  );
+}
 
 void describe("model picker", { concurrency: false }, () => {
   beforeEach(async (t) => {
@@ -79,6 +101,48 @@ void describe("model picker", { concurrency: false }, () => {
     await search().press("Shift+End");
     await page.keyboard.insertText("Another");
     assert.equal(await search().inputValue(), "Another");
+  });
+  void test("keyboard details follow the active row up and to its right on narrow screens", async () => {
+    for (const [width, height] of [
+      [390, 667],
+      [390, 320],
+      [320, 500],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto(await url("?many-models"));
+      // Like the composer, anchor the picker near the bottom of the screen.
+      await page.addStyleTag({ content: ".model-picker { position: fixed; bottom: 12px; }" });
+      await trigger().click();
+      const picker = page.locator(".model-picker-popover");
+      const before = await picker.boundingBox();
+      assert.ok(before);
+      for (let index = 0; index < 3; index++) {
+        await search().press("ArrowDown");
+        await assertDetailsBeside(page.locator(".model-picker-option.is-active"));
+        assert.deepEqual(await picker.boundingBox(), before, "navigation moved the list");
+      }
+      await page.keyboard.press("Escape");
+      assert.equal(await page.locator(".model-picker-details").count(), 0);
+      assert.equal(await focused(search()), true);
+    }
+  });
+  void test("details stay reachable when resizing from desktop to narrow while hovering", async () => {
+    await page.goto(await url("?many-models"));
+    await trigger().click();
+    const row = page.locator(".model-picker-option").nth(2);
+    await row.hover();
+    const details = page.locator(".model-picker-details");
+    await details.waitFor();
+    await assertDetailsBeside(row);
+    await page.setViewportSize({ width: 390, height: 667 });
+    await page.waitForFunction(() => {
+      const card = document.querySelector(".model-picker-details")?.getBoundingClientRect();
+      return card && card.right <= window.innerWidth;
+    });
+    await assertDetailsBeside(row);
+    await details.hover();
+    await page.waitForTimeout(260);
+    assert.ok(await details.isVisible(), "entering the card must cancel hover dismissal");
   });
   void test("hides one connection's model, synchronizes tabs and restores after reload", async () => {
     await page.goto(await url("?second-picker"));

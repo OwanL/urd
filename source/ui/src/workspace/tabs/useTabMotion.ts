@@ -217,6 +217,11 @@ export function useTabMotion({
     const regrouped = new Set(
       newOrder.filter((id) => before.positions.get(id)?.group !== positions.get(id)?.group),
     );
+    // On unpin, move neighbours in the same layout pass as the width change.
+    // Composited translations can paint a frame ahead and open a temporary gap.
+    const unpinning = new Set(
+      [...regrouped].filter((id) => before.positions.get(id)?.group === "pinned"),
+    );
     const oldIndices = new Map(oldOrder.map((id, index) => [id, index]));
     let moved: string | undefined;
     let distance = 0;
@@ -293,9 +298,10 @@ export function useTabMotion({
         };
       }
       const finalSize = resize ? { offset: 1, ...size(targetWidth) } : null;
+      const position = unpinning.size && !reorder ? "left" : "translate";
       const frames: Keyframe[] = [
         {
-          translate: `${offset}px`,
+          [position]: `${offset}px`,
           scale: `${edgeScale} ${height}`,
           ...layer,
           ...(resize && size(fromWidth)),
@@ -303,7 +309,7 @@ export function useTabMotion({
           ...(reorder && { easing: landingSpring }),
         },
         {
-          translate: "0px",
+          [position]: "0px",
           scale: "1",
           ...layer,
           ...finalSize,
@@ -391,11 +397,16 @@ export function useTabMotion({
       }
       // Even a positive starting offset must fit within the strip's real layout.
       offset = Math.min(offset, end - right);
-      if (Math.abs(offset) >= 0.5 || entering || local?.id === id) {
+      if (Math.abs(offset) >= 0.5 || entering || unpinning.has(id) || local?.id === id) {
         settleTab(tab, offset, {
           accent: accent || entering,
           travel: travel ?? (offset < 0 && right - offset >= end ? boundedTravel : tabTravel),
-          fromWidth: id === before.attached && !overflowing ? returnFrom?.width : undefined,
+          fromWidth:
+            id === before.attached && !overflowing
+              ? returnFrom?.width
+              : unpinning.has(id)
+                ? before.positions.get(id)?.width
+                : undefined,
           edgeScale: local?.id === id ? local.edgeScale : 1,
           fade: entering && from === undefined,
           delay: entering || local ? 0 : gapDelay,

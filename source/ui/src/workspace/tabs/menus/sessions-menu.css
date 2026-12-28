@@ -104,7 +104,15 @@
   }
 }
 
-.chat-tab-bar.is-compact .sessions-menu.popover {
+.chat-switcher .sessions-menu.popover[role="menu"] {
   --menu-item-height: 44px;
-  max-height: 70dvh;
+  inset: calc(var(--visual-top, 0px) + var(--strip-height)) 0 auto;
+  width: 100%;
+  max-width: none;
+  height: calc(var(--workspace-height) - var(--strip-height));
+  max-height: none;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  padding: 4px 6px max(6px, env(safe-area-inset-bottom));
 }

@@ -13,8 +13,8 @@ export function useWorkspaceViewport() {
       const height = Math.round(viewport.height * viewport.scale);
       const reduced = height < window.innerHeight - 1;
       style.setProperty("--visual-height", reduced ? `${height}px` : "");
-      if (!reduced) style.marginTop = "";
-      else if (viewport.scale === 1) style.marginTop = `${viewport.offsetTop}px`;
+      if (!reduced) style.removeProperty("--visual-top");
+      else if (viewport.scale === 1) style.setProperty("--visual-top", `${viewport.offsetTop}px`);
     };
     fit();
     window.addEventListener("resize", fit);

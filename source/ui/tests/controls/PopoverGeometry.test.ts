@@ -69,7 +69,7 @@ void test("aligns the bottom-left corner of a diagonal popover to the row's top-
     left: 300,
     top: 180,
     maxWidth: 784,
-    maxHeight: 292,
+    maxHeight: 584,
   });
 });
 
@@ -83,21 +83,21 @@ void test("mirrors diagonal placement to the left when the right side does not f
   assert.equal(result.left + size.width, anchor.left);
 });
 
-void test("diagonal placement falls back to the usual above or below placement when needed", () => {
+void test("diagonal placement stays beside the row at the top edge and handles offscreen anchors", () => {
   const wideAnchor = { left: 100, right: 700, top: 300, bottom: 330 };
   const above = placePopover(wideAnchor, { width: 500, height: 120 }, viewport, "diagonal");
   assert.equal(above.placement, "above");
   assert.equal(above.left, 100);
   assert.equal(above.diagonalSide, undefined);
-  const below = placePopover(
+  const beside = placePopover(
     { left: 100, right: 300, top: 50, bottom: 80 },
     size,
     viewport,
     "diagonal",
   );
-  assert.equal(below.placement, "below");
-  assert.equal(below.top, 86);
-  assert.equal(below.diagonalSide, undefined);
+  assert.equal(beside.diagonalSide, "right");
+  assert.equal(beside.top, 8);
+  assert.ok(beside.maxHeight >= size.height);
   const offscreen = placePopover(
     { left: 100, right: 300, top: 900, bottom: 930 },
     size,

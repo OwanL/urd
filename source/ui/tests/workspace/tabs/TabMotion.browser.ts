@@ -148,6 +148,82 @@ void test("catching a tab over another group cannot save an unintended reorder",
   assert.equal(await target.getAttribute("aria-selected"), "true");
 });
 
+void test("an unpinned tab grows with its neighbour", async (t) => {
+  const first = chatId(1);
+  const pinnedId = chatId(3);
+  const ids = Array.from({ length: 6 }, (_, index) => chatId(index + 1));
+  const host = await startMembershipHost(t, ids);
+  ids.forEach((id, index) => host.retitle(id, `synthetic tab ${index + 1}`));
+  const { page, url } = await host.view(first);
+  await page.setViewportSize({ width: 1120, height: 780 });
+  await page.goto(url);
+  const frame = await holdTravel(page, pinnedId);
+  const pinned = page.locator(`.is-pinned #tab-${pinnedId}`);
+  host.pin(pinnedId);
+  await pinned.waitFor();
+  await frame(300);
+  host.pin(null);
+  await pinned.waitFor({ state: "detached" });
+
+  const measurements = [];
+  for (const time of [0, 40, 90, 150, 225, 300]) {
+    measurements.push(
+      await page.evaluate(
+        ({ time, id, neighbourId }) => {
+          const bar = document.querySelector(".chat-tab-bar")!;
+          for (const animation of bar.getAnimations({ subtree: true }))
+            if (animation.playState === "paused") animation.currentTime = time;
+          const tab = document.querySelector<HTMLElement>(`.chat-tab[data-tab-id="${id}"]`)!;
+          const neighbour = document.querySelector<HTMLElement>(
+            `.chat-tab[data-tab-id="${neighbourId}"]`,
+          )!;
+          const tabBounds = tab.getBoundingClientRect();
+          return {
+            gap: neighbour.getBoundingClientRect().left - tabBounds.right,
+            width: tabBounds.width,
+          };
+        },
+        { time, id: pinnedId, neighbourId: first },
+      ),
+    );
+  }
+  assert.ok(
+    measurements[0]!.width < measurements.at(-1)!.width,
+    `the unpinned tab did not expand: ${JSON.stringify(measurements)}`,
+  );
+  assert.ok(
+    measurements.every(({ gap }) => Math.abs(gap - 5) < 1),
+    `unpinned tab did not expand with its neighbour: ${JSON.stringify(measurements)}`,
+  );
+  assert.ok((await frame(300)).width > measurements[0]!.width);
+
+  const expandedWidth = measurements.at(-1)!.width;
+  await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
+  await afterPaint(page);
+  host.pin(pinnedId);
+  await pinned.waitFor();
+  host.pin(null);
+  await pinned.waitFor({ state: "detached" });
+  const reduced = await page.evaluate(
+    ({ id, neighbourId }) => {
+      const tab = document.querySelector<HTMLElement>(`.chat-tab[data-tab-id="${id}"]`)!;
+      const neighbour = document.querySelector<HTMLElement>(
+        `.chat-tab[data-tab-id="${neighbourId}"]`,
+      )!;
+      return {
+        width: tab.getBoundingClientRect().width,
+        gap: neighbour.getBoundingClientRect().left - tab.getBoundingClientRect().right,
+      };
+    },
+    { id: pinnedId, neighbourId: first },
+  );
+  assert.ok(
+    Math.abs(reduced.width - expandedWidth) < 1,
+    "reduced motion settles width immediately",
+  );
+  assert.ok(reduced.gap >= 4, `reduced motion left a tab overlap: ${reduced.gap}`);
+});
+
 void test("pin and unpin cross visible tabs even when the strip scrolls", async (t) => {
   const first = chatId(1);
   const last = chatId(3);

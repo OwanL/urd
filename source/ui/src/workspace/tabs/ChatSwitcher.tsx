@@ -1,7 +1,7 @@
 import type { RefObject } from "preact";
 import { useId, useLayoutEffect, useRef } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
-import { IconButton } from "../../controls/IconButton.tsx";
+import { Tooltip } from "../../controls/Tooltip.tsx";
 import { isBusySessionStatus, sessionStatusLabels } from "../../sessions/SessionStatus.ts";
 import type { ChatTab, ChatTabsProps } from "./ChatTabs.tsx";
 import { SessionsMenu } from "./menus/SessionsMenu.tsx";
@@ -63,19 +63,24 @@ export function ChatSwitcher({
 
   return (
     <div class="chat-switcher">
-      <IconButton
-        icon="chevron"
-        buttonRef={trigger}
-        label="Open chats"
-        placement="below"
-        aria-description={description || undefined}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        aria-busy={!!openingId && !openingFailed}
-        onClick={() => setOpen(!open)}
-      />
-      {backgroundQuestion || unread.size > 0 ? (
+      <Tooltip content={open ? "Back to conversation" : "Open chats"} placement="below">
+        <button
+          type="button"
+          class="icon-button chat-switcher-toggle"
+          ref={trigger}
+          aria-label={open ? undefined : "Open chats"}
+          aria-description={open ? "Back to conversation" : description || undefined}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={open ? menuId : undefined}
+          aria-busy={!!openingId && !openingFailed}
+          onClick={() => setOpen(!open)}
+        >
+          <Icon name="chevron" />
+          {open && "Chats"}
+        </button>
+      </Tooltip>
+      {!open && (backgroundQuestion || unread.size > 0) ? (
         <span class="chat-switcher-badge" aria-hidden="true">
           {backgroundQuestion ? <span class="tab-question-marker">?</span> : <Icon name="check" />}
         </span>
@@ -86,6 +91,7 @@ export function ChatSwitcher({
           anchor={anchor}
           focusAnchor={trigger}
           label="Open chats"
+          placement="css"
           initialFocus={current}
           activeId={activeId}
           metricsStore={metricsStore}

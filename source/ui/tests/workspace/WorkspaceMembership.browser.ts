@@ -245,7 +245,8 @@ void test("a tab shows cached messages and its draft before the current tail arr
   host.transcriptSizes.set(second, 4);
   await page.goto(url);
   await cached.waitFor();
-  await composer.fill("Second chat draft");
+  const draft = "Second chat draft\n".repeat(15) + "Last line";
+  await composer.fill(draft);
   const model = secondPane.locator(".model-picker-trigger");
   const time = secondPane.locator(".working-time-control");
   const context = secondPane.locator(".session-context-value");
@@ -292,7 +293,11 @@ void test("a tab shows cached messages and its draft before the current tail arr
       });
       assert.equal(await firstPane.isVisible(), false);
       assert.equal(await cached.isVisible(), true);
-      assert.equal(await composer.inputValue(), "Second chat draft");
+      assert.equal(await composer.inputValue(), draft);
+      assert.ok(
+        await composer.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 1),
+        "the restored draft should show where typing continues",
+      );
       assert.equal(await send.isDisabled(), true, "cached messages cannot authorize Send");
       assert.equal(await model.isDisabled(), true);
       assert.equal(
@@ -460,6 +465,17 @@ void test("the composer follows the keyboard without losing the draft or transcr
   assert.equal(await bottom(), baseline);
   assert.equal(await input.inputValue(), draft);
   assert.ok(await input.evaluate((el) => el === document.activeElement));
+
+  // The top-layer chat list should fill the panned visual viewport below the header.
+  await setVisualViewport(420, 80, 1);
+  await page.getByRole("button", { name: "Open chats" }).tap();
+  const menu = page.getByRole("menu", { name: "Open chats" });
+  assert.deepEqual(await menu.boundingBox(), { x: 0, y: 128, width, height: 372 });
+  await setVisualViewport(height, 0, 1);
+  assert.deepEqual(await menu.boundingBox(), { x: 0, y: 48, width, height: height - 48 });
+  await page.keyboard.press("Escape");
+  assert.equal(await input.inputValue(), draft);
+  assert.deepEqual(await readingPoint(), anchor);
 });
 
 void test("desktop keeps the full tab strip unless the window is narrow and phone-shaped", async (t) => {
@@ -707,7 +723,12 @@ void test("mobile keeps the active tab and working sessions beside the all-chats
   assert.equal(chevron.height, plus.height);
   await picker.tap();
   await menu.waitFor();
-  await picker.tap();
+  const back = header.getByRole("button", { name: "Chats", exact: true });
+  assert.equal(await active.isVisible(), false);
+  assert.equal(await launcher.isVisible(), false);
+  assert.deepEqual(await menu.boundingBox(), { x: 0, y: 48, width: 320, height: 432 });
+  assert.deepEqual(await newChat.boundingBox(), plus);
+  await back.tap();
   await menu.waitFor({ state: "hidden" });
   await active.tap();
   await menu.getByRole("menuitem", { name: /Pinned Chat 1/ }).waitFor();
@@ -724,6 +745,8 @@ void test("mobile keeps the active tab and working sessions beside the all-chats
   await launcher.waitFor();
   await picker.press("Enter");
   assert.equal(await menu.getByRole("menuitem").count(), 4);
+  assert.equal(await active.isVisible(), false);
+  assert.equal(await launcher.isVisible(), false);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await active.getByText(longTitle).waitFor();
@@ -731,7 +754,10 @@ void test("mobile keeps the active tab and working sessions beside the all-chats
   await launcher.tap();
   await active.getByText("Chat 2").waitFor();
   assert.ok(await focused(composer));
+  await picker.tap();
+  await menu.waitFor();
   await newChat.tap();
+  await menu.waitFor({ state: "hidden" });
   await active.waitFor({ state: "hidden" });
   assert.ok(await focused(composer));
   await picker.tap();
@@ -765,7 +791,8 @@ void test("mobile keeps the active tab and working sessions beside the all-chats
   await page.setViewportSize({ width: 844, height: 390 });
   await afterPaint(page);
   assert.ok(await menu.isVisible(), "rotating a phone should keep the chat list open");
-  assert.equal(await header.getByRole("tab").count(), 1);
+  assert.deepEqual(await menu.boundingBox(), { x: 0, y: 48, width: 844, height: 342 });
+  assert.ok(await back.isVisible());
   await page.setViewportSize({ width: 768, height: 480 });
   await menu.waitFor({ state: "hidden" });
   assert.equal(await picker.count(), 0);
@@ -780,6 +807,39 @@ void test("mobile keeps the active tab and working sessions beside the all-chats
   assert.ok(await row.evaluate((el) => el === document.activeElement));
   await page.keyboard.press("Escape");
   assert.ok(await launcher.evaluate((el) => el === document.activeElement));
+});
+
+void test("rotating a phone keeps the focused chat in view without undoing manual scrolling", async (t) => {
+  const ids = Array.from({ length: 20 }, (_, i) => chatId(i + 1));
+  const host = await startMembershipHost(t, ids);
+  const { page, url } = await host.view(chatId(20), { mobile: true });
+  const portrait = { width: 390, height: 844 };
+  const landscape = { width: 844, height: 390 };
+  await page.setViewportSize(portrait);
+  await page.goto(url);
+  await page.getByRole("button", { name: "Open chats" }).press("Enter");
+  const menu = page.getByRole("menu", { name: "Open chats" });
+  const row = menu.getByRole("menuitem", { name: "Chat 19" });
+  await page.keyboard.press("ArrowUp");
+  assert.ok(await focused(row));
+  await page.setViewportSize(landscape);
+  await afterPaint(page);
+  assert.ok(await focused(row));
+  assert.ok(
+    await menu.evaluate((el) => {
+      const item = document.activeElement!.getBoundingClientRect();
+      const top = el.getBoundingClientRect().top + el.clientTop;
+      return item.top >= top && item.bottom <= top + el.clientHeight;
+    }),
+  );
+
+  await page.setViewportSize(portrait);
+  await afterPaint(page);
+  await menu.evaluate((el) => (el.scrollTop = 0));
+  assert.ok(await row.evaluate((el) => el.getBoundingClientRect().top >= window.innerHeight));
+  await page.setViewportSize(landscape);
+  await afterPaint(page);
+  assert.equal(await menu.evaluate((el) => el.scrollTop), 0);
 });
 
 void test("Open chats closes a row directly and stays open until the last chat", async (t) => {
@@ -800,14 +860,14 @@ void test("Open chats closes a row directly and stays open until the last chat",
   assert.ok(title.x + title.width <= target.x && target.x + target.width <= 320);
   await closeChat(page, pinned, () => closePin.tap());
   await closePin.waitFor({ state: "hidden" });
-  assert.equal(await selected.innerText(), "Chat 2");
+  assert.equal(await menu.locator('[aria-current="true"]').innerText(), "Chat 2");
   assert.ok(
     await menu
       .getByRole("menuitem", { name: "Chat 2" })
       .evaluate((el) => el === document.activeElement),
   );
   await closeChat(page, active, () => menu.getByLabel("Close Chat 2").tap());
-  await selected.getByText("Chat 3").waitFor();
+  await menu.locator('[aria-current="true"]').getByText("Chat 3").waitFor();
   await page.keyboard.press("Tab");
   assert.ok(await menu.getByLabel("Close Chat 3").evaluate((el) => el === document.activeElement));
   await closeChat(page, next, () => page.keyboard.press("Enter"));

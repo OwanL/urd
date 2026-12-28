@@ -43,16 +43,12 @@ discuss changes and coordinate ongoing work without waiting for each task to fin
 
 ## Quick start
 
-[Download](#download-urd) and extract Urd.
+[Download](https://github.com/OwanL/urd/releases) and extract Urd.
 
-- **Windows x64:** Open `Start.exe`.
-- **Linux x64 or macOS (Apple silicon):** Run `./Start.sh` and leave the terminal open.
+- **Windows:** Open `Start.exe`.
+- **Linux or macOS (Apple silicon):** Run `./Start.sh` and leave the terminal open.
 
-In your browser, choose a working folder, connect a [provider](docs/features/providers.md) and
-assign models. Urd supports ChatGPT, GitHub Copilot, the OpenAI API and OpenAI-compatible servers.
-
-**Agents can run commands and edit files outside your working folder.** With
-[LAN sharing](docs/other-setups.md#lan-access) enabled, anyone on your network can use Urd and its saved logins.
+Urd will open in your browser and guide you through the initial setup.
 
 ## Guides
 

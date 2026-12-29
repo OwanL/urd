@@ -41,6 +41,21 @@ class Sidebar {
     return this.vscode.commands.executeCommand(`${VIEW_ID}.focus`);
   }
 
+  async chooseFolder(executable, openLabel, title = `Choose the local folder containing ${executable}`) {
+    const selected = await this.vscode.window.showOpenDialog({
+      canSelectFolders: true,
+      canSelectFiles: false,
+      canSelectMany: false,
+      openLabel,
+      title,
+    });
+    if (this.disposed || selected?.length !== 1) return;
+    const [uri] = selected;
+    if (uri.scheme !== 'file' || uri.authority)
+      throw new Error(`Choose a local folder containing ${executable}.`);
+    return uri.fsPath;
+  }
+
   dispose() {
     this.disposed = true;
     this.view = null;

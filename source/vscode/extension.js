@@ -36,7 +36,10 @@ function activate(context, dependencies = {}) {
     context.subscriptions.push(vscode.window.registerUriHandler({ handleUri: uri => sidebar.handleUri(uri) }));
 
   // Don't hold activation open while focusing a view that itself activates this extension.
-  if (managed) sidebar.start();
+  if (managed) {
+    context.subscriptions.push(vscode.commands.registerCommand('urd.connectRunning', () => sidebar.connectRunning()));
+    sidebar.start();
+  }
 }
 
 module.exports = { activate };

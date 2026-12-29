@@ -17,7 +17,9 @@ that file. Open **Urd** in the Activity Bar, choose the trusted folder containin
 The separate [Marketplace preview package](releases/guide.md#marketplace-wrapper) is for local
 trials, not part of the portable download. It opens the sidebar on first use and installs a
 verified copy automatically. Subsequent VS Code launches start Urd or reconnect in the
-background. There's no folder picker in this version.
+background. If the download is unavailable and Urd is already running, choose **Connect to
+running Urd…** and select a trusted Urd folder. The extension runs its status command once
+without saving your selection.
 
 Both packages use the same normal local profile. Closing VS Code leaves Urd running.
 Launching a newer runtime can upgrade that profile beyond the reach of older standalone builds.

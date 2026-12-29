@@ -22,8 +22,7 @@ async function responseBody(url, signal) {
     try {
       response = await fetch(target, { redirect: 'manual', signal });
     } catch (error) {
-      throw new ReleaseUnavailable('The sidebar needs to download Urd from GitHub. Check your connection. ' +
-        'If Urd is already running, use it in your browser.', { cause: error });
+      throw new ReleaseUnavailable('Cannot download Urd from GitHub. Check your connection.', { cause: error });
     }
     if (response.status === 200 && response.body) return response.body;
     await response.body?.cancel();

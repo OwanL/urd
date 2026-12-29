@@ -2,7 +2,8 @@
 
 const { promises: fs, watchFile, unwatchFile } = require('node:fs');
 const path = require('node:path');
-const { errorMessage } = require('../launcher.js');
+const { errorMessage, launcherName } = require('../launcher.js');
+const { ReleaseUnavailable } = require('../runtime/release.js');
 const { Sidebar } = require('../sidebar.js');
 const { setupHtml } = require('../sidebar-html.js');
 const { installLatest } = require('../runtime/installer.js');
@@ -13,7 +14,7 @@ const targets = { 'win32-x64': 'win-x64', 'linux-x64': 'linux-x64', 'darwin-arm6
 
 class ManagedCopy extends Sidebar {
   constructor(options, { arch = process.arch, install = installLatest, environment = process.env }) {
-    super(options);
+    super(options, 'urd.connectRunning');
     this.environment = environment;
     this.target = targets[`${this.platform}-${arch}`];
     this.storage = this.context.globalStorageUri.fsPath;
@@ -23,6 +24,7 @@ class ManagedCopy extends Sidebar {
     this.phase = 'checking';
     this.percent = 0;
     this.failure = null;
+    this.canConnect = false;
     this.operation = null;
     this.download = null;
   }
@@ -78,7 +80,7 @@ class ManagedCopy extends Sidebar {
   }
 
   statusHtml() {
-    return setupHtml(this.phase, this.percent, this.failure);
+    return setupHtml(this.phase, this.percent, this.failure, this.canConnect);
   }
 
   setPhase(phase) {
@@ -112,6 +114,33 @@ class ManagedCopy extends Sidebar {
     return this.operation;
   }
 
+  connectRunning() {
+    if (this.disposed || !this.canConnect || this.origin || this.operation) return;
+    this.operation = this.chooseRunningCopy().finally(() => { this.operation = null; });
+    return this.operation;
+  }
+
+  async chooseRunningCopy() {
+    const executable = launcherName(this.platform);
+    try {
+      const folder = await this.chooseFolder(executable, 'Run Urd Status',
+        `Choose a trusted Urd folder containing ${executable}`);
+      if (!folder || this.origin) return;
+      this.failure = null;
+      this.setPhase('checking');
+      // Check the default profile once. A desktop handoff takes precedence.
+      const origin = await this.launcher.running(folder);
+      if (this.disposed || this.origin) return;
+      if (!origin) throw new Error('Could not verify a running Urd. Start the trusted copy with its default profile first.');
+      this.origin = origin;
+      this.canConnect = false;
+    } catch (error) {
+      if (this.disposed || this.origin) return;
+      this.failure = errorMessage(error);
+    }
+    this.render();
+  }
+
   async installCopy(download, automatic) {
     // Extension hosts in different windows share the cache, not their abort
     // signals. Watch only while installing, including time spent waiting on the lock.
@@ -139,6 +168,7 @@ class ManagedCopy extends Sidebar {
   }
 
   async prepare(automatic) {
+    this.canConnect = false;
     this.failure = null;
     this.setPhase('checking');
     const download = new AbortController();
@@ -165,6 +195,7 @@ class ManagedCopy extends Sidebar {
       else if (this.managedRoot || !this.origin) {
         this.managedRoot = null;
         this.origin = null;
+        this.canConnect = error instanceof ReleaseUnavailable;
         this.failure = errorMessage(error);
       }
     } finally {

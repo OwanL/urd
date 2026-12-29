@@ -242,7 +242,10 @@ normal Urd profile. Offline starts reuse the last verified copy for this platfor
 Missing executables are linked from a fresh, verified extraction
 without replacing files in a potentially running copy. Old copies are not deleted.
 If setup fails or was previously cancelled, retry with **Try again** in the sidebar
-or **Urd: Open**. The Windows and Linux handoffs use the running profile,
+or **Urd: Open**. If GitHub is unavailable and no complete cache exists, **Connect to
+running Urd…** lets the user select a trusted local copy. The extension runs that copy’s
+`Urd.Server --cli status` once for the default profile, without saving the path or starting
+a server. The Windows and Linux handoffs use the running profile,
 not a remembered manual folder. On macOS, use native Apple silicon VS Code and open the
 sidebar from the editor. Ordinary starts reuse a verified server or launch the managed
 copy with `--no-open` without registering a system command.

@@ -91,14 +91,14 @@ class StartLauncher {
     this.startupTimeoutMs = startupTimeoutMs;
   }
 
-  async validateRoot(root, { managed = false, missing } = {}) {
+  async validateRoot(root, { managed = false, statusOnly = false, missing } = {}) {
     const normalized = normalizeCopyRoot(root, this.platform);
     const windows = this.platform === 'win32';
     const paths = windows ? path.win32 : path.posix;
     const files = windows ? ['Start.exe'] : ['Start.sh', 'app/Urd.Server'];
-    if (managed && windows) files.push('app/Urd.Server.exe');
+    if (windows && (managed || statusOnly)) files.push('app/Urd.Server.exe');
     if (managed) files.push('app/agent-bin/urd');
-    const stat = managed ? this.fileSystem.lstat : this.fileSystem.stat;
+    const stat = managed || statusOnly ? this.fileSystem.lstat : this.fileSystem.stat;
     for (const file of files) {
       const executable = paths.join(normalized, file);
       const entry = await stat(executable).catch(error => {
@@ -146,6 +146,12 @@ class StartLauncher {
       if (verified) return verified;
     }
     throw new Error('Could not start Urd or verify a running profile. Run ./Start.sh in the selected folder to check the error.');
+  }
+
+  // A user-approved local copy may verify the normal profile, never start or upgrade it.
+  async running(root) {
+    const cwd = await this.validateRoot(root, { statusOnly: true });
+    return this.status({ cwd, env: launcherEnvironment(this.environment, true), shell: false });
   }
 
   async status(options) {

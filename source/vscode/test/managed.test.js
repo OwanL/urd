@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { activate } = require('../extension.js');
+const { ReleaseUnavailable } = require('../runtime/release.js');
 
 const origin = 'http://127.0.0.1:44321';
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
@@ -34,6 +35,7 @@ async function fixture(t) {
         onDidChangeWindowState: callback => { focusChanged = callback; },
         registerUriHandler: value => { handler = value; },
         showErrorMessage: async message => errors.push(message),
+        showOpenDialog: options.showOpenDialog,
       },
     };
     const context = {
@@ -124,7 +126,7 @@ test('progress updates in place, cancellation survives restart and explicit retr
   assert.match(html, /10%/);
   assert.match(html, /<progress[^>]*value="10"/);
   assert.doesNotMatch(html, /<iframe|command:/);
-  assert.deepEqual(app.webview.options.enableCommandUris, ['urd.open']);
+  assert.deepEqual(app.webview.options.enableCommandUris, ['urd.open', 'urd.connectRunning']);
   update({ phase: 'downloading', received: 6, total: 10 });
   assert.equal(app.webview.html, html);
   assert.deepEqual(app.messages, [60]);
@@ -224,6 +226,57 @@ test('a failed download is escaped, with one retry shared by duplicate commands'
   await Promise.all([app.commands.get('urd.open')(), app.commands.get('urd.open')()]);
   assert.equal(attempts, 2);
   assert.equal(launches.length, 1);
+});
+
+test('offline setup can verify a trusted copy once without starting or remembering it', async t => {
+  const { start, values } = await fixture(t);
+  let selected, checks = 0, dialogs = 0;
+  const app = start({
+    install: async () => { throw new ReleaseUnavailable('Cannot reach GitHub.'); },
+    showOpenDialog: async options => {
+      assert.match(options.title, /trusted.*Start.sh/);
+      assert.equal(options.openLabel, 'Run Urd Status');
+      dialogs++;
+      return selected;
+    },
+    launcher: { running: async folder => {
+      assert.equal(folder, '/my/urd');
+      return ++checks === 1 ? null : origin;
+    } },
+  });
+  await app.sidebar.operation;
+  app.resolve();
+  const connect = app.commands.get('urd.connectRunning');
+  const first = app.webview.html;
+  assert.match(first, /command:urd.connectRunning/);
+  assert.equal(dialogs, 0);
+  await connect();
+  assert.equal(app.webview.html, first);
+  selected = [{ scheme: 'vscode-remote', fsPath: '/my/urd' }];
+  await connect();
+  assert.match(app.webview.html, /Choose a local folder/);
+  assert.equal(checks, 0);
+  selected = [{ scheme: 'file', fsPath: '/my/urd' }];
+  await Promise.all([connect(), connect()]);
+  assert.match(app.webview.html, /Could not verify a running Urd/);
+  assert.doesNotMatch(app.webview.html, /<iframe/);
+  await connect();
+  assert.match(app.webview.html, new RegExp(origin));
+  assert.equal(app.sidebar.managedRoot, null);
+  assert.equal(values.get('urd.copyRoot'), '/not/managed');
+  await connect();
+  assert.equal(dialogs, 4);
+  assert.equal(checks, 2);
+});
+
+test('verification failures never trigger a local copy fallback', async t => {
+  const { start } = await fixture(t);
+  const app = start({ install: async () => { throw new Error('Invalid checksum'); } });
+  await app.sidebar.operation;
+  app.resolve();
+  await app.commands.get('urd.connectRunning')();
+  assert.match(app.webview.html, /Invalid checksum/);
+  assert.doesNotMatch(app.webview.html, /connectRunning/);
 });
 
 test('cold activation waits for a fresh desktop request, but never opens the file without its matching URI', {

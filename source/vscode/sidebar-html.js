@@ -101,10 +101,11 @@ function setupPage(content, nonce) {
   return webviewHtml(`<main class="setup"><span aria-hidden="true">${raven}</span>${content}</main>`, null, nonce);
 }
 
-function setupHtml(phase, percent, failure) {
+function setupHtml(phase, percent, failure, canConnect = false) {
   if (failure || phase === 'cancelled') {
     const message = failure ? `<p role="alert" class="error">${escapeHtml(failure)}</p>` : '<p>Installation cancelled.</p>';
-    return setupPage(`${message}<a href="command:urd.open">Try again</a>`);
+    const connect = canConnect ? '<a href="command:urd.connectRunning">Connect to running Urd…</a>' : '';
+    return setupPage(`${message}<a href="command:urd.open">Try again</a>${connect}`);
   }
   if (phase === 'handoff')
     return setupPage('<p>Waiting for VS Code to open Urd…</p><a href="command:urd.open">Start Urd now</a>');

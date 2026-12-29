@@ -132,6 +132,40 @@ test('managed Windows launch reuses a verified profile through its bundled CLI',
   assert.equal(starts, 0);
 });
 
+test('offline checks require a regular server executable, not just a Windows launcher', async () => {
+  const launcher = new StartLauncher({
+    platform: 'win32',
+    fileSystem: { ...fileSystem, lstat: async path => ({ isFile: () => path.endsWith('Start.exe') }) },
+    runCommand: () => assert.fail('Do not execute an unchecked server'),
+  });
+  await assert.rejects(launcher.running('C:\\Trusted Urd'), /does not contain app\/Urd\.Server\.exe/);
+});
+
+test('offline local checks only run status for the normal profile and reject unverified origins', async () => {
+  for (const platform of ['win32', 'darwin', 'linux']) {
+    const root = platform === 'win32' ? 'C:\\Trusted Urd' : '/Trusted Urd';
+    const file = platform === 'win32' ? 'C:\\Trusted Urd\\app\\Urd.Server.exe' : '/Trusted Urd/app/Urd.Server';
+    let stdout;
+    const launcher = new StartLauncher({
+      platform, fileSystem, environment: { URD_PROFILE_ROOT: '/other', URD_BUILD_OUTPUT_ROOT: '/other' },
+      spawnProcess: () => assert.fail('Never start a new server'),
+      runCommand: async (executable, args, options) => {
+        assert.equal(executable, file);
+        assert.deepEqual(args, ['--cli', 'status']);
+        assert.equal(options.shell, false);
+        assert.deepEqual(options.env, {});
+        if (!stdout) throw Object.assign(new Error('not running'), { code: 1 });
+        return { stdout };
+      },
+    });
+    assert.equal(await launcher.running(root), null);
+    stdout = 'https://example.com';
+    await assert.rejects(launcher.running(root), /invalid address/);
+    stdout = 'http://127.0.0.1:8765';
+    assert.equal(await launcher.running(root), stdout);
+  }
+});
+
 test('older launchers may exit while the detached server still holds their pipes', async () => {
   const child = new EventEmitter();
   child.stdout = new PassThrough();

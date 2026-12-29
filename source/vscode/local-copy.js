@@ -28,20 +28,11 @@ class LocalCopy extends Sidebar {
     this.choosing = true;
     try {
       await this.focus();
-      const selected = await this.vscode.window.showOpenDialog({
-        canSelectFolders: true,
-        canSelectFiles: false,
-        canSelectMany: false,
-        openLabel: 'Choose Urd Copy',
-        title: `Choose the local folder containing ${this.executable}`,
-      });
-      if (!selected || selected.length !== 1 || this.disposed) return;
+      const folder = await this.chooseFolder(this.executable, 'Choose Urd Copy');
+      if (!folder) return;
       if (this.pending)
         throw new Error('Urd is opening a copy. Try choosing again when it finishes.');
-      const uri = selected[0];
-      if (uri.scheme !== 'file' || uri.authority)
-        throw new Error(`Choose a local folder containing ${this.executable}.`);
-      const root = await this.launcher.validateRoot(uri.fsPath);
+      const root = await this.launcher.validateRoot(folder);
       if (this.pending)
         throw new Error('Urd is opening a copy. Try choosing again when it finishes.');
       if (this.root !== root) {

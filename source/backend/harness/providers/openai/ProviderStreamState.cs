@@ -33,7 +33,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   private string? responseId;
   private bool allowFailureTrailer;
   private bool toolFinish;
-  private string? reasoningField;
+  private string? replayReasoningField;
   private string? reasoningOpaque;
   private int contentBytes;
   private int completedBytes;
@@ -220,23 +220,24 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   }
 
   private void AcceptChatReasoning(JsonElement delta, ChatResponseUpdate update) {
-    string? alternate = ReadReasoning(delta, "reasoning");
+    // Validate every recognised alias, but consume only one fragment per update.
     string? standard = ReadReasoning(delta, "reasoning_content");
+    string? alternate = ReadReasoning(delta, "reasoning");
     string? copilot = connection.Route == ProviderRoute.GitHubCopilot ? ReadReasoning(delta, "reasoning_text") : null;
-    bool hasAlternate = !string.IsNullOrEmpty(alternate);
-    bool hasStandard = !string.IsNullOrEmpty(standard);
-    bool hasCopilot = !string.IsNullOrEmpty(copilot);
-    if (hasStandard && (hasAlternate || hasCopilot) || hasAlternate && hasCopilot)
-      throw Invalid("multiple reasoning fields in one update");
-    if (!hasAlternate && !hasStandard && !hasCopilot) return;
-    string field = hasAlternate ? "reasoning" : "reasoning_content";
-    if (hasCopilot) field = "reasoning_text";
-    if (reasoningField is not null && reasoningField != field) throw Invalid("reasoning field changed during stream");
-    reasoningField = field;
-    // MEAI already extracts reasoning_content; compatible aliases need explicit preservation.
-    if (!hasStandard) {
-      if (update.Contents.Any(content => content is TextReasoningContent)) throw Invalid("duplicate reasoning content");
-      update.Contents.Add(new TextReasoningContent(hasCopilot ? copilot : alternate));
+    // MEAI already adds reasoning_content, even when it is an empty placeholder.
+    if (!string.IsNullOrEmpty(standard)) {
+      replayReasoningField ??= "reasoning_content";
+      return;
+    }
+    if (standard == "" && update.Contents.FirstOrDefault(c => c is TextReasoningContent) is { } empty)
+      update.Contents.Remove(empty);
+
+    if (!string.IsNullOrEmpty(alternate)) {
+      replayReasoningField ??= connection.IsOpenCodeGo ? "reasoning_content" : "reasoning";
+      update.Contents.Add(new TextReasoningContent(alternate));
+    } else if (!string.IsNullOrEmpty(copilot)) {
+      replayReasoningField ??= "reasoning_text";
+      update.Contents.Add(new TextReasoningContent(copilot));
     }
   }
 
@@ -267,7 +268,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       var message = new ChatMessage(ChatRole.Assistant, text.ToString());
       if (reasoning.Length > 0) message.Contents.Add(new TextReasoningContent(reasoning.ToString()));
       foreach (var call in calls) message.Contents.Add(call);
-      response = LlmProviderContext.CaptureChat(scope, message, reasoningField ?? "reasoning_content", reasoningOpaque, chatReplay);
+      response = LlmProviderContext.CaptureChat(scope, message, replayReasoningField ?? "reasoning_content", reasoningOpaque, chatReplay);
     }
     var final = new ChatResponseUpdate(ChatRole.Assistant, calls.Cast<AIContent>().ToList()) {
       ResponseId = terminal.ResponseId,

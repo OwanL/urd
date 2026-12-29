@@ -389,6 +389,12 @@ factories and explicit strict-function schema settings on the plan namespace pat
 
 ### Reasoning and image support
 
+For Chat Completions, each stream update contributes at most one reasoning text fragment.
+Urd takes the first non-empty string from `reasoning_content`, `reasoning`, then (on Copilot)
+`reasoning_text`. The field may change between updates. Same-scope follow-ups send the combined
+text under the first field used, except OpenCode Go expects `reasoning_content` even when it
+streamed `reasoning`. Structured details and opaque signatures are handled separately.
+
 Protocol support for a reasoning effort does not establish support by a particular model.
 ChatGPT, OpenCode Go and Copilot catalogs advertise per-model `reasoningEfforts` in provider
 spelling. Urd intersects advertised levels with the selected transport's supported levels;
@@ -554,9 +560,11 @@ standalone endpoints. A historical account check covered token exchange, catalog
 and policies remain unqualified. Catalog visibility is not entitlement.
 
 An isolated OpenCode Go browser sign-in with client `urd` completed device approval and
-account binding, discovered 34 selectable chat models, read all three usage meters and
-received a successful revocation response on disconnect. No inference request was sent.
-Refresh rotation and inference with OAuth have synthetic coverage only.
+account binding, discovered 34 selectable chat models and read all three usage meters.
+A separate temporary OAuth grant verified `kimi-k3.2-flash` at High effort: a short answer,
+a streamed tool call and a successful follow-up after replaying the assistant turn with
+`reasoning_content` only. Both grants received successful revocation responses. Refresh
+rotation has synthetic coverage only.
 
 A separate OpenCode Go API-key check matched every chat ID and name in one authenticated catalog
 against the browser picker, read the subscription meters and completed a streamed tool call

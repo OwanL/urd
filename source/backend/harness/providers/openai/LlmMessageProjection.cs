@@ -8,11 +8,22 @@ namespace Urd.Core.Providers;
 // Prepares portable messages and adapts image and tool-result content for provider requests.
 internal static class LlmMessageProjection {
   internal static IReadOnlyList<ChatMessage> Prepare(IEnumerable<ChatMessage> messages, LlmProviderScope scope,
-      bool chatGptTools = false) {
+      ProviderConnection? connection = null) {
     LlmProviderContext.ValidateScope(scope);
+    bool chatGptTools = connection?.Route == ProviderRoute.ChatGpt;
+    bool openCodeGo = connection?.IsOpenCodeGo == true;
     ChatMessage[] prepared = messages.Select(message => {
-      if (message.RawRepresentation is LlmProviderResponse response)
-        return response.Scope == scope ? LlmProviderContext.Replay(response) : Export(message, scope.Api, chatGptTools);
+      if (message.RawRepresentation is LlmProviderResponse response) {
+        if (response.Scope != scope) return Export(message, scope.Api, chatGptTools);
+        ChatMessage replay = LlmProviderContext.Replay(response);
+        // Older Go histories retained the incoming alias. Change only the fresh native copy.
+        if (openCodeGo && replay.RawRepresentation is OpenAI.Chat.AssistantChatMessage assistant &&
+            assistant.Patch.TryGetValue("$.reasoning"u8, out string? text) && !string.IsNullOrEmpty(text)) {
+          assistant.Patch.Remove("$.reasoning"u8);
+          assistant.Patch.Set("$.reasoning_content"u8, text);
+        }
+        return replay;
+      }
 
       ValidatePortable(message);
       // Older histories can contain local calls without a saved provider response.

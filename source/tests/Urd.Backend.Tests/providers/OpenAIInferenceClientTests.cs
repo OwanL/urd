@@ -885,13 +885,83 @@ public sealed class OpenAIInferenceClientTests {
     await Rejected(wire, failure, State(LlmApi.OpenAIChatCompletions));
   }
 
-  private static async Task<List<ChatResponseUpdate>> ReadChat(string wire, ChatOptions options) {
+  private static async Task<List<ChatResponseUpdate>> ReadChat(string wire, ChatOptions options, ProviderState? state = null) {
     using var handler = new ScriptedOpenAIHandler(wire);
     using var http = new HttpClient(handler);
     List<ChatResponseUpdate> updates = [];
     await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
-        State(LlmApi.OpenAIChatCompletions), History(), options, default)) updates.Add(update);
+        state ?? State(LlmApi.OpenAIChatCompletions), History(), options, default)) updates.Add(update);
     return updates;
+  }
+
+  [Theory]
+  [InlineData("same", "same", "same")]
+  [InlineData("preferred", "ignored", "preferred")]
+  [InlineData("", "fallback", "fallback")]
+  [InlineData(null, "fallback", "fallback")]
+  [InlineData(" ", "ignored", " ")]
+  [InlineData("", "", null)]
+  public async Task ChatSelectsOneReasoningFragmentAlongsideVisibleText(string? standard, string? alias, string? expected) {
+    string wire = ChatChunk(new { reasoning_content = standard, reasoning = alias, content = "answer" }, "stop") + "data: [DONE]\n\n";
+    var updates = await ReadChat(wire, Options());
+    Assert.Equal("answer", string.Concat(updates.Select(update => update.Text)));
+    Assert.Equal(expected is null ? [] : new[] { expected },
+        updates.SelectMany(update => update.Contents).OfType<TextReasoningContent>().Select(part => part.Text));
+  }
+
+  [Theory]
+  [InlineData(AuthenticationMethod.None, "reasoning")]
+  [InlineData(AuthenticationMethod.ApiKey, "reasoning_content")]
+  [InlineData(AuthenticationMethod.OAuth, "reasoning_content")]
+  public async Task ChatReplaysMixedReasoningOnceAcrossToolCalls(AuthenticationMethod authentication, string replayField) {
+    var state = State(LlmApi.OpenAIChatCompletions);
+    if (authentication != AuthenticationMethod.None) {
+      var route = authentication == AuthenticationMethod.OAuth ? ProviderRoute.OpenCodeGo : ProviderRoute.Custom;
+      state = state with {
+        Connection = new(state.Connection.Id, "Go", route, state.Connection.Api, OpenCodeGoRequest.InferenceEndpoint, authentication),
+        Credentials = new("synthetic-key", "synthetic-token", null, null, null, [])
+      };
+    }
+    string wire = ChatChunk(new { reasoning = "Check" }) + ChatChunk(new { reasoning_content = " " }) +
+        ChatChunk(new { reasoning = "ignored", reasoning_content = "this" }) + ChatCalls();
+    var options = Options(tools: true);
+    var updates = await ReadChat(wire, options, state);
+    var response = Assert.IsType<LlmProviderResponse>(LlmProviderContext.GetResponse(updates[^1]));
+    using var stored = JsonDocument.Parse(response.Json);
+    AssertReasoning(stored.RootElement.GetProperty("message"));
+
+    // Earlier Go histories stored the incoming alias verbatim.
+    if (authentication == AuthenticationMethod.ApiKey)
+      response = response with { Json = response.Json.Replace("\"reasoning_content\"", "\"reasoning\"", StringComparison.Ordinal) };
+    ChatMessage assistant = LlmProviderContext.Restore(response);
+    var call = Assert.Single(assistant.Contents.OfType<FunctionCallContent>());
+    var result = new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, "success")]);
+    using var handler = new ScriptedOpenAIHandler(ChatStream());
+    using var http = new HttpClient(handler);
+    await new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+        state, [.. History(), assistant, result], options, default).LastAsync();
+    using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+    JsonElement messages = body.RootElement.GetProperty("messages");
+    AssertReasoning(messages[1]);
+    Assert.Equal(call.CallId, messages[2].GetProperty("tool_call_id").GetString());
+
+    void AssertReasoning(JsonElement message) {
+      var field = Assert.Single(message.EnumerateObject(), p => p.Name is "reasoning_content" or "reasoning" or "reasoning_text");
+      Assert.Equal(replayField, field.Name);
+      Assert.Equal("Check this", field.Value.GetString());
+    }
+  }
+
+  [Fact]
+  public async Task CopilotPicksOneTextAliasPerUpdateWithoutLosingTheSignature() {
+    string wire = ChatChunk(new { reasoning_content = "a", reasoning = "ignored", reasoning_text = "ignored" }) +
+        ChatChunk(new { reasoning = "b", reasoning_text = "ignored" }) +
+        ChatChunk(new { reasoning_text = "c", reasoning_opaque = "signature" }) + ChatCalls();
+    var updates = await ReadChat(wire, Options(tools: true), State(LlmApi.OpenAIChatCompletions, ProviderRoute.GitHubCopilot));
+    var response = Assert.IsType<LlmProviderResponse>(LlmProviderContext.GetResponse(updates[^1]));
+    var reasoning = Assert.Single(LlmProviderContext.Restore(response).Contents.OfType<TextReasoningContent>());
+    Assert.Equal("abc", reasoning.Text);
+    Assert.Equal("signature", reasoning.ProtectedData);
   }
 
   [Theory]
@@ -910,8 +980,9 @@ public sealed class OpenAIInferenceClientTests {
   [Theory]
   [InlineData("\"reasoning\":42")]
   [InlineData("\"reasoning_content\":42")]
-  [InlineData("\"reasoning\":\"other\",\"reasoning_content\":\"thought\"")]
-  public async Task InvalidOrAmbiguousReasoningCannotAuthorizeCalls(string replacement) =>
+  [InlineData("\"reasoning\":42,\"reasoning_content\":\"thought\"")]
+  [InlineData("\"reasoning\":\"thought\",\"reasoning_content\":42")]
+  public async Task MalformedReasoningCannotAuthorizeCalls(string replacement) =>
       await Rejected(ChatCalls(reasoning: true).Replace(
           "\"reasoning_content\":\"thought\"", replacement, StringComparison.Ordinal),
           ProviderFailure.InvalidProviderResponse, State(LlmApi.OpenAIChatCompletions), Options(tools: true));
@@ -968,7 +1039,8 @@ public sealed class OpenAIInferenceClientTests {
   [Fact]
   public async Task ChatMissingArgumentsIsNotAResponsesRejection() {
     List<ProviderDiagnostic> diagnostics = [];
-    await Rejected(ChatCalls(arguments: "["), ProviderFailure.InvalidProviderResponse,
+    string wire = ChatChunk(new { reasoning_content = "preferred", reasoning = "ignored" }) + ChatCalls(arguments: "[");
+    await Rejected(wire, ProviderFailure.InvalidProviderResponse,
         State(LlmApi.OpenAIChatCompletions), Options(tools: true), "missing function call arguments", diagnostics.Add);
     Assert.Null(Assert.Single(diagnostics).ArgumentRejection);
   }

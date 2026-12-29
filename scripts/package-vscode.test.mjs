@@ -73,7 +73,7 @@ async function inspectStage(stage, release, { readme = 'Marketplace readme', lic
   const manifest = JSON.parse(await readFile(path.join(stage, 'package.json'), 'utf8'));
   assert.equal(manifest.name, 'urd');
   assert.equal(manifest.publisher, 'urd');
-  assert.equal(manifest.version, '0.1.2');
+  assert.equal(manifest.version, '0.1.3');
   assert.equal(manifest.displayName, 'Urd');
   assert.equal(manifest.license, 'SEE LICENSE IN LICENSE');
   assert.equal(manifest.repository.url, 'https://github.com/OwanL/urd.git');

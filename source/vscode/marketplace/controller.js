@@ -12,7 +12,7 @@ const LAST_HANDOFF = 'urd.lastHandoff';
 
 class ManagedCopy extends Sidebar {
   constructor(options, release, { arch = process.arch, install = ensureInstalled, environment = process.env }) {
-    super(options, 'urd.cancelInstall');
+    super(options);
     this.environment = environment;
     const os = { win32: 'win', linux: 'linux', darwin: 'osx' }[this.platform];
     this.asset = release.assets[`${os}-${arch}`];

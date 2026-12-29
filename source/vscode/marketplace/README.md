@@ -4,7 +4,7 @@ Use Urd’s local AI workspace in the VS Code sidebar. Start a chat, delegate wo
 
 ## Getting started
 
-Install the extension in desktop VS Code. The sidebar opens once, downloads the matching Urd release from GitHub, verifies its SHA-256 checksum, and starts Urd locally. You can cancel the download or retry in the sidebar. Choose a provider and working directory in Urd’s normal setup. No separate Urd installation is required.
+Install the extension in desktop VS Code. The sidebar opens once, downloads the matching Urd release from GitHub, verifies its SHA-256 checksum, and starts Urd locally. If setup fails, select **Try again** in the sidebar. Choose a provider and working directory in Urd’s normal setup. No separate Urd installation is required.
 
 - **Platforms:** Native desktop VS Code on Windows x64, Linux x64 or macOS arm64 (Apple silicon). Use the Apple silicon build of VS Code, not the Intel build under Rosetta. Urd runs on the local desktop, not a remote workspace. Restricted Mode and virtual workspaces are not supported.
 - **Download:** approximately 166–222 MB depending on platform. Windows may also download Portable Git if Git Bash is unavailable. Preview runtimes are unsigned.
@@ -17,6 +17,8 @@ Select **Urd** in the Activity Bar or run **Urd: Open**. On later VS Code launch
 This is the full local Urd application, not a sandbox for agent commands. Agents can use your local files, shell and browser with your user permissions. Only use trusted workspaces. Urd does not automatically send your active editor or selection to a model. The provider you configure receives requests including chat content and relevant tool results. Browser sign-ins persist across chats.
 
 ## Existing users and updates
+
+If the sidebar still shows the old **U** icon after an upgrade, run **Developer: Reload Window** from the Command Palette to refresh it.
 
 On Linux and Windows, **Open in VS Code** in standalone Urd opens the running session in the sidebar. On macOS, open the sidebar from VS Code instead.
 

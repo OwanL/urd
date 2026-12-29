@@ -1,7 +1,11 @@
 'use strict';
 
 const { randomBytes } = require('node:crypto');
+const { readFileSync } = require('node:fs');
 const { parseLoopbackOrigin } = require('./launcher.js');
+
+// Inline the packaged mark without granting the webview file access.
+const raven = readFileSync(require.resolve('./icon.svg'), 'utf8');
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, character => ({
@@ -37,12 +41,33 @@ function webviewHtml(content, frameOrigin, nonce) {
   }
   code { display: block; overflow-wrap: anywhere; color: var(--vscode-descriptionForeground); }
   .error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
-  .setup { max-width: 360px; margin: 0 auto; padding: 32px 20px; }
-  .setup p { line-height: 1.5; }
-  .setup output { float: right; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
-  progress { display: block; width: 100%; height: 3px; margin: 0 0 12px; appearance: none; }
-  progress::-webkit-progress-bar { background: var(--vscode-widget-border, #8884); }
-  progress::-webkit-progress-value { background: var(--vscode-progressBar-background); }
+  .setup {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    grid-template-columns: 100%;
+    grid-template-rows: auto auto minmax(1.5em, auto);
+    gap: 12px;
+    min-height: 100%;
+    max-width: 360px;
+    margin: auto;
+    padding: 16px min(6%, 20px);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .setup svg { display: block; width: 24px; height: 24px; color: var(--vscode-descriptionForeground); }
+  .setup p, .setup a { margin: 0; line-height: 1.5; }
+  .meter { display: flex; align-items: center; gap: 9px; width: min(100%, 220px); }
+  .meter output {
+    min-width: calc(3ch + 1em);
+    text-align: left;
+    color: var(--vscode-descriptionForeground);
+    font-size: 0.92em;
+    font-variant-numeric: tabular-nums;
+  }
+  progress { flex: 1; min-width: 0; height: 4px; border: 0; appearance: none; }
+  progress::-webkit-progress-bar { background: #8884; }
+  progress::-webkit-progress-value { background: var(--vscode-charts-blue, var(--vscode-progressBar-background)); }
   iframe { display: block; width: 100%; height: 100%; border: 0; }
 </style>
 </head>
@@ -72,33 +97,42 @@ function embeddedHtml(origin) {
   return webviewHtml(iframe, verifiedOrigin);
 }
 
+function setupPage(content, nonce) {
+  return webviewHtml(`<main class="setup"><span aria-hidden="true">${raven}</span>${content}</main>`, null, nonce);
+}
+
 function setupHtml(phase, percent, failure) {
   if (failure || phase === 'cancelled') {
     const message = failure ? `<p role="alert" class="error">${escapeHtml(failure)}</p>` : '<p>Installation cancelled.</p>';
-    return webviewHtml(`<main class="setup">${message}<a href="command:urd.open">Try again</a></main>`);
+    return setupPage(`${message}<a href="command:urd.open">Try again</a>`);
   }
   if (phase === 'handoff')
-    return webviewHtml('<main class="setup"><p>Waiting for VS Code to open Urd…</p><a href="command:urd.open">Start Urd now</a></main>');
-  if (phase === 'starting' || phase === 'checking')
-    return webviewHtml(`<main class="setup"><p role="status">${phase === 'starting' ? 'Starting Urd…' : 'Opening Urd…'}</p></main>`);
+    return setupPage('<p>Waiting for VS Code to open Urd…</p><a href="command:urd.open">Start Urd now</a>');
 
-  const cancel = '<a href="command:urd.cancelInstall">Cancel</a>';
-  if (phase === 'waiting' || phase === 'extracting') {
-    const label = phase === 'waiting' ? 'Waiting for installation in another window…' : 'Installing Urd…';
-    return webviewHtml(`<main class="setup"><p role="status">${label}</p>${cancel}</main>`);
-  }
-  // Update the meter in place so a download never steals focus from Cancel. The
-  // embedded chat is a different document with no script permission or bridge.
+  const label = {
+    checking: 'Opening Urd…',
+    waiting: 'Waiting for installation in another window…',
+    downloading: 'Downloading Urd…',
+    extracting: 'Installing Urd…',
+    starting: 'Starting Urd…',
+  }[phase];
+  const status = `<p id="status" role="status">${label}</p>`;
+  if (phase !== 'downloading') return setupPage(status);
+
+  // Only the download page needs a script to update progress in place.
   const nonce = randomBytes(16).toString('hex');
-  const progress = `<progress aria-label="Download" max="100" value="${percent}"></progress>
+  return setupPage(`${status}
+<div class="meter">
+  <progress aria-labelledby="status" max="100" value="${percent}"></progress>
+  <output aria-hidden="true">${percent}%</output>
+</div>
 <script nonce="${nonce}">
   window.addEventListener('message', ({ data }) => {
     if (!Number.isInteger(data) || data < 0 || data > 100) return;
     document.querySelector('progress').value = data;
     document.querySelector('output').value = data + '%';
   });
-</script>`;
-  return webviewHtml(`<main class="setup"><p><output>${percent}%</output>Downloading Urd…</p>${progress}${cancel}</main>`, null, nonce);
+</script>`, nonce);
 }
 
 module.exports = { setupHtml, welcomeHtml, selectedHtml, pendingHtml, failureHtml, embeddedHtml };

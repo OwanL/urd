@@ -240,15 +240,15 @@ only the local platform's pinned archive. It checks the length and SHA-256 befor
 system `tar` and publishes the extracted directory by rename. The cache is under VS Code's
 extension global storage, keyed by digest, separate from the normal Urd profile. There is no
 independent runtime updater. Old copies are not deleted while they may still be running.
-Cancel stops installation across windows sharing that cache and suspends automatic setup
-until **Try again** or **Urd: Open**. The Windows and Linux handoffs use the running profile,
+If setup fails or was previously cancelled, retry with **Try again** in the sidebar
+or **Urd: Open**. The Windows and Linux handoffs use the running profile,
 not a remembered manual folder. On macOS, use native Apple silicon VS Code and open the
 sidebar from the editor. Ordinary starts reuse a verified server or launch the managed
 copy with `--no-open` without registering a system command.
 A newer runtime can upgrade the profile so older copies can no longer open it.
 
 Before publication qualify all three native desktops. Check first install in a running editor,
-progress and cancel/retry, interrupted extraction, simultaneous windows, offline reopen, a chat,
+progress and retry, interrupted extraction, simultaneous windows, offline reopen, a chat,
 editor exit and background restart, and handoff with and without an existing extension. Confirm
 one server, the expected origin and profile, no extra browser or PATH changes, and measure time
 to a usable screen. See also the [extension README](../../source/vscode/marketplace/README.md).

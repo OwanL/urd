@@ -11,7 +11,7 @@ class Sidebar {
     this.launcher = launcher;
     this.readHandoff = readHandoff;
     this.platform = platform;
-    this.action = action;
+    this.commandUris = action ? ['urd.open', action] : ['urd.open'];
     this.origin = null;
     this.view = null;
     this.disposed = false;
@@ -21,7 +21,7 @@ class Sidebar {
     this.view = view;
     view.webview.options = {
       enableScripts: true,
-      enableCommandUris: ['urd.open', this.action],
+      enableCommandUris: this.commandUris,
       localResourceRoots: [],
     };
     view.onDidDispose(() => {

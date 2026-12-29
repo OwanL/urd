@@ -9,7 +9,7 @@ import { archiveName, checksum, parseChecksums } from './release-files.mjs';
 import { releaseTargets } from './package-target.mjs';
 import { validateVersion } from './package.mjs';
 
-const extensionVersion = '0.1.2';
+const extensionVersion = '0.1.3';
 const repository = 'https://github.com/OwanL/urd';
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 const targets = [...releaseTargets].sort();

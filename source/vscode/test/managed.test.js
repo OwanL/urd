@@ -111,7 +111,7 @@ test('matching desktop assets only; no startup in Restricted Mode', async t => {
   assert.equal(installs.length, 2);
 });
 
-test('progress never replaces the Cancel link, cancellation survives restart and explicit retry works', async t => {
+test('progress updates in place, cancellation survives restart and explicit retry works', async t => {
   const { start, launches } = await fixture(t);
   let update;
   const app = start({ install: (_, asset, { report, signal }) => {
@@ -123,8 +123,9 @@ test('progress never replaces the Cancel link, cancellation survives restart and
   update({ phase: 'downloading', received: 1, total: 10 });
   const html = app.webview.html;
   assert.match(html, /10%/);
-  assert.match(html, /command:urd.cancelInstall/);
-  assert.doesNotMatch(html, /<iframe|chooseCopy/);
+  assert.match(html, /<progress[^>]*value="10"/);
+  assert.doesNotMatch(html, /<iframe|command:/);
+  assert.deepEqual(app.webview.options.enableCommandUris, ['urd.open']);
   update({ phase: 'downloading', received: 6, total: 10 });
   assert.equal(app.webview.html, html);
   assert.deepEqual(app.messages, [60]);
@@ -156,7 +157,7 @@ test('Cancel stops an active download and an already waiting window sharing the 
   first.resolve();
   second.resolve();
   assert.match(second.webview.html, /Waiting for installation in another window/);
-  assert.match(second.webview.html, /command:urd.cancelInstall/);
+  assert.doesNotMatch(second.webview.html, /command:/);
   await second.commands.get('urd.cancelInstall')();
   await t.waitFor(() => assert.ok(signals.every(signal => signal.aborted)));
   await Promise.all([first.sidebar.operation, second.sidebar.operation]);

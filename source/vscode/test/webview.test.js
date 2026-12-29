@@ -7,6 +7,7 @@ const {
   selectedHtml,
   pendingHtml,
   failureHtml,
+  setupHtml,
   embeddedHtml,
 } = require('../sidebar-html.js');
 
@@ -34,6 +35,21 @@ test('non-embedded states have no frame permission and expose keyboard commands'
   assert.match(pendingHtml('C:\\Urd'), /Opening Urd/);
   assert.match(failureHtml('C:\\Urd', 'failed'), /Retry Open Urd/);
   assert.match(failureHtml('C:\\Urd', 'failed'), /Change Urd Copy/);
+});
+
+test('automatic setup shows the raven and status without actions, scripts only for progress', () => {
+  for (const phase of ['checking', 'waiting', 'downloading', 'extracting', 'starting']) {
+    const html = setupHtml(phase, 42);
+    assert.match(html, /<svg /);
+    assert.match(html, /role="status"/);
+    assert.doesNotMatch(html, /<a |<button|Cancel|<iframe/);
+    if (phase === 'downloading') {
+      const nonce = html.match(/script-src 'nonce-([a-f0-9]+)'/)[1];
+      assert.ok(html.includes(`<script nonce="${nonce}">`));
+    } else {
+      assert.doesNotMatch(html, /<script|<progress/);
+    }
+  }
 });
 
 test('paths and errors cannot inject webview content', () => {

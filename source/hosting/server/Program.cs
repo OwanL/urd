@@ -97,17 +97,24 @@ internal static class Program {
     Directory.CreateDirectory(options.DataRoot);
     // Keep the file, not a stale PID. The OS releases exclusive ownership when this handle/process exits.
     // A portable start must not slip between a host's old and new children.
-    var portableLease = options.Portable ? ProfileLease.Acquire(Path.Combine(options.DataRoot, "urd-host.lock")) : null;
-    var directoryLock = ProfileLease.Acquire(Path.Combine(options.DataRoot, "urd.lock"));
+    FileStream? portableLease = null, directoryLock = null;
     bool standalone;
     string? hostState;
     try {
+      if (options.Portable)
+        portableLease = ProfileLease.Acquire(Path.Combine(options.DataRoot, "urd-host.lock"));
+      directoryLock = ProfileLease.Acquire(Path.Combine(options.DataRoot, "urd.lock"));
       hostState = !options.Portable && createBuildManagement is null ? BuildManagement.SupervisedStatePath() : null;
       standalone = StandaloneLaunch.Begin(options, hostState);
-    } catch {
-      await directoryLock.DisposeAsync();
+    } catch (Exception failure) {
+      if (directoryLock is not null)
+        await directoryLock.DisposeAsync();
       if (portableLease is not null)
         await portableLease.DisposeAsync();
+      if (options.Portable && directoryLock is null && failure is IOException error && ProfileLease.IsBusy(error)) {
+        await Console.Error.WriteLineAsync("This Urd profile is already in use. Use the running copy or stop it before starting another.");
+        return 1;
+      }
       throw;
     }
     var errorLog = new ServerErrorLog(options.DataRoot);

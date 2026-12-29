@@ -19,14 +19,19 @@ public sealed class ProfileLaunchTests {
     Assert.False(File.Exists(Path.Combine(root, "urd.sqlite")));
   }
 
-  [Fact]
-  public async Task DirectPortableStartCannotAcquireTheHostLease() {
+  [Theory]
+  [InlineData("urd-host.lock")]
+  [InlineData("urd.lock")]
+  public async Task PortableStartExplainsAnOccupiedProfile(string lease) {
     using var profile = new TemporaryDatabase("urd-portable-host-lock");
     string root = Path.GetDirectoryName(profile.Path)!;
-    using var host = ProfileLease.Acquire(Path.Combine(root, "urd-host.lock"));
-    var options = ServerOptions.Parse(["--portable", "--data-root", root, "--port", "0"]);
-    using var stopping = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-    await Assert.ThrowsAnyAsync<IOException>(() => Program.RunServerAsync(options, (_, _) => { }, stopping.Token));
+    using var owner = ProfileLease.Acquire(Path.Combine(root, lease));
+    await using var server = new ServerProcess(["--portable", "--data-root", root, "--port", "0"]);
+    Assert.Equal(1, await server.WaitForExitAsync());
+    string error = (await server.ReadErrorsAsync()).Trim();
+    Assert.Contains("profile is already in use", error, StringComparison.Ordinal);
+    Assert.DoesNotContain('\n', error);
+    Assert.False(File.Exists(Path.Combine(root, "urd.sqlite")));
   }
 
   [Fact]

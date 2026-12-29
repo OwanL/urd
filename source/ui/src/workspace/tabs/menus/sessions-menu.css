@@ -26,12 +26,12 @@
   grid-template-columns: minmax(0, 1fr) 44px;
   column-gap: 4px;
 }
-.sessions-menu.popover[role="menu"] button[role="menuitem"] {
+.sessions-menu.popover[role="menu"] .sessions-menu-row > button[role="menuitem"] {
   min-width: 0;
   padding: 7px 12px;
   line-height: 18px;
 }
-.sessions-menu.popover[role="menu"] button:has(.working-session-metrics) {
+.sessions-menu.popover[role="menu"] .sessions-menu-row > button:has(.working-session-metrics) {
   display: grid;
   grid-template-columns: subgrid;
   align-content: center;
@@ -105,7 +105,7 @@
 }
 
 .chat-switcher .sessions-menu.popover[role="menu"] {
-  --menu-item-height: 44px;
+  --menu-item-height: 50px;
   inset: calc(var(--visual-top, 0px) + var(--strip-height)) 0 auto;
   width: 100%;
   max-width: none;
@@ -115,4 +115,29 @@
   border-top: 1px solid var(--border-subtle);
   border-radius: 0;
   padding: 4px 6px max(6px, env(safe-area-inset-bottom));
+}
+
+.chat-switcher .sessions-menu-row {
+  height: 52px;
+  margin: 0;
+  padding: 0;
+}
+
+.chat-switcher .sessions-menu-status {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-switcher .sessions-menu-row button:has(.working-session-metrics) {
+  row-gap: 0;
+
+  :is(.sessions-menu-label, .sessions-menu-text) {
+    display: contents;
+  }
+
+  .sessions-menu-title {
+    grid-column: 1 / -1;
+  }
 }

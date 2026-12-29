@@ -1,4 +1,3 @@
-import type { RefObject } from "preact";
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { formatClockTime } from "../ClockTime.ts";
 import { Icon } from "../controls/Icon.tsx";
@@ -19,18 +18,16 @@ export function ProviderHealthWarning({
   focusFallback,
 }: {
   health: readonly ProviderHealth[];
-  focusFallback: RefObject<HTMLButtonElement | null>;
+  focusFallback(): void;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const id = useId();
   useLayoutEffect(() => {
     const button = anchor.current;
-    const fallback = focusFallback.current;
     return () => {
       const focused = document.activeElement;
-      if (focused === button || document.getElementById(id)?.contains(focused))
-        fallback?.focus({ preventScroll: true });
+      if (focused === button || document.getElementById(id)?.contains(focused)) focusFallback();
     };
   }, [focusFallback, id]);
 

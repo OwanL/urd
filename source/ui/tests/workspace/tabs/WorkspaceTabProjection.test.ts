@@ -71,6 +71,36 @@ void test("question tabs lead the unpinned strip without changing saved order", 
   );
 });
 
+void test("the sessions list puts work last without changing the strip or saved order", () => {
+  const open = Object.freeze(["pinned-work", "pinned", "running", "idle", "question", "active"]);
+  const result = projectWorkspaceTabs(
+    open,
+    "active",
+    new Set(["pinned-work", "pinned"]),
+    true,
+    {
+      statuses: {
+        "pinned-work": "compacting",
+        running: "running",
+        question: "waiting",
+        active: "waiting",
+      },
+      questionStatuses: { question: "pending" },
+    },
+    null,
+  );
+  assert.deepEqual(result.menuTabs, [
+    "pinned",
+    "question",
+    "idle",
+    "pinned-work",
+    "running",
+    "active",
+  ]);
+  assert.deepEqual(result.visibleTabs, ["pinned-work", "pinned", "question", "idle", "active"]);
+  assert.deepEqual(result.workingTabs, ["running", "active"]);
+});
+
 void test("unknown layout keeps all tabs in their original positions", () => {
   const open = ["ordinary", "question"];
   const projected = projectWorkspaceTabs(

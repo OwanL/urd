@@ -15,6 +15,7 @@ import { PinnedTabAvatar } from "./PinnedTabAvatar.tsx";
 import { SubagentMenu, useSubagentMenu } from "./menus/SubagentMenu.tsx";
 import { TabContextMenu } from "./menus/TabContextMenu.tsx";
 import { moveTab, tabGroup, type TabMoveAnchor } from "./TabOrder.ts";
+import type { CompactTabs } from "./useCompactTabs.ts";
 import { useTabCloseTally } from "./useTabCloseTally.ts";
 import { useTabDrag } from "./useTabDrag.ts";
 import { useTabMotion } from "./useTabMotion.ts";
@@ -34,7 +35,7 @@ export interface ChatTab {
 }
 
 export interface ChatTabsProps {
-  compact?: boolean;
+  compact?: CompactTabs | null;
   tabs: readonly ChatTab[];
   activeId: string | null;
   animateChanges?: boolean;
@@ -86,29 +87,11 @@ const noWorkingTabs: readonly { id: string; title: string; status?: string | und
 const arrangementGroup = (tab: ChatTab) => tabGroup(tab.pinned, !!tab.questionStatus);
 const tabButtonId = (id: string) => `tab-${id}`;
 
-export function ChatTabs({
-  compact = false,
-  tabs,
-  activeId,
-  animateChanges = true,
-  closingIds,
-  opening,
-  workingTabs = noWorkingTabs,
-  metricsStore,
-  unread,
-  emptyFocusTarget,
-  onOpen,
-  workingTabId,
-  onOpenWorkingTab,
-  canArrange,
-  onTogglePin,
-  onClose,
-  onSnooze,
-  onReorder,
-  modelOptions,
-  loadSubagents,
-  onOpenSubagent,
-}: ChatTabsProps) {
+// Requests and receipts survive a layout change. Focus, menus and gestures belong to one bar.
+export function ChatTabs(props: ChatTabsProps) {
+  const { compact, tabs, emptyFocusTarget, opening, onClose, animateChanges = true } = props;
+  const closeTally = useTabCloseTally(emptyFocusTarget);
+  const [announcement, setAnnouncement] = useState("");
   const openingSession = opening?.session;
   const sync = opening?.sync;
   const [, invalidateOpening] = useState(0);
@@ -126,10 +109,73 @@ export function ChatTabs({
     update();
     return unsubscribe;
   }, [sync, openingSession, openingFailed]);
+
+  async function closeTab(id: string) {
+    const closingTab = compact ? null : document.getElementById(tabButtonId(id));
+    const gesture = animateChanges ? closeTally.capture(closingTab) : null;
+    closingTab?.focus({ preventScroll: true });
+    if (compact && tabs.length === 1) {
+      compact.setOpen(false);
+      emptyFocusTarget.current?.focus({ preventScroll: true });
+    }
+    const receipt = await onClose(id);
+    if (receipt && gesture && closeTally.confirm(receipt, gesture))
+      setAnnouncement(`${receipt.count} closed today`);
+  }
+
+  return (
+    <>
+      <ChatTabBar
+        key={compact ? "menu" : "strip"}
+        {...props}
+        openingFailed={openingFailed}
+        onClose={(id) => void closeTab(id)}
+        compactSlot={closeTally.compactSlot}
+        announce={setAnnouncement}
+      />
+      <span class="tab-announcement" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </span>
+    </>
+  );
+}
+
+interface ChatTabBarProps extends Omit<ChatTabsProps, "onClose"> {
+  openingFailed: boolean;
+  onClose(id: string): void;
+  compactSlot(element: HTMLDivElement | null): void;
+  announce(text: string): void;
+}
+
+function ChatTabBar({
+  compact,
+  tabs,
+  activeId,
+  animateChanges = true,
+  closingIds,
+  opening,
+  openingFailed,
+  workingTabs = noWorkingTabs,
+  metricsStore,
+  unread,
+  emptyFocusTarget,
+  onOpen,
+  workingTabId,
+  onOpenWorkingTab,
+  canArrange,
+  onTogglePin,
+  onClose,
+  onSnooze,
+  onReorder,
+  modelOptions,
+  loadSubagents,
+  onOpenSubagent,
+  compactSlot,
+  announce,
+}: ChatTabBarProps) {
   const tabList = useRef<HTMLDivElement>(null);
   const workingSlot = useRef<HTMLDivElement>(null);
   const workingToggle = useRef<HTMLButtonElement>(null);
-  const closeTally = useTabCloseTally(emptyFocusTarget);
   const tabFocusRequest = useRef<string | null>(null);
   const attachedTab = tabs.find((tab) => tab.id === workingTabId);
   const backgroundWorkingTabs = workingTabs.filter(({ id }) => id !== attachedTab?.id);
@@ -140,13 +186,10 @@ export function ChatTabs({
     openingIndex >= 0 ? openingIndex : workingTabs.findIndex(({ id }) => id === attachedTab?.id);
   const nextIndex = cycleIndex + 1 < workingTabs.length ? cycleIndex + 1 : 0;
   const cycleTarget = nextIndex === cycleIndex ? undefined : workingTabs[nextIndex]?.id;
-  const stripTabs = attachedTab ? tabs.filter((tab) => tab !== attachedTab) : tabs;
-  const slots = compact ? stripTabs.filter(({ id }) => id === activeId) : stripTabs;
+  const slots = compact ? [] : attachedTab ? tabs.filter((tab) => tab !== attachedTab) : tabs;
   const stripIds = slots.map((tab) => tab.id);
   const renderedTabs = attachedTab ? [attachedTab, ...slots] : slots;
-  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [workingMenu, setWorkingMenu] = useState<WorkingSessionsMode>(null);
-  const [announcement, setAnnouncement] = useState("");
   const [context, setContext] = useState<{
     id: string;
     anchor: RefObject<HTMLElement | null>;
@@ -190,11 +233,6 @@ export function ChatTabs({
   useLayoutEffect(() => {
     if (!focusedTabId || document.activeElement !== document.body) return;
     if (closingIds?.has(focusedTabId)) {
-      // The compact tab mounts only once its transcript is ready.
-      if (compact && opening) {
-        tabFocusRequest.current = opening.tabId;
-        return;
-      }
       const next = opening && document.getElementById(tabButtonId(opening.tabId));
       (selectedTab() ?? next ?? emptyFocusTarget.current)?.focus({ preventScroll: true });
       return;
@@ -238,37 +276,23 @@ export function ChatTabs({
     enabled: animateChanges && !compact,
   });
   const menuTab = target && tabs.find((tab) => tab.id === target.rootId);
-  const menuUnavailable =
-    !!target && (!isBusySessionStatus(menuTab?.status) || (compact && target.rootId !== activeId));
-  const contextTab =
-    context && (!compact || context.id === activeId) && tabs.find((tab) => tab.id === context.id);
+  const menuUnavailable = !!target && !isBusySessionStatus(menuTab?.status);
+  const contextTab = context && tabs.find((tab) => tab.id === context.id);
+  const menusBlocked = dragging || !!workingMenu || compact?.open === false;
   useLayoutEffect(() => {
-    if (dragging || menuUnavailable || workingMenu || switcherOpen) closeMenu();
-  }, [dragging, menuUnavailable, workingMenu, switcherOpen, closeMenu]);
-  useLayoutEffect(() => {
-    if (!tabs.length) setSwitcherOpen(false);
-  }, [tabs.length]);
-  useLayoutEffect(() => {
-    if (context && (dragging || !contextTab || !context.anchor.current?.isConnected))
+    if (menusBlocked || menuUnavailable) closeMenu();
+    if (context && (menusBlocked || !contextTab || !context.anchor.current?.isConnected))
       setContext(null);
-  }, [context, contextTab, dragging]);
-
-  const longPress = useRef<number>(undefined);
-  function cancelLongPress() {
-    window.clearTimeout(longPress.current);
-  }
-  useLayoutEffect(() => cancelLongPress, [activeId]);
+  }, [menusBlocked, menuUnavailable, closeMenu, context, contextTab]);
 
   function openTabMenu(id: string, button: HTMLButtonElement) {
-    cancelLongPress();
     closeMenu();
-    setSwitcherOpen(false);
     setContext({ id, anchor: { current: button } });
   }
 
   function finishSnooze(anchor: RefObject<HTMLElement | null>) {
     setContext((current) => (current?.anchor === anchor ? null : current));
-    requestAnimationFrame(restoreTabFocus);
+    if (!compact) requestAnimationFrame(restoreTabFocus);
   }
 
   function openWorkingTab(id: string, focus: "tab" | "launcher") {
@@ -308,19 +332,7 @@ export function ChatTabs({
         strip.scrollLeft = right - strip.clientWidth;
     });
   }
-  async function closeTab(id: string, source: "tab" | "switcher" = "tab") {
-    const closingTab = source === "tab" ? document.getElementById(tabButtonId(id)) : null;
-    const gesture = animateChanges ? closeTally.capture(closingTab) : null;
-    if (source === "tab") {
-      setSwitcherOpen(false);
-      closingTab?.focus({ preventScroll: true });
-    } else if (tabs.length === 1) {
-      emptyFocusTarget.current?.focus({ preventScroll: true });
-    }
-    const receipt = await onClose(id);
-    if (receipt && gesture && closeTally.confirm(receipt, gesture))
-      setAnnouncement(`${receipt.count} closed today`);
-  }
+
   const activeTitle = tabs.find((tab) => tab.id === activeId)?.title;
   useLayoutEffect(() => {
     const strip = drag.strip.current;
@@ -343,9 +355,9 @@ export function ChatTabs({
   }, [activeId, activeTitle, attachedTab?.id, drag.strip]);
 
   function reorder(id: string, beforeId: string | null) {
-    const next = moveTab(stripTabs, id, beforeId);
+    const next = moveTab(slots, id, beforeId);
     const settle = motion.captureReorder(id);
-    if (next === stripTabs) {
+    if (next === slots) {
       // Let edge pressure release even if the user drops back in the starting slot.
       settle?.(stripIds);
       return;
@@ -363,7 +375,7 @@ export function ChatTabs({
           : null;
     if (anchor && onReorder(id, anchor)) {
       settle?.(next.map((tab) => tab.id));
-      setAnnouncement(`${moved.title}, position ${index + 1} of ${next.length}`);
+      announce(`${moved.title}, position ${index + 1} of ${next.length}`);
     } else settle?.(stripIds);
   }
 
@@ -424,7 +436,7 @@ export function ChatTabs({
       .filter(Boolean)
       .join(", ");
     const hoverAgents =
-      canShowAgents && !dragging && !context && !workingMenu && !switcherOpen
+      canShowAgents && !dragging && !context && !workingMenu
         ? (event: PointerEvent) => {
             const tab = (event.currentTarget as Element)
               .closest(".chat-tab")
@@ -445,34 +457,17 @@ export function ChatTabs({
         aria-busy={closing || openingHere}
         aria-controls="chat-view"
         aria-haspopup="menu"
-        aria-expanded={context?.id === id || (compact && !attached && switcherOpen)}
+        aria-expanded={context?.id === id}
         tabIndex={id === (activeId ?? tabs[0]?.id) ? 0 : -1}
         onPointerDown={(event) => {
           if (event.button === 0) closeMenu();
-          if (compact && event.pointerType === "touch") {
-            // Not all touch browsers dispatch contextmenu on a held button.
-            cancelLongPress();
-            if (!event.isPrimary) return;
-            const button = event.currentTarget;
-            longPress.current = window.setTimeout(() => {
-              if (button.isConnected) openTabMenu(id, button);
-            }, 500);
-          } else if (canArrange && !attached && !compact) {
+          if (canArrange && !attached) {
             motion.cancelMotion();
             drag.start(event, id);
           }
         }}
-        onPointerUp={compact ? cancelLongPress : undefined}
-        onPointerCancel={compact ? cancelLongPress : undefined}
         onDragStart={(event) => event.preventDefault()}
         onClick={() => {
-          // Releasing a long press can still synthesize a click on the tab.
-          if (compact && context?.id === id) return;
-          if (compact && !attached) {
-            setSwitcherOpen(!switcherOpen);
-            return;
-          }
-          setSwitcherOpen(false);
           if (attached && cycleTarget) {
             setWorkingMenu(null);
             openWorkingTab(cycleTarget, "tab");
@@ -583,7 +578,7 @@ export function ChatTabs({
                     : "Close unavailable"
               }
               placement="below"
-              onClick={() => void closeTab(id)}
+              onClick={() => onClose(id)}
             />
           </div>
         )}
@@ -613,12 +608,89 @@ export function ChatTabs({
     focusTab(id);
   }
 
+  const menus = (
+    <>
+      {context && contextTab && !dragging && (
+        <TabContextMenu
+          key={context.id}
+          anchor={context.anchor}
+          title={contextTab.title}
+          pinned={contextTab.pinned}
+          canPin={canArrange && !contextTab.closing}
+          togglePin={() => {
+            setContext(null);
+            if (onTogglePin(context.id))
+              announce(`${contextTab.title} ${contextTab.pinned ? "unpinned" : "pinned"}`);
+            if (compact) context.anchor.current?.focus({ preventScroll: true });
+            else focusTab(context.id);
+          }}
+          showAgents={
+            isBusySessionStatus(contextTab.status) && !!loadSubagents && !!onOpenSubagent
+              ? () => {
+                  const button = context.anchor.current;
+                  setContext(null);
+                  if (button instanceof HTMLButtonElement) subagents.open(context.id, button);
+                }
+              : undefined
+          }
+          canSnooze={contextTab.snoozeAvailable}
+          canClose={contextTab.closeAvailable}
+          close={() => {
+            setContext(null);
+            onClose(context.id);
+          }}
+          snooze={(until) => onSnooze(context.id, until)}
+          dismiss={() => setContext(null)}
+          onSnoozed={() => finishSnooze(context.anchor)}
+        />
+      )}
+      {target && menuTab && !menuUnavailable && !dragging && loadSubagents && onOpenSubagent && (
+        <SubagentMenu
+          key={target.rootId}
+          target={target}
+          title={menuTab.title}
+          pinned={menuTab.pinned}
+          modelOptions={modelOptions}
+          load={loadSubagents}
+          onOpen={(rootId, path) => {
+            compact?.setOpen(false);
+            onOpenSubagent(rootId, path);
+          }}
+          onStay={subagents.stay}
+          onLeave={subagents.leave}
+          onClose={closeMenu}
+        />
+      )}
+    </>
+  );
+  if (compact) {
+    return (
+      <div class="chat-tab-bar is-compact">
+        <ChatSwitcher
+          tabs={tabs}
+          activeId={activeId}
+          unread={unread}
+          metricsStore={metricsStore}
+          openingId={opening?.tabId}
+          openingFailed={openingFailed}
+          onOpen={onOpen}
+          onCloseChat={onClose}
+          {...compact}
+          onActions={openTabMenu}
+          actionsId={context?.id ?? target?.rootId}
+        >
+          {menus}
+        </ChatSwitcher>
+        <div ref={compactSlot} class="compact-tally" />
+      </div>
+    );
+  }
+
   const launcherVisible = workingTabs.length > 0;
   return (
     <div
-      class={`chat-tab-bar${compact ? " is-compact" : ""}${launcherVisible ? " has-working-sessions" : ""}${attachedTab ? " has-working-tab" : ""}`}
+      class={`chat-tab-bar${launcherVisible ? " has-working-sessions" : ""}${attachedTab ? " has-working-tab" : ""}`}
       data-animate={motion.animateChanges || undefined}
-      data-switcher-open={switcherOpen || undefined}
     >
       <div class="working-sessions-anchor">
         <WorkingSessionsMenu
@@ -629,7 +701,7 @@ export function ChatTabs({
           metricsStore={metricsStore}
           mode={workingMenu}
           setMode={setWorkingMenu}
-          canHover={!dragging && !context && !switcherOpen}
+          canHover={!dragging && !context}
           {...(cycleTarget && { onCycle: () => openWorkingTab(cycleTarget, "launcher") })}
           onOpen={(id) => openWorkingTab(id, "tab")}
           focusFallback={restoreTabFocus}
@@ -657,79 +729,15 @@ export function ChatTabs({
         <div class="chat-tabs-frame">
           <div
             class="chat-tabs"
-            ref={compact ? null : drag.strip}
+            ref={drag.strip}
             onScroll={(event) => updateTabStripEdges(event.currentTarget)}
             onWheel={dragging ? undefined : scrollTabs}
           >
             {slots.map((tab) => renderTab(tab))}
           </div>
         </div>
-        {compact && tabs.length > 0 && (
-          <ChatSwitcher
-            tabs={tabs}
-            activeId={activeId}
-            unread={unread}
-            metricsStore={metricsStore}
-            openingId={opening?.tabId}
-            openingFailed={openingFailed}
-            onOpen={onOpen}
-            onCloseChat={(id) => void closeTab(id, "switcher")}
-            anchor={tabList}
-            open={switcherOpen}
-            setOpen={setSwitcherOpen}
-          />
-        )}
-        {context && contextTab && !dragging && (
-          <TabContextMenu
-            key={context.id}
-            anchor={context.anchor}
-            title={contextTab.title}
-            pinned={contextTab.pinned}
-            canPin={canArrange && !contextTab.closing}
-            togglePin={() => {
-              setContext(null);
-              if (onTogglePin(context.id))
-                setAnnouncement(`${contextTab.title} ${contextTab.pinned ? "unpinned" : "pinned"}`);
-              focusTab(context.id);
-            }}
-            showAgents={
-              isBusySessionStatus(contextTab.status) && !!loadSubagents && !!onOpenSubagent
-                ? () => {
-                    const button = context.anchor.current;
-                    setContext(null);
-                    if (button instanceof HTMLButtonElement) subagents.open(context.id, button);
-                  }
-                : undefined
-            }
-            canSnooze={contextTab.snoozeAvailable}
-            canClose={contextTab.closeAvailable}
-            close={() => {
-              setContext(null);
-              void closeTab(context.id);
-            }}
-            snooze={(until) => onSnooze(context.id, until)}
-            dismiss={() => setContext(null)}
-            onSnoozed={() => finishSnooze(context.anchor)}
-          />
-        )}
-        {target && menuTab && !menuUnavailable && !dragging && loadSubagents && onOpenSubagent && (
-          <SubagentMenu
-            key={target.rootId}
-            target={target}
-            title={menuTab.title}
-            pinned={menuTab.pinned}
-            modelOptions={modelOptions}
-            load={loadSubagents}
-            onOpen={onOpenSubagent}
-            onStay={subagents.stay}
-            onLeave={subagents.leave}
-            onClose={closeMenu}
-          />
-        )}
+        {menus}
       </div>
-      <span class="tab-announcement" aria-live="polite" aria-atomic="true">
-        {announcement}
-      </span>
     </div>
   );
 }

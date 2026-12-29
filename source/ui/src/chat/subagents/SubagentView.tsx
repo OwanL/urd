@@ -20,6 +20,7 @@ interface SubagentViewProps {
   rootTitle: string;
   onNavigate: (path: readonly SubagentLink[], source?: "breadcrumb") => void;
   sync: TranscriptSync;
+  tabbed?: boolean;
   active?: boolean;
   staging?: boolean;
   onTranscriptReady?(session: string): void;
@@ -37,6 +38,7 @@ export function SubagentView({
   rootTitle,
   onNavigate,
   sync,
+  tabbed = true,
   active = true,
   staging = false,
   onTranscriptReady,
@@ -105,8 +107,9 @@ export function SubagentView({
       id={active ? "chat-view" : undefined}
       class={staging ? "subagent-view transcript-chat-candidate" : "subagent-view"}
       inert={staging}
-      role="tabpanel"
-      aria-labelledby={`tab-${rootId}`}
+      role={tabbed ? "tabpanel" : "region"}
+      aria-label={tabbed ? undefined : current?.snapshot.title || child?.title || rootTitle}
+      aria-labelledby={tabbed ? `tab-${rootId}` : undefined}
     >
       <nav class="subagent-breadcrumb" aria-label="Conversation path">
         <button type="button" onClick={() => onNavigate([], "breadcrumb")}>

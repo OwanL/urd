@@ -20,17 +20,20 @@ export function projectWorkspaceTabs(
 
   const groups: Record<TabGroup, string[]> = { pinned: [], waiting: [], regular: [] };
   const working = new Set<string>();
+  const busy = new Set<string>();
   for (const id of openTabs) {
     const group = tabGroup(pinnedTabs.has(id), !!questionStatuses[id]);
     groups[group].push(id);
-    if (id !== exposedTabId && group === "regular" && isBusySessionStatus(statuses[id]))
-      working.add(id);
+    if (questionStatuses[id] || !isBusySessionStatus(statuses[id])) continue;
+    busy.add(id);
+    if (id !== exposedTabId && group === "regular") working.add(id);
   }
-  // The all-chats menu includes background work; the strip and close fallback never do.
-  const menuTabs = [...groups.pinned, ...groups.waiting, ...groups.regular];
+  const ordered = [...groups.pinned, ...groups.waiting, ...groups.regular];
   const visibleTabs = working.size
-    ? menuTabs.filter((id) => id === activeId || !working.has(id))
-    : menuTabs;
+    ? ordered.filter((id) => id === activeId || !working.has(id))
+    : ordered;
+  // Unlike the strip, the phone list keeps even pinned and selected work at the bottom.
+  const menuTabs = busy.size ? [...ordered.filter((id) => !busy.has(id)), ...busy] : ordered;
   const workingTabId = activeId && working.has(activeId) ? activeId : null;
   return { visibleTabs, menuTabs, workingTabs: [...working], workingTabId };
 }

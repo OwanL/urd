@@ -1,18 +1,20 @@
-import type { RefObject } from "preact";
+import type { ComponentChildren } from "preact";
 import { useId, useLayoutEffect, useRef } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
-import { Tooltip } from "../../controls/Tooltip.tsx";
+import { IconButton } from "../../controls/IconButton.tsx";
 import { isBusySessionStatus, sessionStatusLabels } from "../../sessions/SessionStatus.ts";
 import type { ChatTab, ChatTabsProps } from "./ChatTabs.tsx";
 import { SessionsMenu } from "./menus/SessionsMenu.tsx";
+import type { CompactTabs } from "./useCompactTabs.ts";
 
-interface ChatSwitcherProps extends Pick<ChatTabsProps, "tabs" | "activeId" | "unread" | "onOpen"> {
+interface ChatSwitcherProps
+  extends CompactTabs, Pick<ChatTabsProps, "tabs" | "activeId" | "unread" | "onOpen"> {
   metricsStore: ChatTabsProps["metricsStore"];
   openingId: string | undefined;
   openingFailed: boolean;
-  anchor: RefObject<HTMLDivElement | null>;
-  open: boolean;
-  setOpen(open: boolean): void;
+  children: ComponentChildren;
+  actionsId: string | undefined;
+  onActions(id: string, button: HTMLButtonElement): void;
   onCloseChat(id: string): void;
 }
 
@@ -24,6 +26,8 @@ function chatStatus(tab: ChatTab, unread: ReadonlySet<string>) {
 }
 
 export function ChatSwitcher({
+  header,
+  title,
   tabs,
   activeId,
   unread,
@@ -32,12 +36,15 @@ export function ChatSwitcher({
   openingFailed,
   onOpen,
   onCloseChat,
-  anchor,
+  children,
+  actionsId,
+  onActions,
   open,
   setOpen,
 }: ChatSwitcherProps) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const current = useRef<HTMLButtonElement>(null);
+  const first = useRef<HTMLButtonElement>(null);
+  const rows = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const backgroundQuestion = tabs.some(
     (tab) => tab.id !== activeId && tab.questionStatus === "pending",
@@ -50,76 +57,88 @@ export function ChatSwitcher({
     .filter(Boolean)
     .join(", ");
 
+  // A remote close, snooze or status change can remove a focused row or its actions.
+  // Keep the keyboard near that row rather than jumping back to the start of the list.
+  const focusedRow = rows.current
+    ?.querySelector(':focus, [aria-expanded="true"]')
+    ?.closest(".sessions-menu-row");
+  const adjacent = focusedRow?.nextElementSibling ?? focusedRow?.previousElementSibling;
   useLayoutEffect(() => {
-    if (open) current.current?.scrollIntoView({ block: "nearest" });
-  }, [open]);
-  useLayoutEffect(() => {
-    // Another client can close the focused chat while the list is open.
-    if (open && document.activeElement === document.body) {
-      setOpen(false);
-      trigger.current?.focus({ preventScroll: true });
-    }
-  }, [open, tabs, setOpen]);
+    if (!open || document.activeElement !== document.body) return;
+    const row = focusedRow?.isConnected ? focusedRow : adjacent;
+    const item = row?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+    (item ?? first.current ?? trigger.current)?.focus({ preventScroll: true });
+  });
 
   return (
-    <div class="chat-switcher">
-      <Tooltip content={open ? "Back to conversation" : "Open chats"} placement="below">
-        <button
-          type="button"
-          class="icon-button chat-switcher-toggle"
-          ref={trigger}
-          aria-label={open ? undefined : "Open chats"}
-          aria-description={open ? "Back to conversation" : description || undefined}
+    <>
+      <div class="chat-switcher">
+        <IconButton
+          class="chat-switcher-toggle"
+          buttonRef={trigger}
+          icon={open ? "arrow-left" : "menu"}
+          label={open ? "Back to conversation" : "Open sessions"}
+          placement="below"
+          aria-description={open ? undefined : description || undefined}
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
           aria-busy={!!openingId && !openingFailed}
           onClick={() => setOpen(!open)}
-        >
-          <Icon name="chevron" />
-          {open && "Chats"}
-        </button>
-      </Tooltip>
-      {!open && (backgroundQuestion || unread.size > 0) ? (
-        <span class="chat-switcher-badge" aria-hidden="true">
-          {backgroundQuestion ? <span class="tab-question-marker">?</span> : <Icon name="check" />}
-        </span>
-      ) : null}
-      {open && (
-        <SessionsMenu
-          id={menuId}
-          anchor={anchor}
-          focusAnchor={trigger}
-          label="Open chats"
-          placement="css"
-          initialFocus={current}
-          activeId={activeId}
-          metricsStore={metricsStore}
-          tabs={tabs.map((tab) => ({
-            id: tab.id,
-            title: tab.title,
-            close: tab.closeAvailable ? () => onCloseChat(tab.id) : undefined,
-            pinned: tab.pinned,
-            statusLabel:
-              tab.id === openingId
-                ? openingFailed
-                  ? "Could not open"
-                  : "Opening…"
-                : chatStatus(tab, unread),
-            showMetrics:
-              tab.id !== activeId &&
-              !tab.pinned &&
-              !tab.questionStatus &&
-              isBusySessionStatus(tab.status),
-          }))}
-          onClose={() => setOpen(false)}
-          onOpen={(id) => {
-            setOpen(false);
-            trigger.current?.focus({ preventScroll: true });
-            onOpen(id);
-          }}
         />
-      )}
-    </div>
+        {!open && (backgroundQuestion || unread.size > 0) ? (
+          <span class="chat-switcher-badge" aria-hidden="true">
+            {backgroundQuestion ? (
+              <span class="tab-question-marker">?</span>
+            ) : (
+              <Icon name="check" />
+            )}
+          </span>
+        ) : null}
+        {/* The list shares its header with Settings and Snoozed. A press there must not
+            dismiss the list and remove the action before the click reaches it. */}
+        {open && (
+          <SessionsMenu
+            id={menuId}
+            anchor={header}
+            focusAnchor={trigger}
+            label="Open sessions"
+            placement="css"
+            initialFocus={first}
+            rows={rows}
+            actionsId={actionsId}
+            onActions={onActions}
+            activeId={activeId}
+            metricsStore={metricsStore}
+            tabs={tabs.map((tab) => ({
+              id: tab.id,
+              title: tab.title,
+              close: tab.closeAvailable ? () => onCloseChat(tab.id) : undefined,
+              pinned: tab.pinned,
+              statusLabel:
+                tab.id === openingId
+                  ? openingFailed
+                    ? "Could not open"
+                    : "Opening…"
+                  : chatStatus(tab, unread),
+              showMetrics:
+                tab.id !== activeId &&
+                !tab.pinned &&
+                !tab.questionStatus &&
+                isBusySessionStatus(tab.status),
+            }))}
+            onClose={() => setOpen(false)}
+            onOpen={(id) => {
+              setOpen(false);
+              trigger.current?.focus({ preventScroll: true });
+              onOpen(id);
+            }}
+          >
+            {children}
+          </SessionsMenu>
+        )}
+      </div>
+      <h1 class="chat-switcher-title">{open ? "Sessions" : title}</h1>
+    </>
   );
 }

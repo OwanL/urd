@@ -93,7 +93,7 @@ void describe("Chat tabs", { concurrency: 3 }, () => {
     const first = page.getByRole("tab", { name: "First chat" });
     const second = page.getByRole("tab", { name: "Second chat" });
     const draft = page.getByRole("textbox", { name: "Message" });
-    const announcement = page.locator('.chat-tab-bar > [aria-live="polite"][aria-atomic="true"]');
+    const announcement = page.locator('.tab-announcement[aria-live="polite"][aria-atomic="true"]');
     const settle = (status: 204 | 409, count?: number, id?: string) =>
       page.evaluate(
         ({ status, count, id }) => window.optimisticClose.settleClose(status, count, id),
@@ -146,10 +146,15 @@ void describe("Chat tabs", { concurrency: 3 }, () => {
     await second.and(page.locator('[aria-selected="true"]')).waitFor();
     await page.getByRole("button", { name: "Close Second chat" }).click();
     await page.waitForFunction(() => window.optimisticClose.closePending === 2);
+    // Receipts belong to the current header, even if the strip that issued them is gone.
+    const liveRegion = await announcement.elementHandle();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Open sessions" }).waitFor();
+    assert.ok(await liveRegion.evaluate((region) => region.isConnected));
     await settle(204, 7, secondId);
-    await page.waitForFunction(
-      () => document.querySelector(".tab-announcement")?.textContent === "7 closed today",
-    );
+    await page.locator(".tally-chip").waitFor();
+    assert.equal(await page.locator(".compact-tally .tally-number").count(), 1);
+    assert.equal(await announcement.textContent(), "7 closed today");
     await settle(204, 6, firstId);
     await page.waitForFunction(
       (id) => !sessionStorage.getItem("urd.workspace.v1")?.includes(id),

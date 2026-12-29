@@ -163,8 +163,17 @@ export function Workspace({
     void preferences.refresh();
     setSettingsOpen(true);
   };
-  const settingsAnchor = useRef<HTMLButtonElement>(null);
+  const settingsButton = useRef<HTMLButtonElement>(null);
   const newChatButton = useRef<HTMLButtonElement>(null);
+  // Keep the popover mounted and focused when switching layouts replaces its anchor.
+  const [settingsAnchor] = useState(() => ({
+    get current() {
+      return settingsButton.current ?? newChatButton.current;
+    },
+  }));
+  const focusSettings = useCallback(() => {
+    settingsAnchor.current?.focus({ preventScroll: true });
+  }, [settingsAnchor]);
   const { lastSelection, chats } = workspace.state;
   const layout = tabView?.layout ?? null;
   const orderedTabs = useMemo(
@@ -439,24 +448,49 @@ export function Workspace({
     (events.connected ? events.error : null);
 
   const viewport = useWorkspaceViewport();
-  const compact = useCompactTabs(viewport);
-  // Switching layouts replaces the keyed tab bar, including any focused menu.
-  const focusedBar = document.activeElement?.closest(".chat-tab-bar");
+  const visibleTitle = shownActiveId ? (chats[shownActiveId]?.title ?? "Chat") : "";
+  const compact = useCompactTabs(showingNewChat ? "New chat" : visibleTitle);
+  // A layout change can remove the focused tab or one of the Sessions tools.
+  const focused = document.activeElement;
+  const hadNavigationFocus = focused?.closest(".chat-tab-bar, .workspace-actions");
   useLayoutEffect(() => {
-    if (!focusedBar || focusedBar.isConnected || document.activeElement !== document.body) return;
+    if (!hadNavigationFocus || focused?.isConnected || document.activeElement !== document.body)
+      return;
     const selected = viewport.current?.querySelector<HTMLButtonElement>(
-      '.chat-tab-bar [role="tab"][aria-selected="true"]',
+      '.chat-switcher-toggle, .chat-tab-bar [role="tab"][aria-selected="true"]',
     );
     (selected ?? newChatButton.current)?.focus({ preventScroll: true });
   });
+  const showTools = !compact || compact.open;
+  const newChatAction = (
+    <IconButton
+      buttonRef={newChatButton}
+      icon="plus"
+      class="new-chat"
+      label="New chat"
+      placement="below"
+      disabled={!setupComplete}
+      onClick={() => {
+        compact?.setOpen(false);
+        navigation.openNewChat();
+        setInspection(null);
+        if (showingNewChat) newChat.input.current?.focus({ preventScroll: true });
+        else if (access.read().activeId === null) newChatFocusRequested.current = true;
+      }}
+    />
+  );
   const providerWarning = providerWarningVisible(providerHealth) && (
-    <ProviderHealthWarning health={providerHealth} focusFallback={settingsAnchor} />
+    <ProviderHealthWarning health={providerHealth} focusFallback={focusSettings} />
   );
   const view = (
     <main ref={viewport} class="workspace">
-      <header class="top-strip" data-awaiting-titles={awaitingTitles || undefined}>
+      <header
+        ref={compact?.header ?? null}
+        class="top-strip"
+        data-compact={compact ? (compact.open ? "sessions" : "conversation") : undefined}
+        data-awaiting-titles={awaitingTitles || undefined}
+      >
         <ChatTabs
-          key={compact ? "menu" : "strip"}
           compact={compact}
           tabs={(compact ? menuTabs : visibleTabs).map((id) => ({
             id,
@@ -477,7 +511,9 @@ export function Workspace({
             closing: commandState.closing.has(id),
           }))}
           closingIds={commandState.closing}
-          workingTabs={workingTabs.map((id) => ({ id, title: chats[id]?.title ?? "Chat" }))}
+          workingTabs={
+            compact ? [] : workingTabs.map((id) => ({ id, title: chats[id]?.title ?? "Chat" }))
+          }
           metricsStore={events.metricsStore}
           activeId={shownActiveId}
           animateChanges={animateTabs}
@@ -491,7 +527,7 @@ export function Workspace({
           }
           unread={events.unread}
           onOpen={openTab}
-          workingTabId={workingTabId}
+          workingTabId={compact ? null : workingTabId}
           onOpenWorkingTab={openTab}
           modelOptions={models.options}
           loadSubagents={loadSubagents}
@@ -509,59 +545,52 @@ export function Workspace({
           }
           emptyFocusTarget={newChatButton}
         />
-        {!compact && providerWarning}
-        <IconButton
-          buttonRef={newChatButton}
-          icon="plus"
-          class="new-chat"
-          label="New chat"
-          placement="below"
-          disabled={!setupComplete}
-          onClick={() => {
-            navigation.openNewChat();
-            setInspection(null);
-            if (showingNewChat) newChat.input.current?.focus({ preventScroll: true });
-            else if (access.read().activeId === null) newChatFocusRequested.current = true;
-          }}
-        />
-        {compact && providerWarning}
-        <IconButton
-          buttonRef={settingsAnchor}
-          icon="settings"
-          label="Settings"
-          placement="below"
-          aria-haspopup="dialog"
-          aria-expanded={settingsOpen}
-          onClick={() => {
-            if (settingsOpen) setSettingsOpen(false);
-            else openSettings();
-          }}
-        />
-        <SnoozedChatsButton
-          enabled={setupComplete}
-          connected={connected}
-          ready={snoozed.ready}
-          chats={snoozed.chats}
-          title={(chat) => chat.title ?? chats[chat.sessionId]?.title ?? "Chat"}
-          error={snoozed.error}
-          restore={(chat) => snoozed.change(chat.sessionId, { expectedUntil: chat.until })}
-          retry={requestSnoozeRefresh}
+        {providerWarning}
+        <div class="workspace-actions">
+          {!compact && newChatAction}
+          {showTools && (
+            <>
+              <IconButton
+                buttonRef={settingsButton}
+                icon="settings"
+                label="Settings"
+                placement="below"
+                aria-haspopup="dialog"
+                aria-expanded={settingsOpen}
+                onClick={() => {
+                  if (settingsOpen) setSettingsOpen(false);
+                  else openSettings();
+                }}
+              />
+              <SnoozedChatsButton
+                enabled={setupComplete}
+                connected={connected}
+                ready={snoozed.ready}
+                chats={snoozed.chats}
+                title={(chat) => chat.title ?? chats[chat.sessionId]?.title ?? "Chat"}
+                error={snoozed.error}
+                restore={(chat) => snoozed.change(chat.sessionId, { expectedUntil: chat.until })}
+                retry={requestSnoozeRefresh}
+              />
+            </>
+          )}
+          {compact && newChatAction}
+        </div>
+        <Settings
+          open={settingsOpen}
+          anchor={settingsAnchor}
+          client={providers}
+          preferences={preferences}
+          builds={builds}
+          tab={settingsTab}
+          onTabChange={setSettingsTab}
+          onClose={() => setSettingsOpen(false)}
+          onChanged={models.providersChanged}
+          onProviderReady={models.providerReady}
+          profileConfigurationRevision={profileConfigurationRevision}
         />
       </header>
       <BuildBanner builds={builds} onManage={() => openSettings("builds")} />
-      <Settings
-        open={settingsOpen}
-        anchor={settingsAnchor}
-        client={providers}
-        preferences={preferences}
-        builds={builds}
-        tab={settingsTab}
-        onTabChange={setSettingsTab}
-        onClose={() => setSettingsOpen(false)}
-        onChanged={models.providersChanged}
-        onProviderReady={models.providerReady}
-        profileConfigurationRevision={profileConfigurationRevision}
-      />
       {error && (
         <div class="workspace-error" role="alert">
           {error}
@@ -686,6 +715,7 @@ export function Workspace({
                 key={id}
                 client={sessions}
                 path={child.path}
+                tabbed={!compact}
                 rootId={child.rootId}
                 rootTitle={chats[child.rootId]?.title || "Chat"}
                 connected={connected}
@@ -709,6 +739,7 @@ export function Workspace({
                 client={sessions}
                 providerClient={providers}
                 sessionId={id}
+                tabbed={!compact}
                 workspace={workspace}
                 defaultSelection={defaultSelection}
                 active={id === shownActiveId && !inspected}

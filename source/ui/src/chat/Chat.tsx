@@ -66,6 +66,7 @@ interface ChatProps {
   client: SessionClient;
   providerClient: ProviderClient;
   sessionId: string;
+  tabbed?: boolean;
   active?: boolean;
   focusOnOpen: boolean;
   onComposerMount?(id: string, input: HTMLTextAreaElement | null): void;
@@ -104,6 +105,7 @@ export function Chat({
   client,
   providerClient,
   sessionId,
+  tabbed = true,
   active = true,
   focusOnOpen,
   onComposerMount,
@@ -877,8 +879,9 @@ export function Chat({
         (active && !live.ready && !live.error && !live.projection) || undefined
       }
       class={staging ? "chat-view transcript-chat-candidate" : "chat-view"}
-      role="tabpanel"
-      aria-labelledby={`tab-${sessionId}`}
+      role={tabbed ? "tabpanel" : "region"}
+      aria-label={tabbed ? undefined : chat.title}
+      aria-labelledby={tabbed ? `tab-${sessionId}` : undefined}
     >
       <BrowserViewer
         sessionId={sessionId}

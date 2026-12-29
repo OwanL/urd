@@ -113,7 +113,7 @@ export function Settings({
       initialFocus={{
         get current() {
           const field = tab === "general" ? workingDirectoryButton.current : null;
-          return field ?? tabButtons.current[tab] ?? null;
+          return field && !field.disabled ? field : (tabButtons.current[tab] ?? null);
         },
       }}
       onClose={close}

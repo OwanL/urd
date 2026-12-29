@@ -1,4 +1,5 @@
-import type { RefObject } from "preact";
+import type { ComponentChildren, RefObject } from "preact";
+import { useLayoutEffect, useRef } from "preact/hooks";
 import { Icon } from "../../../controls/Icon.tsx";
 import { IconButton } from "../../../controls/IconButton.tsx";
 import { Popover, type PopoverProps } from "../../../controls/Popover.tsx";
@@ -19,8 +20,11 @@ interface SessionsMenuProps extends Omit<
   PopoverProps,
   "children" | "class" | "role" | "initialFocus"
 > {
+  children?: ComponentChildren;
   tabs: readonly SessionMenuItem[];
   activeId?: string | null;
+  actionsId?: string | undefined;
+  onActions?(id: string, button: HTMLButtonElement): void;
   initialFocus: RefObject<HTMLButtonElement | null>;
   rows?: RefObject<HTMLDivElement | null>;
   metricsStore?: WorkingSessionMetricsStore | undefined;
@@ -37,31 +41,65 @@ function focusAdjacentChat(button: HTMLButtonElement) {
 export function SessionsMenu({
   tabs,
   activeId,
+  actionsId,
+  onActions,
+  children,
   initialFocus,
   rows,
   metricsStore,
   onOpen,
   ...popover
 }: SessionsMenuProps) {
+  // Not all touch browsers dispatch contextmenu on a held button. Scrolling cancels the press.
+  const longPress = useRef<number>(undefined);
+  function cancelLongPress() {
+    window.clearTimeout(longPress.current);
+  }
+  useLayoutEffect(() => cancelLongPress, []);
+
   return (
     <Popover {...popover} class="sessions-menu" role="menu" initialFocus={initialFocus}>
       <div ref={rows ?? null} class="sessions-menu-rows">
         {!tabs.length && (
           <p class="sessions-menu-empty" role="menuitem" aria-disabled="true">
-            No other working sessions
+            {activeId === undefined ? "No other working sessions" : "No open sessions"}
           </p>
         )}
         {tabs.map(({ id, title, pinned, statusLabel, showMetrics, close }, index) => {
           const selected = id === activeId;
-          const focus = activeId ? selected : index === 0;
           return (
             <div key={id} class="sessions-menu-row">
               <button
-                ref={focus ? initialFocus : null}
+                ref={index === 0 ? initialFocus : null}
                 type="button"
                 role="menuitem"
                 aria-current={selected ? "true" : undefined}
-                onClick={() => onOpen(id)}
+                aria-haspopup={onActions ? "menu" : undefined}
+                aria-expanded={onActions ? actionsId === id : undefined}
+                onPointerDown={(event) => {
+                  if (!onActions || event.pointerType !== "touch" || !event.isPrimary) return;
+                  cancelLongPress();
+                  const button = event.currentTarget;
+                  longPress.current = window.setTimeout(() => {
+                    if (button.isConnected) onActions(id, button);
+                  }, 500);
+                }}
+                onPointerCancel={cancelLongPress}
+                onPointerUp={cancelLongPress}
+                onTouchEnd={(event) => {
+                  // A synthetic mouse press would pull focus out of the just-opened menu.
+                  if (actionsId === id) event.preventDefault();
+                }}
+                onContextMenu={(event) => {
+                  if (!onActions) return;
+                  event.preventDefault();
+                  cancelLongPress();
+                  if (actionsId !== id) onActions(id, event.currentTarget);
+                }}
+                onClick={() => {
+                  // A touch release after a long press may still produce a click.
+                  if (actionsId !== id) onOpen(id);
+                }}
               >
                 <span class="sessions-menu-label">
                   {pinned && (
@@ -93,6 +131,7 @@ export function SessionsMenu({
           );
         })}
       </div>
+      {children}
     </Popover>
   );
 }

@@ -1,5 +1,5 @@
 import type { RefObject } from "preact";
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useCallback, useLayoutEffect, useRef } from "preact/hooks";
 import { springEasing } from "../../controls/SpringEasing.ts";
 import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
 import type { CloseTally } from "../../sessions/SessionClient.ts";
@@ -16,6 +16,12 @@ const check = '<svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" pathLength="1
 export function useTabCloseTally(anchor: RefObject<HTMLButtonElement | null>) {
   const current = useRef<(() => void) | null>(null);
   const lastReceipt = useRef<CloseTally | null>(null);
+  const slot = useRef<HTMLDivElement>(null);
+  // Discard an animation positioned for the old layout, not its receipt history.
+  const compactSlot = useCallback((element: HTMLDivElement | null) => {
+    current.current?.();
+    slot.current = element;
+  }, []);
   useLayoutEffect(() => {
     const observer = new MutationObserver(() => {
       if (prefersReducedMotion()) current.current?.();
@@ -32,8 +38,8 @@ export function useTabCloseTally(anchor: RefObject<HTMLButtonElement | null>) {
   }
 
   function captureOrigin(control: Element | null): CloseOrigin | null {
-    if (prefersReducedMotion()) return null;
-    const tab = readVisibleTab(control?.closest("[data-tab-id]"));
+    if (!control || prefersReducedMotion()) return null;
+    const tab = readVisibleTab(control.closest("[data-tab-id]"));
     const button = anchor.current?.getBoundingClientRect();
     if (!tab || !button) return null;
     const { left, right } = tab.clip ?? tab.bounds;
@@ -62,6 +68,7 @@ export function useTabCloseTally(anchor: RefObject<HTMLButtonElement | null>) {
     // Keep the gesture's launch point across slow receipts, unless the header moved.
     const fly =
       !reduced &&
+      !slot.current &&
       origin &&
       Math.abs(anchorBounds.left - origin.anchorLeft) < 2 &&
       Math.abs(anchorBounds.top - origin.anchorTop) < 2;
@@ -72,13 +79,21 @@ export function useTabCloseTally(anchor: RefObject<HTMLButtonElement | null>) {
     layer.setAttribute("aria-hidden", "true");
     const chip = document.createElement("span");
     chip.className = "tally-chip";
-    chip.innerHTML = `${check}<span class="tally-number"><span>${receipt.count}</span></span> closed today`;
+    chip.innerHTML = `${check}<span class="tally-number"><span>${receipt.count}</span></span>`;
+    const label = document.createElement("span");
+    label.className = "tally-label";
+    label.textContent = "closed today";
+    chip.append(label);
     layer.append(chip);
-    document.body.append(layer);
-    Object.assign(chip.style, {
-      left: `${Math.max(8, anchorBounds.left - chip.offsetWidth - 8)}px`,
-      top: `${anchorBounds.top + (anchorBounds.height - chip.offsetHeight) / 2}px`,
-    });
+    // Let the phone header lay the receipt out between the title and its actions.
+    if (slot.current) slot.current.append(layer);
+    else {
+      document.body.append(layer);
+      Object.assign(chip.style, {
+        left: `${Math.max(8, anchorBounds.left - chip.offsetWidth - 8)}px`,
+        top: `${anchorBounds.top + (anchorBounds.height - chip.offsetHeight) / 2}px`,
+      });
+    }
 
     let timeout: number | undefined;
     function remove() {
@@ -134,7 +149,7 @@ export function useTabCloseTally(anchor: RefObject<HTMLButtonElement | null>) {
     return true;
   }
 
-  return { capture, confirm };
+  return { capture, confirm, compactSlot };
 }
 
 function launchDot(

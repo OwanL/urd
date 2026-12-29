@@ -41,10 +41,11 @@ function rowOverflow(list: Element, option: Element, height = list.clientHeight)
   return Math.max(0, Math.ceil(row.bottom - top - height));
 }
 
+// Nested popovers own their focus and key handling, even if they're dialogs rather than menus.
 function menuItems(menu: HTMLElement) {
   return Array.from(
     menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:enabled'),
-  ).filter((item) => item.closest('[role="menu"]') === menu);
+  ).filter((item) => item.closest("[popover]") === menu);
 }
 
 function focusPopover(element: HTMLElement, initialFocus?: RefObject<HTMLElement | null>) {
@@ -55,14 +56,14 @@ function focusPopover(element: HTMLElement, initialFocus?: RefObject<HTMLElement
 // Don't pull a menu back to a row the user has already scrolled away from.
 function visibleMenuFocus(menu: HTMLElement, height?: number) {
   const item = document.activeElement;
-  if (!item || item === menu || item.closest('[role="menu"]') !== menu) return;
+  if (!item || item === menu || item.closest("[popover]") !== menu) return;
   if (!rowOverflow(menu, item, height)) return item;
 }
 
 function moveMenuFocus(event: TargetedKeyboardEvent<HTMLDivElement>) {
   if (event.defaultPrevented || !isOptionNavigationKey(event.key)) return;
   const menu = event.currentTarget;
-  if (!(event.target instanceof Element) || event.target.closest('[role="menu"]') !== menu) return;
+  if (!(event.target instanceof Element) || event.target.closest("[popover]") !== menu) return;
   const items = menuItems(menu);
   if (!items.length) return;
   event.preventDefault();

@@ -52,8 +52,46 @@ test('concurrent installs publish once and reuse the validated copy offline', as
   assert.equal(progress.at(-1).phase, 'extracting');
   request.mock.mockImplementation(() => { throw new Error('offline'); });
   assert.equal(await install(), root);
-  await fs.unlink(path.join(root, 'app', 'agent-bin', 'urd'));
+});
+
+test('a missing managed CLI can be repaired after a failed download without replacing other files', async t => {
+  const { storage, asset, request, start } = await fixture(t);
+  const install = () => ensureInstalled(storage, asset);
+  const root = await install();
+  const cli = path.join(root, 'app', 'agent-bin', 'urd');
+  const launcher = path.join(root, start);
+  await fs.writeFile(launcher, 'existing');
+  await fs.unlink(cli);
+  request.mock.mockImplementationOnce(async () => { throw new TypeError('fetch failed'); });
+  await assert.rejects(install(), /download.*GitHub/i);
+  assert.equal(await fs.readFile(launcher, 'utf8'), 'existing');
+  assert.deepEqual(await Promise.all([install(), install()]), [root, root]);
+  assert.equal(await fs.readFile(cli, 'utf8'), 'cli');
+  assert.equal(await fs.readFile(launcher, 'utf8'), 'existing');
+  assert.equal(request.mock.callCount(), 3);
+});
+
+test('missing or linked folders and invalid executables are not repair candidates', async t => {
+  const { storage, asset, request } = await fixture(t);
+  const install = () => ensureInstalled(storage, asset);
+  const bin = path.join(await install(), 'app', 'agent-bin');
+  const cli = path.join(bin, 'urd');
+  await fs.unlink(cli);
+  await fs.mkdir(cli);
   await assert.rejects(install(), /does not contain/);
+  await fs.rmdir(cli);
+  if (!windows) {
+    await fs.symlink(process.execPath, cli);
+    await assert.rejects(install(), /does not contain/);
+    await fs.unlink(cli);
+  }
+  const outside = path.join(storage, 'outside');
+  await fs.rename(bin, outside);
+  await assert.rejects(install(), /missing or linked folder/);
+  await fs.symlink(outside, bin, windows ? 'junction' : 'dir');
+  await assert.rejects(install(), /missing or linked folder/);
+  assert.deepEqual(await fs.readdir(outside), []);
+  assert.equal(request.mock.callCount(), 1);
 });
 
 test('abort during streaming cleans up and permits retry', async t => {

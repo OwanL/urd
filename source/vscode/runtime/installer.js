@@ -17,7 +17,13 @@ async function responseBody(url, signal) {
   for (let hop = 0; hop <= 5; hop++) {
     if (target.protocol !== 'https:' || target.port || target.username || target.password ||
         !releaseHosts.has(target.hostname)) throw new Error('Unsafe Urd download URL.');
-    const response = await fetch(target, { redirect: 'manual', signal });
+    let response;
+    try {
+      response = await fetch(target, { redirect: 'manual', signal });
+    } catch (error) {
+      throw new Error('The sidebar needs to download Urd from GitHub. Check your connection. ' +
+        'If Urd is already running, use it in your browser.', { cause: error });
+    }
     if (response.status === 200 && response.body) return response.body;
     await response.body?.cancel();
     const location = response.headers.get('location');
@@ -82,15 +88,32 @@ async function extract(file, root, signal) {
   await launcher.validateRoot(root, { managed: true });
 }
 
-async function ready(root) {
-  try {
-    await fs.stat(root);
-  } catch (error) {
-    if (error.code === 'ENOENT') return false;
-    throw error;
+async function ready(root, missing = []) {
+  for (const folder of ['', 'app', 'app/agent-bin']) {
+    const dir = await fs.lstat(path.join(root, folder)).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!dir && !folder) return false;
+    if (!dir?.isDirectory())
+      throw new Error(`Cannot repair the cached Urd copy: missing or linked folder ${folder || 'copy'}.`);
+  }
+  await launcher.validateRoot(root, { managed: true, missing });
+  return missing.length === 0;
+}
+
+// Another window may still be running this copy. Publish only absent files, never overwrite.
+async function publish(root, copy) {
+  const missing = [];
+  if (await ready(root, missing)) return;
+  if (!missing.length) return fs.rename(copy, root);
+  for (const file of missing) {
+    try {
+      await fs.link(path.join(copy, file), path.join(root, file));
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw new Error(`Could not repair ${file} in the cached Urd copy.`, { cause: error });
+    }
   }
   await launcher.validateRoot(root, { managed: true });
-  return true;
 }
 
 const remove = directory => fs.rm(directory, { recursive: true, force: true, maxRetries: 3 });
@@ -168,7 +191,7 @@ async function ensureInstalled(storagePath, asset, { signal, report = () => {} }
       report({ phase: 'extracting' });
       await extract(file, copy, signal);
       signal?.throwIfAborted();
-      await fs.rename(copy, root);
+      await publish(root, copy);
       return root;
     } finally {
       clearInterval(heartbeat);

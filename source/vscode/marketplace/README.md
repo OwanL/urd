@@ -12,7 +12,9 @@ Install the extension in desktop VS Code. The sidebar opens once, downloads the 
 
 ## Using Urd
 
-Select **Urd** in the Activity Bar or run **Urd: Open**. On later VS Code launches, the extension starts Urd in the background or reconnects to the running server. Closing VS Code does not stop Urd or its ongoing work. After initial setup the cached app can reopen offline; online providers still need a connection.
+Select **Urd** in the Activity Bar or run **Urd: Open**. On later VS Code launches, the extension starts Urd in the background or reconnects to the running server. Closing VS Code does not stop Urd or its ongoing work. If the server stops, copy any unsent text before running **Urd: Open**. Reconnecting on a new port can discard drafts.
+
+Opening the sidebar from VS Code requires a first download even if standalone Urd is running. A complete cached copy can reopen offline. Restoring missing executables and using online providers require a connection.
 
 This is the full local Urd application, not a sandbox for agent commands. Agents can use your local files, shell and browser with your user permissions. Only use trusted workspaces. Urd does not automatically send your active editor or selection to a model. The provider you configure receives requests including chat content and relevant tool results. Browser sign-ins persist across chats.
 

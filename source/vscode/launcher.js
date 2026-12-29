@@ -91,17 +91,25 @@ class StartLauncher {
     this.startupTimeoutMs = startupTimeoutMs;
   }
 
-  async validateRoot(root, { managed = false } = {}) {
+  async validateRoot(root, { managed = false, missing } = {}) {
     const normalized = normalizeCopyRoot(root, this.platform);
     const windows = this.platform === 'win32';
     const paths = windows ? path.win32 : path.posix;
     const files = windows ? ['Start.exe'] : ['Start.sh', 'app/Urd.Server'];
     if (managed && windows) files.push('app/Urd.Server.exe');
     if (managed) files.push('app/agent-bin/urd');
+    const stat = managed ? this.fileSystem.lstat : this.fileSystem.stat;
     for (const file of files) {
       const executable = paths.join(normalized, file);
-      const stat = await this.fileSystem.stat(executable).catch(() => null);
-      if (!stat?.isFile()) throw new Error(`The selected folder does not contain ${file}.`);
+      const entry = await stat(executable).catch(error => {
+        if (managed && error.code !== 'ENOENT') throw error;
+      });
+      if (!entry && managed && missing) {
+        missing.push(file);
+        continue;
+      }
+      if (!entry?.isFile())
+        throw new Error(`${managed ? 'The cached Urd copy' : 'The selected folder'} does not contain ${file}.`);
       if (!windows) {
         try {
           await this.fileSystem.access(executable, fs.constants.X_OK);

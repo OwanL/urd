@@ -11,7 +11,8 @@ const {
   parseLoopbackOrigin,
 } = require('../launcher.js');
 
-const fileSystem = { stat: async () => ({ isFile: () => true }), access: async () => {} };
+const file = async () => ({ isFile: () => true });
+const fileSystem = { stat: file, lstat: file, access: async () => {} };
 
 function fakeSpawn({ stdout = '', stderr = '', code = 0 } = {}) {
   const calls = [];
@@ -156,7 +157,7 @@ test('does not spawn for a missing launcher or unsupported platform', async () =
   await assert.rejects(missing.launch('C:\\Missing'), /does not contain Start.exe/);
   const missingManagedServer = new StartLauncher({
     spawnProcess: () => { spawns += 1; },
-    fileSystem: { stat: async name => ({ isFile: () => name !== 'C:\\Urd\\app\\Urd.Server.exe' }) },
+    fileSystem: { lstat: async name => ({ isFile: () => name !== 'C:\\Urd\\app\\Urd.Server.exe' }) },
     platform: 'win32',
   });
   await assert.rejects(missingManagedServer.launch('C:\\Urd', { managed: true }), /does not contain app\/Urd\.Server\.exe/);
@@ -231,7 +232,7 @@ test('managed Unix launch requires the bundled chat CLI and filters inherited Ur
   assert.equal(environment.URD_SKIP_CLI_SETUP, '0');
 
   const missingCli = unixLauncher({ fileSystem: {
-    ...fileSystem, stat: async name => ({ isFile: () => !name.endsWith('app/agent-bin/urd') }),
+    ...fileSystem, lstat: async name => ({ isFile: () => !name.endsWith('app/agent-bin/urd') }),
   } });
   await assert.rejects(missingCli.launch(unixRoot, { managed: true }), /does not contain app\/agent-bin\/urd/);
 });

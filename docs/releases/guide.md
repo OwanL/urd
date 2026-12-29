@@ -239,7 +239,8 @@ The Marketplace variant activates on desktop startup, shows the sidebar once and
 only the local platform's pinned archive. It checks the length and SHA-256 before using
 system `tar` and publishes the extracted directory by rename. The cache is under VS Code's
 extension global storage, keyed by digest, separate from the normal Urd profile. There is no
-independent runtime updater. Old copies are not deleted while they may still be running.
+independent runtime updater. Missing executables are linked from a fresh, verified extraction
+without replacing files in a potentially running copy. Old copies are not deleted.
 If setup fails or was previously cancelled, retry with **Try again** in the sidebar
 or **Urd: Open**. The Windows and Linux handoffs use the running profile,
 not a remembered manual folder. On macOS, use native Apple silicon VS Code and open the

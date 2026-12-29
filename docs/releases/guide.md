@@ -220,26 +220,26 @@ tray handoff test separate.
 ### Marketplace wrapper
 
 Package a local preview with Node 22 or later and `vsce` on `PATH` (tested on Linux with
-`@vscode/vsce` 4.1.1). Run **one** of these from the repository root. Neither command publishes anything.
+`@vscode/vsce` 4.1.1). Run this from the repository root. It does not publish anything.
 
 ```sh
-# Use the reviewed pins from source/vscode/marketplace/release.json.
-node scripts/package-vscode.mjs --pinned /tmp/urd-preview.vsix
-# Or derive pins from a qualified release directory containing all three archives and SHA256SUMS.
-node scripts/package-vscode.mjs packages/0.1.0-preview.8 /tmp/urd-preview.vsix
+node scripts/package-vscode.mjs /tmp/urd-preview.vsix
 ```
 
 The [packager](../../scripts/package-vscode.mjs) stages a separate pre-release VSIX with
-`urdRelease` in its manifest. Verify the matching GitHub release is public and the byte sizes
-and checksums match before distributing it. Update the extension version in the packager for
-new submissions. Both variants own `urd.urd`, so installing one replaces the other in a given
-VS Code profile. Confirm publisher ownership and the identity before Marketplace submission.
+`urdManaged: true` in its manifest. It needs no release files. Update the extension version
+in the packager for new submissions, not for each portable Urd release. Both variants own
+`urd.urd`, so installing one replaces the other in a given VS Code profile. Confirm publisher
+ownership and the identity before Marketplace submission.
 
-The Marketplace variant activates on desktop startup, shows the sidebar once and installs
-only the local platform's pinned archive. It checks the length and SHA-256 before using
-system `tar` and publishes the extracted directory by rename. The cache is under VS Code's
-extension global storage, keyed by digest, separate from the normal Urd profile. There is no
-independent runtime updater. Missing executables are linked from a fresh, verified extraction
+The Marketplace variant activates on desktop startup and shows the sidebar once. It checks
+`OwanL/urd` on the GitHub Releases API for the newest published release, including previews,
+and selects only the local platform's archive. The extension trusts the public release metadata
+from GitHub, not a checksum embedded in the VSIX. It checks the exact download URL, byte count
+and SHA-256 before using system `tar` and publishes the extracted directory by rename.
+The cache is under VS Code's extension global storage, keyed by digest, separate from the
+normal Urd profile. Offline starts reuse the last verified copy for this platform.
+Missing executables are linked from a fresh, verified extraction
 without replacing files in a potentially running copy. Old copies are not deleted.
 If setup fails or was previously cancelled, retry with **Try again** in the sidebar
 or **Urd: Open**. The Windows and Linux handoffs use the running profile,
@@ -249,8 +249,9 @@ copy with `--no-open` without registering a system command.
 A newer runtime can upgrade the profile so older copies can no longer open it.
 
 Before publication qualify all three native desktops. Check first install in a running editor,
-progress and retry, interrupted extraction, simultaneous windows, offline reopen, a chat,
-editor exit and background restart, and handoff with and without an existing extension. Confirm
+progress and retry, interrupted extraction, simultaneous windows, an update without replacing
+the running server, offline reopen after an update, a chat, editor exit and background restart,
+and handoff with and without an existing extension. Confirm
 one server, the expected origin and profile, no extra browser or PATH changes, and measure time
 to a usable screen. See also the [extension README](../../source/vscode/marketplace/README.md).
 

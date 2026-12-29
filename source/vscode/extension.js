@@ -14,12 +14,12 @@ function activate(context, dependencies = {}) {
   const read = platform === 'linux' ? readLinuxHandoff : readTrayHandoff;
   const readHandoff = dependencies.readHandoff || (uri => read(uri, dependencies));
   const options = { vscode, context, launcher, readHandoff, platform };
-  // Only the separately packaged Marketplace build includes the installer and release pins.
-  const release = context.extension?.packageJSON.urdRelease;
+  // Only the separately packaged Marketplace build includes the installer.
+  const managed = context.extension?.packageJSON.urdManaged === true;
   let sidebar;
-  if (release) {
+  if (managed) {
     const { ManagedCopy } = require('./marketplace/controller.js');
-    sidebar = new ManagedCopy(options, release, dependencies);
+    sidebar = new ManagedCopy(options, dependencies);
   } else {
     const { LocalCopy } = require('./local-copy.js');
     sidebar = new LocalCopy(options, executable);
@@ -29,14 +29,14 @@ function activate(context, dependencies = {}) {
     sidebar,
     vscode.window.registerWebviewViewProvider(VIEW_ID, sidebar),
     vscode.commands.registerCommand('urd.open', () => sidebar.openSelected()),
-    release ? vscode.commands.registerCommand('urd.cancelInstall', () => sidebar.cancel())
+    managed ? vscode.commands.registerCommand('urd.cancelInstall', () => sidebar.cancel())
       : vscode.commands.registerCommand('urd.chooseCopy', () => sidebar.chooseCopy()),
   );
   if (platform === 'win32' || platform === 'linux')
     context.subscriptions.push(vscode.window.registerUriHandler({ handleUri: uri => sidebar.handleUri(uri) }));
 
   // Don't hold activation open while focusing a view that itself activates this extension.
-  if (release) sidebar.start();
+  if (managed) sidebar.start();
 }
 
 module.exports = { activate };

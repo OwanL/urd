@@ -5,17 +5,17 @@ const path = require('node:path');
 const { errorMessage } = require('../launcher.js');
 const { Sidebar } = require('../sidebar.js');
 const { setupHtml } = require('../sidebar-html.js');
-const { ensureInstalled } = require('../runtime/installer.js');
+const { installLatest } = require('../runtime/installer.js');
 const { pendingHandoff } = require('../tray-handoff.js');
 
 const LAST_HANDOFF = 'urd.lastHandoff';
+const targets = { 'win32-x64': 'win-x64', 'linux-x64': 'linux-x64', 'darwin-arm64': 'osx-arm64' };
 
 class ManagedCopy extends Sidebar {
-  constructor(options, release, { arch = process.arch, install = ensureInstalled, environment = process.env }) {
+  constructor(options, { arch = process.arch, install = installLatest, environment = process.env }) {
     super(options);
     this.environment = environment;
-    const os = { win32: 'win', linux: 'linux', darwin: 'osx' }[this.platform];
-    this.asset = release.assets[`${os}-${arch}`];
+    this.target = targets[`${this.platform}-${arch}`];
     this.storage = this.context.globalStorageUri.fsPath;
     this.cancelFile = path.join(this.storage, 'install-cancelled');
     this.install = install;
@@ -128,7 +128,7 @@ class ManagedCopy extends Sidebar {
     watchFile(this.cancelFile, { persistent: false, interval: 200 }, cancelled);
     try {
       await check();
-      const root = await this.install(this.storage, this.asset, {
+      const root = await this.install(this.storage, this.target, {
         signal: download.signal, report: progress => this.report(progress),
       });
       await check();
@@ -150,9 +150,9 @@ class ManagedCopy extends Sidebar {
         return;
       }
       if (download.signal.aborted) return;
-      if (!this.asset && this.platform === 'darwin')
+      if (!this.target && this.platform === 'darwin')
         throw new Error('Urd requires the Apple silicon build of VS Code on macOS.');
-      if (!this.asset) throw new Error('Urd requires Windows x64, Linux x64 or macOS on Apple silicon.');
+      if (!this.target) throw new Error('Urd requires Windows x64, Linux x64 or macOS on Apple silicon.');
       const root = this.managedRoot ?? await this.installCopy(download, automatic);
       this.download = null;
       if (this.disposed || download.signal.aborted) return;

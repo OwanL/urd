@@ -8,6 +8,7 @@ const { pipeline } = require('node:stream/promises');
 const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
 const { StartLauncher } = require('../launcher.js');
+const { latestAsset, ReleaseUnavailable } = require('./release.js');
 
 const launcher = new StartLauncher();
 const releaseHosts = new Set(['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
@@ -21,14 +22,14 @@ async function responseBody(url, signal) {
     try {
       response = await fetch(target, { redirect: 'manual', signal });
     } catch (error) {
-      throw new Error('The sidebar needs to download Urd from GitHub. Check your connection. ' +
+      throw new ReleaseUnavailable('The sidebar needs to download Urd from GitHub. Check your connection. ' +
         'If Urd is already running, use it in your browser.', { cause: error });
     }
     if (response.status === 200 && response.body) return response.body;
     await response.body?.cancel();
     const location = response.headers.get('location');
     if (!location || ![301, 302, 303, 307, 308].includes(response.status))
-      throw new Error(`Urd download failed (HTTP ${response.status}).`);
+      throw new ReleaseUnavailable(`Urd download failed (HTTP ${response.status}).`);
     target = new URL(location, target);
   }
   throw new Error('Too many Urd download redirects.');
@@ -38,7 +39,7 @@ async function download(file, asset, signal, report) {
   const controller = new AbortController();
   const cancel = () => controller.abort(signal.reason);
   signal?.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(() => controller.abort(new Error('Urd download timed out.')), 30000);
+  const timer = setTimeout(() => controller.abort(new ReleaseUnavailable('Urd download timed out.')), 30000);
   const hash = createHash('sha256');
   let received = 0;
   let lastReport = 0;
@@ -202,4 +203,54 @@ async function ensureInstalled(storagePath, asset, { signal, report = () => {} }
   }
 }
 
-module.exports = { ensureInstalled };
+// Each verified install gets an immutable receipt. An older window completing
+// its download late cannot overwrite another window's choice for offline use.
+async function lastInstalled(directory) {
+  const entries = await fs.readdir(directory).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return [];
+  });
+  let last;
+  for (const entry of entries) {
+    const match = /^(\d+)-([a-f0-9]{64})$/.exec(entry);
+    if (!match) continue;
+    const publishedAt = Number(match[1]);
+    if (Number.isSafeInteger(publishedAt) && (!last || publishedAt > last.publishedAt))
+      last = { publishedAt, sha256: match[2] };
+  }
+  return last;
+}
+
+async function installLatest(storagePath, target, options = {}) {
+  const { signal } = options;
+  signal?.throwIfAborted();
+  const runtime = path.resolve(storagePath, 'runtime');
+  const receipts = path.join(runtime, target);
+  try {
+    const asset = await latestAsset(target, signal);
+    const last = await lastInstalled(receipts);
+    if (last && last.publishedAt > asset.publishedAt)
+      throw new ReleaseUnavailable('GitHub returned an older Urd release. Try again later.');
+    if (last?.publishedAt === asset.publishedAt && last.sha256 !== asset.sha256)
+      throw new Error('The Urd release checksum has changed.');
+    const root = await ensureInstalled(storagePath, asset, options);
+    signal?.throwIfAborted();
+    if (last?.publishedAt === asset.publishedAt) return root;
+
+    await fs.mkdir(receipts, { recursive: true, mode: 0o700 });
+    const receipt = path.join(receipts, `${asset.publishedAt}-${asset.sha256}`);
+    await fs.writeFile(receipt, '', { flag: 'wx' }).catch(error => {
+      if (error.code !== 'EEXIST') throw error;
+    });
+    return root;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (!(error instanceof ReleaseUnavailable)) throw error;
+    const last = await lastInstalled(receipts);
+    const root = last && path.join(runtime, last.sha256, 'copy');
+    if (!root || !await ready(root)) throw error;
+    return root;
+  }
+}
+
+module.exports = { ensureInstalled, installLatest };

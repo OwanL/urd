@@ -6,7 +6,6 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { activate } = require('../extension.js');
-const release = require('../marketplace/release.json');
 
 const origin = 'http://127.0.0.1:44321';
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
@@ -38,14 +37,14 @@ async function fixture(t) {
       },
     };
     const context = {
-      extension: { packageJSON: { urdRelease: release } },
+      extension: { packageJSON: { urdManaged: true } },
       globalStorageUri: { fsPath: storage },
       subscriptions,
       globalState: { get: key => values.get(key), update: async (key, value) => { values.set(key, value); } },
     };
     activate(context, {
       vscode: api, platform: 'linux', arch: 'x64', environment: { XDG_DATA_HOME: storage },
-      install: async (directory, asset) => { installs.push([directory, asset]); return '/managed'; },
+      install: async (directory, target) => { installs.push([directory, target]); return '/managed'; },
       launcher: { launch: async (...args) => { launches.push(args); return origin; } },
       ...options,
     });
@@ -62,7 +61,7 @@ test('auto-starts without opening a view, reveals once across windows, ignores r
   const first = start();
   const second = start();
   await Promise.all([first.sidebar.operation, second.sidebar.operation]);
-  assert.deepEqual(installs, Array(2).fill([storage, release.assets['linux-x64']]));
+  assert.deepEqual(installs, Array(2).fill([storage, 'linux-x64']));
   assert.deepEqual(launches, Array(2).fill(['/managed', { managed: true }]));
   await t.waitFor(() => assert.equal(focused.length, 1));
   const later = start();
@@ -106,7 +105,7 @@ test('matching desktop assets only; no startup in Restricted Mode', async t => {
   for (const [platform, arch, rid] of [['darwin', 'arm64', 'osx-arm64'], ['win32', 'x64', 'win-x64']]) {
     const app = start({ platform, arch });
     await app.sidebar.operation;
-    assert.equal(installs.at(-1)[1], release.assets[rid]);
+    assert.equal(installs.at(-1)[1], rid);
   }
   assert.equal(installs.length, 2);
 });
@@ -114,7 +113,7 @@ test('matching desktop assets only; no startup in Restricted Mode', async t => {
 test('progress updates in place, cancellation survives restart and explicit retry works', async t => {
   const { start, launches } = await fixture(t);
   let update;
-  const app = start({ install: (_, asset, { report, signal }) => {
+  const app = start({ install: (_, target, { report, signal }) => {
     update = report;
     return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
   } });
@@ -144,7 +143,7 @@ test('progress updates in place, cancellation survives restart and explicit retr
 test('Cancel stops an active download and an already waiting window sharing the cache', async t => {
   const { start, launches } = await fixture(t);
   const signals = [];
-  const install = (_, asset, { signal, report }) => {
+  const install = (_, target, { signal, report }) => {
     signals.push(signal);
     report({ phase: signals.length === 1 ? 'downloading' : 'waiting' });
     return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
@@ -194,7 +193,7 @@ test('a cancelled window picks up a retry in another window when first shown or 
 test('showing a cancelled window during cleanup waits for its aborted install before rejoining', async t => {
   const { start, launches } = await fixture(t);
   let finish;
-  const app = start({ install: (_, asset, { signal }) => {
+  const app = start({ install: (_, target, { signal }) => {
     if (finish) return '/managed';
     return new Promise((resolve, reject) => { finish = () => reject(signal.reason); });
   } });
@@ -272,7 +271,7 @@ test('desktop handoff immediately wins over a pending install and never changes 
 test('closing the extension cancels staging, never starts a late download or cancels a later launch', async t => {
   const { start, launches } = await fixture(t);
   let finish, signal;
-  const app = start({ install: (_, asset, options) => {
+  const app = start({ install: (_, target, options) => {
     signal = options.signal;
     return new Promise(resolve => { finish = resolve; });
   } });

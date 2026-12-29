@@ -7,7 +7,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { ensureInstalled } = require('../runtime/installer.js');
+const { ensureInstalled, installLatest } = require('../runtime/installer.js');
 
 const windows = process.platform === 'win32';
 const url = 'https://github.com/OwanL/urd/releases/download/test/urd' + (windows ? '.zip' : '.tar.gz');
@@ -26,17 +26,92 @@ async function fixture(t, valid = true) {
   if (valid) await fs.writeFile(path.join(source, start), 'launcher', { mode: 0o755 });
   await fs.writeFile(path.join(source, 'app', windows ? 'Urd.Server.exe' : 'Urd.Server'), 'server', { mode: 0o755 });
   const archive = path.join(storage, 'fixture.zip');
-  if (windows) {
-    execFileSync(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-acf', archive, '.'], { cwd: source });
-  } else {
-    execFileSync('/usr/bin/tar', ['-czf', archive, 'release'], { cwd: storage });
+  async function pack() {
+    if (windows) {
+      execFileSync(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-acf', archive, '.'], { cwd: source });
+    } else {
+      execFileSync('/usr/bin/tar', ['-czf', archive, 'release'], { cwd: storage });
+    }
+    return fs.readFile(archive);
   }
-  const bytes = await fs.readFile(archive);
+  const bytes = await pack();
   const asset = pin(bytes);
   const cache = path.join(storage, 'runtime', asset.sha256);
   const request = t.mock.method(globalThis, 'fetch', async () => new Response(bytes));
-  return { storage, bytes, asset, cache, request, start };
+  return { storage, bytes, asset, cache, request, start, source, pack };
 }
+
+const target = windows ? 'win-x64' : process.platform === 'darwin' ? 'osx-arm64' : 'linux-x64';
+
+function published(bytes, day) {
+  const version = `1.0.0-preview.${day}`;
+  const name = `Urd-${target}-${version}.${windows ? 'zip' : 'tar.gz'}`;
+  return Response.json([{
+    tag_name: `v${version}`, draft: false, published_at: `2026-01-0${day}T00:00:00Z`,
+    assets: [{
+      name, state: 'uploaded', size: bytes.length, digest: `sha256:${pin(bytes).sha256}`,
+      browser_download_url: `https://github.com/OwanL/urd/releases/download/v${version}/${name}`,
+    }],
+  }]);
+}
+
+test('a new release replaces the offline choice only after verification, even if an older window finishes last', async t => {
+  const { storage, bytes, start, source, pack, request } = await fixture(t);
+  const install = () => installLatest(storage, target);
+  const offline = () => { throw new TypeError('offline'); };
+  request.mock.mockImplementation(offline);
+  await assert.rejects(install(), /GitHub/);
+  function serve(archive, day, download = () => new Response(archive)) {
+    request.mock.mockImplementation(url => new URL(url).hostname === 'api.github.com'
+      ? published(archive, day) : download());
+  }
+  serve(bytes, 1);
+  const first = await install();
+  request.mock.mockImplementation(offline);
+  assert.equal(await install(), first);
+
+  await fs.writeFile(path.join(source, start), 'updated');
+  const update = await pack();
+  serve(update, 1);
+  await assert.rejects(install(), /checksum has changed/);
+  serve(update, 3, () => new Response(Buffer.alloc(update.length)));
+  await assert.rejects(install(), /verification/);
+  request.mock.mockImplementation(offline);
+  assert.equal(await install(), first);
+  serve(update, 3, offline);
+  assert.equal(await install(), first); // Archive host unavailable after successful release lookup.
+
+  let resume;
+  request.mock.mockImplementationOnce(() => new Promise(resolve => { resume = resolve; }));
+  const late = install();
+  await t.waitFor(() => assert.ok(resume));
+  serve(update, 3);
+  const latest = await install();
+  resume(published(bytes, 2));
+  assert.equal(await late, latest);
+  assert.notEqual(latest, first);
+  assert.equal(await fs.readFile(path.join(latest, start), 'utf8'), 'updated');
+  assert.equal(await fs.readFile(path.join(first, start), 'utf8'), 'launcher');
+  request.mock.mockImplementation(offline);
+  request.mock.mockImplementationOnce(() => new Response(null, { status: 403 }));
+  assert.equal(await install(), latest);
+  assert.equal(await install(), latest);
+  await assert.rejects(installLatest(storage, windows ? 'linux-x64' : 'win-x64'), /GitHub/);
+  await fs.unlink(path.join(latest, start));
+  await assert.rejects(install(), /GitHub/);
+});
+
+test('cancelling a release lookup never launches an offline fallback', async t => {
+  const { storage, bytes, request } = await fixture(t);
+  request.mock.mockImplementationOnce(() => published(bytes, 1));
+  await installLatest(storage, target);
+  const controller = new AbortController();
+  request.mock.mockImplementationOnce((url, { signal }) => {
+    controller.abort();
+    signal.throwIfAborted();
+  });
+  await assert.rejects(installLatest(storage, target, { signal: controller.signal }), { name: 'AbortError' });
+});
 
 test('concurrent installs publish once and reuse the validated copy offline', async t => {
   const { storage, asset, request, start, cache } = await fixture(t);
@@ -130,7 +205,7 @@ test('rejects untrusted redirects and follows GitHub asset redirects manually', 
   await ensureInstalled(storage, asset);
 });
 
-test('a pinned archive missing the launcher is never published', async t => {
+test('a verified archive missing the launcher is never published', async t => {
   const { storage, asset, cache } = await fixture(t, false);
   await assert.rejects(ensureInstalled(storage, asset), /does not contain/);
   assert.deepEqual(await fs.readdir(cache), []);

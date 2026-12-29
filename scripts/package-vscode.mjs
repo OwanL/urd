@@ -1,40 +1,17 @@
-// Package the thin Marketplace wrapper from a qualified local release set.
+// Package the managed Marketplace extension.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { archiveName, checksum, parseChecksums } from './release-files.mjs';
-import { releaseTargets } from './package-target.mjs';
-import { validateVersion } from './package.mjs';
 
-const extensionVersion = '0.1.3';
+const extensionVersion = '0.1.4';
 const repository = 'https://github.com/OwanL/urd';
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
-const targets = [...releaseTargets].sort();
-const requiredFiles = ['marketplace/controller.js', 'runtime/installer.js'];
+const requiredFiles = ['marketplace/controller.js', 'runtime/installer.js', 'runtime/release.js'];
 const excludedFiles = new Set(['local-copy.js']);
-const usage = 'Usage: node scripts/package-vscode.mjs <release-directory> <output.vsix>\n' +
-  '       node scripts/package-vscode.mjs --pinned <output.vsix>';
-
-function urlFor(version, target) {
-  return `${repository}/releases/download/v${version}/${archiveName(target, version)}`;
-}
-
-function validateRelease(release) {
-  validateVersion(release?.version);
-  if (Object.keys(release ?? {}).sort().join() !== 'assets,version' ||
-      Object.keys(release.assets ?? {}).sort().join() !== targets.join())
-    throw Error('Release data must contain exactly the three supported targets.');
-  for (const target of targets) {
-    const asset = release.assets[target];
-    if (Object.keys(asset ?? {}).sort().join() !== 'sha256,size,url' || asset.url !== urlFor(release.version, target) ||
-        !Number.isSafeInteger(asset.size) || asset.size <= 0 || !/^[0-9a-f]{64}$/.test(asset.sha256))
-      throw Error(`Invalid release pin for ${target}.`);
-  }
-  return release;
-}
+const usage = 'Usage: node scripts/package-vscode.mjs <output.vsix>';
 
 async function regularFile(file) {
   let info;
@@ -48,37 +25,6 @@ async function regularFile(file) {
   return info;
 }
 
-async function releaseFromDirectory(directory) {
-  const dir = path.resolve(directory);
-  let info;
-  try {
-    info = await lstat(dir);
-  } catch (error) {
-    if (error.code === 'ENOENT') throw Error(`Missing release directory: ${dir}`);
-    throw error;
-  }
-  if (!info.isDirectory()) throw Error(`Not a release directory: ${dir}`);
-  const version = validateVersion(path.basename(dir));
-  const names = releaseTargets.map(target => archiveName(target, version));
-  const sumsFile = path.join(dir, 'SHA256SUMS');
-  await regularFile(sumsFile);
-  const sums = parseChecksums(await readFile(sumsFile, 'utf8'));
-  if (sums.size !== names.length || names.some(name => !sums.has(name)))
-    throw Error('SHA256SUMS must match exactly the three release archives.');
-
-  const assets = {};
-  for (const target of targets) {
-    const name = archiveName(target, version);
-    const file = path.join(dir, name);
-    const size = (await regularFile(file)).size;
-    const sha256 = await checksum(file);
-    if (!Number.isSafeInteger(size) || size <= 0) throw Error(`Invalid archive size: ${name}`);
-    if (sums.get(name) !== sha256) throw Error(`SHA256 mismatch or missing entry for ${name}.`);
-    assets[target] = { url: urlFor(version, target), size, sha256 };
-  }
-  return validateRelease({ version, assets });
-}
-
 async function copyStagedFile(source, stage, relative) {
   if (path.isAbsolute(relative) || relative.split(/[\\/]/).includes('..'))
     throw Error(`Unsafe Marketplace package path: ${relative}`);
@@ -90,7 +36,7 @@ async function copyStagedFile(source, stage, relative) {
   await copyFile(from, to);
 }
 
-async function stagePackage(release, stage, root) {
+async function stagePackage(stage, root) {
   const source = path.join(root, 'source/vscode');
   const manifest = JSON.parse(await readFile(path.join(source, 'package.json'), 'utf8'));
   if (!Array.isArray(manifest.files) || manifest.files.some(file => typeof file !== 'string'))
@@ -115,7 +61,8 @@ async function stagePackage(release, stage, root) {
   manifest.repository = { type: 'git', url: `${repository}.git` };
   manifest.homepage = repository;
   manifest.license = 'SEE LICENSE IN LICENSE';
-  manifest.urdRelease = validateRelease(release);
+  manifest.urdManaged = true;
+  delete manifest.urdRelease;
   manifest.files = [...files];
   manifest.activationEvents = [...new Set([...(manifest.activationEvents ?? []), 'onStartupFinished'])];
   manifest.contributes.commands = manifest.contributes.commands.filter(command =>
@@ -152,19 +99,16 @@ function runVsce(file, args, { cwd }) {
   if (result.status !== 0) throw Error(`${file} ${args[0]} failed (${result.signal ?? result.status}).`);
 }
 
-export async function packageVsCode({ releaseDirectory, output, pinned = false, root = projectRoot, run = runVsce }) {
+export async function packageVsCode({ output, root = projectRoot, run = runVsce }) {
   if (typeof output !== 'string' || !output) throw Error(usage);
-  const release = pinned
-    ? validateRelease(JSON.parse(await readFile(path.join(root, 'source/vscode/marketplace/release.json'), 'utf8')))
-    : await releaseFromDirectory(releaseDirectory);
   const destination = path.resolve(output);
   const stage = await mkdtemp(path.join(tmpdir(), 'urd-vscode-package-'));
   try {
-    await stagePackage(release, stage, root);
+    await stagePackage(stage, root);
     await mkdir(path.dirname(destination), { recursive: true });
     await run('vsce', ['package', '--no-dependencies', '--pre-release', '--out', destination], { cwd: stage });
     if (!(await regularFile(destination)).size) throw Error(`vsce created an empty VSIX: ${destination}`);
-    return { output: destination, release };
+    return { output: destination };
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
@@ -173,9 +117,8 @@ export async function packageVsCode({ releaseDirectory, output, pinned = false, 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
     const args = process.argv.slice(2);
-    const pinned = args[0] === '--pinned';
-    if (args.length !== 2) throw Error(usage);
-    const result = await packageVsCode({ pinned, releaseDirectory: pinned ? undefined : args[0], output: args[1] });
+    if (args.length !== 1) throw Error(usage);
+    const result = await packageVsCode({ output: args[0] });
     console.log(`Packaged ${result.output}`);
   } catch (error) {
     console.error(error.message);

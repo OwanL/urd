@@ -55,7 +55,9 @@ async function stagePackage(stage, root) {
   manifest.publisher = 'urd';
   manifest.version = extensionVersion;
   manifest.displayName = 'Urd';
-  manifest.description = 'Run Urd in the VS Code sidebar.';
+  manifest.description = 'An AI coding agent with parallel subagents, an integrated browser and your choice of models in the VS Code sidebar.';
+  manifest.categories = ['AI', 'Chat'];
+  manifest.keywords = ['coding agent', 'parallel agents', 'browser automation', 'local models', 'MCP'];
   if (manifest.capabilities?.untrustedWorkspaces)
     manifest.capabilities.untrustedWorkspaces.description = 'Urd runs locally under your account, with your permissions.';
   manifest.repository = { type: 'git', url: `${repository}.git` };

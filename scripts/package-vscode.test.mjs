@@ -52,6 +52,9 @@ async function inspectStage(stage, root) {
   assert.equal(manifest.publisher, 'urd');
   assert.equal(manifest.version, '0.1.4');
   assert.equal(manifest.displayName, 'Urd');
+  assert.deepEqual(manifest.categories, ['AI', 'Chat']);
+  assert.match(manifest.description, /VS Code sidebar/);
+  assert.ok(manifest.keywords.includes('coding agent'));
   assert.equal(manifest.license, 'SEE LICENSE IN LICENSE');
   assert.equal(manifest.repository.url, 'https://github.com/OwanL/urd.git');
   assert.equal(manifest.urdManaged, true);

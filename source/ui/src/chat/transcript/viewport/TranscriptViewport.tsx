@@ -261,6 +261,18 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       : committed.range.end === committed.segment.items.length && committed.segment.window.hasAfter)
       ? loadingAdjacent
       : null;
+  const lastLoadingEdge = useRef<Direction | null>(null);
+  const loadingEdge =
+    pendingEdge ??
+    (props.seekingLatest &&
+    !props.historyUnavailable &&
+    committed &&
+    committed.segment.window === appliedSurface.current?.segment.window
+      ? lastLoadingEdge.current
+      : null);
+  useLayoutEffect(() => {
+    lastLoadingEdge.current = loadingEdge;
+  }, [loadingEdge]);
   // A previously visited page already occupies a measured spacer. Only the
   // part of the placeholder beyond that spacer adds to the scroll range.
   const extraSpace = useCallback(
@@ -805,7 +817,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   );
 
   useLayoutEffect(() => {
-    if (!pendingEdge) {
+    if (!loadingEdge) {
       loadingOrigin.current = null;
       if (loadingExtent) setLoadingExtent(0);
     }
@@ -874,6 +886,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     measureHistory,
     positionLoadingRows,
     pendingEdge,
+    loadingEdge,
     loadingExtent,
     onLoadAdjacent,
     spacerPosition,
@@ -1409,7 +1422,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         class={pending ? "transcript-surface transcript-stage" : "transcript-surface"}
         ref={surface.viewport.attach}
         data-transcript-staging={pending ? "" : undefined}
-        data-loading-edge={pending ? undefined : (pendingEdge ?? undefined)}
+        data-loading-edge={pending ? undefined : (loadingEdge ?? undefined)}
         style={{ "--loading-extent": loadingExtent ? `${loadingExtent}px` : undefined }}
         aria-hidden={pending || !active || undefined}
         inert={pending || !active}
@@ -1467,8 +1480,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               <TailSection name="status">{props.children}</TailSection>
             )}
           </ToolHandoffBoundary>
-          {!pending && pendingEdge && (
-            <TranscriptSkeleton edge={pendingEdge} host={edgePlaceholder} />
+          {!pending && loadingEdge && (
+            <TranscriptSkeleton edge={loadingEdge} host={edgePlaceholder} />
           )}
           {spacerEdge && (
             <TranscriptSkeleton

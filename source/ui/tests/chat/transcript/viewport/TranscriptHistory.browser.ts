@@ -35,6 +35,7 @@ async function runAnchorArrivalCase(
     | "long-scroll"
     | "continued-scroll"
     | "failed-scroll"
+    | "jump-latest"
     | "reversed-scroll"
     | "drag-upgrade",
 ) {
@@ -51,6 +52,7 @@ async function runAnchorArrivalCase(
       if (
         scenario !== "continued-scroll" &&
         scenario !== "failed-scroll" &&
+        scenario !== "jump-latest" &&
         scenario !== "long-scroll"
       )
         return;
@@ -152,8 +154,8 @@ async function runAnchorArrivalCase(
     );
 
     const loadingOlder = port.getByRole("status", { name: "Loading older messages" });
-    const firstLoadingLine = () =>
-      loadingOlder.evaluate((node) => {
+    const firstLoadingLine = (placeholder = loadingOlder) =>
+      placeholder.evaluate((node) => {
         const bounds = node.closest("[data-transcript]")!.getBoundingClientRect();
         for (const line of node.querySelectorAll("span")) {
           const rect = line.getBoundingClientRect();
@@ -250,7 +252,11 @@ async function runAnchorArrivalCase(
       return;
     }
 
-    if (scenario === "continued-scroll" || scenario === "failed-scroll") {
+    if (
+      scenario === "continued-scroll" ||
+      scenario === "failed-scroll" ||
+      scenario === "jump-latest"
+    ) {
       const edge = await anchor();
       for (const pixels of [50, 100, 150, 200]) {
         await page.mouse.wheel(0, -50);
@@ -323,6 +329,34 @@ async function runAnchorArrivalCase(
       await page.mouse.wheel(0, bounds.height);
       await afterPaint(page);
       assert.ok((await distance("after")) < -bounds.height, "scroll beyond the final loaded row");
+      if (scenario === "jump-latest") {
+        const held = deferred<void>();
+        await page.route("**/api/events/*/transcript", async (route) => {
+          const watch = route.request().postDataJSON() as { target?: { kind: string } };
+          if (watch.target?.kind !== "tail") return route.fallback();
+          held.resolve();
+          await newer.promise;
+          await route.continue();
+        });
+        const range = () => port.evaluate((node) => [node.scrollTop, node.scrollHeight]);
+        const before = await range();
+        const line = await firstLoadingLine(loading);
+        await page.getByRole("button", { name: "Jump to latest" }).click();
+        await held.promise;
+        await afterPaint(page);
+        assert.equal(
+          await loading.count(),
+          1,
+          "keep the exposed gap filled until the tail arrives",
+        );
+        assert.equal(await firstLoadingLine(loading), line, "keep the skeleton in place");
+        assert.deepEqual(await range(), before, "keep the scroll range through the seek");
+        newer.resolve();
+        await visibleTranscriptText(page, lines.at(-1)!);
+        await loading.waitFor({ state: "hidden" });
+        await assertBounded();
+        return;
+      }
       newer.resolve();
       if (scenario === "failed-scroll") {
         await retry.waitFor();
@@ -529,6 +563,12 @@ void test(
 
 void test("a failed edge read returns to real history and offers retry", { timeout: 30_000 }, (t) =>
   runAnchorArrivalCase(t, "failed-scroll"),
+);
+
+void test(
+  "Jump to latest keeps the placeholder in an exposed history gap until real messages arrive",
+  { timeout: 30_000 },
+  (t) => runAnchorArrivalCase(t, "jump-latest"),
 );
 
 void test(

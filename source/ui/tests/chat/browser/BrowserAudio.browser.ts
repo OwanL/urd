@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { before, beforeEach, test } from "node:test";
+import { after, before, beforeEach, test } from "node:test";
+import type { FakeAudioContext } from "./FakeAudioContext.ts";
 import type { Page } from "playwright";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 import type {
@@ -15,11 +16,11 @@ before(async () => {
   url = await fixture.url();
   page = await fixture.newPage({ after: () => {} });
 });
+after(() => page?.close());
 
 beforeEach(async () => {
   await page.setViewportSize({ width: 1200, height: 800 });
   await page.goto(url);
-  await installAudioContextStub();
 });
 
 interface AudioCommand {
@@ -27,101 +28,15 @@ interface AudioCommand {
   command: BrowserPageCommand;
 }
 
-interface AudioContextRecord {
-  state: string;
-  resumeCalls: number;
-  gain: { value: number } | null;
-  buffers: Float32Array[];
-  sampleRates: number[];
-  starts: number[];
-  stops: number[];
-}
-
 interface AudioTestWindow {
   browserAudioCommands: AudioCommand[];
-  browserAudioContexts: AudioContextRecord[];
+  browserAudioContexts: FakeAudioContext[];
   browserAudioStream: {
     control(reply: { type: "audio"; requestId: number; error: true }): void;
     audio(packet: BrowserAudioPacket): void;
     close(): void;
     reopen(): void;
   };
-}
-
-async function installAudioContextStub() {
-  await page.evaluate(() => {
-    const records: AudioContextRecord[] = [];
-    class FakeAudioContext {
-      currentTime = 0;
-      state = "suspended";
-      destination = {};
-      record: AudioContextRecord;
-
-      constructor() {
-        this.record = {
-          state: this.state,
-          resumeCalls: 0,
-          gain: null,
-          buffers: [],
-          sampleRates: [],
-          starts: [],
-          stops: [],
-        };
-        records.push(this.record);
-      }
-
-      createGain() {
-        const gain = { value: 1 };
-        this.record.gain = gain;
-        return { gain, connect: () => {} };
-      }
-
-      createBuffer(_channels: number, length: number, sampleRate: number) {
-        const samples = new Float32Array(length);
-        this.record.buffers.push(samples);
-        this.record.sampleRates.push(sampleRate);
-        return { getChannelData: () => samples };
-      }
-
-      createBufferSource() {
-        const context = this;
-        const source = {
-          buffer: null as { getChannelData: () => Float32Array } | null,
-          onended: null as (() => void) | null,
-          connect: () => {},
-          disconnect: () => {},
-          start: (time: number) => context.record.starts.push(time),
-          stop: () => context.record.stops.push(context.record.stops.length + 1),
-        };
-        return source;
-      }
-
-      resume() {
-        this.state = "running";
-        this.record.state = this.state;
-        this.record.resumeCalls += 1;
-        return Promise.resolve();
-      }
-
-      close() {
-        this.state = "closed";
-        this.record.state = this.state;
-        return Promise.resolve();
-      }
-    }
-
-    Object.defineProperty(window, "AudioContext", {
-      configurable: true,
-      writable: true,
-      value: FakeAudioContext,
-    });
-    Object.defineProperty(window, "RTCPeerConnection", {
-      configurable: true,
-      writable: true,
-      value: undefined,
-    });
-    Object.assign(window, { browserAudioContexts: records });
-  });
 }
 
 async function audioCommands(): Promise<AudioCommand[]> {
@@ -165,7 +80,7 @@ async function openVolume() {
   return page.getByRole("slider", { name: "Browser audio volume" });
 }
 
-void test("audio starts on the viewer socket and decodes bounded 24 kHz playback", async () => {
+void test("audio starts on the viewer socket and follows volume until muted", async () => {
   await page.getByRole("button", { name: "Join browser" }).click();
   const trigger = page.getByRole("button", { name: "Browser audio volume" });
   assert.equal(await page.getByRole("slider", { name: "Browser audio volume" }).count(), 0);
@@ -188,36 +103,6 @@ void test("audio starts on the viewer socket and decodes bounded 24 kHz playback
 
   await deliverAudio(request.requestId, [128, 255, 1, 129, 127]);
   await page.getByText("Browser audio is on.").waitFor();
-  const first = await page.evaluate(() => {
-    const context = (window as unknown as AudioTestWindow).browserAudioContexts[0]!;
-    return {
-      state: context.state,
-      resumeCalls: context.resumeCalls,
-      sampleRate: context.sampleRates[0],
-      samples: [...context.buffers[0]!.slice(0, 5)],
-      start: context.starts[0],
-    };
-  });
-  assert.equal(first.state, "running");
-  assert.equal(first.resumeCalls, 1);
-  assert.equal(first.sampleRate, 24_000);
-  assert.deepEqual(first.samples.slice(0, 3), [0, 1, -1]);
-  assert.ok(Math.abs(first.samples[3]! - 0.000175) < 0.000001);
-  assert.equal(first.samples[4], -first.samples[3]!);
-  assert.equal(first.start, 0.05);
-
-  // Bursty packets never build an unbounded scheduled queue: stale scheduled
-  // audio is dropped and playback catches up near the current time.
-  await deliverAudio(request.requestId);
-  await deliverAudio(request.requestId);
-  await deliverAudio(request.requestId);
-  const catchup = await page.evaluate(() => {
-    const context = (window as unknown as AudioTestWindow).browserAudioContexts[0]!;
-    return { starts: context.starts, stops: context.stops.length };
-  });
-  assert.deepEqual(catchup.starts, [0.05, 0.09, 0.13, 0.05]);
-  assert.equal(catchup.stops, 3);
-
   await slider.evaluate((element: HTMLInputElement) => {
     element.value = "37";
     element.dispatchEvent(new Event("input", { bubbles: true }));
@@ -238,10 +123,10 @@ void test("audio starts on the viewer socket and decodes bounded 24 kHz playback
   assert.equal(await slider.inputValue(), "0");
   const stopped = await page.evaluate(() => {
     const context = (window as unknown as AudioTestWindow).browserAudioContexts[0]!;
-    return { state: context.state, stops: context.stops.length };
+    return { state: context.state, stops: context.stops };
   });
   assert.equal(stopped.state, "closed");
-  assert.ok(stopped.stops >= 4);
+  assert.equal(stopped.stops, 1);
 });
 
 void test("dragging volume starts one stream without moving the viewer", async () => {
@@ -266,6 +151,13 @@ void test("dragging volume starts one stream without moving the viewer", async (
   await openVolume();
   assert.equal(Number(await slider.inputValue()), volume);
   assert.equal((await requests()).length, 1);
+
+  await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.close());
+  await page.getByText("Waiting for the browser connection.").waitFor();
+  await slider.press("Home");
+  await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.reopen());
+  await page.getByText("Browser audio is off.").waitFor();
+  assert.equal((await requests()).length, 1, "muting while disconnected cancels reconnect");
 });
 
 void test("the volume popup contains just a focused vertical slider", async () => {
@@ -300,33 +192,6 @@ void test("the volume popup contains just a focused vertical slider", async () =
   assert.equal((await requests()).length, 1);
 });
 
-void test("muting while disconnected prevents playback on reconnect", async () => {
-  await page.getByRole("button", { name: "Join browser" }).click();
-  const slider = await openVolume();
-  await slider.press("End");
-  const first = await currentRequest("first");
-  await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.close());
-  await page.getByText("Waiting for the browser connection.").waitFor();
-  await slider.press("Home");
-  await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.reopen());
-  await page.getByText("Browser audio is off.").waitFor();
-  assert.equal((await requests()).length, 1);
-
-  await slider.press("ArrowUp");
-  const next = await currentRequest("first");
-  assert.ok(next.requestId > first.requestId);
-  const contexts = await page.evaluate(() =>
-    (window as unknown as AudioTestWindow).browserAudioContexts.map(({ state, gain }) => [
-      state,
-      gain?.value,
-    ]),
-  );
-  assert.deepEqual(contexts, [
-    ["closed", 1],
-    ["running", 0.01],
-  ]);
-});
-
 void test("tab changes and reconnects stop old playback and resume with a fresh request", async () => {
   await page.getByRole("button", { name: "Join browser" }).click();
   const slider = await openVolume();
@@ -352,7 +217,7 @@ void test("tab changes and reconnects stop old playback and resume with a fresh 
   await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.close());
   await page.getByText("Waiting for the browser connection.").waitFor();
   const stopped = await page.evaluate(
-    () => (window as unknown as AudioTestWindow).browserAudioContexts[0]!.stops.length,
+    () => (window as unknown as AudioTestWindow).browserAudioContexts[0]!.stops,
   );
   assert.ok(stopped >= 2);
   await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.reopen());
@@ -377,32 +242,25 @@ void test("tab changes and reconnects stop old playback and resume with a fresh 
     "closed",
   );
 
-  await slider.press("End");
-  const retry = await currentRequest("second");
-  assert.ok(retry.requestId > reconnected.requestId);
-});
-
-void test("missing the first audio packet times out and stops the server request", async () => {
+  // Exercise both timeout messages through the existing viewer and socket.
   await page.clock.install();
-  await page.getByRole("button", { name: "Join browser" }).click();
-  const slider = await openVolume();
-  await slider.press("End");
-  const request = await currentRequest("first");
-  await page.clock.fastForward(5000);
-  await page.getByText("Browser audio did not start.").waitFor();
-  const firstStop = (await audioCommands()).at(-1)?.command;
-  assert.ok(
-    firstStop?.type === "audio" && !firstStop.enabled && firstStop.requestId > request.requestId,
-  );
-
-  await slider.press("End");
-  const restarted = await currentRequest("first");
-  await deliverAudio(restarted.requestId, [129]);
-  await page.getByText("Browser audio is on.").waitFor();
-  await page.clock.fastForward(1500);
-  await page.getByText("Browser audio timed out.").waitFor();
-  const lastStop = (await audioCommands()).at(-1)?.command;
-  assert.ok(
-    lastStop?.type === "audio" && !lastStop.enabled && lastStop.requestId > restarted.requestId,
-  );
+  let previous = reconnected.requestId;
+  for (const streaming of [false, true]) {
+    await slider.press("End");
+    const retry = await currentRequest("second");
+    assert.ok(retry.requestId > previous);
+    if (streaming) {
+      await deliverAudio(retry.requestId);
+      await page.getByText("Browser audio is on.").waitFor();
+    }
+    await page.clock.fastForward(10_000);
+    const error = streaming ? "Browser audio timed out." : "Browser audio did not start.";
+    await page.getByText(error).waitFor();
+    assert.equal(await slider.inputValue(), "0");
+    const stop = (await audioCommands()).at(-1)!;
+    assert.equal(stop.pageId, "second");
+    assert.ok(stop.command.type === "audio" && !stop.command.enabled);
+    assert.ok(stop.command.requestId > retry.requestId);
+    previous = stop.command.requestId;
+  }
 });

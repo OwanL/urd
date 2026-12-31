@@ -1,3 +1,4 @@
+import { FakeAudioContext } from "./FakeAudioContext.ts";
 import { render } from "preact";
 import { BrowserViewer } from "../../../src/chat/browser/BrowserViewer.tsx";
 import { BrowserPageStream } from "../../../src/chat/browser/BrowserPageStream.ts";
@@ -12,7 +13,12 @@ import "../../../src/chat/browser/browser-viewer.css";
 
 const commands: Array<{ pageId: string; command: BrowserPageCommand }> = [];
 const connected = new WeakSet<BrowserPageStream>();
-Object.assign(window, { browserAudioCommands: commands });
+Object.assign(window, {
+  AudioContext: FakeAudioContext,
+  RTCPeerConnection: undefined,
+  browserAudioContexts: FakeAudioContext.created,
+  browserAudioCommands: commands,
+});
 
 window.fetch = async (input) => {
   if (String(input).endsWith("/browser"))

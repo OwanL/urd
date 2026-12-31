@@ -20,7 +20,7 @@ void test("the chosen answer stays on the question row after the buttons disappe
   });
   const next = host.model.enqueueHeld({ text: "Continuing." });
   t.after(() => next.release());
-  const row = page.locator('[data-tool-call-id="approval"]');
+  const row = page.locator('.transcript-surface:not([inert]) [data-tool-call-id="approval"]');
   await row.getByText("Question", { exact: true }).waitFor();
   const option = page.getByRole("button", { name: answer, exact: true });
   await option.click();

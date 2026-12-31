@@ -43,7 +43,7 @@ export function DraftImagePreviews({
       {cards.length > 0 && (
         <ul class="draft-image-list" aria-label="Pasted images">
           {cards.map(({ id, pending, image }, index) => (
-            <li class="draft-image-card" key={`${sessionId}:${id}`}>
+            <li class="draft-image-card" key={`${sessionId}:${id}`} data-image-id={id}>
               {sessionId && (
                 <StoredUserImage
                   sessionId={sessionId}

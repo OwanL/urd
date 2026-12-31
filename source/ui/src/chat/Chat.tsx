@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { MessageEditingContext, InlineMessageEditor } from "./message-editing/EditableMessage.tsx";
+import { InlineMessageEditor } from "./message-editing/EditableMessage.tsx";
+import { MessageEditingContext, useEditPreview } from "./message-editing/MessageEditingContext.ts";
 import { Composer } from "./composer/Composer.tsx";
 import { SubagentProviderControl } from "./composer/SubagentProviderControl.tsx";
 import { SessionIndicators } from "./composer/SessionIndicators.tsx";
@@ -213,6 +214,14 @@ export function Chat({
   const questionPanel = useRef<HTMLElement>(null);
   const [hasQuestion, setHasQuestion] = useState(false);
   const panel = useRef<HTMLElement>(null);
+  const editPreview = useEditPreview(
+    panel,
+    sessionId,
+    active,
+    chat.messageEdit,
+    messageEditing,
+    live,
+  );
   const editTarget = chat.messageEdit?.target ?? null;
   const composer = composerDraft(chat);
   const composerUploads = useImageUploads(sessionId, sessionId, composer.draftImages, (image) =>
@@ -526,6 +535,7 @@ export function Chat({
       controller: messageEditing,
       sessionId,
       draft: chat.messageEdit,
+      preview: editPreview,
       checkingReceipt: checkingEdit,
       uploads: editUploads,
       active,
@@ -536,6 +546,7 @@ export function Chat({
       messageEditing,
       sessionId,
       chat.messageEdit,
+      editPreview,
       checkingEdit,
       editUploads,
       active,
@@ -547,9 +558,13 @@ export function Chat({
     if (!selectionLocked) selectModel(sessionId, next);
   }
 
+  const prompt =
+    editPreview && indicatorSnapshot?.historyRevision === editPreview.expectedHistoryRevision
+      ? editPreview
+      : queue.prompt;
   const renderPrepass = useMemo<RenderPrepass | undefined>(() => {
     if (
-      !queue.prompt &&
+      !prompt &&
       !indicatorSnapshot?.pendingResponse &&
       !indicatorSnapshot?.pendingInputs.some((input) => input.isClaimed)
     )
@@ -557,15 +572,15 @@ export function Chat({
     return (entries, viewport) => (
       <PendingTranscript
         snapshot={indicatorSnapshot}
-        prompt={queue.prompt}
+        prompt={prompt}
         entries={entries}
         viewport={viewport}
         context={statusContext}
       />
     );
-  }, [indicatorSnapshot, statusContext, queue.prompt]);
+  }, [indicatorSnapshot, statusContext, prompt]);
   const renderEmptyState = () =>
-    !queue.prompt && (showWorkingDirectory || workingDirectoryLocked) && snapshot ? (
+    !prompt && (showWorkingDirectory || workingDirectoryLocked) && snapshot ? (
       <EmptyChatOverview
         client={client}
         sessionId={sessionId}
@@ -588,7 +603,7 @@ export function Chat({
         snapshot={indicatorSnapshot}
         commands={commands}
         removals={removals}
-        queue={queue}
+        queue={{ ...queue, prompt }}
         ready={Boolean(observed)}
         focusComposer={() => composerInput.current?.focus({ preventScroll: true })}
       />

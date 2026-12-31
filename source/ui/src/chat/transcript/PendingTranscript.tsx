@@ -5,8 +5,7 @@ import { PendingResponseStatus, type ResponseStatusContext } from "../prepass/Pr
 import { unanchoredPrepass } from "../prepass/PrepassPresentation.ts";
 import { TailSection } from "./streaming/TranscriptTail.tsx";
 import { ClaimedUserMessage } from "./ClaimedUserMessage.tsx";
-import { TranscriptUserImages } from "./images/TranscriptUserImages.tsx";
-import { SubmissionPreview } from "./SubmissionPreview.tsx";
+import { SubmittedPrompt } from "./SubmissionPreview.tsx";
 import type { ViewportActivity } from "./viewport/ViewportActivity.ts";
 
 export function PendingTranscript({
@@ -45,15 +44,7 @@ export function PendingTranscript({
     <>
       {prompt && !placed.has(prompt.submissionId) && (
         <TailSection name={`user/${prompt.submissionId}`}>
-          <SubmissionPreview submission={prompt}>
-            {prompt.images.length === prompt.imageIds?.length && (
-              <TranscriptUserImages
-                images={prompt.images}
-                sessionId={sessionId}
-                viewport={viewport}
-              />
-            )}
-          </SubmissionPreview>
+          <SubmittedPrompt prompt={prompt} sessionId={sessionId} viewport={viewport} />
         </TailSection>
       )}
       {pendingInputs.map((input) =>

@@ -165,8 +165,14 @@ export const BlockContent = memo(function BlockContent({
         </div>
       ));
     const images = entry.kind === "user" && first ? (descriptor.images ?? []) : [];
-    const imagesView = (
-      <TranscriptUserImages images={images} sessionId={sessionId} viewport={viewport} />
+    const imagesView = images.length > 0 && (
+      <TranscriptUserImages
+        images={images}
+        sessionId={sessionId}
+        viewport={viewport}
+        submissionId={entry.entryId}
+        historyRevision={entry.historyRevision}
+      />
     );
     content = descriptor.agentQuestion ? (
       <AgentQuestionExchange senderTitle={descriptor.agentQuestion.senderTitle} body={body} />

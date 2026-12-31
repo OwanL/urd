@@ -1,7 +1,5 @@
-import { createContext } from "preact";
 import type { ComponentChildren } from "preact";
 import { useCallback, useContext, useLayoutEffect, useRef } from "preact/hooks";
-import type { LlmSelection } from "../../providers/LlmSelection.ts";
 import type { MessageEditDraft } from "../../sessions/inputs/MessageEdit.ts";
 import type {
   TranscriptEntryRef,
@@ -12,23 +10,12 @@ import { submissionTextError } from "../../sessions/inputs/UserMessageSubmission
 import { useTextComposition } from "../useTextComposition.ts";
 import { DraftImagePreviews } from "../user-images/DraftImagePreviews.tsx";
 import { imageLimitError, imageModelError, maxUserImages } from "../user-images/ImagePaste.ts";
-import type { ImageUploads } from "../user-images/useImageUploads.ts";
-import type { MessageEditing } from "./MessageEditing.ts";
+import { MessageEditingContext, type MessageEditingContextValue } from "./MessageEditingContext.ts";
+import { SubmittedPrompt } from "../transcript/SubmissionPreview.tsx";
 import { editOrigin, focusEditText, resizeBubble, revealEditor } from "./MessageEditLayout.ts";
 import "./message-editing.css";
 
-interface MessageEditingContextValue {
-  controller: MessageEditing;
-  sessionId: string;
-  draft: MessageEditDraft | undefined;
-  checkingReceipt: boolean;
-  uploads: ImageUploads;
-  active: boolean;
-  selection: LlmSelection | null;
-  canEdit: boolean;
-}
-
-export const MessageEditingContext = createContext<MessageEditingContextValue | null>(null);
+export { MessageEditingContext };
 
 export function EditableMessage({
   entry,
@@ -50,7 +37,7 @@ export function EditableMessage({
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const focusFrom = useRef<Element | null | undefined>(undefined);
   const returnFocus = useRef(false);
-  const target = context?.draft?.target;
+  const target = context?.draft?.target ?? context?.preview?.target;
   const editing =
     target?.executionId === entry.executionId &&
     target.entryId === entry.entryId &&
@@ -80,6 +67,9 @@ export function EditableMessage({
     if (from?.bubble) resizeBubble(editor, from.bubble, { input });
   }, []);
   if (!context || entry.kind !== "user") return <>{children}</>;
+  // The receipt can arrive while the superseded row is still mounted.
+  if (editing && !context.draft && context.preview)
+    return <SubmittedPrompt prompt={context.preview} sessionId={context.sessionId} />;
   const begin = (click?: MouseEvent) => {
     const node = shell.current;
     if (!context.canEdit || context.draft || !node) return;

@@ -30,6 +30,7 @@ export type MessageEditClient = Pick<
 // Owns inline drafts and their submission journals independently of transcript row lifetimes.
 export class MessageEditing {
   private readonly reads = new Map<string, AbortController>();
+  private readonly accepted = new WeakSet<MessageEditSubmission>();
   private readonly receipts: ReceiptRequests;
   private readonly client: MessageEditClient;
   private readonly access: MessageEditingAccess;
@@ -287,6 +288,10 @@ export class MessageEditing {
     }
   }
 
+  wasAccepted(submission: MessageEditSubmission): boolean {
+    return this.accepted.has(submission);
+  }
+
   private applyReceipt(
     id: string,
     original: MessageEditSubmission,
@@ -299,16 +304,16 @@ export class MessageEditing {
       !receipt.executionId
     )
       throw new Error("Edit receipt does not match the original request.");
-    this.access.updateChat(id, (chat) =>
-      chat.messageEdit?.submission?.operationId === original.operationId
-        ? {
-            ...chat,
-            messageEdit: undefined,
-            knownExecutionId: receipt.executionId,
-            error: null,
-          }
-        : chat,
-    );
+    this.access.updateChat(id, (chat) => {
+      if (chat.messageEdit?.submission?.operationId !== original.operationId) return chat;
+      this.accepted.add(original);
+      return {
+        ...chat,
+        messageEdit: undefined,
+        knownExecutionId: receipt.executionId,
+        error: null,
+      };
+    });
   }
 }
 

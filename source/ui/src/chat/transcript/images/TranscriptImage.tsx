@@ -40,6 +40,7 @@ type Props = {
   sessionId: string;
   source: ImageSource;
   alt?: string;
+  thumbnail?: HTMLCanvasElement | undefined;
   viewport: ViewportActivity;
   canOpen?: boolean;
 };
@@ -68,6 +69,7 @@ function ImageResource({
   width,
   height,
   alt = "Attached image",
+  thumbnail,
   viewport,
   canOpen = false,
 }: Omit<Props, "sessionId" | "source"> & {
@@ -78,6 +80,8 @@ function ImageResource({
   height: number | null;
 }) {
   const host = useRef<HTMLSpanElement>(null);
+  // A staged row takes the preview before its first live image request.
+  const placeholder = useRef<HTMLCanvasElement | undefined>(undefined);
   const image = useRef<HTMLImageElement>(null);
   const link = useRef<HTMLAnchorElement>(null);
   const action = useRef<HTMLButtonElement>(null);
@@ -229,6 +233,9 @@ function ImageResource({
       onError={(event) => renderFailed.current?.(event.currentTarget.src)}
     />
   ) : null;
+  if (url || failure === "unavailable") placeholder.current = undefined;
+  else if (thumbnail) placeholder.current = thumbnail;
+  const preview = placeholder.current;
   const pending = actionState === "pending";
   const actionLabel = pending ? "Loading" : failure === "retryable" ? "Retry" : "Load";
   const feedback =
@@ -280,6 +287,20 @@ function ImageResource({
         </span>
       ) : blocked ? (
         <span role="status">{alt ? `${alt} (image not loaded)` : "Image not loaded"}</span>
+      ) : preview ? (
+        <canvas
+          role="img"
+          aria-label={alt}
+          width={preview.width}
+          height={preview.height}
+          style={{ width: "100%", height: "100%" }}
+          ref={(canvas) => {
+            const paint = canvas?.getContext("2d");
+            if (!paint) return;
+            paint.globalCompositeOperation = "copy";
+            paint.drawImage(preview, 0, 0);
+          }}
+        />
       ) : visible ? (
         <span class="stored-user-image-spinner" role="progressbar" aria-label="Loading image" />
       ) : null}

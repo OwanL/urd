@@ -276,6 +276,32 @@ void test("uncertain Save freezes text/model and reload reconciles its receipt w
   assert.equal(f.read().draft, "untouched composer draft");
 });
 
+void test("an edit preview cannot outlive its journal on a mismatched receipt", async (t) => {
+  stubPageEvents(t);
+  const f = fixture();
+  const controller = f.controller();
+  const accept = f.client.editMessage;
+  f.client.editMessage = async (id, original) => ({
+    ...(await accept(id, original)),
+    sessionId: "another-session",
+  });
+  await controller.open("session", target, facts);
+  await controller.save("session", selection);
+  const original = f.read().messageEdit?.submission;
+  assert.ok(original);
+  assert.equal(controller.wasAccepted(original), false);
+  const receipt = await accept("session", original);
+  for (const mismatch of [{ historyRevision: 5 }, { operationId: "another-edit" }]) {
+    f.client.getMessageEditReceipt = async () => ({ ...receipt, ...mismatch });
+    await controller.reconcile("session");
+    assert.equal(controller.wasAccepted(original), false);
+  }
+  f.client.getMessageEditReceipt = async () => receipt;
+  await controller.reconcile("session");
+  assert.ok(controller.wasAccepted(original));
+  assert.equal(f.read().messageEdit, undefined);
+});
+
 void test("failed journals dispatch nothing and an explicit retry reuses the original Save", async (t) => {
   stubPageEvents(t);
   const f = fixture();

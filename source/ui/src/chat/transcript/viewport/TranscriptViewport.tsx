@@ -36,7 +36,8 @@ import type {
   TranscriptWindow,
 } from "../../../sessions/transcript/TranscriptProtocol.ts";
 import { UserQuestions, type UserQuestionsProps } from "../../ask-user/UserQuestions.tsx";
-import { MessageEditingContext } from "../../message-editing/EditableMessage.tsx";
+import { MessageEditingContext } from "../../message-editing/MessageEditingContext.ts";
+import { SubmittedPrompt } from "../SubmissionPreview.tsx";
 import type { ResponseStatusContext } from "../../prepass/PrepassRows.tsx";
 import type { RenderPrepass } from "./RenderPrepass.ts";
 import { ToolRowInteractionsProvider } from "../tool-calls/ToolRowInteractions.tsx";
@@ -605,7 +606,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         committed &&
         !spacerPosition &&
         !measured.preferCanonical &&
-        !editing?.draft &&
+        // A late receipt can leave the old draft journaled after its editor is gone.
+        editing?.draft?.target.historyRevision !== measured.segment.window.state.historyRevision &&
         !tailDraftsChanged &&
         !selectedRange(committed.viewport.node) &&
         compatibleHistory(committed, measured) &&
@@ -1358,6 +1360,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     [scroll],
   );
   const shown = committed?.segment.window;
+  const awaitingHistory = interactive && !committed && !props.historyUnavailable;
+  // Keep the sending status and receipt controls inside the scrollport, not behind it.
+  const bridgingEdit =
+    awaitingHistory && Boolean(editing?.preview || editing?.draft?.submission?.imageIds?.length);
   // Alignment will settle temporary gaps for followers; a detached reader can
   // already be at the true tail without resuming follow (for example, after resize).
   const jump =
@@ -1415,7 +1421,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                   items={content.items}
                   range={range}
                   editTarget={
-                    editing?.draft?.status === "loading" ? undefined : editing?.draft?.target
+                    editing?.draft?.status === "loading"
+                      ? undefined
+                      : (editing?.draft?.target ?? editing?.preview?.target)
                   }
                   client={client}
                   sessionId={sessionId}
@@ -1526,7 +1534,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           >
             <div ref={followRange}>
               <div class="transcript-presentation">
-                {interactive && !committed && !props.historyUnavailable && <TranscriptSkeleton />}
+                {awaitingHistory && !bridgingEdit && <TranscriptSkeleton />}
+                {bridgingEdit && (
+                  <div class="transcript-messages">
+                    {editing?.preview && (
+                      <SubmittedPrompt prompt={editing.preview} sessionId={sessionId} />
+                    )}
+                    {props.children}
+                  </div>
+                )}
                 {[
                   committed && renderSurface(committed, false),
                   staging && renderSurface(staging, true),
@@ -1549,7 +1565,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           </ToolRowInteractionsProvider>
         </div>
         <div class="transcript-edge-fades" ref={edgeFades} aria-hidden="true" />
-        {!committed && !staging && props.children}
+        {!committed && !staging && !bridgingEdit && props.children}
         {jump && (
           <button
             type="button"

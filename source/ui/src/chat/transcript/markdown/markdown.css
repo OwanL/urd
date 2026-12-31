@@ -12,6 +12,29 @@
   font-size: 13px;
 }
 
+/* Use the same capped width for the literal preview and every virtualized slice. */
+.message-user[data-multiline] {
+  width: min(100%, 68ch);
+}
+
+.message-user[data-joins-before] {
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  padding-top: 0;
+}
+
+.message-user[data-joins-after] {
+  border-bottom: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-bottom: 0;
+}
+
+.message-user[data-joins-before] > .transcript-markdown:not(:has([data-continues-before="true"])) {
+  padding-top: 1lh;
+}
+
 .message-user .transcript-markdown > :last-child {
   margin-bottom: 0;
 }

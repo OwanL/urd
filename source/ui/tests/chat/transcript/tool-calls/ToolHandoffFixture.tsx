@@ -7,7 +7,12 @@ import type {
   TranscriptRow,
   TranscriptWindow,
 } from "../../../../src/sessions/transcript/TranscriptProtocol.ts";
-import { promptBlock, promptRow, transcriptWindow } from "../TranscriptFixtureData.ts";
+import {
+  promptBlock,
+  promptRow,
+  textRowAndBlock,
+  transcriptWindow,
+} from "../TranscriptFixtureData.ts";
 import "../../../../src/base.css";
 
 const client = new SessionClient(new URL(location.origin));
@@ -84,6 +89,10 @@ function snapshot(mode: string): TranscriptWindow {
       kind: "tool" as const,
     })),
   ];
+  if (mode === "reply") {
+    const { row, block } = textRowAndBlock(2, "Here is the result.", 1);
+    return transcriptWindow([...rows, row], [...blocks, block], 3);
+  }
   return transcriptWindow(rows, blocks, mode === "draft" ? 1 : 2);
 }
 function Fixture() {
@@ -96,6 +105,7 @@ function Fixture() {
   return (
     <>
       <button onClick={() => setMode("promoted")}>Promote</button>
+      <button onClick={() => setMode("reply")}>Reply</button>
       <button onClick={() => setMode("moved")}>Move and promote</button>
       <button onClick={() => setMode("multi-draft")}>Prepare simultaneous</button>
       <button onClick={() => setMode("multi-promoted")}>Promote simultaneously</button>

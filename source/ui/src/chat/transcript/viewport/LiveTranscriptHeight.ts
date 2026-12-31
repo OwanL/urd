@@ -23,6 +23,7 @@ interface HeightState {
   animation: Animation | null;
   entrance: Entrance | null;
   outgoing: HTMLElement | null;
+  limit: { from: number; to: number; animation: Animation } | null;
   from: number;
   to: number;
   overflow: string;
@@ -31,6 +32,15 @@ interface HeightState {
 
 export const liveHeightTiming = { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" };
 const tolerance = 0.25;
+
+// Incoming rows take the space as they grow. Ease away any leftover height
+// if the next response is shorter than the preview or doesn't arrive.
+export function previewCollapseTiming(distance: number) {
+  const duration = Math.min(640, distance * 5);
+  return duration > liveHeightTiming.duration
+    ? { duration, easing: "cubic-bezier(0.67, 0, 0.86, 0.48)" }
+    : liveHeightTiming;
+}
 
 function playback(animation?: Animation | null) {
   if (!animation || animation.currentTime == null) return null;
@@ -83,6 +93,40 @@ function clonePreview(preview: HTMLElement): HTMLElement {
   return outgoing;
 }
 
+interface MeasuredRow {
+  target: LiveHeightTarget;
+  previous: HeightState | undefined;
+  size: { height: number; width: number };
+  from: number;
+  limit: number | undefined;
+  limitFrom: number;
+}
+
+// Make room in the nearest closing preview for each new line below it. A
+// draft's header is already visible, so transfer its share immediately.
+function sharePreviewSpace(rows: MeasuredRow[]) {
+  let growth = 0;
+  let immediate = 0;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    const { previous, target, size, from } = row;
+    if (target.awaitingQuestion || target.key.startsWith("tail/")) continue;
+    if (growth > 0 && !target.preview && (previous?.outgoing || previous?.target.preview)) {
+      const available = row.limit ?? (previous.outgoing ? previous.from : from);
+      const taken = Math.min(growth, Math.max(0, available - size.height));
+      row.limit = available - taken;
+      row.limitFrom = Math.max(row.limit, from - immediate);
+      growth -= taken;
+      immediate = Math.max(0, immediate - taken);
+    }
+    if (previous) growth += Math.max(0, size.height - previous.height);
+    else if (target.enter) {
+      growth += size.height;
+      immediate += from;
+    }
+  }
+}
+
 export class LiveTranscriptHeight {
   private root: HTMLElement | null = null;
   private states = new Map<string, HeightState>();
@@ -114,6 +158,8 @@ export class LiveTranscriptHeight {
         previous,
         entrance: previous?.entrance ?? null,
         clock: playback(previous?.animation),
+        limit: previous?.limit?.to,
+        limitFrom: 0,
         size: measure(target.content),
         from: previous
           ? this.currentHeight(previous)
@@ -136,6 +182,22 @@ export class LiveTranscriptHeight {
       block.from = Math.min(remaining, block.size.height);
       first.from -= block.from;
     }
+    // A queued input is already on screen in the status section. Spend its
+    // vacated height on the promoted blocks, in order, before growing either.
+    const status = measurements.find(({ target }) => target.key === "tail/status");
+    let promoted: string | undefined;
+    if (status && status.from > status.size.height) {
+      for (const block of measurements) {
+        const { target, previous } = block;
+        const key = target.continuationOf ?? target.key;
+        if (previous || !target.enter || !key.startsWith("tail/user/")) continue;
+        promoted = key;
+        const transfer = Math.min(status.from - status.size.height, block.size.height - block.from);
+        block.from += transfer;
+        status.from -= transfer;
+        if (status.from <= status.size.height) break;
+      }
+    }
     const tail = measurements.findLast(({ size }) => size.height > 0);
     const user = tail?.target.continuationOf ?? tail?.target.key;
     // Only the bottommost new submission has free space below it. Reveal its
@@ -143,8 +205,12 @@ export class LiveTranscriptHeight {
     if (
       tail &&
       !tail.previous &&
+      user !== promoted &&
       tail.target.enter &&
       user?.startsWith("tail/user/") &&
+      // A header can extend the last slice of an already settled bubble.
+      // Only carry a composer offset across the split if it's still moving.
+      (!this.states.has(user) || tail.clock) &&
       root.scrollHeight > root.clientHeight
     ) {
       const blocks = measurements.filter(
@@ -166,6 +232,7 @@ export class LiveTranscriptHeight {
         preceding += remaining;
       }
     }
+    sharePreviewSpace(measurements);
     const retained = new Set(targets.map(({ key }) => key));
     for (const [key, state] of this.states) {
       if (!retained.has(key)) {
@@ -173,7 +240,16 @@ export class LiveTranscriptHeight {
         this.states.delete(key);
       }
     }
-    for (const { target, previous, size, from, entrance, clock } of measurements) {
+    for (const {
+      target,
+      previous,
+      size,
+      from,
+      entrance,
+      clock,
+      limit,
+      limitFrom,
+    } of measurements) {
       const replaced =
         previous &&
         (previous.target.row !== target.row || previous.target.content !== target.content);
@@ -181,7 +257,10 @@ export class LiveTranscriptHeight {
       if (replaced) this.remove(previous);
       const state = replaced || !previous ? this.create(target, size) : previous;
       const contentWidthChanged = previous && Math.abs(previous.width - size.width) > tolerance;
-      const changed = previous && Math.abs(previous.height - size.height) > tolerance;
+      const changed =
+        previous &&
+        (Math.abs(previous.height - size.height) > tolerance ||
+          (target === status?.target && !!promoted));
       const release = previous?.target.awaitingQuestion && !target.awaitingQuestion;
       state.target = target;
       state.height = size.height;
@@ -209,6 +288,20 @@ export class LiveTranscriptHeight {
         // A new viewport with the same geometry must not restart the easing.
         this.start(state, previous.from, previous.to, entrance, preview, clock);
       }
+      if (state.outgoing && limit !== undefined && state.limit?.to !== limit) {
+        // Cap the timed collapse with the same easing as the incoming rows.
+        state.limit?.animation.cancel();
+        const start = limitFrom || from;
+        const animation = target.row.animate(
+          [{ maxHeight: `${start}px` }, { maxHeight: `${limit}px` }],
+          { ...liveHeightTiming, fill: "both" },
+        );
+        state.limit = { from: start, to: limit, animation };
+      }
+      // The slide borrows the bottom padding only until another row, e.g. a
+      // fast question draft, occupies it. Keep revealing within the row itself.
+      if (state.entrance && (target.continuationOf ?? target.key) !== user)
+        target.row.removeAttribute("data-from-composer");
     }
   }
 
@@ -295,6 +388,7 @@ export class LiveTranscriptHeight {
       animation: null,
       entrance: null,
       outgoing: null,
+      limit: null,
       from: 0,
       to: 0,
       overflow: "",
@@ -320,7 +414,11 @@ export class LiveTranscriptHeight {
       if (start === end) return state.to;
       progress = Math.max(0, Math.min(1, (progress - start) / (end - start)));
     }
-    return state.from + (state.to - state.from) * progress;
+    const height = state.from + (state.to - state.from) * progress;
+    if (!state.limit) return height;
+    const { from, to, animation } = state.limit;
+    const capped = animation.effect?.getComputedTiming().progress ?? 1;
+    return Math.min(height, from + (to - from) * capped);
   }
 
   private start(
@@ -337,7 +435,15 @@ export class LiveTranscriptHeight {
     state.entrance = entrance;
     if (entrance) row.setAttribute("data-from-composer", "");
     const closingPreview = from > to && !state.target.preview && preview;
-    if (closingPreview && (entryFloor || state.target.awaitingQuestion)) {
+    // A surface swap can remove the handoff overlay mid-collapse. Carry the
+    // preview and its clock across that swap, without painting a second copy.
+    if (
+      closingPreview &&
+      !state.target.awaitingQuestion &&
+      row.querySelector("[data-tool-handoff-outgoing]")
+    ) {
+      state.outgoing = preview;
+    } else if (closingPreview) {
       // Preview text has already left the layout. Keep a visual copy under the
       // header so the same height animation clips the text, not empty space.
       const outgoing = preview.hasAttribute("data-live-height-outgoing")
@@ -355,7 +461,9 @@ export class LiveTranscriptHeight {
     state.from = Math.max(0, from);
     state.to = Math.max(0, to);
     const animation = row.animate(heightFrames(state.from, state.to, entrance), {
-      ...liveHeightTiming,
+      ...(closingPreview && !state.target.awaitingQuestion
+        ? previewCollapseTiming(from - to)
+        : liveHeightTiming),
       ...(entrance && { easing: "ease-out" }),
       fill: "both",
     });
@@ -374,9 +482,11 @@ export class LiveTranscriptHeight {
     if (!state.animation) return;
     state.animation.cancel();
     state.animation = null;
+    state.limit?.animation.cancel();
+    state.limit = null;
     state.entrance = null;
     state.target.row.removeAttribute("data-from-composer");
-    state.outgoing?.remove();
+    if (state.outgoing?.parentElement === state.target.row) state.outgoing.remove();
     state.outgoing = null;
     if (state.overflow)
       state.target.row.style.setProperty("overflow", state.overflow, state.overflowPriority);

@@ -16,7 +16,13 @@ export class ToolHandoffBoundary extends Component<Props> {
     if (!previous.drafts.length || previous.viewport !== this.props.viewport) return null;
     const durable = new Set(
       this.props.items
-        .filter(({ block }) => block.kind === "tool" || block.kind === "toolCompletion")
+        // The question preview stays with its row until the answer tray arrives.
+        // A separate fading snapshot would paint the same text twice.
+        .filter(
+          ({ block, row }) =>
+            (block.kind === "tool" || block.kind === "toolCompletion") &&
+            row.entry.tool?.name !== "ask_user",
+        )
         .map(({ row }) => row.entry.entry.entryId),
     );
     const promoted = previous.drafts.filter((id) => durable.has(id));

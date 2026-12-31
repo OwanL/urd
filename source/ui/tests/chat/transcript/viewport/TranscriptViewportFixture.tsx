@@ -3,6 +3,7 @@ import { useState } from "preact/hooks";
 import { PendingTranscript } from "../../../../src/chat/transcript/PendingTranscript.tsx";
 import { TranscriptViewport } from "../../../../src/chat/transcript/viewport/TranscriptViewport.tsx";
 import { startMotionPreference } from "../../../../src/preferences/MotionPreference.ts";
+import type { ToolDraft } from "../../../../src/sessions/SessionEvents.ts";
 import type { SessionClient } from "../../../../src/sessions/SessionClient.ts";
 import type {
   TranscriptBlock,
@@ -28,7 +29,8 @@ function history(count: number): TranscriptWindow {
   return textWindow(count, rows.slice(0, count), blocks.slice(0, count));
 }
 const preview = "Could we stop for lunch?\nSomewhere quiet.";
-const split = location.search === "?split";
+const params = new URLSearchParams(location.search);
+const split = params.has("split");
 const messageBlocks = (split ? preview.split("\n") : [preview]).map((text, order) => {
   const { block } = textRowAndBlock(300, text, 300);
   const id = `${block.id}-${order}`;
@@ -48,6 +50,7 @@ const client = {
 } as unknown as SessionClient;
 function Fixture() {
   const [sending, setSending] = useState(false);
+  const [question, setQuestion] = useState<ToolDraft>();
   const [count, setCount] = useState(300);
   const [applied, setApplied] = useState<TranscriptWindow | null>(null);
   const [current, setCurrent] = useState(() => history(300));
@@ -76,7 +79,7 @@ function Fixture() {
                 entry: {
                   ...row.entry,
                   entry: { ...row.entry.entry, kind: "user" },
-                  ...(!split && {
+                  ...((!split || params.has("header")) && {
                     response: { modelId: "test", reasoningEffort: "", startedAt: null },
                   }),
                 },
@@ -87,6 +90,27 @@ function Fixture() {
         }}
       >
         Acknowledge
+      </button>
+      <button
+        onClick={() =>
+          setQuestion({
+            session: "fixture",
+            boot: "boot",
+            version: 1,
+            executionId: "run",
+            requestId: "request",
+            callId: "question",
+            entryId: "question",
+            name: "ask_user",
+            order: 0,
+            state: "drafting",
+            argumentBytes: 2,
+            head: "{}",
+            tail: "",
+          })
+        }
+      >
+        Question
       </button>
       <main data-chat-session="fixture">
         <TranscriptViewport
@@ -101,6 +125,7 @@ function Fixture() {
           window={current}
           appliedWindow={applied}
           streamingEpoch="fixture"
+          drafts={question && [question]}
           renderPrepass={
             sending
               ? (entries, viewport) => (

@@ -218,6 +218,18 @@
   user-select: none;
 }
 
+/* A quick cold read should barely show the placeholder. History edges are
+   already in the scroll path and need full contrast immediately. */
+:where(:root:not([data-reduced-motion])) .transcript-skeleton:not([data-edge]) {
+  animation: transcript-skeleton-enter 220ms ease-in both;
+}
+
+@keyframes transcript-skeleton-enter {
+  from {
+    opacity: 0.16;
+  }
+}
+
 /* Start with room for a fling. The scrollport extends this as the reader
    travels, without counting the placeholder as measured history. */
 .transcript-surface[data-loading-edge="before"] {

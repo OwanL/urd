@@ -224,6 +224,29 @@ void test("a claimed message continues its entrance when placed in history", asy
   assert.equal(await page.locator(".message-user").count(), 1);
 });
 
+void test("a fast question cannot share the entering model header's paint area", async (t) => {
+  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  await page.goto(await fixture.url());
+  await page.locator('[data-transcript-position-version="300"]').waitFor();
+  await page.evaluate(pauseMessageAnimations);
+  await page.getByText("Send", { exact: true }).click();
+  await page.getByText("Acknowledge").click();
+  const row = page.locator('[data-transcript-row="row-300"]');
+  await row.evaluate((node) => {
+    node.getAnimations()[0]!.currentTime = 110;
+  });
+  await page.getByText("Question", { exact: true }).click();
+  await page.locator("[data-streaming-draft]").waitFor();
+  const overlap = await row.evaluate((node) => {
+    const header = node.querySelector(".response-header")!.getBoundingClientRect();
+    const tool = document.querySelector(".tool-row")!.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const edge = node.getBoundingClientRect().bottom + parseFloat(style.overflowClipMargin);
+    return Math.min(header.bottom, edge) - tool.top;
+  });
+  assert.ok(overlap < 1, `model header painted ${overlap}px into the question`);
+});
+
 void test("splitting an entering message does not move it away from the composer", async (t) => {
   const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
   await page.goto(await fixture.url("?split"));
@@ -275,7 +298,7 @@ void test("splitting an entering message does not move it away from the composer
 
 void test("placing a multi-block message preserves the visible part of each block", async (t) => {
   const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
-  await page.goto(await fixture.url("?split"));
+  await page.goto(await fixture.url("?split&header"));
   await page.locator('[data-transcript-position-version="300"]').waitFor();
   await page.evaluate(pauseMessageAnimations);
   await page.getByText("Send", { exact: true }).click();
@@ -298,6 +321,12 @@ void test("placing a multi-block message preserves the visible part of each bloc
   await page.locator('[data-transcript-position-version="301"]').waitFor();
   await afterPaint(page);
   const placed = await geometry('[data-transcript-row="row-300"]');
+  const fragments = await geometry(".message-user");
+  assert.equal(
+    fragments[1]!.top,
+    fragments[0]!.top + fragments[0]!.height,
+    "no gap above the header",
+  );
   assert.equal(placed.length, before.length);
   for (const [index, { top, height }] of before.entries()) {
     assert.ok(Math.abs(placed[index]!.top - top) <= 1, `block ${index} moved`);

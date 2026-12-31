@@ -26,8 +26,19 @@
   font-size: inherit;
 }
 
+/* Keep the tabs next to the trigger as the details grow away from it. */
+.usage-popover[data-placement="above"] .usage-details:has(> .usage-tabs) {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.usage-popover[data-placement="above"] .usage-tabs {
+  margin: 10px 0 0;
+}
+
 .usage-tabs {
   display: flex;
+  flex: none;
   gap: 4px;
   margin-bottom: 10px;
   border-bottom: 1px solid var(--border-subtle);

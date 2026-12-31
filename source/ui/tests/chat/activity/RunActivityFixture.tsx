@@ -103,10 +103,24 @@ const openText: TranscriptRow = {
   },
 };
 const group = calls("completed", "completed");
+const input = textRowAndBlock(3, "Queued message", 1);
+const placed = transcriptWindow(
+  [
+    ...group.rows,
+    {
+      ...promptRow,
+      entryOrder: 3,
+      entry: { ...promptRow.entry, entry: { ...promptRow.entry.entry, entryId: "queued" } },
+    },
+  ],
+  [...group.blocks, input.block],
+  2,
+);
 const background = calls("background");
 const newPhase = { ...waiting, startedAt: new Date().toISOString() };
 const transcripts = {
   group,
+  placed,
   restarted: group,
   draft: group,
   promoted: calls("completed", "completed", "running"),
@@ -163,12 +177,14 @@ function Fixture() {
           onPositionChange={() => {}}
           onSeek={() => {}}
         >
-          {queued && (
-            <section class="chat-pending-inputs" aria-label="Queued inputs">
-              <div class="chat-pending-inputs-label">Queued</div>
-              <PendingInputBubble preview="Queued message" removalStatus={undefined} />
-            </section>
-          )}
+          <>
+            {queued && stage !== "placed" && (
+              <section class="chat-pending-inputs" aria-label="Queued inputs">
+                <div class="chat-pending-inputs-label">Queued</div>
+                <PendingInputBubble preview="Queued message" removalStatus={undefined} />
+              </section>
+            )}
+          </>
         </TranscriptViewport>
       </main>
     </>

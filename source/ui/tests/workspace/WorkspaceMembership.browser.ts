@@ -138,6 +138,26 @@ void test(
       assert.equal(await firstPane.isVisible(), false);
       assert.equal(await secondPane.isVisible(), true, "a cold tab opens before its first read");
       assert.equal(await secondPane.locator("[data-transcript]").count(), 0);
+      const skeleton = secondPane.locator(".transcript-skeleton:not([data-edge])");
+      await skeleton.waitFor();
+      assert.equal(await skeleton.isVisible(), true);
+      assert.equal(await skeleton.getAttribute("aria-label"), "Loading history");
+      const early = await skeleton.evaluate((node) => {
+        const animation = node.getAnimations()[0]!;
+        animation.pause();
+        animation.currentTime = 80;
+        return Number(getComputedStyle(node).opacity);
+      });
+      assert.ok(early > 0 && early < 0.5, "a short cold read doesn't flash a full skeleton");
+      assert.equal(
+        await secondPane
+          .locator(".transcript-scrollport")
+          .evaluate((node) => getComputedStyle(node).overflowY),
+        "auto",
+      );
+      await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
+      assert.equal(await skeleton.evaluate((node) => getComputedStyle(node).opacity), "1");
+      await page.evaluate(() => document.documentElement.removeAttribute("data-reduced-motion"));
       assert.ok(await focused(secondPane.getByRole("textbox", { name: "Message" })));
       await page.getByRole("button", { name: "New chat" }).click();
       await newChat.waitFor();
@@ -162,6 +182,11 @@ void test(
       await secondPane.getByRole("textbox", { name: "Message" }).fill("Keep this draft");
       gate.resolve();
       await secondPane.locator("[data-transcript]").waitFor();
+      assert.equal(
+        await skeleton.count(),
+        0,
+        "the loading state ends with the transcript response",
+      );
     } finally {
       gate.resolve();
     }

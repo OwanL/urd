@@ -76,6 +76,28 @@ void test("a draft interrupts the opening bend without a jump or a stale label",
   assert.equal(await page.locator("[data-wait-rail], [data-wait-leaving]").count(), 0);
 });
 
+void test("a queued message stays visible as it replaces the queue during a wait", async (t) => {
+  const { page, stage } = await openTranscript(t, "no-preference", "?queue");
+  await page.clock.runFor(900);
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      animation.pause();
+      return animation;
+    };
+  });
+  await stage("placed");
+  const row = page.locator('[data-transcript-row="queued"]');
+  const first = await row.evaluate((node) => {
+    for (const animation of node.getAnimations()) animation.currentTime = 0;
+    return { opacity: getComputedStyle(node).opacity, height: node.getBoundingClientRect().height };
+  });
+  assert.equal(first.opacity, "1");
+  assert.ok(first.height >= 30, `the first line must inherit queue space, got ${first.height}px`);
+  assert.equal(await page.getByRole("region", { name: "Queued inputs" }).count(), 0);
+});
+
 for (const initial of [false, true]) {
   void test(`queueing ${initial ? "before" : "during"} a wait keeps the line attached to the work`, async (t) => {
     const { page, line, stage } = await openTranscript(t, "reduce", initial ? "?queue" : "");

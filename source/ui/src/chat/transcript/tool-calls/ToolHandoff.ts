@@ -1,3 +1,5 @@
+import { previewCollapseTiming } from "../viewport/LiveTranscriptHeight.ts";
+
 interface Snapshot {
   readonly entryId: string;
   readonly rect: DOMRect;
@@ -170,9 +172,13 @@ export class ToolHandoff {
       preview.scrollTop = preview.scrollHeight;
     }
     content.setAttribute("data-tool-handoff-incoming", "");
+    const fade = preview
+      ? previewCollapseTiming(snapshot.rect.height - content.getBoundingClientRect().height)
+          .duration
+      : duration;
     const outgoing = clone.animate([{ opacity: 1 }, { opacity: 0 }], {
-      duration,
-      easing: "ease-out",
+      duration: fade,
+      easing: fade > duration ? "ease-in" : "ease-out",
     });
     const incoming = preview
       ? null

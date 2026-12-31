@@ -2,7 +2,7 @@ import { useCallback } from "preact/hooks";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { PendingInputPreview } from "../../sessions/SessionSnapshot.ts";
 import { useLatestRead } from "../useLatestRead.ts";
-import { MarkdownContent } from "./markdown/TranscriptMarkdown.tsx";
+import { MarkdownContent, UserMarkdownBubble } from "./markdown/TranscriptMarkdown.tsx";
 import { TranscriptUserImages } from "./images/TranscriptUserImages.tsx";
 import type { ViewportActivity } from "./viewport/ViewportActivity.ts";
 import "./content.css";
@@ -36,15 +36,18 @@ export function ClaimedUserMessage({
   return (
     <div class="transcript-block-content">
       <TranscriptUserImages images={images} sessionId={sessionId} viewport={viewport} />
-      {blocks.map((markdown) => (
-        <div class="message message-user" key={markdown.id}>
-          <div class="markdown-renderer">
-            <MarkdownContent markdown={markdown} renderImage={unavailableInlineImage} />
-          </div>
-        </div>
+      {blocks.map((markdown, index) => (
+        <UserMarkdownBubble
+          key={markdown.id}
+          markdown={markdown}
+          first={index === 0}
+          last={index === blocks.length - 1}
+        >
+          <MarkdownContent markdown={markdown} renderImage={unavailableInlineImage} />
+        </UserMarkdownBubble>
       ))}
       {showPreview && (preview || !images.length) && (
-        <div class="message message-user">
+        <div class="message message-user" data-multiline={preview.includes("\n") || undefined}>
           <div class="markdown-renderer transcript-markdown">
             {preview ? (
               <span data-text-kind="literal">

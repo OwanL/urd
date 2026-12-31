@@ -64,9 +64,9 @@
     transition: opacity 232ms ease-in-out;
   }
 
-  /* Tools already animate their own preview and promotion. Replaying the
-     wait entrance on each replacement hides a row that was already visible. */
-  [data-wait-leaving]
+  /* Tools and promoted inputs were already visible. Don't replay the wait
+     entrance over them or hide the following turn with the previous one. */
+  [data-wait-leaving]:not(:has(~ * .message-user))
     ~ .transcript-block:not(
       :focus-within,
       [data-transcript-kind="tool"],
@@ -81,7 +81,8 @@
     ~ :is(
       [data-transcript-kind="tool"],
       [data-transcript-kind="toolCompletion"],
-      .transcript-tail:has(> .tool-call-motion)
+      .transcript-block:has(.message-user),
+      .transcript-tail:has(> .tool-call-motion, .message-user)
     )
     ~ .run-activity
     :is(.run-activity-caption, svg > g) {

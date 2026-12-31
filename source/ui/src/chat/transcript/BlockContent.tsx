@@ -25,7 +25,7 @@ import type { SubagentRowPresentation } from "./tool-calls/subagents/SubagentPre
 import { toolRowStatus, type ToolRowLabel } from "./tool-calls/ToolRowPresentation.ts";
 import { TranscriptImage } from "./images/TranscriptImage.tsx";
 import { TranscriptUserImages } from "./images/TranscriptUserImages.tsx";
-import { MarkdownContent } from "./markdown/TranscriptMarkdown.tsx";
+import { MarkdownContent, UserMarkdownBubble } from "./markdown/TranscriptMarkdown.tsx";
 import { SubagentRow } from "./tool-calls/subagents/SubagentRow.tsx";
 import {
   LiveExecutionContext,
@@ -157,13 +157,17 @@ export const BlockContent = memo(function BlockContent({
         }}
       />
     );
-    const body = markdown && (
-      <div
-        class={`message message-${entry.kind === "user" && !descriptor.agentQuestion ? "user" : "assistant"}`}
-      >
-        <div class="markdown-renderer">{markdown}</div>
-      </div>
-    );
+    const body =
+      block.markdown &&
+      (entry.kind === "user" && !descriptor.agentQuestion ? (
+        <UserMarkdownBubble first={first} last={last} markdown={block.markdown}>
+          {markdown}
+        </UserMarkdownBubble>
+      ) : (
+        <div class="message message-assistant">
+          <div class="markdown-renderer">{markdown}</div>
+        </div>
+      ));
     const images = entry.kind === "user" && first ? (descriptor.images ?? []) : [];
     const imagesView = (
       <TranscriptUserImages images={images} sessionId={sessionId} viewport={viewport} />

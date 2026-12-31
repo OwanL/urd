@@ -238,3 +238,28 @@ export const MarkdownContent = memo(
     (prior.renderImage === next.renderImage ||
       !next.markdown.contexts.some(({ kind }) => kind === "image")),
 );
+
+// Keep fragments independently measurable and selectable, even when only part
+// of the message is mounted in the transcript window.
+export function UserMarkdownBubble({
+  first,
+  last,
+  markdown,
+  children,
+}: {
+  first: boolean;
+  last: boolean;
+  markdown: TranscriptMarkdown;
+  children: ComponentChildren;
+}) {
+  return (
+    <div
+      class="message message-user"
+      data-multiline={!first || !last || markdown.geometry.lineBreaks > 0 || undefined}
+      data-joins-before={!first || undefined}
+      data-joins-after={!last || undefined}
+    >
+      {children}
+    </div>
+  );
+}

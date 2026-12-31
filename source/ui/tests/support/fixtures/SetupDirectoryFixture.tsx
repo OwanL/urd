@@ -2,7 +2,7 @@ import { render } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import "../../../src/base.css";
 import { ProviderClient } from "../../../src/providers/ProviderClient.ts";
-import { SetupDialog, type SetupState } from "../../../src/setup/SetupDialog.tsx";
+import { SetupGate, type SetupState } from "../../../src/setup/SetupGate.tsx";
 
 function Fixture() {
   const [state, setState] = useState<SetupState>("checking");
@@ -14,7 +14,7 @@ function Fixture() {
     return () => window.removeEventListener("test-profile-configuration-changed", changed);
   }, []);
   return (
-    <SetupDialog
+    <SetupGate
       providerClient={client}
       state={state}
       onStateChange={setState}

@@ -15,10 +15,17 @@ import { transcriptHostFixture, waitForRun } from "./transcript/TranscriptHost.t
 const chromium = chromiumFixture();
 const getHost = transcriptHostFixture();
 
-void test("setup and snoozes load together before chat discovery", async (t) => {
+void test("setup and snoozes load together before chat discovery, then profile tools warm", async (t) => {
   const host = await getHost();
   const page = await chromium.newPage(t);
   const setup = deferred<void>();
+  const tools = deferred<void>();
+  t.after(() => tools.resolve());
+  const toolsStyles = "**/assets/ProfileTools-*.css";
+  await page.route(toolsStyles, async (route) => {
+    await tools.promise;
+    await route.abort();
+  });
   const reads: string[] = [];
   await page.route("**/api/setup", async (route) => {
     await setup.promise;
@@ -33,11 +40,24 @@ void test("setup and snoozes load together before chat discovery", async (t) => 
     ]);
     assert.ok(!reads.includes("/api/sessions"));
     assert.ok(!reads.includes("/api/events"));
+    assert.ok(!reads.some((path) => path.includes("/assets/ProfileTools-")));
     assert.equal(await page.getByRole("textbox", { name: "Message" }).count(), 0);
   } finally {
     setup.resolve();
   }
-  await page.getByRole("textbox", { name: "Message" }).waitFor();
+  // Warming downloads code, not settings data. A slow or failed chunk must not block chat.
+  const warming = page.waitForRequest(toolsStyles, { timeout: 5_000 });
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await Promise.all([composer.waitFor(), warming]);
+  assert.ok(!reads.includes("/api/files/directories"));
+  await composer.fill("Draft");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByText("Loading Settings…").waitFor();
+  tools.resolve();
+  await page.getByRole("button", { name: "Reload page" }).waitFor({ timeout: 5_000 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "hidden" });
+  assert.equal(await composer.inputValue(), "Draft");
 });
 
 void test(

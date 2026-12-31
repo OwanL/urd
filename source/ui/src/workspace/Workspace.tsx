@@ -11,7 +11,7 @@ import { BuildBanner } from "../build-management/BuildBanner.tsx";
 import { BuildsClient } from "../build-management/BuildsClient.ts";
 import { useBuilds } from "../build-management/useBuilds.ts";
 import { IconButton } from "../controls/IconButton.tsx";
-import { Settings } from "../settings/Settings.tsx";
+import { Settings, useWarmProfileTools } from "../preferences/ProfileToolsLoader.tsx";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
 import { noProviderHealth, providerWarningVisible } from "../providers/ProviderHealth.ts";
 import { ProviderHealthWarning } from "../providers/ProviderHealthWarning.tsx";
@@ -53,7 +53,7 @@ import { SnoozeClient } from "./snooze/SnoozeClient.ts";
 import { SnoozedChatsButton } from "./snooze/SnoozedChatsButton.tsx";
 import { rememberSnoozedChats } from "./snooze/SnoozedWorkspace.ts";
 import { useSnoozedChats } from "./snooze/useSnoozedChats.ts";
-import type { SetupState } from "../setup/SetupDialog.tsx";
+import type { SetupState } from "../setup/SetupGate.tsx";
 import "./workspace.css";
 
 const buildsClient = new BuildsClient(new URL(window.location.href));
@@ -382,6 +382,7 @@ export function Workspace({
     (showingAcceptedDraft ||
       retainingNewChat ||
       (activeId === null && (selectedId === null || tabsReady) && !initialLinkPending));
+  useWarmProfileTools(showingNewChat && connected && !models.loading);
   useLayoutEffect(() => {
     lastPaneWasNewChat.current = showingNewChat;
   }, [showingNewChat]);

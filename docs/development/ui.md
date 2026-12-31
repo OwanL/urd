@@ -71,6 +71,12 @@ become a store for every request lifecycle or feature state.
 Keep responsibilities with their feature. Pass dependencies explicitly; do not add a global event bus
 or state framework for code that has one real caller.
 
+Keep the setup check in the initial bundle. The [setup gate](../../source/ui/src/setup/SetupGate.tsx)
+loads the wizard only when required. It shares a [deferred bundle](../../source/ui/src/preferences/ProfileTools.ts)
+with Settings and the folder picker. Open them through [the loader](../../source/ui/src/preferences/ProfileToolsLoader.tsx)
+so a static import doesn't pull the whole bundle back into startup. After chat is ready, idle time
+warms the code and styles without mounting panels or reading their data.
+
 ## Source layout
 
 `source/ui/src/` is feature-oriented. Use the owning folder rather than placing new logic in the shell.

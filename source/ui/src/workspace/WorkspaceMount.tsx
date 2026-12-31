@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useCallback, useState } from "preact/hooks";
 import { Workspace } from "./Workspace.tsx";
-import { SetupDialog, type SetupState } from "../setup/SetupDialog.tsx";
+import { SetupGate, type SetupState } from "../setup/SetupGate.tsx";
 import { ProviderClient } from "../providers/ProviderClient.ts";
 
 export function mountWorkspace(root: HTMLElement) {
@@ -21,7 +21,7 @@ export function mountWorkspace(root: HTMLElement) {
           profileConfigurationRevision={profileConfigurationRevision}
           onProfileConfigurationChanged={notifyProfileConfigurationChanged}
         />
-        <SetupDialog
+        <SetupGate
           providerClient={providerClient}
           state={setup}
           onStateChange={setSetup}

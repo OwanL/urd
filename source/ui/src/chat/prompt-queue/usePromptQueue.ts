@@ -1,8 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { PromptQueue } from "../../sessions/inputs/PromptQueue.ts";
+import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
+import type { UserImage } from "../../sessions/transcript/Messages.ts";
+import type { ChatState } from "../ChatState.ts";
 
-export function usePromptQueue(client: SessionClient, sessionId: string, notice: string | null) {
+export interface PromptPreview extends UserMessageSubmission {
+  readonly images: readonly UserImage[];
+}
+
+export function usePromptQueue(
+  client: SessionClient,
+  sessionId: string,
+  notice: string | null,
+  chat: ChatState,
+  placed: readonly string[],
+) {
   const [list, setList] = useState<PromptQueue | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [change, setChange] = useState<{ id: string | null; failed: boolean } | null>(null);
@@ -10,6 +23,39 @@ export function usePromptQueue(client: SessionClient, sessionId: string, notice:
   const reader = useRef<((replace?: boolean) => void) | null>(null);
   const enabled = notice !== null;
   const refresh = useCallback(() => reader.current?.(true), []);
+  const startId = chat.queueStart?.kind === "queue" ? chat.queueStart.operationId : null;
+  const sending = chat.pendingPrompt?.status === "sending" ? chat.pendingPrompt.original : null;
+  // The journal disappears before the POST's promise resolves. Retain the same
+  // keyed bubble across that commit, until a subsequent queue read takes over.
+  const [recent, setRecent] = useState<readonly PromptPreview[]>([]);
+  const journal = useRef<{ sendingId: string | null; startId: string | null }>({
+    sendingId: null,
+    startId: null,
+  });
+  useLayoutEffect(() => {
+    const prior = journal.current;
+    journal.current = { sendingId: sending?.submissionId ?? null, startId };
+    setRecent((items) => {
+      if (!items.length && !sending) return items;
+      const retained = items.filter(
+        ({ submissionId }) =>
+          !placed.includes(submissionId) &&
+          !(chat.promptQueueError && prior.sendingId === submissionId) &&
+          !(prior.startId === submissionId && startId !== submissionId),
+      );
+      if (
+        sending &&
+        sending.submissionId !== prior.sendingId &&
+        !placed.includes(sending.submissionId)
+      ) {
+        const images = chat.draftImages.filter(({ imageId }) =>
+          sending.imageIds?.includes(imageId),
+        );
+        return [...retained, { ...sending, images }];
+      }
+      return retained.length === items.length ? items : retained;
+    });
+  }, [sending, startId, chat.promptQueueError, chat.draftImages, placed]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -33,6 +79,16 @@ export function usePromptQueue(client: SessionClient, sessionId: string, notice:
         if (snapshot?.sessionId !== sessionId || !Array.isArray(snapshot.entries))
           throw new Error("Queue response is invalid.");
         setList(snapshot);
+        // An idle prompt may already have left the queue while the transcript
+        // is catching up. Keep its preview with the journaled start.
+        const { sendingId, startId } = journal.current;
+        setRecent((items) =>
+          items.length
+            ? items.filter(
+                ({ submissionId }) => submissionId === sendingId || submissionId === startId,
+              )
+            : items,
+        );
         setLoadError(false);
       } catch {
         if (!controller.signal.aborted) setLoadError(true);
@@ -89,8 +145,14 @@ export function usePromptQueue(client: SessionClient, sessionId: string, notice:
     refresh();
   }
 
+  const prompt = list?.held
+    ? undefined
+    : recent.find(({ submissionId }) => submissionId === startId && !placed.includes(submissionId));
   return {
     list: list?.sessionId === sessionId ? list : null,
+    placed,
+    prompt,
+    previews: recent.filter((submission) => submission !== prompt),
     loadError,
     change,
     remove,

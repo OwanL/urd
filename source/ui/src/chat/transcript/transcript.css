@@ -59,6 +59,13 @@
   margin-bottom: 8px;
 }
 
+.transcript-user-images > img {
+  max-width: 100%;
+  max-height: min(28rem, 50vh);
+  object-fit: contain;
+  border-radius: var(--radius-8);
+}
+
 .message-assistant {
   padding: 1px 0;
 }

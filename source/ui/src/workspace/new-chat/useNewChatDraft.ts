@@ -2,7 +2,7 @@ import { useRef, useState } from "preact/hooks";
 import { newChat } from "../../chat/ChatState.ts";
 import { uploadUserImage } from "../../chat/user-images/UserImageClient.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
-import { submissionPreview } from "../../sessions/inputs/UserMessageSubmission.ts";
+import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import { NewChatDraft } from "./NewChatDraft.ts";
 import { NewChatImages } from "./NewChatImages.ts";
 import type { WorkspaceCommandAccess } from "../commands/WorkspaceCommands.ts";
@@ -11,16 +11,12 @@ import { useNewChatImages } from "./useNewChatImages.ts";
 // Kept only until the staged chat replaces the foreground draft.
 export interface PromotedChat {
   id: string;
-  operationId: string;
-  preview: string;
+  submission: UserMessageSubmission;
   failed?: boolean;
 }
 
-export function useNewChatDraft(
-  client: SessionClient,
-  workspace: WorkspaceCommandAccess,
-  onForegroundPromotion: (chat: PromotedChat) => void,
-) {
+export function useNewChatDraft(client: SessionClient, workspace: WorkspaceCommandAccess) {
+  const [promotedChat, setPromotedChat] = useState<PromotedChat | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const [, changed] = useState(0);
   const [blobs] = useState(() => new NewChatImages());
@@ -50,17 +46,17 @@ export function useNewChatDraft(
               [id]: { ...newChat(selection), knownExecutionId: receipt.executionId },
             },
           });
-          if (saved && foreground)
-            onForegroundPromotion({
-              id,
-              operationId: receipt.submission.submissionId,
-              preview: submissionPreview(receipt.submission),
-            });
+          if (saved && foreground) setPromotedChat({ id, submission: receipt.submission });
           return saved;
         },
       }),
   );
   const view = draft.view;
-  const images = useNewChatImages(draft, blobs, view.state.imageIds);
-  return { draft, view, input, images };
+  // Keep the same local image URLs until the accepted chat takes over.
+  const images = useNewChatImages(
+    draft,
+    blobs,
+    promotedChat?.submission.imageIds ?? view.state.imageIds,
+  );
+  return { draft, view, input, images, promotedChat, setPromotedChat };
 }

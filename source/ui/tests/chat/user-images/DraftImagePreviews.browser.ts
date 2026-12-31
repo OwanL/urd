@@ -5,6 +5,49 @@ import { deferred } from "../../support/Deferred.ts";
 import { selection } from "../../support/fixtures/SessionSnapshots.ts";
 import { chatId, startMembershipHost } from "../../workspace/WorkspaceMembershipHost.ts";
 
+void test("an image-only message moves from the draft into the transcript before acceptance", async (t) => {
+  const id = chatId(1);
+  const host = await startMembershipHost(t, [id], { ...selection, supportsImages: true });
+  const { page, url } = await host.view(id);
+  const acknowledge = deferred<void>();
+  t.after(() => acknowledge.resolve());
+  let image: Buffer;
+  await page.route(`**/api/sessions/${id}/user-images/*`, (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ contentType: "image/png", body: image });
+    image = route.request().postDataBuffer()!;
+    const imageId = route.request().url().split("/").at(-1);
+    return route.fulfill({ json: { imageId, width: 80, height: 80 } });
+  });
+  await page.route(`**/api/sessions/${id}/prompt-queue`, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await acknowledge.promise;
+    await route.fulfill({ status: 400 });
+  });
+  await page.goto(url);
+  await page.getByRole("textbox", { name: "Message" }).evaluate(async (input) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 80;
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!)));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([blob], "image.png", { type: blob.type }));
+    input.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  });
+  const draft = page.locator(".draft-image-card");
+  await draft.getByAltText("Attached image").waitFor();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await afterPaint(page);
+  const preview = page.locator(".message-user .stored-user-image");
+  assert.equal(await draft.count(), 0);
+  assert.equal(await preview.count(), 1);
+  await preview.getByAltText("Attached image").waitFor();
+  acknowledge.resolve();
+  await draft.getByAltText("Attached image").waitFor();
+  assert.equal(await preview.count(), 0);
+});
+
 void test("a pasted preview stays visible and stationary until its stored image is ready", async (t) => {
   const id = chatId(1);
   const host = await startMembershipHost(t, [id], { ...selection, supportsImages: true });

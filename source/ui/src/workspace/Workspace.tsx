@@ -36,7 +36,7 @@ import { usePersistedWorkspace } from "./usePersistedWorkspace.ts";
 import { useModelOptions } from "../providers/models/useModelOptions.ts";
 import { defaultModelSelection } from "./DefaultModelSelection.ts";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation.ts";
-import { useNewChatDraft, type PromotedChat } from "./new-chat/useNewChatDraft.ts";
+import { useNewChatDraft } from "./new-chat/useNewChatDraft.ts";
 import { WorkspaceNewChat } from "./new-chat/WorkspaceNewChat.tsx";
 import { orderedWorkspaceTabs } from "./tabs/WorkspaceTabs.ts";
 import { projectWorkspaceTabs } from "./tabs/WorkspaceTabProjection.ts";
@@ -104,8 +104,8 @@ export function Workspace({
     void refreshPreferences();
     refreshProviderOptions();
   }, [profileConfigurationRevision, refreshPreferences, refreshProviderOptions]);
-  const [promotedChat, setPromotedChat] = useState<PromotedChat | null>(null);
-  const newChat = useNewChatDraft(sessions, workspace.access, setPromotedChat);
+  const newChat = useNewChatDraft(sessions, workspace.access);
+  const { promotedChat, setPromotedChat } = newChat;
   const [, renderCommands] = useReducer((version: number, _: void) => version + 1, 0);
   const [refresh, setRefresh] = useState(0);
   const refreshSnapshot = useCallback(() => setRefresh((value) => value + 1), []);
@@ -262,7 +262,7 @@ export function Workspace({
   const showingAcceptedDraft = promotedId !== null && shownActiveId !== promotedId;
   useLayoutEffect(() => {
     if (promotedChat && !showingAcceptedDraft) setPromotedChat(null);
-  }, [promotedChat, showingAcceptedDraft]);
+  }, [promotedChat, setPromotedChat, showingAcceptedDraft]);
   const visibleSession = conversationId(handoff.visible);
   const stagingSession = conversationId(handoff.staging);
   const promotedFailed = showingAcceptedDraft && promotedChat?.failed === true;
@@ -277,7 +277,7 @@ export function Workspace({
     const unsubscribe = sync.listen(stagingSession, exposeFailedTab);
     exposeFailedTab();
     return unsubscribe;
-  }, [promotedFailed, promotedId, showingAcceptedDraft, stagingSession, sync]);
+  }, [promotedFailed, promotedId, setPromotedChat, showingAcceptedDraft, stagingSession, sync]);
   // A promoted tab appears at reveal, or on failure so the user can retry it.
   // Keep the exposed tab in the strip during retries, even if its run is busy.
   const shownTabs =
@@ -686,7 +686,7 @@ export function Workspace({
                 promotedChat &&
                 commandState.startInterrupts[promotedChat.id]?.start.kind === "message" &&
                 commandState.startInterrupts[promotedChat.id]?.start.operationId ===
-                  promotedChat.operationId
+                  promotedChat.submission.submissionId
                   ? (commandState.startInterrupts[promotedChat.id]?.error ?? null)
                   : null
               }

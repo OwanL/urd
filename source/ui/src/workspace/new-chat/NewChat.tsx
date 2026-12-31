@@ -3,6 +3,8 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { Composer } from "../../chat/composer/Composer.tsx";
 import { LocalSubagentProviderControl } from "../../chat/composer/SubagentProviderControl.tsx";
 import { LocalEmptyChatOverview } from "../../chat/EmptyChatOverview.tsx";
+import { SubmissionPreview } from "../../chat/transcript/SubmissionPreview.tsx";
+import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import { DraftImagePreviews } from "../../chat/user-images/DraftImagePreviews.tsx";
 import { imageModelError, pasteTarget, pastedImages } from "../../chat/user-images/ImagePaste.ts";
 import type { LlmSelection } from "../../providers/LlmSelection.ts";
@@ -44,7 +46,7 @@ interface NewChatProps {
   onProviderChange(ids: SubagentProviderConnectionIds): void;
   status: NewChatSendStatus;
   interruptError: string | null;
-  acceptedPrompt: string | null;
+  preview: UserMessageSubmission | undefined;
   textError: string | null;
   canCheck: boolean;
   canRetry: boolean;
@@ -55,8 +57,11 @@ interface NewChatProps {
 }
 
 export function NewChat(props: NewChatProps) {
-  const { input, canEdit, models, selection, status, acceptedPrompt } = props;
-  const accepted = acceptedPrompt !== null;
+  const { input, canEdit, models, selection, status, preview } = props;
+  const showImages =
+    props.images.length > 0 &&
+    props.images.length === preview?.imageIds?.length &&
+    props.images.every(({ url }) => url);
   const readPaste = useRef<(event: ClipboardEvent) => void>(() => {});
   readPaste.current = (event) => {
     if (
@@ -89,16 +94,22 @@ export function NewChat(props: NewChatProps) {
     <section id="chat-view" class="chat-view" aria-label="New chat">
       <div class="transcript-area">
         <div
-          class={accepted ? "transcript transcript-scrollport" : "transcript transcript-empty"}
+          class={preview ? "transcript transcript-scrollport" : "transcript transcript-empty"}
           role="region"
           aria-label="Conversation"
           tabIndex={0}
         >
-          {accepted ? (
+          {preview ? (
             <div class="transcript-messages">
-              <div class="message message-user">
-                <div class="transcript-markdown message-text">{acceptedPrompt}</div>
-              </div>
+              <SubmissionPreview submission={preview}>
+                {showImages && (
+                  <div class="message message-user transcript-user-images">
+                    {props.images.map(({ id, url }) => (
+                      <img key={id} src={url} alt="Attached image" />
+                    ))}
+                  </div>
+                )}
+              </SubmissionPreview>
             </div>
           ) : (
             <div class="empty-transcript">
@@ -124,9 +135,8 @@ export function NewChat(props: NewChatProps) {
         )}
         {props.textError && <span class="inline-error">{props.textError} </span>}
         {props.interruptError && <span class="inline-error">{props.interruptError} </span>}
-        {status.message && status.kind !== "pending" && (
-          <span class="inline-error">{status.message} </span>
-        )}
+        {status.kind === "checking" && <span>Checking first Send…</span>}
+        {status.message && <span class="inline-error">{status.message} </span>}
         {status.kind === "unknown" && (
           <>
             <button type="button" disabled={!props.canCheck} onClick={props.onCheck}>
@@ -145,15 +155,14 @@ export function NewChat(props: NewChatProps) {
       </div>
       <Composer
         input={input}
-        text={props.text}
-        submissionNotice={!accepted && status.kind === "pending" ? status.message : null}
-        hasImages={props.hasImages}
+        text={preview ? "" : props.text}
+        hasImages={!preview && props.hasImages}
         readOnly={!canEdit}
         imagePreviews={
           <DraftImagePreviews
             images={[]}
             uploads={{
-              images: props.images,
+              images: preview ? [] : props.images,
               pasteError: props.imageError,
               remove: props.onRemoveImage,
             }}
@@ -191,7 +200,7 @@ export function NewChat(props: NewChatProps) {
         continuationAvailable={false}
         canStop={props.canStop}
         startInterruptKey={props.stopOperationId}
-        starting={accepted || status.kind === "pending"}
+        starting={!!preview || status.kind === "checking"}
         onSend={props.onSend}
         onContinue={() => {}}
         onStop={props.onStop}

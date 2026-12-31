@@ -30,12 +30,21 @@ export function PendingInputQueue({
   const claimed = new Set(
     pendingInputs.filter((input) => input.isClaimed).map((input) => input.submissionId),
   );
+  const hidden = (id: string) =>
+    claimed.has(id) || queue.placed.includes(id) || queue.prompt?.submissionId === id;
   const durableInputs = (queue.list?.entries ?? [])
     .map(({ submission }) => submission)
-    .filter(({ submissionId }) => !claimed.has(submissionId));
+    .filter(({ submissionId }) => !hidden(submissionId));
   const durableIds = new Set(durableInputs.map(({ submissionId }) => submissionId));
   const inputs = pendingInputs.filter(
-    (input) => !input.isClaimed && !input.isDurable && !durableIds.has(input.submissionId),
+    (input) =>
+      !input.isDurable && !hidden(input.submissionId) && !durableIds.has(input.submissionId),
+  );
+  const previews = queue.previews.filter(
+    ({ submissionId }) =>
+      !hidden(submissionId) &&
+      !durableIds.has(submissionId) &&
+      !inputs.some((input) => input.submissionId === submissionId),
   );
   const unlistedRemovals = removals.filter(
     (removal) =>
@@ -89,14 +98,16 @@ export function PendingInputQueue({
     );
   }
 
-  const count = inputs.length + durableInputs.length;
+  const count = inputs.length + durableInputs.length + previews.length;
   const held = queue.list?.held === true;
   if (!count && !unlistedRemovals.length && !queue.change && !queue.loadError && !held) return null;
   return (
     <section class="chat-pending-inputs" aria-label="Queued inputs">
       <div class="chat-pending-inputs-label">
         {held && <span>Queue held</span>}
-        {!held && !durableInputs.length && <span>{count ? "Queued" : "Queue update"}</span>}
+        {!held && !durableInputs.length && (inputs.length > 0 || !count) && (
+          <span>{count ? "Queued" : "Queue update"}</span>
+        )}
         {durableInputs.length > 0 && (
           <button
             type="button"
@@ -110,23 +121,25 @@ export function PendingInputQueue({
         )}
       </div>
       {inputs.map(renderPendingInput)}
-      {durableInputs.map((submission) => {
+      {[...durableInputs, ...previews].map((submission) => {
         const { submissionId } = submission;
         const preview = submissionPreview(submission);
+        const durable = durableIds.has(submissionId);
         return (
           <PendingInputBubble
             key={submissionId}
             preview={preview}
             completePreview
             removalStatus={
+              durable &&
               queue.change?.failed === false &&
               (queue.change.id === null || queue.change.id === submissionId)
                 ? "removing"
                 : undefined
             }
-            removeLabel={`Remove queued input: ${preview.slice(0, 80)}`}
+            removeLabel={durable ? `Remove queued input: ${preview.slice(0, 80)}` : undefined}
             disabled={!ready || queue.change?.failed === false}
-            onRemove={() => removeQueued(submissionId)}
+            onRemove={durable ? () => removeQueued(submissionId) : undefined}
           />
         );
       })}

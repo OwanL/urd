@@ -64,8 +64,20 @@ void test(
       "collapse shows the first line again",
     );
 
+    const post = deferred<void>();
+    t.after(() => post.resolve());
+    await page.route(`**/api/sessions/${id}/prompt-queue`, async (route) => {
+      if (route.request().method() === "POST") await post.promise;
+      await route.fallback();
+    });
     await field.fill("And the bridges");
     await field.press("Enter");
+    await afterPaint(page);
+    assert.equal(await field.inputValue(), "");
+    assert.equal(await preview.count(), 2, "display the second input before acceptance");
+    assert.equal(await preview.last().innerText(), "And the bridges");
+    assert.equal(await queue.getByRole("button", { name: /Remove queued input/ }).count(), 1);
+    post.resolve();
     await page.getByRole("button", { name: "Remove queued input: And the bridges" }).waitFor();
     const bubbles = await queue.locator(".chat-pending-input").evaluateAll((items) =>
       items.map((item) => {

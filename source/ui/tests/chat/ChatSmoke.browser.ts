@@ -63,6 +63,25 @@ void test(
     const request = page.waitForRequest(preparation);
     await send.click();
     assert.deepEqual((await request).postDataJSON().connectionIds, []);
+    await page.getByText(/First Send could not be confirmed/).waitFor();
+    assert.equal(await page.getByRole("textbox", { name: "Message" }).inputValue(), "New draft");
+    assert.equal(await page.locator("#chat-view .message-user").count(), 0);
+    assert.ok(await page.getByRole("button", { name: "Retry", exact: true }).isEnabled());
+    const checked = deferred<void>();
+    t.after(() => checked.resolve());
+    await page.route(preparation, async (route) => {
+      await checked.promise;
+      await route.abort();
+    });
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    await page.getByText("Checking first Send…").waitFor();
+    assert.equal(
+      await page.locator("#chat-view .message-user").count(),
+      0,
+      "checking is not a send",
+    );
+    checked.resolve();
+    await page.getByText(/First Send could not be confirmed/).waitFor();
   },
 );
 
@@ -131,8 +150,10 @@ void test(
     const composer = draft.getByRole("textbox", { name: "Message" });
     const transcript = page.getByRole("region", { name: "Conversation" });
     const message = transcript.getByText(prompt, { exact: true });
-    assert.equal(await composer.inputValue(), prompt);
-    assert.equal(await message.count(), 0);
+    assert.equal(await composer.inputValue(), "");
+    assert.ok(await message.isVisible(), "show the first prompt before the receipt");
+    const bubble = transcript.locator(".message-user");
+    const previewBounds = await bubble.boundingBox();
     assert.equal(await draft.locator(".composer-action").getAttribute("data-state"), "starting");
     await page.route("**/api/events/*/transcript", async (route) => {
       if ((route.request().postDataJSON() as TranscriptWatch).session === sessionId) {
@@ -147,8 +168,7 @@ void test(
     assert.equal(await draft.locator(".composer-action").getAttribute("data-state"), "starting");
     assert.equal(await composer.inputValue(), "");
     assert.ok(await message.isVisible(), "the accepted prompt stays visible while the chat opens");
-    const bubble = transcript.locator(".message-user");
-    const previewBounds = await bubble.boundingBox();
+    assert.deepEqual(await bubble.boundingBox(), previewBounds);
     assert.ok(await draft.getByRole("button", { name: "Stop", exact: true }).isEnabled());
     allowDestination.resolve();
     const stop = page.getByRole("button", { name: "Stop", exact: true });
@@ -183,6 +203,59 @@ void test(
       /const value = 42;/u,
     );
     assert.deepEqual(external, [], "rendering links must not contact external destinations");
+  },
+);
+
+void test(
+  "an existing chat shows the prompt before dispatch and hands it to history only once",
+  { timeout: 20_000 },
+  async (t) => {
+    const host = await getHost();
+    const id = await host.create();
+    await waitForRun(host.client, id, await host.run(id, "Hello", { text: "Ready." }));
+    const page = await host.browserPage(await chromium.newContext(t), id);
+    await visibleTranscriptText(page, "Ready.");
+    const reply = host.model.enqueueHeld({ text: "Done." });
+    const dispatch = deferred<void>();
+    const acknowledge = deferred<void>();
+    t.after(() => {
+      dispatch.resolve();
+      acknowledge.resolve();
+      reply.release();
+    });
+    const queue = `**/api/sessions/${id}/prompt-queue`;
+    await page.route(queue, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      await dispatch.promise;
+      const response = await route.fetch();
+      await acknowledge.promise;
+      await route.fulfill({ response });
+    });
+    const field = page.getByRole("textbox", { name: "Message" });
+    const prompt = "Check the river trail.";
+    const message = page.locator(transcriptPort).getByText(prompt, { exact: true });
+    await field.fill(prompt);
+    await field.press("Enter");
+    await afterPaint(page);
+    assert.ok(await message.isVisible());
+    assert.equal(await field.inputValue(), "");
+    assert.doesNotMatch(await page.locator("#chat-view").innerText(), /Sending…|Queueing…/);
+    await page.keyboard.type("Next draft");
+    const receipt = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/prompt-queue") && response.request().method() === "POST",
+    );
+    dispatch.resolve();
+    await reply.requested;
+    await visibleTranscriptText(page, "Waiting for model");
+    assert.equal(await message.count(), 1, "the transcript can arrive before the receipt");
+    acknowledge.resolve();
+    await receipt;
+    await afterPaint(page);
+    assert.equal(await message.count(), 1);
+    assert.equal(await field.inputValue(), "Next draft");
+    reply.release();
+    await visibleTranscriptText(page, "Done.");
   },
 );
 

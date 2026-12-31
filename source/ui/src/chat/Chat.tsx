@@ -31,7 +31,12 @@ import {
   compactionStatus,
 } from "./ChatCommands.ts";
 import type { ChatCommands } from "./ChatCommands.ts";
-import { capturePromptDraft, type ChatState, type PromptDraft } from "./ChatState.ts";
+import {
+  capturePromptDraft,
+  composerDraft,
+  type ChatState,
+  type PromptDraft,
+} from "./ChatState.ts";
 import type { ModelOptionsState } from "../providers/models/useModelOptions.ts";
 import { selectModelOption } from "../providers/models/ModelOptions.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
@@ -186,6 +191,8 @@ export function Chat({
     client,
     sessionId,
     active ? (confirmed?.promptQueueNotice ?? confirmed?.snapshotNotice ?? null) : null,
+    chat,
+    live.ready?.placedInputIds ?? [],
   );
   useLayoutEffect(() => {
     if (observed?.snapshot)
@@ -205,7 +212,8 @@ export function Chat({
   const [hasQuestion, setHasQuestion] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const editTarget = chat.messageEdit?.target ?? null;
-  const composerUploads = useImageUploads(sessionId, sessionId, chat.draftImages, (image) =>
+  const composer = composerDraft(chat);
+  const composerUploads = useImageUploads(sessionId, sessionId, composer.draftImages, (image) =>
     appendDraftImage(sessionId, image),
   );
   const editUploads = useImageUploads(
@@ -233,7 +241,7 @@ export function Chat({
       editUploads.paste(images, chat.messageEdit?.images ?? []);
     } else {
       if (document.activeElement !== input) input?.focus({ preventScroll: true });
-      composerUploads.paste(images, chat.draftImages);
+      composerUploads.paste(images, composer.draftImages);
     }
   };
   useLayoutEffect(() => {
@@ -338,9 +346,9 @@ export function Chat({
     !pendingInputRemoval &&
     !compacting,
   );
-  const hasComposerImages = chat.draftImages.length > 0 || composerUploads.images.length > 0;
+  const hasComposerImages = composer.draftImages.length > 0 || composerUploads.images.length > 0;
   const imageBlocked = hasComposerImages && selection?.supportsImages === false;
-  const tooManyImages = chat.draftImages.length > maxUserImages;
+  const tooManyImages = composer.draftImages.length > maxUserImages;
   const [deferredPrompt, showDeferredPrompt] = useState<DeferredPrompt | null>(null);
   const deferredIntent = useRef<DeferredPrompt | null>(null);
   const setDeferredPrompt = useCallback((next: DeferredPrompt | null) => {
@@ -357,7 +365,7 @@ export function Chat({
   }, [sessionId, draftWorkPending, onDraftWorkPendingChange]);
   const [deferredError, setDeferredError] = useState<string | null>(null);
   const uploading = composerUploads.images.map(({ id }) => id);
-  const promptDraft = capturePromptDraft(chat, uploading);
+  const promptDraft = capturePromptDraft(composer, uploading);
   const waitingToQueue =
     workingDirectoryLocked || executionSettingsSaving || composerUploads.images.length > 0;
   const canQueue = Boolean(
@@ -368,8 +376,8 @@ export function Chat({
     !state.selectedProviderUnavailable &&
     canEnqueuePrompt(chat, snapshot, selection, promptDraft, true),
   );
-  // A submission starting idle work should not make its own acknowledgement say Queueing.
-  const queueModeWithoutStart = Boolean(
+  const queueMode = Boolean(
+    queueStart ||
     indicatorSnapshot?.unsettledExecutionId ||
     indicatorSnapshot?.admissionFenced ||
     run.status === "accepted" ||
@@ -382,7 +390,6 @@ export function Chat({
     queue.list?.held ||
     queue.list?.entries.length,
   );
-  const queueMode = queueModeWithoutStart || Boolean(queueStart);
   const executionPaused = run.status === "paused";
   const composerSelection =
     labels.selectedProviderUnavailable && labels.run.status !== "paused" ? null : labels.selection;
@@ -427,7 +434,7 @@ export function Chat({
   const resumePaused =
     executionPaused &&
     canResume &&
-    (hasComposerImages || chat.draft.trim() || indicatorSnapshot?.stopAction === "interrupt")
+    (hasComposerImages || composer.draft.trim() || indicatorSnapshot?.stopAction === "interrupt")
       ? () => {
           composerInput.current?.focus({ preventScroll: true });
           if (!workingDirectoryGate.current && snapshot)
@@ -453,7 +460,7 @@ export function Chat({
           },
           draft,
         )
-        .then(() => refreshQueue());
+        .then(refreshQueue);
     },
     [commands, sessionId, active, onTranscriptSend, refreshQueue],
   );
@@ -540,6 +547,7 @@ export function Chat({
 
   const renderPrepass = useMemo<RenderPrepass | undefined>(() => {
     if (
+      !queue.prompt &&
       !indicatorSnapshot?.pendingResponse &&
       !indicatorSnapshot?.pendingInputs.some((input) => input.isClaimed)
     )
@@ -547,14 +555,15 @@ export function Chat({
     return (entries, viewport) => (
       <PendingTranscript
         snapshot={indicatorSnapshot}
+        prompt={queue.prompt}
         entries={entries}
         viewport={viewport}
         context={statusContext}
       />
     );
-  }, [indicatorSnapshot, statusContext]);
+  }, [indicatorSnapshot, statusContext, queue.prompt]);
   const renderEmptyState = () =>
-    (showWorkingDirectory || workingDirectoryLocked) && snapshot ? (
+    !queue.prompt && (showWorkingDirectory || workingDirectoryLocked) && snapshot ? (
       <EmptyChatOverview
         client={client}
         sessionId={sessionId}
@@ -771,22 +780,12 @@ export function Chat({
             promptCache={promptCache}
           />
         }
-        text={chat.draft}
-        submissionNotice={
-          chat.pendingPrompt?.status === "sending"
-            ? queueModeWithoutStart ||
-              (queueStart && queueStart.operationId !== chat.pendingPrompt.original.submissionId)
-              ? "Queueing…"
-              : "Sending…"
-            : chat.pending?.status === "sending"
-              ? "Sending…"
-              : null
-        }
+        text={composer.draft}
         hasImages={hasComposerImages}
         imagePreviews={
           <DraftImagePreviews
             sessionId={sessionId}
-            images={chat.draftImages}
+            images={composer.draftImages}
             uploads={composerUploads}
             input={composerInput}
             onRemove={(imageId) => removeDraftImage(sessionId, imageId)}

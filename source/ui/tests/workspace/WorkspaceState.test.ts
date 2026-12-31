@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { withPendingSubmission } from "./commands/WorkspaceCommandsFixture.ts";
 import {
+  appendDraftImage,
   applyContinuationReceipt,
+  applyPromptQueueReceipt,
   applyReceipt,
   beginContinuation,
   beginPromptEnqueue,
   capturePromptDraft,
+  composerDraft,
   editDraft,
   executionSettled,
   newChat,
@@ -235,6 +238,26 @@ void test("beginPromptEnqueue saves the full original and version and clears an 
   assert.equal(chat.promptQueueError, "Previous refusal");
   assert.notEqual(pending.pendingPrompt?.original, original);
   assert.notEqual(pending.pendingPrompt?.original.llmSelection?.connection, selection.connection);
+});
+
+void test("pasting into the next draft does not reattach an in-flight image", () => {
+  const first = { imageId: "30000000-0000-0000-0000-000000000001", width: 2, height: 3 };
+  const next = { ...first, imageId: "30000000-0000-0000-0000-000000000002" };
+  const chat = appendDraftImage(editDraft(newChat(selection), original.text), first);
+  const submission = { ...original, imageIds: [first.imageId] };
+  const pending = beginPromptEnqueue(chat, submission, capturePromptDraft(chat));
+  assert.deepEqual(composerDraft(pending).draftImages, []);
+  assert.deepEqual(pending.draftImages, [first]);
+  const edited = appendDraftImage(editDraft(pending, original.text), next);
+  const draft = capturePromptDraft(composerDraft(edited));
+  assert.equal(draft.text, original.text, "typing the same text starts a new draft");
+  assert.deepEqual(draft.imageIds, [next.imageId]);
+  const accepted = applyPromptQueueReceipt(edited, sessionId, {
+    sessionId,
+    submission,
+    status: "queued",
+  });
+  assert.deepEqual(capturePromptDraft(accepted), draft);
 });
 
 void test("Continue journals reload as uncertain and accepted receipts preserve the draft and title", () => {

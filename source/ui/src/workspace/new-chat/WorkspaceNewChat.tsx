@@ -42,6 +42,8 @@ export function WorkspaceNewChat({
 }: WorkspaceNewChatProps) {
   const { state, status, storageIssue } = view;
   const selection = state.attempt?.original.llmSelection ?? state.selection ?? defaultSelection;
+  const preview =
+    accepted?.submission ?? (status.kind === "sending" ? state.attempt?.original : undefined);
   const defaults = preferences.preferences;
   const inheritsDefaults = state.workingDirectory === null || state.connectionIds === undefined;
   const readyToPrepare = () => !inheritsDefaults || preferences.defaultsReady();
@@ -60,9 +62,9 @@ export function WorkspaceNewChat({
   const canContact = connected && access.canPersist() && !storageIssue;
   const canEdit = draft.editable && !accepted && !suspended;
   const canResolve = canContact && !accepted && !suspended;
-  const stopOperationId = accepted?.operationId ?? draft.stopOperationId;
+  const stopOperationId = accepted?.submission.submissionId ?? draft.stopOperationId;
   const canStop = accepted
-    ? canInterruptFirstSend(accepted.id, accepted.operationId)
+    ? canInterruptFirstSend(accepted.id, accepted.submission.submissionId)
     : !!stopOperationId && draft.canStop(stopOperationId);
   const textError = submissionTextError(state.text);
   const canSend =
@@ -85,7 +87,7 @@ export function WorkspaceNewChat({
       models={models}
       selection={selection}
       selectedProviderUnavailable={unavailable}
-      text={accepted ? "" : state.text}
+      text={state.text}
       onTextChange={(text) => draft.editText(text)}
       onSelectionChange={(next) => {
         if (draft.selectModel(next)) rememberSelection(next);
@@ -110,12 +112,13 @@ export function WorkspaceNewChat({
       stopOperationId={stopOperationId}
       canStop={canStop}
       onStop={() => {
-        if (accepted && canStop) void interruptFirstSend(accepted.id, accepted.operationId);
+        if (accepted && canStop)
+          void interruptFirstSend(accepted.id, accepted.submission.submissionId);
         else if (stopOperationId) void draft.stop(stopOperationId, interruptFirstSend);
       }}
       configurationPending={configurationPending}
       hasImages={state.imageIds.length > 0}
-      images={accepted ? [] : images.previews}
+      images={images.previews}
       imageError={images.error}
       onRemoveImage={images.remove}
       onPasteImages={images.paste}
@@ -130,7 +133,7 @@ export function WorkspaceNewChat({
       onProviderChange={(ids) => draft.selectProviders(ids)}
       status={status}
       interruptError={interruptError}
-      acceptedPrompt={accepted?.preview ?? null}
+      preview={preview}
       textError={textError}
       canCheck={canResolve}
       canRetry={canResolve && !configurationPending}

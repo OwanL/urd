@@ -1129,6 +1129,41 @@ for (const waitingFor of ["provider settings", "image uploads"]) {
   });
 }
 
+for (const status of [400, 503]) {
+  void test(`a ${status} response returns the submitted draft without a false transcript entry`, async (t) => {
+    const id = chatId(2);
+    const host = await startMembershipHost(t, [id]);
+    const { page, url } = await host.view(id);
+    const release = deferred<void>();
+    t.after(() => release.resolve());
+    await page.route(`**/api/sessions/${id}/prompt-queue`, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      await release.promise;
+      await route.fulfill({ status });
+    });
+    await page.goto(url);
+    const field = page.getByRole("textbox", { name: "Message" });
+    const text = "First line\nSecond line";
+    await field.fill(text);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await afterPaint(page);
+    const message = page.locator("#chat-view .message-user");
+    assert.equal(await field.inputValue(), "");
+    assert.equal(await message.innerText(), text);
+    assert.doesNotMatch(await page.locator("#chat-view").innerText(), /Sending…|Queueing…/);
+    release.resolve();
+    await page
+      .getByText(status === 400 ? /Message not queued/ : /Queue submission uncertain/)
+      .waitFor();
+    assert.equal(await message.count(), 0);
+    assert.equal(await field.inputValue(), text);
+    assert.equal(
+      await page.getByRole("button", { name: "Retry original prompt" }).isVisible(),
+      status === 503,
+    );
+  });
+}
+
 void test("queue journal contains the latest title before dispatch", async (t) => {
   const { id, page, composer, saved } = await pendingTitle(t);
   const release = deferred<void>();

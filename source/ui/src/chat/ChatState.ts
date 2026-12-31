@@ -128,7 +128,7 @@ export function appendDraftImage(chat: ChatState, image: UserImage): ChatState {
     throw new TypeError("Image version is out of range.");
   return {
     ...chat,
-    draftImages: [...chat.draftImages, { ...image }],
+    draftImages: [...composerDraft(chat).draftImages, { ...image }],
     draftImagesVersion: chat.draftImagesVersion + 1,
   };
 }
@@ -149,6 +149,14 @@ export interface PromptDraft {
   readonly draftVersion: number;
   readonly draftImagesVersion: number;
   readonly imageIds: readonly string[];
+}
+
+// Keep the submitted draft recoverable until its receipt. Edits and subsequent
+// submissions start from the same empty composer the receipt would leave behind.
+export function composerDraft(chat: ChatState): ChatState {
+  const pending = chat.pendingPrompt;
+  if (pending?.status !== "sending") return chat;
+  return { ...chat, ...clearSubmittedDraft(chat, pending) };
 }
 
 export function capturePromptDraft(

@@ -22,7 +22,7 @@ import {
 } from "./NewChatState.ts";
 
 export type NewChatSendStatus = {
-  kind: "idle" | "pending" | "unknown" | "refused" | "closed" | "invalid";
+  kind: "idle" | "sending" | "checking" | "unknown" | "refused" | "closed" | "invalid";
   message?: string;
 };
 
@@ -281,10 +281,7 @@ export class NewChatDraft {
     const { sessionId } = preparation;
     const run = { controller: new AbortController(), action };
     this.running = run;
-    this.setStatus({
-      kind: "pending",
-      message: action === "check" ? "Checking first Send…" : "Starting chat…",
-    });
+    this.setStatus({ kind: action === "check" ? "checking" : "sending" });
     try {
       const damagedPreparation =
         attempt.phase === "preparing" && hasDuplicateProviders(preparation.original.connectionIds);

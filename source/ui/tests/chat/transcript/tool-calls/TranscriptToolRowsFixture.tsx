@@ -136,7 +136,6 @@ function projectedRows(rows: TranscriptRow[], drafts?: ToolDraft[]) {
       sessionId="session"
       viewport={viewport}
       onToggleFold={undefined}
-      pinnedWork={undefined}
       responseStatusContext={undefined}
     />
   );

@@ -48,7 +48,6 @@ export const BlockContent = memo(function BlockContent({
   sessionId,
   viewport,
   openWork,
-  workPinned,
   onToggleFold,
   responseStatusContext,
 }: {
@@ -65,7 +64,6 @@ export const BlockContent = memo(function BlockContent({
   sessionId: string;
   viewport: ViewportActivity;
   openWork?: ReadonlySet<string> | undefined;
-  workPinned?: boolean | undefined;
   onToggleFold?: ((entry: TranscriptEntryRef, viewportOffset: number) => void) | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
 }) {
@@ -94,17 +92,11 @@ export const BlockContent = memo(function BlockContent({
       preparationByBoundary.set(summary.boundaryId, summaries);
     }
     return (
-      <div
-        class="transcript-block-content"
-        data-live-height-content
-        tabIndex={workPinned ? -1 : undefined}
-      >
+      <div class="transcript-block-content" data-live-height-content>
         {onToggleFold ? (
           <WorkDisclosure
-            executionId={entry.executionId}
             workingMs={row.fold.workingMs}
             open={open}
-            placeholder={workPinned}
             onToggle={(trigger) => {
               const root = viewport.root;
               if (!root) return;

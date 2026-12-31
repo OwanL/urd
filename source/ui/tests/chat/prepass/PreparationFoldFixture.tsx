@@ -92,7 +92,6 @@ function Fixture() {
       sessionId="session"
       viewport={viewport}
       onToggleFold={() => setOpen(!open)}
-      pinnedWork={undefined}
       responseStatusContext={{ client, sessionId: "session", modelNames: new Map(), visible: true }}
     />
   );

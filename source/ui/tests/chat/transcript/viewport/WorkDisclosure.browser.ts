@@ -6,17 +6,16 @@ import { startTranscriptHost, waitForRun } from "../TranscriptHost.ts";
 
 const chromium = chromiumFixture();
 
-void test("expanded work sticks inside the conversation and returns focus on collapse", async (t) => {
+void test("the expanded work disclosure scrolls away with the transcript", async (t) => {
   const host = await startTranscriptHost(t);
   const session = await host.create();
   const steps = Array.from({ length: 36 }, (_, i) => `Checking result ${i}.`);
-  steps[12] = "[This link must not be clickable behind the header](https://example.org/)";
   host.model.enqueue({
     text: steps.join("\n\n"),
     chunkSize: 4096,
     toolCall: { id: "check", name: "read", arguments: { path: "missing-fixture" } },
   });
-  host.model.enqueue({ text: `Final answer.\n\n${"Further details.\n\n".repeat(20)}` });
+  host.model.enqueue({ text: "Final answer." });
   await waitForRun(host.client, session, await host.run(session, "Check the results"));
   const page = await host.browserPage(
     await chromium.newContext(t, { viewport: { width: 900, height: 650 } }),
@@ -37,57 +36,14 @@ void test("expanded work sticks inside the conversation and returns focus on col
     `opening moved the heading from ${closed.y} to ${initial.y}`,
   );
   const top = (await port.boundingBox())!.y;
-  const marker = (await port.evaluate((node) => node.scrollTop)) + initial.y - top;
-  const scrollTo = async (offset: number) => {
-    await port.evaluate((node, y) => (node.scrollTop = y), marker + offset);
-    await afterPaint(page);
-  };
-  for (const offset of [8, 48, 160]) {
-    await scrollTo(offset);
-    const pinned = (await work.boundingBox())!;
-    assert.ok(Math.abs(pinned.y - top) <= 1, `header at ${pinned.y}, expected ${top}`);
-    assert.equal(pinned.x, initial.x);
-  }
-  await page.keyboard.press("Tab");
-  const preparation = port.getByRole("button", { name: /Preparation/ });
-  assert.ok(await preparation.evaluate((button) => button === document.activeElement));
+  await port.evaluate((node) => (node.scrollTop = 240));
   await afterPaint(page);
-  await page.keyboard.press("Shift+Tab");
-  assert.ok(await work.evaluate((button) => button === document.activeElement));
-  await scrollTo(160);
-  await work.hover();
-  const before = await port.evaluate((node) => node.scrollTop);
-  await page.mouse.wheel(0, 100);
-  await page.waitForFunction(
-    (y) => document.querySelector("[data-transcript]")!.scrollTop > y,
-    before,
-  );
-  await port.getByRole("link").evaluate((link) => {
-    const node = link.closest("[data-transcript]")!;
-    node.scrollTop += link.getBoundingClientRect().top - node.getBoundingClientRect().top - 8;
-  });
+  const scrolled = (await work.boundingBox())!;
+  assert.ok(scrolled.y + scrolled.height <= top, "the heading should be above the conversation");
+
+  await port.evaluate((node) => (node.scrollTop = 0));
   await afterPaint(page);
-  const covered = await port.getByRole("link").evaluate((link) => {
-    const rect = link.getBoundingClientRect();
-    return !document.elementFromPoint(rect.right - 10, rect.top + 6)?.closest("a");
-  });
-  assert.ok(covered, "the opaque header must intercept clicks over hidden content");
-  await port.evaluate((node) => (node.scrollTop = node.scrollHeight));
-  const answer = port.getByText("Final answer.", { exact: true });
-  await answer.evaluate((element) => {
-    const node = element.closest("[data-transcript]")!;
-    node.scrollTop += element.getBoundingClientRect().top - node.getBoundingClientRect().top - 18;
-  });
-  await afterPaint(page);
-  const edge = (await work.boundingBox())!;
-  assert.ok(
-    edge.y + edge.height <= (await answer.boundingBox())!.y,
-    "work must not cover the reply",
-  );
-  await port.evaluate((node) => (node.scrollTop += 64));
-  await afterPaint(page);
-  assert.equal(await page.locator(".transcript-pinned-work").count(), 0, "the reply ends the pin");
-  await scrollTo(160);
+  assert.equal((await work.boundingBox())!.y, initial.y);
   await work.press("Space");
   await page.getByRole("button", { name: /Worked for/, expanded: false }).waitFor();
   assert.ok(await work.evaluate((button) => button === document.activeElement));

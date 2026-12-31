@@ -20,10 +20,6 @@
   background-color: var(--surface-hover);
 }
 
-.work-disclosure[data-work-placeholder] {
-  visibility: hidden;
-}
-
 .work-disclosure .icon {
   width: 12px;
   height: 12px;

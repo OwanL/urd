@@ -331,19 +331,3 @@
     width: 64%;
   }
 }
-
-/* Share the transcript's inset and native wheel/touch scrolling. The original
-   row still reserves the heading's space in the measured history. */
-.transcript-pinned-work {
-  position: sticky;
-  top: 0;
-  height: 0;
-  z-index: 1;
-}
-
-.transcript-work-heading {
-  display: flow-root;
-  margin-inline: -7px;
-  padding-inline: 7px;
-  background: var(--surface-page);
-}

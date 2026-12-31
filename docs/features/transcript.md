@@ -22,7 +22,7 @@ select **Stop**. When the agent opens a page, select the globe beside the compos
 
 ## Work and replies
 
-When a run completes with a final reply, earlier assistant activity (including progress messages, tools and subagents) collapses into one **Worked for …** disclosure, or **Finished work** when duration is unknown. Agent questions that arrive during that work are included. Your messages and the final reply stay visible. Click the disclosure or press Enter or Space to show the activity in its original order. As you scroll through the expanded work, the heading stays at the top of the conversation until the final reply pushes it away. Use the same heading to collapse the work. The choice survives switching away and back. Active, failed and cancelled runs are not folded as completed work.
+When a run completes with a final reply, earlier assistant activity (including progress messages, tools and subagents) collapses into one **Worked for …** disclosure, or **Finished work** when duration is unknown. Agent questions that arrive during that work are included. Your messages and the final reply stay visible. Click the disclosure or press Enter or Space to show the activity in its original order. The disclosure scrolls with the conversation. Use it again to collapse the work. The choice survives switching away and back. Active, failed and cancelled runs are not folded as completed work.
 
 If a request fails, its saved error stays with that request even after you send another message or reopen the chat. Urd doesn’t send the error to the model.
 

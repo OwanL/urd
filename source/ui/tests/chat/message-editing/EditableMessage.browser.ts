@@ -370,3 +370,48 @@ void test("loading retains the multiline prompt and editing keeps the caret in v
     assert.equal(await position(), scroll ? ready + 40 : initial, scenario);
   }
 });
+
+void test("canceling an edit with a pasted image collapses the bubble from its full height", async (t) => {
+  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64"/>';
+  await page.route("**/api/sessions/chat/user-images/*", (route) => {
+    const imageId = route.request().url().split("/").at(-1);
+    return route.request().method() === "PUT"
+      ? route.fulfill({ json: { imageId, width: 96, height: 64 } })
+      : route.fulfill({ contentType: "image/svg+xml", body: svg });
+  });
+  await page.goto(await fixture.url("?images"));
+  const prompt = page.locator(".message-user");
+  const original = (await prompt.boundingBox())!.height;
+  await prompt.click();
+  const editor = page.locator(".message-editor");
+  await editor.evaluate((node) => node.getAnimations().forEach((motion) => motion.finish()));
+  await editor.locator("textarea").evaluate((node, svg) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([svg], "fixture.svg", { type: "image/svg+xml" }));
+    node.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData }));
+  }, svg);
+  await editor.getByAltText("Attached image").waitFor();
+  const expanded = (await editor.boundingBox())!.height;
+  assert.ok(expanded > original + 80, "the attachment exceeds the small action row allowance");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await editor.waitFor({ state: "detached" });
+  const heights = await prompt.evaluate((node) => {
+    const animation = node
+      .getAnimations()
+      .find((item) =>
+        (item.effect as KeyframeEffect | null)?.getKeyframes().some((frame) => "height" in frame),
+      );
+    if (!animation) return null;
+    animation.pause();
+    const duration = Number(animation.effect?.getTiming().duration);
+    return [0, duration / 2, duration].map((time) => {
+      animation.currentTime = time;
+      return node.getBoundingClientRect().height;
+    });
+  });
+  assert.ok(heights, "cancel animates the prompt height");
+  assert.ok(Math.abs(heights[0]! - expanded) < 2, "start at editor height");
+  assert.ok(Math.abs(heights[2]! - original) < 2, "end at original prompt height");
+  assert.ok(heights[0]! > heights[1]! && heights[1]! > heights[2]!);
+});

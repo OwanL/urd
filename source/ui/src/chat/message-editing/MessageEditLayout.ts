@@ -59,7 +59,11 @@ export function focusEditText(input: HTMLTextAreaElement, point?: EditPoint) {
 
 // Keep the right edge fixed. Text lays out once at the destination width rather
 // than wrapping on every frame as the bubble opens.
-export function resizeBubble(bubble: HTMLElement, from: DOMRect, input?: HTMLTextAreaElement) {
+export function resizeBubble(
+  bubble: HTMLElement,
+  from: DOMRect,
+  { input, fullyVisible }: { input?: HTMLTextAreaElement; fullyVisible?: boolean },
+) {
   if (!from.width || prefersReducedMotion()) return;
   const to = bubble.getBoundingClientRect();
   if (!to.width) return;
@@ -80,9 +84,9 @@ export function resizeBubble(bubble: HTMLElement, from: DOMRect, input?: HTMLTex
         { duration: timing.duration },
       );
   }
-  // Ease in the action row, not the offscreen portion of a long message.
+  // Collapse attachments too, but never animate the hidden portion of a clipped prompt.
   const growth = input ? to.height - from.height : from.height - to.height;
-  if (growth <= 0 || growth > 80) return;
+  if (growth <= 0 || (growth > 80 && !fullyVisible)) return;
   const resize = bubble.animate({ height: [`${from.height}px`, `${to.height}px`] }, timing);
   if (!input || !field) return;
   const height = `${field.height}px`;

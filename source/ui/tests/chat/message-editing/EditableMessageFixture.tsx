@@ -7,6 +7,7 @@ import { MessageEditing } from "../../../src/chat/message-editing/MessageEditing
 import { BlockContent } from "../../../src/chat/transcript/BlockContent.tsx";
 import "../../../src/chat/transcript/transcript.css";
 import { ViewportActivity } from "../../../src/chat/transcript/viewport/ViewportActivity.ts";
+import { pastedImages } from "../../../src/chat/user-images/ImagePaste.ts";
 import { useImageUploads } from "../../../src/chat/user-images/useImageUploads.ts";
 import { SessionClient } from "../../../src/sessions/SessionClient.ts";
 import { ReceiptRequests } from "../../../src/workspace/commands/ReceiptRequests.ts";
@@ -17,6 +18,7 @@ const client = new SessionClient(new URL(location.href));
 const viewport = new ViewportActivity();
 const lines = Number(new URLSearchParams(location.search).get("lines"));
 const text = lines ? "Walk 🌿 to the next crossing.\n".repeat(lines).trim() : "Example prompt";
+const model = location.search === "?images" ? { ...selection, supportsImages: true } : selection;
 const source = { start: 0, end: new TextEncoder().encode(text).length };
 const from = {
   message: { executionId: "run", messageId: "message", role: "user", historyRevision: 1 },
@@ -36,7 +38,6 @@ const facts =
 function Fixture() {
   const [chat, setChat] = useState(() => newChat(null));
   const [mounted, setMounted] = useState(true);
-  const uploads = useImageUploads("chat", entry, [], () => false);
   const [controller] = useState(() => {
     // Save reads its journal immediately, before the next render.
     let current = chat;
@@ -55,8 +56,16 @@ function Fixture() {
       () => {},
     );
   });
+  const images = chat.messageEdit?.images ?? [];
+  const uploads = useImageUploads("chat", entry, images, (image) =>
+    controller.appendImage("chat", entry, image),
+  );
   return (
-    <div data-transcript="" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
+    <div
+      data-transcript=""
+      style={{ position: "absolute", inset: 0, overflow: "auto" }}
+      onPaste={(event) => uploads.paste(pastedImages(event.clipboardData), images)}
+    >
       <input aria-label="Outside editor" />
       <button type="button" onClick={() => setMounted(!mounted)}>
         Toggle row
@@ -71,7 +80,7 @@ function Fixture() {
             checkingReceipt: false,
             uploads,
             active: true,
-            selection,
+            selection: model,
             canEdit: true,
           }}
         >

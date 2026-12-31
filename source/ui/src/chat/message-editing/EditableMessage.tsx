@@ -59,7 +59,10 @@ export function EditableMessage({
     if (editing) return;
     if (closing.current) {
       const bubble = shell.current?.querySelector<HTMLElement>(".message-user");
-      if (bubble) resizeBubble(bubble, closing.current);
+      if (bubble) {
+        const fullyVisible = original.current !== null && original.current.visible === undefined;
+        resizeBubble(bubble, closing.current, { fullyVisible });
+      }
       closing.current = undefined;
     }
     original.current = null;
@@ -74,7 +77,7 @@ export function EditableMessage({
     const from = original.current;
     if (from) reveal.current = revealEditor(editor, from.scrollTop);
     focusEditText(input, from?.point);
-    if (from?.bubble) resizeBubble(editor, from.bubble, input);
+    if (from?.bubble) resizeBubble(editor, from.bubble, { input });
   }, []);
   if (!context || entry.kind !== "user") return <>{children}</>;
   const begin = (click?: MouseEvent) => {

@@ -141,13 +141,15 @@ public sealed class TranscriptSyncRoutesTests {
   public async Task DistantSeekReturnsBoundedPartsAndStaleRevisionCannotClaimSuccess() {
     using var database = new TemporaryDatabase();
     Guid session, placed, reply = Guid.NewGuid();
+    // Seek the same long reply without committing a transaction per paragraph.
+    string[] batches = Enumerable.Range(0, 75).Select(index => $"## Part {index}\n\n{new string('x', 2900)}🙂\n\n")
+        .Chunk(5).Select(parts => string.Concat(parts)).ToArray();
     using (var store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       var run = TranscriptWorkFixture.Begin(store, session);
       Guid request = TranscriptWorkFixture.StartRequest(store, run);
-      for (int index = 0; index < 75; index++)
-        Assert.True(store.LlmResponses.Append(run, new(request, reply, index,
-            $"## Part {index}\n\n{new string('x', 2900)}🙂\n\n", index == 74)));
+      for (int index = 0; index < batches.Length; index++)
+        Assert.True(store.LlmResponses.Append(run, new(request, reply, index, batches[index], index == batches.Length - 1)));
       placed = Assert.Single(store.ReadTranscriptSyncPlacements(session, 0));
     }
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
@@ -167,8 +169,7 @@ public sealed class TranscriptSyncRoutesTests {
     var rows = parts.SelectMany(part => part.GetProperty("window").GetProperty("rows").EnumerateArray()).ToArray();
     var replyRow = Assert.Single(rows, row => row.GetProperty("entry").GetProperty("entry").GetProperty("entryId").GetGuid() == reply);
     Assert.Equal(263, replyRow.GetProperty("prefixWeight").GetInt64());
-    long replyBytes = Enumerable.Range(0, 75).Sum(index => (long)System.Text.Encoding.UTF8.GetByteCount(
-        $"## Part {index}\n\n{new string('x', 2900)}🙂\n\n"));
+    long replyBytes = batches.Sum(batch => Encoding.UTF8.GetByteCount(batch));
     Assert.Equal(replyBytes + 256, replyRow.GetProperty("weight").GetInt64());
     var blocks = parts.SelectMany(part => part.GetProperty("window").GetProperty("blocks").EnumerateArray()).ToArray();
     Assert.InRange(blocks.Length, 1, 24);

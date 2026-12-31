@@ -135,14 +135,14 @@
   isolation: isolate;
 }
 
+.transcript-edge-fades {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 @media (forced-colors: none) {
-  .transcript-viewport:has(
-      > .transcript-scrollport[data-transcript]:not(.transcript-empty)
-    )::after {
-    content: "";
-    position: absolute;
-    inset: 0 var(--transcript-gutter, 0px) 0 0;
-    pointer-events: none;
+  .transcript-scrollport[data-transcript]:not(.transcript-empty) + .transcript-edge-fades {
     background:
       linear-gradient(to bottom, var(--surface-page), transparent) top / 100% min(12px, 15%)
         no-repeat,
@@ -150,11 +150,11 @@
         var(--bottom-fade, min(18px, 15%)) no-repeat;
   }
 
-  .transcript-viewport:has([data-from-composer]) {
+  .transcript-viewport:has([data-from-composer]) > .transcript-edge-fades {
     --bottom-fade: 0px;
   }
 
-  .transcript-viewport:has(:focus-visible)::after {
+  .transcript-viewport:has(:focus-visible) > .transcript-edge-fades {
     display: none;
   }
 }

@@ -82,6 +82,37 @@ void test(
   },
 );
 
+void test("edge fades track the scrollbar without passing its width to transcript rows", async (t) => {
+  const page = await fixture.newPage(t, { reducedMotion: "reduce" });
+  await page.goto(await fixture.url());
+  const port = page.getByRole("region", { name: "Conversation" });
+  await port.waitFor();
+  await afterPaint(page);
+  assert.equal(
+    await port.evaluate((node) => getComputedStyle(node).getPropertyValue("--transcript-gutter")),
+    "",
+    "scrollbar measurements must not be inherited by the transcript",
+  );
+  const fades = page.locator(".transcript-edge-fades");
+  const background = () => fades.evaluate((node) => getComputedStyle(node).backgroundImage);
+  assert.notEqual(await background(), "none");
+  assert.equal(await fades.evaluate((node) => getComputedStyle(node).pointerEvents), "none");
+  for (const width of ["thin", "none"]) {
+    await port.evaluate((node, width) => (node.style.scrollbarWidth = width), width);
+    await afterPaint(page);
+    assert.equal(
+      await fades.evaluate((node) => node.clientWidth),
+      await port.evaluate((node) => node.clientWidth),
+      "the fades stop before the native scrollbar",
+    );
+  }
+  await port.focus();
+  assert.ok(await fades.isHidden(), "the fades must not obscure keyboard focus");
+  await port.blur();
+  await page.emulateMedia({ forcedColors: "active" });
+  assert.equal(await background(), "none");
+});
+
 void test("a transiently shorter row does not detach the following transcript", async (t) => {
   const page = await fixture.newPage(t, { reducedMotion: "reduce" });
   await page.goto(await fixture.url());

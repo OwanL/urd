@@ -175,6 +175,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     [window],
   );
   const area = useRef<HTMLDivElement>(null);
+  const edgeFades = useRef<HTMLDivElement>(null);
   const followRange = useRef<HTMLDivElement>(null);
   const reading = useRef<TranscriptPosition>(position ?? followLatest);
   const incomingPosition = useRef<TranscriptPosition | undefined | null>(null);
@@ -913,14 +914,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       align(scroll, committed);
       measureBottom(scroll);
     };
-    // The edge fades must not cover the native scrollbar.
-    let gutter = -1;
     const observer = new ResizeObserver(() => {
-      const nextGutter = scroll.offsetWidth - scroll.clientWidth;
-      if (nextGutter !== gutter) {
-        gutter = nextGutter;
-        viewport.style.setProperty("--transcript-gutter", `${gutter}px`);
-      }
+      const gutter = `${scroll.offsetWidth - scroll.clientWidth}px`;
       const next = viewport.clientHeight;
       if (width !== viewport.clientWidth) invalidate();
       else {
@@ -931,6 +926,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       if (next > height) resize((version) => version + 1);
       height = next;
       width = viewport.clientWidth;
+      // Keep the native scrollbar clear without invalidating inherited styles on every row.
+      const fades = edgeFades.current;
+      if (fades && fades.style.right !== gutter) fades.style.right = gutter;
     });
     observer.observe(body);
     observer.observe(viewport);
@@ -1580,6 +1578,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             </div>
           </ToolRowInteractionsProvider>
         </div>
+        <div class="transcript-edge-fades" ref={edgeFades} aria-hidden="true" />
         {!committed && !staging && props.children}
         {interactive && pinnedWork?.row.fold && props.onToggleFold && (
           <div class="transcript-pinned-work">

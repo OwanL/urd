@@ -35,7 +35,8 @@ public sealed class UserImageStorageTests {
         new byte[10 * 1024 * 1024 + 1], default));
     await Assert.ThrowsAsync<ArgumentException>(() => store.UserImages.SaveAsync(session, Guid.NewGuid(),
         "<svg xmlns='http://www.w3.org/2000/svg'/>"u8.ToArray(), default));
-    using var bitmap = new SKBitmap(4_001, 4_001);
+    // Exceed the pixel limit with a valid grayscale PNG, not a 64 MB RGBA buffer.
+    using var bitmap = new SKBitmap(4_001, 4_000, SKColorType.Gray8, SKAlphaType.Opaque);
     bitmap.Erase(SKColors.White);
     using var image = SKImage.FromBitmap(bitmap);
     using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);

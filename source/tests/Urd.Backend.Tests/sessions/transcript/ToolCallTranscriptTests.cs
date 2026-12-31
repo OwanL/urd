@@ -57,8 +57,8 @@ public sealed class ToolCallTranscriptTests {
     string arguments = JsonSerializer.Serialize(new { content = large });
     foreach (string text in new[] { large, "short\n😀\t\\\"" }) {
       string result = JsonSerializer.Serialize(new { text, images = Array.Empty<object>(), details = large, isError = false });
-      fixture.Database.Execute($"UPDATE execution_tools SET arguments_json = '{arguments}', result_json = '{result}' "
-          + $"WHERE request_id = '{calls.DirectRequest:D}';");
+      fixture.Database.Execute("UPDATE execution_tools SET arguments_json = $args, result_json = $result WHERE request_id = $request;",
+          ("$args", arguments), ("$result", result), ("$request", calls.DirectRequest.ToString("D")));
       await fixture.Session.Transcript.ReadToolCallTranscriptAsync(0, calls.DirectRequest, "direct", false, 64);
       long before = GC.GetAllocatedBytesForCurrentThread();
       Task<ToolCallTranscript?> read = fixture.Session.Transcript.ReadToolCallTranscriptAsync(

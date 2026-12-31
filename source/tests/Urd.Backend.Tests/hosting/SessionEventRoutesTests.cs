@@ -157,8 +157,11 @@ public sealed class SessionEventRoutesTests {
 
     string oversized = new('x', 1024 * 1024);
     await session.ReadUnderLockAsync(() => {
+      // Neither an oversized update nor a burst of small updates belongs in the page queue.
+      session.PublishToolProgress(new(Guid.NewGuid(), Guid.NewGuid(), "call", oversized));
       for (int index = 0; index < 1000; index++)
-        session.PublishToolProgress(new(Guid.NewGuid(), Guid.NewGuid(), "call", oversized));
+        session.PublishToolProgress(new(Guid.NewGuid(), Guid.NewGuid(), "call", "running"));
+      session.PublishToolProgress(new(Guid.NewGuid(), Guid.NewGuid(), "call", oversized));
       session.PublishChange(questionsChanged: true);
       return true;
     });

@@ -19,19 +19,9 @@ public sealed class BrowserLoginFormTests(BrowserLoginFormFixture browser) : IAs
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;
     IPage page = await context.NewPageAsync().WaitAsync(cancellation);
-    string html = "";
-    await page.RouteAsync("**/*", route => route.FulfillAsync(new() {
-      Status = 200, ContentType = "text/html", Body = html
-    }));
-
-    async Task Load(string body) {
-      html = body;
-      await page.GotoAsync($"{scheme}://login.example.test/").WaitAsync(cancellation);
-    }
-
     string origin = $"{scheme}://login.example.test";
     string otherSchemeOrigin = $"{(scheme == "https" ? "http" : "https")}://login.example.test";
-    await Load("""
+    const string login = """
       <form action="/login" onsubmit="window.submitted = true; return false">
         <input type="text" name="other">
         <input type="email" autocomplete="username" name="user">
@@ -45,7 +35,11 @@ public sealed class BrowserLoginFormTests(BrowserLoginFormFixture browser) : IAs
           input.addEventListener('change', () => events.push(input.name + ':change'));
         });
       </script>
-      """);
+      """;
+    await page.RouteAsync("**/*", route => route.FulfillAsync(new() {
+      Status = 200, ContentType = "text/html", Body = login
+    }));
+    await page.GotoAsync(origin + "/").WaitAsync(cancellation);
     Assert.Equal("empty-form", (await BrowserLoginForm.ReadAsync(page, origin, cancellation)).Status);
     Assert.Equal("filled", await BrowserLoginForm.FillAsync(page, origin, "alice", "secret", cancellation));
     BrowserLoginRead read = await BrowserLoginForm.ReadAsync(page, origin, cancellation);
@@ -87,7 +81,8 @@ public sealed class BrowserLoginFormTests(BrowserLoginFormFixture browser) : IAs
       "<form><input><fieldset disabled><input type=password></fieldset></form>",
       "<form style='opacity:0'><input><input type=password></form>"
     }) {
-      await Load(body);
+      // Replace the document at the same origin without another intercepted navigation.
+      await page.SetContentAsync(body).WaitAsync(cancellation);
       Assert.Equal("no-form", (await BrowserLoginForm.ReadAsync(page, origin, cancellation)).Status);
       Assert.Equal("no-form", await BrowserLoginForm.FillAsync(page, origin, "alice", "secret", cancellation));
     }

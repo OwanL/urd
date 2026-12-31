@@ -70,31 +70,43 @@ public sealed class BrowserLoginWatchTests(BrowserLoginFormFixture browser) : IA
       Assert.Equal(origin + "/", page.Url);
   }
 
-  [Theory]
-  [InlineData("<form action='https://other.example.test/login' onsubmit='event.preventDefault()'><input name=user><input name=password type=password><button>Sign in</button></form>")]
-  [InlineData("<form onsubmit='event.preventDefault()'><input name=user><input name=password type=password autocomplete=new-password><button>Sign in</button></form>")]
-  [InlineData("<form onsubmit='event.preventDefault()'><input name=user><input name=other><input name=password type=password><button>Sign in</button></form>")]
-  [InlineData("<form onsubmit='event.preventDefault()'><input name=user><input name=password type=password><button formaction='https://other.example.test/'>Sign in</button></form>")]
-  public async Task DoesNotObserveUnsafeForms(string html) {
-    const string origin = "https://login.example.test";
+  [Fact]
+  public async Task OnlyObservesSafeFormsAsThePageReplacesItsLoginControls() {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;
     IPage page = await context.NewPageAsync().WaitAsync(cancellation);
     var observed = new ConcurrentQueue<BrowserLoginEvent>();
     await BrowserLoginForm.WatchAsync(page, observed.Enqueue);
     await page.RouteAsync("**/*", route => route.FulfillAsync(new() {
-      Status = 200, ContentType = "text/html", Body = html
+      Status = 200, ContentType = "text/html", Body = "<!doctype html><body></body>"
     }));
-    await page.GotoAsync(origin + "/").WaitAsync(cancellation);
-    await page.Locator("[name=user]").ClickAsync().WaitAsync(cancellation);
-    await page.Locator("[name=user]").FillAsync("alice").WaitAsync(cancellation);
-    await page.Locator("[name=password]").FillAsync("secret").WaitAsync(cancellation);
-    await page.Locator("button").ClickAsync().WaitAsync(cancellation);
-    // Wait for a later binding on the same frame so any earlier event has been delivered.
-    await page.ExposeBindingAsync("flushObserved", (BindingSource _, JsonElement _) => {
-      return Task.CompletedTask;
-    }).WaitAsync(cancellation);
-    await page.EvaluateAsync("() => window.flushObserved(true)").WaitAsync(cancellation);
+    await page.GotoAsync("https://login.example.test/").WaitAsync(cancellation);
+    // Flush the earlier focus and submit bindings before checking each negative case.
+    await page.ExposeBindingAsync("flushObserved", (BindingSource _, JsonElement _) => Task.CompletedTask)
+        .WaitAsync(cancellation);
+
+    async Task TryLogin(string form = "", string password = "", string extra = "", string button = "") {
+      string html = $"""
+          <form {form} onsubmit="event.preventDefault()">
+            <input name=user value=alice>{extra}<input name=password type=password value=secret {password}>
+            <button {button}>Sign in</button>
+          </form>
+          """;
+      await page.EvaluateAsync("html => { document.body.innerHTML = html; }", html).WaitAsync(cancellation);
+      await page.Locator("[name=user]").ClickAsync().WaitAsync(cancellation);
+      await page.Locator("button").ClickAsync().WaitAsync(cancellation);
+      await page.EvaluateAsync("() => window.flushObserved(true)").WaitAsync(cancellation);
+    }
+
+    await TryLogin(form: "action='https://other.example.test/login'");
     Assert.Empty(observed);
+    await TryLogin(password: "autocomplete=new-password");
+    Assert.Empty(observed);
+    await TryLogin(extra: "<input name=other>");
+    Assert.Empty(observed);
+    await TryLogin(button: "formaction='https://other.example.test/'");
+    Assert.Empty(observed);
+    await TryLogin();
+    Assert.Equal(["focus", "submit"], observed.Select(item => item.Kind));
   }
 }

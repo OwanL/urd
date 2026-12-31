@@ -9,14 +9,15 @@ using static Urd.Backend.Tests.Support.HttpTest;
 
 namespace Urd.Backend.Tests.Hosting;
 
-public sealed class ToolCallDisplayRoutesTests {
+public sealed class ToolCallDisplayRoutesTests(ToolCallDisplayRoutesFixture fixture)
+    : IClassFixture<ToolCallDisplayRoutesFixture> {
+  private readonly TemporaryDatabase database = fixture.Database;
+  private readonly RunningServer server = fixture.Server;
+
   [Fact]
   public async Task ToolCallTranscriptReturnsFoundMissingAndBoundedPreviewResponses() {
-    using var database = new TemporaryDatabase();
     SeedToolCall(database, out Guid sessionId, out _, out Guid requestId, out string callId,
         out _, out _, out _, out int outputLength);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
-    await server.WaitForReadyAsync();
     string endpoint = $"/api/sessions/{sessionId}/tool-calls/{requestId}/{Uri.EscapeDataString(callId)}";
     string fullOutput = "read#1 completed:\n" + new string('x', outputLength);
 
@@ -64,12 +65,9 @@ public sealed class ToolCallDisplayRoutesTests {
 
   [Fact]
   public async Task EncodedSlashInToolCallIdIsDecodedFromTheRawRouteSegment() {
-    using var database = new TemporaryDatabase();
     const string callId = "slash/id";
     SeedToolCall(database, out Guid sessionId, out _, out Guid requestId, out _,
         out _, out _, out _, out _, seededCallId: callId);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
-    await server.WaitForReadyAsync();
 
     string endpoint = $"/api/sessions/{sessionId:D}/tool-calls/{requestId:D}/{Uri.EscapeDataString(callId)}"
         + "?expectedHistoryRevision=0&returned=true&full=false";
@@ -86,7 +84,6 @@ public sealed class ToolCallDisplayRoutesTests {
   [InlineData("subagent_silent", true)]
   [InlineData("read", false)]
   public async Task FinishedUnpublishedBackgroundSubagentReportIsInspectionOnly(string toolName, bool visible) {
-    using var database = new TemporaryDatabase();
     const string report = "**Saved child report**";
     SeedToolCall(database, out Guid sessionId, out _, out Guid requestId, out string callId,
         out _, out _, out Guid completionEntryId, out _);
@@ -100,8 +97,6 @@ public sealed class ToolCallDisplayRoutesTests {
     string placeholder = $"Started {toolName}#1";
     string completionHeader = $"{toolName}#1 completed:\n";
 
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
-    await server.WaitForReadyAsync();
     string endpoint = $"/api/sessions/{sessionId:D}/tool-calls/{requestId:D}/{callId}";
     using (HttpResponseMessage started = await RequestAsync(server.Client, HttpMethod.Get,
         endpoint + "?expectedHistoryRevision=0&returned=false&full=true")) {
@@ -130,7 +125,6 @@ public sealed class ToolCallDisplayRoutesTests {
 
   [Fact]
   public async Task AgentOutputMarkdownUsesTheTranscriptWireModelWithoutChangingRawOutput() {
-    using var database = new TemporaryDatabase();
     const string report = "**Bold** and `code`";
     var cases = new[] { (name: "subagent", full: false), (name: "subagent", full: true),
         (name: "ask_agent", full: false), (name: "answer_agent", full: true) };
@@ -140,8 +134,6 @@ public sealed class ToolCallDisplayRoutesTests {
           out _, out _, out _, out _, toolName: name, output: report);
       calls.Add((name, full, sessionId, requestId, callId));
     }
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
-    await server.WaitForReadyAsync();
 
     foreach (var (name, full, sessionId, requestId, callId) in calls) {
       string endpoint = $"/api/sessions/{sessionId:D}/tool-calls/{requestId:D}/{callId}"
@@ -160,7 +152,6 @@ public sealed class ToolCallDisplayRoutesTests {
 
   [Fact]
   public async Task RetainedChildReadsStayPrivateAndRejectPrimaryOperations() {
-    using var database = new TemporaryDatabase();
     Guid parentId = Guid.NewGuid();
     SeedToolCall(database, out Guid childId, out Guid runId, out Guid requestId, out string callId,
         out _, out Guid promptId, out _, out _, parentId);
@@ -178,8 +169,6 @@ public sealed class ToolCallDisplayRoutesTests {
           100, 10, '2026-11-12T00:00:01+00:00', 'Child summary'
       FROM execution_runs WHERE run_id = '{runId:D}';
       """);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
-    await server.WaitForReadyAsync();
     string child = $"/api/sessions/{childId:D}";
     string parent = $"/api/sessions/{parentId:D}";
 
@@ -227,10 +216,6 @@ public sealed class ToolCallDisplayRoutesTests {
 
   [Fact]
   public async Task RevealRejectsRelativeAndMissingPathsWithoutLaunchingExplorer() {
-    using var database = new TemporaryDatabase();
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
-    await server.WaitForReadyAsync();
-
     using (HttpResponseMessage relative = await RequestAsync(server.Client, HttpMethod.Post,
         "/api/files/reveal", JsonBody("{\"path\":\"relative/file.txt\"}")))
       Assert.Equal(HttpStatusCode.BadRequest, relative.StatusCode);
@@ -285,6 +270,7 @@ public sealed class ToolCallDisplayRoutesTests {
     }
 
     database.Execute($"""
+      BEGIN;
       INSERT INTO execution_runs (session_id, run_id, history_revision, kind, llm_selection_json, outcome)
       VALUES ('{sessionId:D}', '{runId:D}', 0, 1, {Sql(selection)}, 0);
       INSERT INTO execution_requests (request_id, run_id, request_index, response_final, outcome)
@@ -301,7 +287,7 @@ public sealed class ToolCallDisplayRoutesTests {
           (run_id, request_id, call_index, call_id, name, arguments_json, arguments_excerpt,
            started, background, outcome, result_json, started_at, ended_at)
       VALUES ('{runId:D}', '{requestId:D}', 0, '{callId}', {Sql(toolName)}, {Sql(arguments)}, {Sql(excerpt)},
-          1, 1, 0, {Sql(result)}, '2026-11-12T00:00:00+00:00', '2026-11-12T00:00:01+00:00');
+          1, 1, 0, $result, '2026-11-12T00:00:00+00:00', '2026-11-12T00:00:01+00:00');
       INSERT INTO execution_background_calls (request_id, call_id, background_number) VALUES ('{requestId:D}', '{callId}', 1);
       INSERT INTO execution_messages (session_id, history_revision, run_id, role, message_id, request_id, call_id, tool_name)
       VALUES ('{sessionId:D}', 0, '{runId:D}', 2, '{startEntryId:D}', '{requestId:D}', '{callId}', {Sql(toolName)}),
@@ -310,7 +296,8 @@ public sealed class ToolCallDisplayRoutesTests {
           (completion_id, session_id, history_revision, request_id, call_id, created_at, published)
       VALUES ('{completionEntryId:D}', '{sessionId:D}', 0, '{requestId:D}', '{callId}',
           '2026-11-12T00:00:01+00:00', 1);
-      """);
+      COMMIT;
+      """, ("$result", result));
   }
 
   private static string Sql(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";

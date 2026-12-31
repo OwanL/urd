@@ -15,10 +15,12 @@ internal sealed class TemporaryDatabase : IDisposable {
 
   internal string Path { get; }
 
-  internal void Execute(string sql) {
+  internal void Execute(string sql, params (string Name, object Value)[] parameters) {
     using SqliteConnection connection = OpenConnection();
     using SqliteCommand command = connection.CreateCommand();
     command.CommandText = sql;
+    foreach ((string name, object value) in parameters)
+      command.Parameters.AddWithValue(name, value);
     command.ExecuteNonQuery();
   }
 

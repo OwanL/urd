@@ -81,6 +81,8 @@ internal static class TestServerMain {
       if (command == "start") {
         int id = ++lastId;
         var options = new ServerOptions(Path.Combine(root, $"profile-{id}"), 0);
+        Directory.CreateDirectory(options.DataRoot);
+        TestStore.Prepare(Path.Combine(options.DataRoot, "urd.sqlite"));
         var stop = new CancellationTokenSource();
         servers.Add(id, (stop, RunAsync(options, stop.Token, id)));
         continue;

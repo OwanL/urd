@@ -26,16 +26,18 @@ public sealed class BrowserSitesLoopbackTests(BrowserTestDriver driver) {
     const string work = "https://work.example.test:8080";
     const string login = "http://login.example.test";
     const string error = "https://error.example.test";
+    const string frame = "https://frame.example.test";
     const string fill = "https://fill.example.test";
     Guid owner = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     IPage page = (await host.OpenAsync(owner, cancellation)).Page;
     await page.RouteAsync("**/*", route => {
       string url = route.Request.Url;
+      string embed = url == work + "/embed" ? $"<iframe src='{frame}/'></iframe>" : "";
       return route.FulfillAsync(new() {
         Status = url.StartsWith(error, StringComparison.Ordinal) ? 403 : 200,
         ContentType = "text/html",
         Body = url.StartsWith(work, StringComparison.Ordinal)
-            ? "<meta name=application-name content=Work><iframe src='https://frame.example.test/'></iframe>"
+            ? "<meta name=application-name content=Work>" + embed
             : """
               <title>Private user account</title>
               <form onsubmit="return false"><input autocomplete="username"><input type="password"><button>Submit</button></form>
@@ -43,11 +45,14 @@ public sealed class BrowserSitesLoopbackTests(BrowserTestDriver driver) {
       });
     });
 
-    // One more eligible visit would admit the error page.
+    // A single mistaken visit would admit either the error page or the embedded frame.
     store.BrowserSites.Observe(error, Guid.NewGuid(), SiteEvidence.SignIn, null);
+    store.BrowserSites.Observe(frame, Guid.NewGuid(), SiteEvidence.SignIn, null);
     HarnessToolContext first = NextTurn();
     await Visit(first, error);
-    await Visit(first, work);
+    await Visit(first, work, "/embed");
+    await page.FrameLocator("iframe").Locator("button").WaitForAsync().WaitAsync(cancellation);
+    Assert.Contains(page.Frames, child => child.Url == frame + "/");
     await Visit(first, login);
     var submitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     using var viewer = await logins.Prompts.WatchAsync(page, () => { }, origin => {
@@ -84,8 +89,7 @@ public sealed class BrowserSitesLoopbackTests(BrowserTestDriver driver) {
       };
     }
 
-    Task<ToolOutput> Visit(HarnessToolContext context, string origin) => tool.RunAsync(JsonSerializer.SerializeToElement(new {
-      action = "navigate", url = origin + "/private?user=alice"
-    }), context, cancellation);
+    Task<ToolOutput> Visit(HarnessToolContext context, string origin, string path = "/private?user=alice") =>
+        tool.RunAsync(JsonSerializer.SerializeToElement(new { action = "navigate", url = origin + path }), context, cancellation);
   }
 }

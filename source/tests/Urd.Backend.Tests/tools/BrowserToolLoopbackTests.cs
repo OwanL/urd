@@ -37,7 +37,7 @@ public sealed class BrowserToolLoopbackTests(BrowserTestDriver driver) : Browser
     await NavigateAsync("/grow");
     ExecutionId = Guid.NewGuid();
     CallId = "second";
-    ToolOutput unchanged = await CallAsync("wait", ("ms", 10));
+    ToolOutput unchanged = await CallAsync("wait", ("ms", 0));
     Assert.Contains("Page unchanged since browser call first.", unchanged.Text);
     Assert.DoesNotContain("Console error:", unchanged.Text);
     Assert.DoesNotContain(Site.Url("/grow"), unchanged.Text);
@@ -45,18 +45,18 @@ public sealed class BrowserToolLoopbackTests(BrowserTestDriver driver) : Browser
 
     CallId = "third";
     await Page.EvaluateAsync("() => document.getElementById('out').textContent = 'changed'");
-    ToolOutput changed = await CallAsync("wait", ("ms", 10));
+    ToolOutput changed = await CallAsync("wait", ("ms", 0));
     Assert.Contains("Changed since browser call second:", changed.Text);
 
     ContextStamp = "compacted";
-    ToolOutput reset = await CallAsync("wait", ("ms", 10));
+    ToolOutput reset = await CallAsync("wait", ("ms", 0));
     Assert.Contains("parked", reset.Text);
     Assert.Contains(Site.Url("/grow"), reset.Text);
     Assert.Contains("HTTP status: 200", reset.Text);
     Assert.DoesNotContain("since browser call", reset.Text);
     ContextStamp = null;
-    await CallAsync("wait", ("ms", 10));
-    ToolOutput missing = await CallAsync("wait", ("ms", 10));
+    await CallAsync("wait", ("ms", 0));
+    ToolOutput missing = await CallAsync("wait", ("ms", 0));
     Assert.Contains("parked", missing.Text);
     Assert.DoesNotContain("since browser call", missing.Text);
   }
@@ -65,30 +65,37 @@ public sealed class BrowserToolLoopbackTests(BrowserTestDriver driver) : Browser
   public async Task SiblingAndBackgroundCallsDoNotEstablishBaselines() {
     RequestId = Guid.NewGuid();
     await NavigateAsync("/grow");
-    ToolOutput sibling = await CallAsync("wait", ("ms", 10));
+    ToolOutput sibling = await CallAsync("wait", ("ms", 0));
     Assert.Contains("parked", sibling.Text);
     RequestId = Guid.NewGuid();
     Background = true;
-    ToolOutput background = await CallAsync("wait", ("ms", 10));
+    ToolOutput background = await CallAsync("wait", ("ms", 0));
     Assert.Contains("parked", background.Text);
     Background = false;
     RequestId = Guid.NewGuid();
-    ToolOutput next = await CallAsync("wait", ("ms", 10));
+    ToolOutput next = await CallAsync("wait", ("ms", 0));
     Assert.Contains("parked", next.Text);
   }
 
   [Fact]
   public async Task OverlappingCallsFenceBothCaptures() {
     await NavigateAsync("/grow");
-    Task<ToolOutput> slow = CallAsync("wait", ("ms", 500));
-    await Task.Delay(100);
-    ToolOutput overlap = await CallAsync("wait", ("ms", 10));
-    ToolOutput finished = await slow;
-    Assert.Contains("parked", overlap.Text);
+    Task<ToolOutput> pending = CallAsync("wait", ("text", "released"));
+    try {
+      ToolOutput overlap = await CallAsync("wait", ("ms", 0));
+      Assert.False(pending.IsCompleted);
+      Assert.Contains("initial", overlap.Text);
+      Assert.Contains("parked", overlap.Text);
+    } finally {
+      await Page.EvaluateAsync("() => document.getElementById('out').textContent = 'released'");
+    }
+    ToolOutput finished = await pending;
+    Assert.Contains("released", finished.Text);
+    Assert.DoesNotContain("initial", finished.Text);
     Assert.Contains("parked", finished.Text);
-    ToolOutput after = await CallAsync("wait", ("ms", 10));
+    ToolOutput after = await CallAsync("wait", ("ms", 0));
     Assert.Contains("parked", after.Text);
-    ToolOutput next = await CallAsync("wait", ("ms", 10));
+    ToolOutput next = await CallAsync("wait", ("ms", 0));
     Assert.Contains("Page unchanged since browser call ", next.Text);
   }
 

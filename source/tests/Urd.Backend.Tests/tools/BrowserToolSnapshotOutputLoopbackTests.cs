@@ -25,10 +25,11 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
     string spill = Assert.Single(SpillPaths(flooded.Text));
     Assert.True(ToolOutputLimit.Fits(flooded.Text));
     Assert.DoesNotContain("Page view truncated", flooded.Text);
-    Assert.DoesNotContain("item-0600", flooded.Text);
+    Assert.DoesNotContain("item-0240", flooded.Text);
     string full = await File.ReadAllTextAsync(spill);
+    Assert.False(ToolOutputLimit.Fits(full));
     Assert.Contains("item-0001", full);
-    Assert.Contains("item-0600", full);
+    Assert.Contains("item-0240", full);
     Assert.Contains("<redacted credentials>", full);
     Assert.DoesNotContain(dummy, full);
 
@@ -48,9 +49,10 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
     Site.Add("/wide", """
       <!doctype html><html><body><main id="rows"></main><output id="out">waiting</output>
       <script>
-        for (let i = 0; i < 1800; i++) {
+        // Keep a meaningful late ref with fewer nodes; the longer labels still exceed the byte cap.
+        for (let i = 0; i < 600; i++) {
           const button = document.createElement('button');
-          button.textContent = `wide-${String(i).padStart(4, '0')}: ${'lantern ridge '.repeat(4)}`;
+          button.textContent = `wide-${String(i).padStart(4, '0')}: ${'lantern ridge '.repeat(6)}`;
           button.onclick = () => document.getElementById('out').textContent = `selected-${i}`;
           document.getElementById('rows').append(button);
         }
@@ -59,12 +61,13 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
 
     ToolOutput view = await NavigateAsync("/wide");
     string full = await File.ReadAllTextAsync(Assert.Single(SpillPaths(view.Text)));
+    Assert.False(ToolOutputLimit.Fits(full));
     Assert.True(ToolOutputLimit.Fits(view.Text));
     Assert.Contains("wide-0000", full);
-    Assert.Contains("wide-1799", full);
+    Assert.Contains("wide-0599", full);
 
-    ToolOutput clicked = await CallAsync("click", ("ref", RefFor(full, "wide-1799")));
-    Assert.Contains("selected-1799", clicked.Text);
+    ToolOutput clicked = await CallAsync("click", ("ref", RefFor(full, "wide-0599")));
+    Assert.Contains("selected-599", clicked.Text);
   }
 
   // A scoped snapshot of a subtree that overflows the shared cap must spill the complete capture
@@ -79,10 +82,11 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
       <section aria-label="Forest" id="forest"></section>
       <script>
         let html = '';
-        for (let i = 0; i < 340; i++)
+        // Use longer subtree text to force a byte spill without constructing hundreds more groups.
+        for (let i = 0; i < 220; i++)
           html += `<div role="group" aria-label="grove-${String(i).padStart(3, '0')}"
               onclick="document.getElementById('out').textContent += ' picked'"
-              ><p>grove detail: ${'mossy ridge '.repeat(10)}</p></div>`;
+              ><p>grove detail: ${'mossy ridge '.repeat(18)}</p></div>`;
         document.getElementById('forest').innerHTML = html;
       </script></body></html>
       """);
@@ -95,14 +99,15 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
     Assert.Contains("urd-browser-snapshot-", spill);
     Assert.True(ToolOutputLimit.Fits(scoped.Text));
     string subtree = await File.ReadAllTextAsync(spill);
+    Assert.False(ToolOutputLimit.Fits(subtree));
     Assert.Contains("grove-000", subtree);
-    Assert.Contains("grove-339", subtree);
+    Assert.Contains("grove-219", subtree);
     Assert.Contains("mossy ridge", subtree);
     Assert.Contains("grove-000", scoped.Text);
-    Assert.Contains("grove-339", scoped.Text);
+    Assert.Contains("grove-219", scoped.Text);
     Assert.DoesNotContain("mossy ridge", scoped.Text);
 
-    ToolOutput picked = await ClickAsync(scoped, "grove-339")
+    ToolOutput picked = await ClickAsync(scoped, "grove-219")
         .WaitAsync(StepTimeout);
     Assert.Contains("picked", picked.Text);
   }

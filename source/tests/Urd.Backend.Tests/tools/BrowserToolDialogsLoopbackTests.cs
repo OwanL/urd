@@ -66,6 +66,8 @@ public sealed class BrowserToolDialogsLoopbackTests(BrowserTestDriver driver) : 
 
     ToolOutput answered = await CallAsync("dialog", ("accept", true));
     Assert.Contains("Dialog accepted.", answered.Text);
-    (await WaitForSnapshotTextAsync("idle")).Text.Contains("idle");
+    ToolOutput returned = await WaitForSnapshotTextAsync("idle");
+    Assert.Contains("idle", returned.Text);
+    Assert.Equal(Site.Url("/click"), Page.Url);
   }
 }

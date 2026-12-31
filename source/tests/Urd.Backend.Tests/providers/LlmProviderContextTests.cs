@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using OpenAI.Chat;
 using OpenAI.Responses;
 using Urd.Backend.Tests.Support;
+using Urd.Core.Execution;
 using Urd.Core.Providers;
 using Xunit;
 using static Urd.Backend.Tests.Support.OpenAIStreams;
@@ -169,6 +170,12 @@ public sealed class LlmProviderContextTests {
     var function = new { name = "lookup", arguments = "{}" };
     string wire = Chunk(new { index = 1, id = "second", type = "function", function }) +
         Chunk(new { index = 0, id = "first", type = "function", function });
+    if (scenario == "signature") {
+      wire += ProviderModelStreams.ChatChunk(new {
+        tool_calls = Enumerable.Range(2, LlmToolCall.MaxPerResponse - 2)
+            .Select(index => new { index, id = $"call-{index}", type = "function", function })
+      });
+    }
     if (router) {
       string Detail(int index, string data) => ProviderModelStreams.ChatChunk(new {
         reasoning_details = new[] { new { index, type = "reasoning.encrypted", format = "unknown", data } }

@@ -1,11 +1,11 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Urd.Core.Execution;
 
 namespace Urd.Core.Providers;
 
 internal static class ChatResponseWarnings {
   private const int maximumDeltaBytes = 64 * 1024;
-  private const int maximumToolCalls = 32;
   private static readonly string[] deltaFields = ["role", "content", "refusal", "audio", "tool_calls", "reasoning", "reasoning_content"];
   private static readonly string[] copilotDeltaFields = [.. deltaFields, "reasoning_text", "reasoning_opaque"];
   private static readonly string[] routerDeltaFields = [.. deltaFields, "reasoning_details"];
@@ -30,7 +30,7 @@ internal static class ChatResponseWarnings {
 
     int inspected = 0;
     foreach (JsonElement call in calls.EnumerateArray()) {
-      if (++inspected > maximumToolCalls) {
+      if (++inspected > LlmToolCall.MaxPerResponse) {
         replay?.Discard();
         break;
       }

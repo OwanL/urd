@@ -196,7 +196,7 @@ through the pruner or retry an uncertain effect.
   never rewrite arbitrary output text, file contents or the recorded outcome. Save and replay the
   result as delivered, without applying aliases again. Some edit failures still name `oldText`
   even when the caller used `old_string`; see the [alias regression cases](../development/diagnostics.md#file-tool-aliases).
-- **Batches:** authorize up to 32 calls from one successful response. Reject an oversized batch or
+- **Batches:** authorize up to 128 calls from one successful response. Reject an oversized batch or
   duplicate call ID before dispatching any of its calls. Start in emitted order and run in
   parallel. Live previews remain limited to 16 drafts per response, independently of dispatch.
   Save each result independently and return direct results in call order. Sibling failures do

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using OpenAI.Chat;
+using Urd.Core.Execution;
 
 #pragma warning disable SCME0001 // Only set explicitly supported properties on the native SDK message.
 
@@ -67,7 +68,7 @@ internal sealed class ChatReplayCapture(ProviderConnection connection, ProviderR
     bool hasId = call.TryGetProperty("id", out var id) && id.ValueKind != JsonValueKind.Null;
     if (!hasExtra && !hasId) return false;
     if (!call.TryGetProperty("index", out var value) || value.ValueKind != JsonValueKind.Number ||
-        !value.TryGetInt32(out int index) || index is < 0 or >= 32) {
+        !value.TryGetInt32(out int index) || index is < 0 or >= LlmToolCall.MaxPerResponse) {
       Discard();
       return false;
     }

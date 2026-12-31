@@ -659,22 +659,31 @@ public sealed class ToolExecutionTests {
   [Theory]
   [InlineData(1, "without a supported finish reason")]
   [InlineData(2, "duplicate tool call ID")]
-  [InlineData(33, "at most 32 tool calls")]
-  public async Task RejectedToolBatchNeverInvokesTools(int count, string reason) {
+  [InlineData(128, null)]
+  [InlineData(129, "at most 128 tool calls")]
+  public async Task ToolBatchRunsOnlyAfterFullValidation(int count, string? rejection) {
     int effects = 0;
     AIFunction effect = AIFunctionFactory.Create(() => Interlocked.Increment(ref effects), name: "effect");
     int requests = 0;
-    var client = new ScriptedChatClient(token => ++requests == 1 ? InvalidBatch(token) : Complete(token));
+    var client = new ScriptedChatClient(token => ++requests == 1 ? Batch(token) : Complete(token));
     await using var fixture = new ExecutionFixture(client, tools: [effect]);
     Guid executionId = await fixture.StartExecutionAsync("go");
+
+    if (rejection is null) {
+      await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Completed);
+      Assert.Equal(count, effects);
+      var results = client.LastRequest.SelectMany(message => message.Contents).OfType<FunctionResultContent>();
+      Assert.Equal(Enumerable.Range(0, count).Select(i => $"call-{i}"), results.Select(result => result.CallId));
+      return;
+    }
 
     await AssertExecutionOutcomeAsync(fixture.Session, executionId, ExecutionOutcome.Failed);
     Assert.Equal(0, effects);
     Assert.Equal(1, client.Calls);
     Assert.Empty(StoredTools.Read(fixture.Database));
-    Assert.Contains(reason, Assert.Single(StoredExecutions.ReadRequests(fixture.Database)).Error, StringComparison.Ordinal);
+    Assert.Contains(rejection, Assert.Single(StoredExecutions.ReadRequests(fixture.Database)).Error, StringComparison.Ordinal);
 
-    async IAsyncEnumerable<ChatResponseUpdate> InvalidBatch([EnumeratorCancellation] CancellationToken token) {
+    async IAsyncEnumerable<ChatResponseUpdate> Batch([EnumeratorCancellation] CancellationToken token) {
       await Task.CompletedTask;
       for (int i = 0; i < count; i++) {
         token.ThrowIfCancellationRequested();

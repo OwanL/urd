@@ -231,6 +231,7 @@ void test("a fast question cannot share the entering model header's paint area",
   await page.evaluate(pauseMessageAnimations);
   await page.getByText("Send", { exact: true }).click();
   await page.getByText("Acknowledge").click();
+  await page.locator('[data-transcript-position-version="301"]').waitFor();
   const row = page.locator('[data-transcript-row="row-300"]');
   await row.evaluate((node) => {
     node.getAnimations()[0]!.currentTime = 110;

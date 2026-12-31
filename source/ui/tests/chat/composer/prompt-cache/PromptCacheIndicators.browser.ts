@@ -6,6 +6,7 @@ const browser = viteBrowserFixture("SessionIndicatorsFixture");
 
 void test("warning is separate from Compact and a failed refresh removes it", async (t) => {
   const page = await browser.newPage(t);
+  await page.clock.install();
   let reads = 0;
   await page.route("**/api/usage/prompt-cache*", (route) => {
     reads++;
@@ -27,6 +28,7 @@ void test("warning is separate from Compact and a failed refresh removes it", as
 
   const context = page.getByRole("button", { name: "Context window: 1k/128k, Compact" });
   await context.hover();
+  await page.clock.fastForward(350);
   const tooltip = page.getByRole("tooltip");
   await tooltip.getByText("Last turn", { exact: true }).waitFor();
   assert.equal(await tooltip.getByRole("button").count(), 0);

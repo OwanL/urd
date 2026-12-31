@@ -107,6 +107,7 @@ void test("the read-only subagent view follows child metrics and keeps focus thr
     .waitFor();
   await page.keyboard.press("Escape");
   await context.hover();
+  await page.clock.fastForward(350);
   await page
     .getByRole("tooltip")
     .getByText("50.0% cached · 2,000 uncached", { exact: true })
@@ -136,6 +137,7 @@ void test("the read-only subagent view follows child metrics and keeps focus thr
   const incomplete = page.getByRole("button", { name: "Agent working time: 13h 57m, incomplete" });
   assert.equal(await incomplete.textContent(), "≥13h 57m");
   await incomplete.hover();
+  await page.clock.fastForward(300);
   await page
     .getByRole("dialog", { name: "Working time breakdown" })
     .getByText("Interrupted work has unknown duration.")

@@ -8,6 +8,7 @@ const noCache = { lastTurn: null, session: null, warning: null };
 
 async function withoutWarning(t: TestContext, hasTouch = false) {
   const page = await browser.newPage(t, { hasTouch });
+  await page.clock.install();
   await page.route("**/api/usage/prompt-cache*", (route) => route.fulfill({ json: noCache }));
   await page.goto(await browser.url());
   return page;
@@ -42,6 +43,7 @@ void test("compaction states keep check and cancel on the indicator", async (t) 
   await state.focus();
   await state.hover();
   await context.hover();
+  await page.clock.fastForward(350);
   await page.getByRole("tooltip").getByText("No history to compact").waitFor();
   assert.equal(await context.isDisabled(), true);
   assert.equal(await output.innerText(), "Compactions: 2");

@@ -18,6 +18,7 @@ function showPrepass(page: Page, state: string, key: string, length = 0) {
 
 void test("preparation closes without moving the reading anchor and inspects details on demand", async (t) => {
   const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  await page.clock.install();
   await page.goto(await fixture.url());
   await showPrepass(page, "running", "live", 100);
   const toggle = page.locator(".response-status-toggle");
@@ -38,7 +39,9 @@ void test("preparation closes without moving the reading anchor and inspects det
     }),
   );
   await showPrepass(page, "completed", "live", 100);
-  await disclosure.and(page.locator("[data-test-closed]")).waitFor({ state: "attached" });
+  await page.waitForFunction(() =>
+    document.querySelector(".response-status-disclosure[data-test-closed]"),
+  );
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   const offset = await following.evaluate((element) => element.getBoundingClientRect().top);
   assert.ok(Math.abs(offset - before) <= 1, `anchor moved from ${before} to ${offset}`);
@@ -54,8 +57,9 @@ void test("preparation closes without moving the reading anchor and inspects det
   assert.equal(await toggle.getAttribute("aria-expanded"), "true");
   assert.equal(await disclosure.evaluate((element) => element.getAnimations().length), 0);
   await page.locator(".response-status-row").first().hover();
+  await page.clock.fastForward(350);
   const details = page.locator(".prepass-details");
-  await details.waitFor();
+  await details.getByText("Fixture detail unavailable").waitFor();
   await toggle.evaluate((element: HTMLButtonElement) => element.click());
   assert.equal(await details.count(), 0);
 });

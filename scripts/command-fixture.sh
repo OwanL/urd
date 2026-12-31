@@ -45,6 +45,7 @@ cd "$work/caller"
 # No inherited profile, command, desktop, or session keyring. Only expose the launcher tools.
 for tool in bash dirname uname mktemp; do ln -s "$(type -P "$tool")" "$work/bin/"; done
 sandbox=(env -i HOME="$home" SHELL=/bin/bash TMPDIR="$work" DOTNET_ROOT="$runtime"
+  DOTNET_TieredPGO=0 DOTNET_TC_CallCounting=0
   DBUS_SESSION_BUS_ADDRESS="unix:path=$work/no-bus" XDG_RUNTIME_DIR="$work" PATH="$work/bin")
 await_ready() {
   for ((i=0; i<300; i++)); do

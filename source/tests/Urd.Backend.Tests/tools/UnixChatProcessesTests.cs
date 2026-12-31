@@ -328,10 +328,11 @@ public sealed class UnixChatProcessesTests {
   }
 
   [Theory]
-  [InlineData("""{"command":"sleep 10"}""", 120)]
-  [InlineData("""{"command":"sleep 10","timeoutSeconds":3600}""", 3600)]
-  [InlineData("""{"command":"sleep 10","timeout":300}""", 300)]
-  public async Task BashSchedulesTheExpectedDeadline(string arguments, int seconds) {
+  [InlineData(null, 120)]
+  [InlineData("timeoutSeconds", 3600)]
+  [InlineData("timeout", 300)]
+  [InlineData("timeoutSeconds", 0.5)]
+  public async Task BashSchedulesTheExpectedDeadlineAndPreservesPartialOutput(string? option, double seconds) {
     if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
     using var folder = new UnixShellTestFolder();
@@ -339,33 +340,35 @@ public sealed class UnixChatProcessesTests {
     var clock = new ManualProviderClock();
     var command = new BashCommand(chat, EnvironmentVariables(), clock);
     var context = new ToolContext(folder.Path, Guid.NewGuid(), "timeout-test", false, _ => { });
-    Task<ToolOutput> running = command.RunAsync(JsonElement.Parse(arguments), context, CancellationToken.None);
+    var arguments = new Dictionary<string, object> { ["command"] = "printf partial; echo $$ > shell.pid; sleep 60" };
+    if (option is not null)
+      arguments[option] = seconds;
+    Task<ToolOutput> running = command.RunAsync(JsonSerializer.SerializeToElement(arguments), context, CancellationToken.None);
     TimeSpan delay = await clock.NextDelayAsync();
+    // Wait for the write, not a guess at how quickly the supervisor can start Bash.
+    await folder.ReadPidAsync("shell.pid");
     clock.Advance(delay);
     ToolOutput result = await running.WaitAsync(Deadline);
     Assert.Equal(TimeSpan.FromSeconds(seconds), delay);
+    Assert.True(result.IsError);
     Assert.True(result.Details!.Value.GetProperty("timedOut").GetBoolean());
+    string expected = string.Create(CultureInfo.InvariantCulture, $"partial\n\nCommand timed out after {seconds} seconds");
+    Assert.StartsWith(expected, result.Text, StringComparison.Ordinal);
   }
 
-  [Theory]
-  [InlineData("printf 'partial'; sleep 10", "partial\n\nCommand timed out after 0.5 seconds")]
-  [InlineData(":", "(no output)")]
-  public async Task TimeoutReportsItsOutcomeAndPreservesOutput(string command, string expected) {
+  [Fact]
+  public async Task EmptyOutputBeforeTheDeadlineIsNotATimeout() {
     if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
       return;
     using var folder = new UnixShellTestFolder();
     await using var chat = NewChat();
     var tool = new BashTool(chat, EnvironmentVariables());
     var context = new ToolContext(folder.Path, Guid.NewGuid(), "timeout-test", false, _ => { });
-    ToolOutput result = await tool.RunAsync(JsonSerializer.SerializeToElement(new { command, timeoutSeconds = 0.5 }),
+    ToolOutput result = await tool.RunAsync(JsonElement.Parse("""{"command":":","timeoutSeconds":10}"""),
         context, CancellationToken.None).WaitAsync(Deadline);
-    bool timedOut = command != ":";
-    Assert.Equal(timedOut, result.IsError);
-    Assert.Equal(timedOut, result.Details!.Value.GetProperty("timedOut").GetBoolean());
-    if (command.StartsWith("printf", StringComparison.Ordinal))
-      Assert.StartsWith(expected, result.Text, StringComparison.Ordinal);
-    else
-      Assert.Equal(expected, result.Text);
+    Assert.False(result.IsError);
+    Assert.False(result.Details!.Value.GetProperty("timedOut").GetBoolean());
+    Assert.Equal("(no output)", result.Text);
   }
 
   [Fact]

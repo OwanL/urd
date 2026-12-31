@@ -422,32 +422,7 @@ void describe("user questions", { concurrency: false }, () => {
     await page.waitForFunction(() => window.questionFixture.lastAnswer === "Yes");
   });
 
-  void test("a pending question arriving while detached preserves the composer and reading anchor", async (t) => {
-    const page = await openFixture(t, {
-      tall: true,
-      viewport: { width: 760, height: 600 },
-      reducedMotion: "reduce",
-    });
-    const port = page.getByRole("region", { name: "Conversation" });
-    await port.hover();
-    await page.mouse.wheel(0, -200);
-    const jump = page.getByRole("button", { name: "Jump to latest", exact: true });
-    await jump.waitFor();
-    const measure = () =>
-      page.evaluate(() => ({
-        anchor: document.querySelector('[data-transcript-block="row-15"]')!.getBoundingClientRect()
-          .top,
-        composer: document.querySelector("#composer")!.getBoundingClientRect().top,
-      }));
-    const before = await measure();
-    await show(page, [short]);
-    await jump.locator(".jump-question-badge").waitFor();
-    const after = await measure();
-    assert.ok(Math.abs(after.anchor - before.anchor) < 1, "new question moved the reading anchor");
-    assert.ok(Math.abs(after.composer - before.composer) < 1, "new question moved the composer");
-  });
-
-  void test("Jump to latest reveals pending questions and clears their badge when settled", async (t) => {
+  void test("Jump reveals pending questions and a new arrival preserves the detached reading anchor", async (t) => {
     const page = await openFixture(t, {
       tall: true,
       viewport: { width: 760, height: 600 },
@@ -495,8 +470,18 @@ void describe("user questions", { concurrency: false }, () => {
     await jump.waitFor();
     await badge.waitFor({ state: "detached" });
 
+    const measure = () =>
+      page.evaluate(() => ({
+        anchor: document.querySelector('[data-transcript-block="row-15"]')!.getBoundingClientRect()
+          .top,
+        composer: document.querySelector("#composer")!.getBoundingClientRect().top,
+      }));
+    const before = await measure();
     await show(page, [short]);
     await badge.waitFor();
+    const after = await measure();
+    assert.ok(Math.abs(after.anchor - before.anchor) < 1, "new question moved the reading anchor");
+    assert.ok(Math.abs(after.composer - before.composer) < 1, "new question moved the composer");
     await show(page, []);
     await pending.waitFor({ state: "hidden" });
     await badge.waitFor({ state: "detached" });

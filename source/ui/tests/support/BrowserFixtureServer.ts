@@ -1,8 +1,10 @@
+import type { ServerResponse } from "node:http";
 import { globSync } from "node:fs";
+import type { TestContext } from "node:test";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
-import { startHttpServer } from "./HttpTestServer.ts";
+import { startHttpServer, type HttpRequest } from "./HttpTestServer.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -31,7 +33,10 @@ async function bundle(entry: string, assets: Map<string, string | Uint8Array>) {
   return `${styles}<script type="module" src="/${script.fileName}"></script>`;
 }
 
-export async function startFixtureServer() {
+// Local API hosts can serve the same bundles on their own origin without proxying assets.
+const serveFixture = fixtureHandler();
+
+function fixtureHandler(): Parameters<typeof startHttpServer>[0] {
   const entries = new Map<string, string>();
   for (const entry of globSync("tests/**/*Fixture.tsx", { cwd: root })) {
     const name = basename(entry, ".tsx");
@@ -44,7 +49,7 @@ export async function startFixtureServer() {
   }
   const bundles = new Map<string, Promise<string>>();
   const assets = new Map<string, string | Uint8Array>();
-  const server = await startHttpServer((request, response) => {
+  return (request, response) => {
     const { pathname } = new URL(request.url, "http://127.0.0.1");
     const fixture = /^\/__fixture\/(mobile\/)?([A-Z][A-Za-z0-9]+Fixture)$/u.exec(pathname);
     if (fixture) {
@@ -80,6 +85,26 @@ export async function startFixtureServer() {
     response.setHeader("Cache-Control", "private, max-age=3600, immutable");
     response.setHeader("Content-Type", contentType);
     return response.end(asset);
-  });
+  };
+}
+
+export async function startFixtureServer() {
+  const server = await startHttpServer(serveFixture);
   return { origin: server.origin.origin, close: server.close };
+}
+
+// A fresh origin owns the case's API and storage. Serve bundles directly so
+// Playwright need not intercept every request just to mock the API.
+export async function fixtureWithApi(
+  t: TestContext,
+  path: string,
+  respond: (url: URL, request: HttpRequest, response: ServerResponse) => void,
+) {
+  const server = await startHttpServer((request, response) => {
+    const url = new URL(request.url, server.origin);
+    if (url.pathname.startsWith("/api/")) respond(url, request, response);
+    else serveFixture(request, response);
+  });
+  t.after(() => server.close());
+  return new URL(path, server.origin).href;
 }

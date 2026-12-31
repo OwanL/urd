@@ -1,4 +1,4 @@
-import { get, type ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 import type { TestContext } from "node:test";
 import { isBusySessionStatus } from "../../src/sessions/SessionStatus.ts";
 import {
@@ -11,7 +11,8 @@ import type {
   TranscriptClear,
   TranscriptWatch,
 } from "../../src/sessions/transcript/TranscriptProtocol.ts";
-import { startHttpServer, type HttpRequest } from "../support/HttpTestServer.ts";
+import { fixtureWithApi } from "../support/BrowserFixtureServer.ts";
+import type { HttpRequest } from "../support/HttpTestServer.ts";
 import { deferred } from "../support/Deferred.ts";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 import { firstExecutionId, selection, snapshot } from "../support/fixtures/SessionSnapshots.ts";
@@ -88,28 +89,17 @@ export async function startMembershipHost(
       pinnedCount: layout.tabs.slice(0, layout.pinnedCount).filter((id) => sessions.has(id)).length,
     };
   }
-  const entry = new URL(await fixture.url());
-  // Keep API requests and event streams on a test-local origin, but reuse the fixture build.
-  const server = await startHttpServer((request, response) => {
-    const url = new URL(request.url, entry);
-    if (!url.pathname.startsWith("/api/")) {
-      get({ hostname: entry.hostname, port: entry.port, path: request.url }, (asset) => {
-        response.writeHead(asset.statusCode!, asset.headers);
-        asset.pipe(response);
-      }).on("error", (error) => response.destroy(error));
-      return;
-    }
+  t.after(() => {
+    for (const release of releaseOnCleanup) release();
+    for (const view of views.values()) view.stream?.end();
+  });
+  const address = await fixtureWithApi(t, fixture.path, (url, request, response) => {
     const view = views.get(String(request.headers["x-membership-view"]));
     if (!view) {
       response.writeHead(400).end();
       return;
     }
     void handleApi(request, response, url, view).catch((error) => response.destroy(error));
-  });
-  t.after(async () => {
-    for (const release of releaseOnCleanup) release();
-    for (const view of views.values()) view.stream?.end();
-    await server.close();
   });
 
   async function handleApi(request: HttpRequest, response: ServerResponse, url: URL, view: View) {
@@ -410,7 +400,7 @@ export async function startMembershipHost(
         hasTouch: mobile,
       });
       page.setDefaultTimeout(5_000);
-      const url = new URL(`${entry.pathname}#${selected}`, server.origin);
+      const url = new URL(`#${selected}`, address);
       return { view, page, url: url.href };
     },
   };

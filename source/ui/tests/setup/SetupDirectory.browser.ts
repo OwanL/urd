@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { Page } from "playwright";
+import { fixtureWithApi } from "../support/BrowserFixtureServer.ts";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("SetupDirectoryFixture");
+const getPage = fixture.serialPage();
 
 async function openSetup(t: TestContext, failure?: "save" | "check", configured = false) {
-  const page = await fixture.newPage(t, { viewport: { width: 720, height: 700 } });
+  const page = await getPage();
+  await page.setViewportSize({ width: 720, height: 700 });
   let directory: string | null = configured ? "/work" : null;
   let setupReads = 0;
   let externallyCompleted = false;
@@ -24,9 +27,7 @@ async function openSetup(t: TestContext, failure?: "save" | "check", configured 
     maxSubagentDepth: 3,
     ui: { alwaysAnimate: null, attentionSounds: null },
   });
-  await page.route("**/api/**", async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
+  const address = await fixtureWithApi(t, fixture.path, (url, request, response) => {
     const path = url.pathname;
     let body: unknown;
     let status = 200;
@@ -44,7 +45,7 @@ async function openSetup(t: TestContext, failure?: "save" | "check", configured 
         };
       }
     } else if (path === "/api/preferences/working-directory") {
-      const write = request.postDataJSON() as {
+      const write = JSON.parse(request.body) as {
         workingDirectory: string;
         expected: string | null;
       };
@@ -100,9 +101,9 @@ async function openSetup(t: TestContext, failure?: "save" | "check", configured 
       status = 404;
       body = { error: `Unexpected endpoint ${path}` };
     }
-    await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
   });
-  await page.goto(await fixture.url());
+  await page.goto(address);
   return {
     page,
     writes,
@@ -120,36 +121,35 @@ async function openSetup(t: TestContext, failure?: "save" | "check", configured 
 async function assertProgress(page: Page, current: number) {
   const progress = page.getByRole("progressbar", { name: "Setup progress" });
   await progress.waitFor();
-  assert.equal(await progress.getAttribute("aria-valuemin"), "1");
-  assert.equal(await progress.getAttribute("aria-valuemax"), "4");
-  assert.equal(await progress.getAttribute("aria-valuenow"), String(current));
-  assert.equal(await progress.getAttribute("aria-valuetext"), `Step ${current} of 4`);
-  const footer = page.locator("dialog[open] .setup-actions, dialog[open] .folder-picker-actions");
-  assert.equal(await footer.locator(".setup-progress-count").textContent(), `${current} of 4`);
-  assert.equal(await page.locator(".setup-header .setup-progress").count(), 0);
-  const segments = progress.locator(".setup-progress-segments > span");
-  assert.equal(await segments.count(), 4);
-  const progressBox = await progress.boundingBox();
-  const footerBox = await footer.boundingBox();
-  assert.ok(progressBox && footerBox);
-  assert.ok(progressBox.x >= footerBox.x);
-  assert.ok(progressBox.y >= footerBox.y);
-  const segmentsBox = await progress.locator(".setup-progress-segments").boundingBox();
-  assert.ok(segmentsBox && segmentsBox.width >= 72);
-  for (let index = 0; index < 4; index++) {
-    const segment = await segments.nth(index).boundingBox();
-    assert.ok(
-      segment && segment.width >= 10,
-      `progress segment is too narrow: ${segment?.width}px`,
-    );
-  }
-  assert.equal(
-    await progress.locator(".setup-progress-segments").getAttribute("aria-hidden"),
-    "true",
-  );
-  for (let index = 0; index < 4; index++) {
+  const state = await progress.evaluate((bar) => {
+    const footer = bar.closest("dialog[open] .setup-actions, dialog[open] .folder-picker-actions")!;
+    const segments = bar.querySelector(".setup-progress-segments")!;
+    const bounds = bar.getBoundingClientRect();
+    const container = footer.getBoundingClientRect();
+    return {
+      range: [bar.ariaValueMin, bar.ariaValueMax, bar.ariaValueNow, bar.ariaValueText],
+      count: footer.querySelector(".setup-progress-count")!.textContent,
+      headerBars: document.querySelectorAll(".setup-header .setup-progress").length,
+      inFooter: bounds.x >= container.x && bounds.y >= container.y,
+      width: segments.getBoundingClientRect().width,
+      hidden: segments.ariaHidden,
+      steps: [...segments.querySelectorAll(":scope > span")].map((step) => ({
+        width: step.getBoundingClientRect().width,
+        state: step.className,
+      })),
+    };
+  });
+  assert.deepEqual(state.range, ["1", "4", String(current), `Step ${current} of 4`]);
+  assert.equal(state.count, `${current} of 4`);
+  assert.equal(state.headerBars, 0);
+  assert.ok(state.inFooter);
+  assert.ok(state.width >= 72);
+  assert.equal(state.hidden, "true");
+  assert.equal(state.steps.length, 4);
+  for (const [index, step] of state.steps.entries()) {
+    assert.ok(step.width >= 10, `progress segment is too narrow: ${step.width}px`);
     assert.equal(
-      (await segments.nth(index).getAttribute("class")) ?? "",
+      step.state,
       index + 1 === current ? "current" : index + 1 < current ? "previous" : "",
     );
   }

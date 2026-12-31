@@ -16,6 +16,7 @@ export function viteBrowserFixture(entry: string, options?: { mobileViewport?: b
   const path = `/__fixture/${options?.mobileViewport ? "mobile/" : ""}${entry}`;
   return {
     ...browser,
+    path,
     async url(suffix = "") {
       const origin =
         process.env.URD_UI_TEST_FIXTURES ?? (await (server ??= startLocalServer())).origin;

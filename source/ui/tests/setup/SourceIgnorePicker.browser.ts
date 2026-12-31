@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fixtureWithApi } from "../support/BrowserFixtureServer.ts";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("SourceIgnorePickerFixture");
+const getPage = fixture.serialPage();
 
 type Rules = {
   instructions: string[];
@@ -29,7 +31,7 @@ async function openPicker(
     holdSave?: boolean;
   } = {},
 ) {
-  const page = await fixture.newPage(t);
+  const page = await getPage();
   const held: (() => void)[] = [];
   t.after(() => {
     for (const release of held) release();
@@ -56,12 +58,10 @@ async function openPicker(
     estimatedTokens: 100,
     partial: false,
   });
-  await page.route("**/api/**", async (route) => {
-    const request = route.request();
+  const address = await fixtureWithApi(t, fixture.path, (url, request, response) => {
     const json = (value: unknown, status = 200) => {
-      void route.fulfill({ status, json: value }).catch(() => {});
+      response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
     };
-    const url = new URL(request.url());
     if (url.pathname === "/api/preferences/sources") {
       sourceReads++;
       json({
@@ -98,7 +98,7 @@ async function openPicker(
         "/api/preferences/source-path-rule/remove",
       ].includes(url.pathname)
     ) {
-      const command = request.postDataJSON() as Command;
+      const command = JSON.parse(request.body) as Command;
       saves.push({ endpoint: url.pathname, body: command });
       const finish = () => {
         if (options.failSave) return json({ error: "save failed" }, 500);
@@ -139,9 +139,9 @@ async function openPicker(
         };
         saveReceived();
       } else finish();
-    } else await route.abort();
+    } else response.destroy();
   });
-  await page.goto(await fixture.url());
+  await page.goto(address);
   await page.getByRole("region", { name: "Sources" }).waitFor();
   return {
     page,

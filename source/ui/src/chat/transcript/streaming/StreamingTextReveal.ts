@@ -40,6 +40,7 @@ export function supportsStreamingReveal(): boolean {
 export class StreamingTextReveal {
   private readonly tracks = new Map<string, Track>();
   private ranges: ReadonlyMap<number, readonly StaticRange[]> = new Map();
+  private highlighted = new Set<HTMLElement>();
   private root: HTMLElement | null = null;
   private frame: number | null = null;
   private listening = false;
@@ -88,7 +89,7 @@ export class StreamingTextReveal {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
     for (const track of this.tracks.values()) track.pace = new StreamingTextPace();
-    this.clearRanges();
+    this.replaceRanges(new Map());
     this.stopListening();
   };
 
@@ -186,18 +187,11 @@ export class StreamingTextReveal {
       }
       if (run) addRange(next, run);
     }
-    this.clearRanges();
-    for (const [level, ranges] of next) {
-      const name = highlightName(level);
-      const highlight = CSS.highlights.get(name) ?? new Highlight();
-      highlight.priority = -1;
-      for (const range of ranges) highlight.add(range);
-      CSS.highlights.set(name, highlight);
-    }
-    this.ranges = next;
+    this.replaceRanges(next);
   }
 
-  private clearRanges() {
+  private replaceRanges(next: ReadonlyMap<number, readonly StaticRange[]>) {
+    if (!this.ranges.size && !next.size) return;
     // Highlight names are document-wide; never remove another transcript's ranges.
     for (const [level, ranges] of this.ranges) {
       const name = highlightName(level);
@@ -205,7 +199,27 @@ export class StreamingTextReveal {
       for (const range of ranges) highlight?.delete(range);
       if (highlight?.size === 0) CSS.highlights.delete(name);
     }
-    this.ranges = new Map();
+
+    const highlighted = new Set<HTMLElement>();
+    for (const [level, ranges] of next) {
+      const name = highlightName(level);
+      const highlight = CSS.highlights.get(name) ?? new Highlight();
+      highlight.priority = -1;
+      for (const range of ranges) {
+        highlight.add(range);
+        const parent = range.startContainer.parentElement;
+        if (parent) highlighted.add(parent);
+      }
+      CSS.highlights.set(name, highlight);
+    }
+    // Global ::highlight rules make the browser resolve every fade level on every element.
+    // Mark only the text parents, and leave them alone while the fade moves within a node.
+    for (const parent of this.highlighted)
+      if (!highlighted.has(parent)) parent.removeAttribute("data-streaming-reveal");
+    for (const parent of highlighted)
+      if (!this.highlighted.has(parent)) parent.setAttribute("data-streaming-reveal", "");
+    this.highlighted = highlighted;
+    this.ranges = next;
   }
 }
 

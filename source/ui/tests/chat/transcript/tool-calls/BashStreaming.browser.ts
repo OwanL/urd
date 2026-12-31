@@ -6,6 +6,24 @@ const fixture = viteBrowserFixture("BashStreamingFixture");
 const command = "printf abcdefghijklmnopqrstuvwxyz";
 const draftSelector = '[data-streaming-draft="entry"]';
 
+void test("streaming highlight styles are confined to text being revealed", async (t) => {
+  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  await page.clock.install({ time: new Date(0) });
+  await page.goto(await fixture.url());
+  await page.locator('[data-fixture-applied-draft="drafting"]').waitFor();
+  await page.clock.pauseAt(new Date(60_000));
+  const preview = page.locator('[data-streaming-field="preview"]');
+  const hasFade = (node: Element) =>
+    getComputedStyle(node, "::highlight(urd-streaming-0)").color !== getComputedStyle(node).color;
+  assert.equal(await preview.evaluate(hasFade), false);
+  await page.getByRole("button", { name: "Chunk 2" }).dispatchEvent("click");
+  await page.clock.runFor(32);
+  assert.equal(await preview.evaluate(hasFade), true);
+  assert.equal(await page.locator("[data-transcript]").evaluate(hasFade), false);
+  await page.clock.fastForward(500);
+  assert.equal(await preview.evaluate(hasFade), false);
+});
+
 void test("Bash drafts use the shared preview and handoff", async (t) => {
   const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
   await t.test("stream, promote and close", async () => {

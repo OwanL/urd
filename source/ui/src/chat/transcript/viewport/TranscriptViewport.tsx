@@ -685,7 +685,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     const reserve = Math.max(bounds.height * 4, movement * 2);
     if (edgePlaceholder.current && gap.height - travel < reserve)
       setLoadingExtent(Math.ceil(travel + reserve * 2));
-    // Four turns span at least one viewport. Keep a group on either side
+    // Four groups of lines span at least one viewport. Keep a set on either side
     // so recycling never changes a visible shape, even when reversing.
     const group = turn.getBoundingClientRect().height * 4;
     if (!group) return;
@@ -1141,10 +1141,17 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     const after = extraSpace("after");
     const first = before + measuredHistory.before;
     const last = maximumTop - after - measuredHistory.after;
+    // On reversal, real text can reappear above a measured gap. Anchor the
+    // seek to that text unless we already have the next rows to mount locally.
+    const partialGap =
+      inSpacer &&
+      top > last + scrollRoundingTolerance &&
+      surface.range.end === surface.segment.items.length;
     const wanted =
       top < before
         ? null
-        : measuredHistory.positionAt(top - before, node.scrollHeight - before - after);
+        : (measuredHistory.positionAt(top - before, node.scrollHeight - before - after) ??
+          (partialGap ? remember(node, surface) : null));
     if (
       props.historyUnavailable ||
       (selectionDrag.current && selectedRange(surface.viewport.node))
@@ -1165,7 +1172,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           ? first - top > 0 && first - top <= placeholder.offsetHeight + 1
           : top - last > 0 && top - last <= placeholder.offsetHeight + 1);
       const overlaps = top + node.clientHeight > first && top < last + node.clientHeight;
-      if (!continuing || (!overlaps && !withinPage)) {
+      if (inSpacer || !continuing || (!overlaps && !withinPage)) {
         if (protectedFromReplacement(surface.viewport.node) || props.beforeNavigate?.() === false) {
           align(node, surface);
           return;
@@ -1626,7 +1633,7 @@ function TranscriptSkeleton({
     >
       {Array.from({ length: edge ? 12 : 6 }, (_, turn) => (
         <div key={turn} aria-hidden="true">
-          <div class="transcript-skeleton-user" />
+          {edge ? <span /> : <div class="transcript-skeleton-user" />}
           <span />
           <span />
           <span />

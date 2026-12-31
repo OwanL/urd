@@ -252,9 +252,10 @@ async function runAnchorArrivalCase(
 
     if (scenario === "continued-scroll" || scenario === "failed-scroll") {
       const edge = await anchor();
-      for (const pixels of [100, 200]) {
-        await page.mouse.wheel(0, -100);
+      for (const pixels of [50, 100, 150, 200]) {
+        await page.mouse.wheel(0, -50);
         await afterPaint(page);
+        await firstLoadingLine();
         const moved = await anchor();
         assert.equal(moved.line, edge.line);
         assert.ok(
@@ -434,17 +435,17 @@ void test(
     const port = page.locator(transcriptPort);
     await visibleTranscriptText(page, lines.at(-1)!);
     await port.hover();
-    // Travel far enough that one wheel event can skip the entire adjacent page.
+    // Leave room to mount the local rows and still fling past the adjacent page.
     const measured = () =>
       port.evaluate((node) => {
         const surface = node.querySelector(".transcript-surface:not([data-transcript-staging])")!;
         return (
-          parseFloat(getComputedStyle(surface).paddingBottom) > 5 * node.clientHeight &&
+          parseFloat(getComputedStyle(surface).paddingBottom) > 20 * node.clientHeight &&
           !node.querySelector("[data-loading-edge], [data-transcript-staging]")
         );
       });
     const stride = await port.evaluate((node) => 2 * node.clientHeight);
-    for (let i = 0; i < 20 && !(await measured()); i++) {
+    for (let i = 0; i < 40 && !(await measured()); i++) {
       await page.mouse.wheel(0, -stride);
       await afterPaint(page);
     }
@@ -456,6 +457,18 @@ void test(
       await route.continue();
     });
     try {
+      // A reversal over cached rows can fill immediately. Reach the actual network edge.
+      const edge = port.locator('[data-loading-edge="after"]');
+      for (let i = 0; i < 20 && !(await edge.count()); i++) {
+        const distance = await port.evaluate((node) => {
+          const body = node.querySelector(".transcript-surface:not([inert]) .transcript-messages")!;
+          return body.getBoundingClientRect().bottom - node.getBoundingClientRect().bottom;
+        });
+        // Stay inside the page so this step doesn't extend the fling runway.
+        await page.mouse.wheel(0, Math.max(1, distance - 32));
+        await afterPaint(page);
+      }
+      assert.ok(await edge.count(), "expected a pending page beyond the mounted rows");
       const request = page.waitForRequest("**/api/events/*/transcript");
       await page.mouse.wheel(0, 40_000);
       await request;
@@ -473,6 +486,14 @@ void test(
       await port.evaluate((node) => node.scrollBy(0, -900));
       await afterPaint(page);
       assert.ok((await visibleBars()) > 0, "reversing within the same gap still shows rows");
+      // Reverse until the last loaded lines re-enter the top half of the viewport.
+      await port.evaluate((node) => {
+        const body = node.querySelector(".transcript-surface:not([inert]) .transcript-messages")!;
+        const bottom = body.getBoundingClientRect().bottom - node.getBoundingClientRect().top;
+        node.scrollBy(0, bottom - node.clientHeight / 2);
+      });
+      await afterPaint(page);
+      assert.ok((await visibleBars()) > 0, "the partially visible gap still needs loading rows");
       await port.evaluate((node) => node.scrollTo(0, node.scrollHeight));
       await afterPaint(page);
       assert.equal(await port.evaluate((node) => node.scrollHeight), extent, "no artificial range");

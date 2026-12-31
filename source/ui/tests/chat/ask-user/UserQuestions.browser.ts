@@ -72,10 +72,14 @@ const long: UserQuestion = {
   context: "A longer question with additional context. ".repeat(12),
 };
 
-async function openFixture(t: TestContext, options?: BrowserContextOptions) {
-  const page = await fixture.newPage(t, options);
+async function openFixture(
+  t: TestContext,
+  options: BrowserContextOptions & { tall?: boolean } = {},
+) {
+  const { tall, ...context } = options;
+  const page = await fixture.newPage(t, context);
   page.setDefaultTimeout(5_000);
-  await page.goto(await fixture.url());
+  await page.goto(await fixture.url(tall ? "?tall" : ""));
   await page.getByRole("region", { name: "Conversation" }).waitFor();
   return page;
 }
@@ -89,11 +93,7 @@ async function answerHeld(page: Page, button: string, questionId: string) {
   );
 }
 
-async function show(
-  page: Page,
-  questions: UserQuestion[],
-  view: "tall" | "short" | "earlier" = "tall",
-) {
+async function show(page: Page, questions: UserQuestion[], view: "tail" | "earlier" = "tail") {
   await page.evaluate(
     ({ questions, view }) => {
       window.questionFixture.show(questions, view);
@@ -102,7 +102,7 @@ async function show(
   );
 }
 
-void describe("user questions", { concurrency: true }, () => {
+void describe("user questions", { concurrency: 3 }, () => {
   void test("choice, custom, keyboard, and draft paths work", async (t) => {
     const page = await openFixture(t);
     await show(page, [
@@ -395,7 +395,7 @@ void describe("user questions", { concurrency: true }, () => {
   });
 
   void test("a live question grows into the followed tail and keyboard focus settles it", async (t) => {
-    const page = await openFixture(t, { reducedMotion: "no-preference" });
+    const page = await openFixture(t, { tall: true, reducedMotion: "no-preference" });
     await page.getByText("Message 25", { exact: true }).waitFor();
     const sizes = await page.evaluate(async (question) => {
       const tray = document.querySelector<HTMLElement>(".user-question-tray")!;
@@ -422,6 +422,7 @@ void describe("user questions", { concurrency: true }, () => {
 
   void test("a pending question arriving while detached preserves the composer and reading anchor", async (t) => {
     const page = await openFixture(t, {
+      tall: true,
       viewport: { width: 760, height: 600 },
       reducedMotion: "reduce",
     });
@@ -446,6 +447,7 @@ void describe("user questions", { concurrency: true }, () => {
 
   void test("Jump to latest reveals pending questions and clears their badge when settled", async (t) => {
     const page = await openFixture(t, {
+      tall: true,
       viewport: { width: 760, height: 600 },
       reducedMotion: "reduce",
     });
@@ -499,7 +501,7 @@ void describe("user questions", { concurrency: true }, () => {
   });
 
   void test("the selected question and draft survive paging and a trip through older history", async (t) => {
-    const page = await openFixture(t, { reducedMotion: "reduce" });
+    const page = await openFixture(t, { tall: true, reducedMotion: "reduce" });
     await show(page, [short, long]);
     await page.getByText(short.question).waitFor();
     await page.getByRole("button", { name: "Next question" }).click();
@@ -537,7 +539,7 @@ void describe("user questions", { concurrency: true }, () => {
       question: "Long mobile question. ".repeat(18),
       context: long.context!.repeat(10),
     };
-    await show(mobile, [mobileQuestion], "short");
+    await show(mobile, [mobileQuestion]);
     await mobile.locator(".user-question-text").waitFor();
 
     const port = mobile.getByRole("region", { name: "Conversation" });

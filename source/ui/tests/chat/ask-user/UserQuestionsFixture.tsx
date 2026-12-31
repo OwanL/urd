@@ -37,9 +37,9 @@ function history(count: number): TranscriptWindow {
   return textWindow(count, rows, blocks);
 }
 
-const tall = history(26);
-const short = history(1);
-const earlier = { ...history(24), hasAfter: true };
+// Only tests of scrolling, follow and paging need more than one message.
+const tail = history(location.search === "?tall" ? 26 : 1);
+let earlier: TranscriptWindow | undefined;
 let questions: UserQuestion[] = [];
 let notice = 0;
 let heldAnswer: ReturnType<typeof deferred<void>> | null = null;
@@ -60,7 +60,8 @@ const client = {
   },
 } as unknown as SessionClient;
 
-function show(next: UserQuestion[], view: "tall" | "short" | "earlier" = "tall") {
+function show(next: UserQuestion[], view: "tail" | "earlier" = "tail") {
+  if (view === "earlier") earlier ??= { ...history(24), hasAfter: true };
   questions = next;
   notice++;
   render(
@@ -68,7 +69,7 @@ function show(next: UserQuestion[], view: "tall" | "short" | "earlier" = "tall")
       <TranscriptViewport
         client={client}
         sessionId="fixture"
-        window={{ tall, short, earlier }[view]}
+        window={view === "earlier" ? earlier! : tail}
         active
         position={undefined}
         target={view === "earlier" ? { kind: "fraction", fraction: 0 } : { kind: "tail" }}

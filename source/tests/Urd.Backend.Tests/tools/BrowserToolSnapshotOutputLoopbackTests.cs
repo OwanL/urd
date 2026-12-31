@@ -25,11 +25,11 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
     string spill = Assert.Single(SpillPaths(flooded.Text));
     Assert.True(ToolOutputLimit.Fits(flooded.Text));
     Assert.DoesNotContain("Page view truncated", flooded.Text);
-    Assert.DoesNotContain("item-0240", flooded.Text);
+    Assert.DoesNotContain("item-0100", flooded.Text);
     string full = await File.ReadAllTextAsync(spill);
     Assert.False(ToolOutputLimit.Fits(full));
     Assert.Contains("item-0001", full);
-    Assert.Contains("item-0240", full);
+    Assert.Contains("item-0100", full);
     Assert.Contains("<redacted credentials>", full);
     Assert.DoesNotContain(dummy, full);
 
@@ -50,9 +50,9 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
       <!doctype html><html><body><main id="rows"></main><output id="out">waiting</output>
       <script>
         // Keep a meaningful late ref with fewer nodes; the longer labels still exceed the byte cap.
-        for (let i = 0; i < 600; i++) {
+        for (let i = 0; i < 120; i++) {
           const button = document.createElement('button');
-          button.textContent = `wide-${String(i).padStart(4, '0')}: ${'lantern ridge '.repeat(6)}`;
+          button.textContent = `wide-${String(i).padStart(4, '0')}: ${'lantern ridge '.repeat(36)}`;
           button.onclick = () => document.getElementById('out').textContent = `selected-${i}`;
           document.getElementById('rows').append(button);
         }
@@ -64,10 +64,10 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
     Assert.False(ToolOutputLimit.Fits(full));
     Assert.True(ToolOutputLimit.Fits(view.Text));
     Assert.Contains("wide-0000", full);
-    Assert.Contains("wide-0599", full);
+    Assert.Contains("wide-0119", full);
 
-    ToolOutput clicked = await CallAsync("click", ("ref", RefFor(full, "wide-0599")));
-    Assert.Contains("selected-599", clicked.Text);
+    ToolOutput clicked = await CallAsync("click", ("ref", RefFor(full, "wide-0119")));
+    Assert.Contains("selected-119", clicked.Text);
   }
 
   // A scoped snapshot of a subtree that overflows the shared cap must spill the complete capture
@@ -83,10 +83,10 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
       <script>
         let html = '';
         // Use longer subtree text to force a byte spill without constructing hundreds more groups.
-        for (let i = 0; i < 220; i++)
+        for (let i = 0; i < 100; i++)
           html += `<div role="group" aria-label="grove-${String(i).padStart(3, '0')}"
               onclick="document.getElementById('out').textContent += ' picked'"
-              ><p>grove detail: ${'mossy ridge '.repeat(18)}</p></div>`;
+              ><p>grove detail: ${'mossy ridge '.repeat(44)}</p></div>`;
         document.getElementById('forest').innerHTML = html;
       </script></body></html>
       """);
@@ -101,13 +101,13 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
     string subtree = await File.ReadAllTextAsync(spill);
     Assert.False(ToolOutputLimit.Fits(subtree));
     Assert.Contains("grove-000", subtree);
-    Assert.Contains("grove-219", subtree);
+    Assert.Contains("grove-099", subtree);
     Assert.Contains("mossy ridge", subtree);
     Assert.Contains("grove-000", scoped.Text);
-    Assert.Contains("grove-219", scoped.Text);
+    Assert.Contains("grove-099", scoped.Text);
     Assert.DoesNotContain("mossy ridge", scoped.Text);
 
-    ToolOutput picked = await ClickAsync(scoped, "grove-219")
+    ToolOutput picked = await ClickAsync(scoped, "grove-099")
         .WaitAsync(StepTimeout);
     Assert.Contains("picked", picked.Text);
   }

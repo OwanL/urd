@@ -49,6 +49,8 @@ const hidden = () => page.getByRole("button", { name: /^Hidden models/ });
 const focused = (locator: Locator) =>
   locator.evaluate((element) => element === document.activeElement);
 async function assertDetailsBeside(row: Locator) {
+  // ResizeObserver schedules placement for the next frame after resizing or changing rows.
+  await afterPaint(page);
   const { picker, anchor, details, fits } = await row.evaluate((option) => {
     const card = document.querySelector(".model-picker-details")!;
     const content = card.querySelector(".model-picker-details-content")!;
@@ -66,7 +68,7 @@ async function assertDetailsBeside(row: Locator) {
   assert.ok(details.y >= 0 && details.y + details.height <= viewport.height);
   assert.ok(
     Math.abs(details.y - Math.max(8, anchor.y - details.height)) < 1,
-    "card follows the row",
+    `card follows the row: ${JSON.stringify({ anchor, details, viewport })}`,
   );
   assert.ok(fits, "details are cut off");
 }
@@ -140,8 +142,6 @@ void describe("model picker", { concurrency: false }, () => {
     await details.waitFor();
     await assertDetailsBeside(row);
     await page.setViewportSize({ width: 390, height: 667 });
-    // CSS can fit the card horizontally before ResizeObserver repositions it vertically.
-    await afterPaint(page);
     await assertDetailsBeside(row);
     await details.hover();
     await page.clock.fastForward(1_000);

@@ -225,9 +225,10 @@ void test("loading retains the multiline prompt and editing keeps the caret in v
         const animate = Element.prototype.animate;
         Element.prototype.animate = function (frames, options) {
           const motion = animate.call(this, frames, options);
+          // Freeze both directions until measured, then let subsequent edits run normally.
           if (this.matches(".message-user")) {
             motion.pause();
-            Element.prototype.animate = animate;
+            if (!this.matches(".message-editor")) Element.prototype.animate = animate;
           }
           return motion;
         };

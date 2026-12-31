@@ -168,6 +168,7 @@ export class LiveTranscriptHeight {
     });
     // One pending row can become several consecutive blocks. Carry its visible
     // height into those blocks instead of leaving a gap below the first one.
+    const tail = measurements.findLast(({ size }) => size.height > 0);
     let first: (typeof measurements)[number] | undefined;
     for (const block of measurements) {
       const { continuationOf } = block.target;
@@ -176,10 +177,17 @@ export class LiveTranscriptHeight {
         continue;
       }
       if (block.previous) continue;
-      // A tall message can fill the viewport without its first block. Its visible
-      // tail is already in place, not a new entrance from the composer.
+      // A tall message can fill the viewport without its first block. Work back
+      // from the bottom, carrying only what the preview still has left to reveal.
       if (first?.target.key !== continuationOf) {
         block.from = block.size.height;
+        const preview = this.states.get(continuationOf);
+        if (block === tail && preview?.entrance && block.from > root.clientHeight) {
+          block.clock = playback(preview.animation);
+          const remaining = preview.height - this.currentHeight(preview);
+          // Never uncover history that the virtual window hasn't mounted yet.
+          block.from = Math.max(root.clientHeight, block.from - remaining);
+        }
         continue;
       }
       if (first.entrance) block.clock = first.clock;
@@ -204,7 +212,6 @@ export class LiveTranscriptHeight {
         if (status.from <= status.size.height) break;
       }
     }
-    const tail = measurements.findLast(({ size }) => size.height > 0);
     const user = tail?.target.continuationOf ?? tail?.target.key;
     // Only the bottommost new submission has free space below it. Reveal its
     // blocks together, offsetting each by the unrevealed height above it.

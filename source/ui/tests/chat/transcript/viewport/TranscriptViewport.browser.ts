@@ -295,31 +295,37 @@ void test("splitting an entering message does not move it away from the composer
   }
 });
 
-async function settledSplitPreview(query: string) {
+async function splitPreview(query: string, elapsed?: number) {
   const page = await sendMessage(query);
   const bubbles = page.locator(".message-user");
-  await bubbles.nth(1).evaluate((bubble) => {
+  await bubbles.nth(1).evaluate((bubble, elapsed) => {
     const tail = bubble.closest("[data-live-height-tail]")!;
-    for (const animation of tail.getAnimations()) animation.finish();
-  });
+    const animation = tail.getAnimations()[0]!;
+    if (elapsed === undefined) animation.finish();
+    else animation.currentTime = elapsed;
+  }, elapsed);
   await afterPaint(page);
   return page;
 }
 
 void test("a tall message keeps its visible tail when only its continuation is mounted", async () => {
-  const page = await settledSplitPreview("?split&header&tall");
-  const port = page.locator("[data-transcript]");
-  const height = (await port.boundingBox())!.height;
-  assert.ok((await page.locator(".message-user").last().boundingBox())!.height > height);
-  await page.getByText("Acknowledge").click();
-  await page.locator('[data-transcript-position-version="301"]').waitFor();
-  await afterPaint(page);
-  const tail = port.locator('[data-transcript-row="row-300"]').last();
-  assert.ok((await tail.boundingBox())!.height > height, "do not replay the entrance from zero");
+  for (const elapsed of [undefined, 100]) {
+    const page = await splitPreview("?split&header&tall", elapsed);
+    const port = page.locator("[data-transcript]");
+    const height = (await port.boundingBox())!.height;
+    assert.ok((await port.locator(".message-user").last().boundingBox())!.height > height);
+    await page.getByText("Acknowledge").click();
+    await page.locator('[data-transcript-position-version="301"]').waitFor();
+    await afterPaint(page);
+    const tail = port.locator('[data-transcript-row="row-300"]').last();
+    assert.ok((await tail.boundingBox())!.height > height, "do not replay the entrance from zero");
+    const clock = await tail.evaluate((row) => row.getAnimations()[0]?.currentTime);
+    assert.equal(clock, elapsed, "only an unfinished preview continues moving");
+  }
 });
 
 void test("placing a multi-block message preserves the visible part of each block", async () => {
-  const page = await settledSplitPreview("?split&header");
+  const page = await splitPreview("?split&header");
   const geometry = (selector: string) =>
     page.locator(selector).evaluateAll((blocks) =>
       blocks.map((block) => {

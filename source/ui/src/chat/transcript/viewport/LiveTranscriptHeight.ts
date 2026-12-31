@@ -182,11 +182,16 @@ export class LiveTranscriptHeight {
       if (first?.target.key !== continuationOf) {
         block.from = block.size.height;
         const preview = this.states.get(continuationOf);
-        if (block === tail && preview?.entrance && block.from > root.clientHeight) {
-          block.clock = playback(preview.animation);
-          const remaining = preview.height - this.currentHeight(preview);
+        if (block === tail && block.target.enter && preview && block.from > root.clientHeight) {
+          // The response header below the bubble is new, even for a settled preview.
+          const bubble = block.target.content.querySelector(".message-user");
+          if (bubble) block.from = bubble.getBoundingClientRect().height;
+          if (preview.entrance) {
+            block.clock = playback(preview.animation);
+            block.from -= preview.height - this.currentHeight(preview);
+          }
           // Never uncover history that the virtual window hasn't mounted yet.
-          block.from = Math.max(root.clientHeight, block.from - remaining);
+          block.from = Math.max(root.clientHeight, block.from);
         }
         continue;
       }

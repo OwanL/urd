@@ -313,14 +313,18 @@ void test("a tall message keeps its visible tail when only its continuation is m
     const page = await splitPreview("?split&header&tall", elapsed);
     const port = page.locator("[data-transcript]");
     const height = (await port.boundingBox())!.height;
-    assert.ok((await port.locator(".message-user").last().boundingBox())!.height > height);
+    const bubble = port.locator(".message-user").last();
+    const before = (await bubble.boundingBox())!;
+    assert.ok(before.height > height);
     await page.getByText("Acknowledge").click();
     await page.locator('[data-transcript-position-version="301"]').waitFor();
     await afterPaint(page);
     const tail = port.locator('[data-transcript-row="row-300"]').last();
     assert.ok((await tail.boundingBox())!.height > height, "do not replay the entrance from zero");
+    const after = (await bubble.boundingBox())!;
+    assert.ok(Math.abs(after.y - before.y) <= 1, `message jumped from ${before.y} to ${after.y}`);
     const clock = await tail.evaluate((row) => row.getAnimations()[0]?.currentTime);
-    assert.equal(clock, elapsed, "only an unfinished preview continues moving");
+    assert.equal(clock, elapsed ?? 0, "only an unfinished preview lends its clock to the header");
   }
 });
 

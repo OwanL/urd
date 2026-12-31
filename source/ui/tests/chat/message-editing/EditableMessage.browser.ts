@@ -196,6 +196,23 @@ void test("the prompt opens editing without a floating action on mouse, touch or
   assert.ok((await touchEditor.boundingBox())!.height > oneLine.height, "grow on the second line");
 });
 
+// Pause at creation: a busy worker can miss the whole animation between a
+// click and the next measurement. Capture both width and height on cancel.
+function pauseBubbleResize() {
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = function (frames, options) {
+    const motion = animate.call(this, frames, options);
+    if (this.matches(".message-user")) {
+      motion.pause();
+      if (!this.matches(".message-editor"))
+        queueMicrotask(() => {
+          Element.prototype.animate = animate;
+        });
+    }
+    return motion;
+  };
+}
+
 void test("loading retains the multiline prompt and editing keeps the caret in view", async (t) => {
   const page = await fixture.newPage(t, { viewport: { width: 900, height: 540 } });
   page.setDefaultTimeout(3000);
@@ -220,20 +237,7 @@ void test("loading retains the multiline prompt and editing keeps the caret in v
 
   async function edit(scenario: (typeof prompts)[number][1][number], text: string, long: boolean) {
     const clipped = !long && scenario !== "fitting";
-    if (scenario === "long") {
-      await page.evaluate(() => {
-        const animate = Element.prototype.animate;
-        Element.prototype.animate = function (frames, options) {
-          const motion = animate.call(this, frames, options);
-          // Freeze both directions until measured, then let subsequent edits run normally.
-          if (this.matches(".message-user")) {
-            motion.pause();
-            if (!this.matches(".message-editor")) Element.prototype.animate = animate;
-          }
-          return motion;
-        };
-      });
-    }
+    if (scenario === "long") await page.evaluate(pauseBubbleResize);
     if (scenario === "middle")
       await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
     const release = deferred<void>();
@@ -381,6 +385,7 @@ void test("canceling an edit with a pasted image collapses the bubble from its f
       : route.fulfill({ contentType: "image/svg+xml", body: svg });
   });
   await page.goto(await fixture.url("?images"));
+  await page.evaluate(pauseBubbleResize);
   const prompt = page.locator(".message-user");
   const original = (await prompt.boundingBox())!.height;
   await prompt.click();

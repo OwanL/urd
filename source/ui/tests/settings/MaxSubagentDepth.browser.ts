@@ -3,9 +3,10 @@ import test from "node:test";
 import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("MaxSubagentDepthFixture");
+const depthPage = fixture.serialPage();
 
-void test("max subagent depth autosaves native slider positions", async (t) => {
-  const page = await fixture.newPage(t);
+void test("max subagent depth autosaves native slider positions", async () => {
+  const page = await depthPage();
   await page.goto(await fixture.url());
   const slider = page.getByRole("slider", { name: "Max subagent depth" });
   const saved = page.getByRole("status", { name: "Saved value" });
@@ -49,8 +50,8 @@ void test("max subagent depth autosaves native slider positions", async (t) => {
   assert.equal(await commits.textContent(), "7,2147483647,0,1");
 });
 
-void test("a peer edit during a drag does not become the expected depth", async (t) => {
-  const page = await fixture.newPage(t);
+void test("a peer edit during a drag does not become the expected depth", async () => {
+  const page = await depthPage();
   await page.goto(await fixture.url());
   const slider = page.getByRole("slider");
   const bounds = await slider.boundingBox();

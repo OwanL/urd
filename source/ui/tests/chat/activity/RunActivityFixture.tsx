@@ -146,9 +146,9 @@ function activity(stage: keyof typeof transcripts) {
   return waiting;
 }
 
-function Fixture() {
+function Fixture({ initialQueue }: { initialQueue: boolean }) {
   const [stage, setStage] = useState<keyof typeof transcripts>("group");
-  const [queued, setQueued] = useState(location.search === "?queue");
+  const [queued, setQueued] = useState(initialQueue);
   const [applied, setApplied] = useState<TranscriptWindow | null>(null);
   return (
     <>
@@ -191,5 +191,19 @@ function Fixture() {
   );
 }
 
+declare global {
+  interface Window {
+    resetActivity: (queued: boolean) => void;
+  }
+}
+
 startMotionPreference();
-render(<Fixture />, document.body);
+const animate = Element.prototype.animate;
+window.resetActivity = (queued) => {
+  render(null, document.body);
+  Element.prototype.animate = animate;
+  waiting.startedAt = new Date(Date.now() - 4_000).toISOString();
+  backgroundWait.startedAt = waiting.startedAt;
+  newPhase.startedAt = new Date().toISOString();
+  render(<Fixture initialQueue={queued} />, document.body);
+};

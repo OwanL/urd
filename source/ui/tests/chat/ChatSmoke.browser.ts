@@ -10,11 +10,7 @@ import { chromiumFixture } from "../support/ChromiumFixture.ts";
 import { deferred } from "../support/Deferred.ts";
 import { afterPaint } from "../support/AfterPaint.ts";
 import { transcriptPort, visibleTranscriptText } from "./transcript/TranscriptFrames.ts";
-import {
-  startTranscriptHost,
-  transcriptHostFixture,
-  waitForRun,
-} from "./transcript/TranscriptHost.ts";
+import { transcriptHostFixture, waitForRun } from "./transcript/TranscriptHost.ts";
 
 const chromium = chromiumFixture();
 const getHost = transcriptHostFixture();
@@ -23,7 +19,7 @@ void test(
   "first Send waits for refocused defaults and ignores an older read",
   { timeout: 20_000 },
   async (t) => {
-    const host = await startTranscriptHost(t);
+    const host = await getHost();
     const page = await host.browserPage(await chromium.newContext(t), await host.create());
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message" }).fill("New draft");
@@ -53,7 +49,12 @@ void test(
     });
     await focus();
     await captured.promise;
-    await new PreferencesClient(host.origin).setSubagentProviders([]);
+    const client = new PreferencesClient(host.origin);
+    const { subagentProviderConnectionIds } = await client.get();
+    t.after(async () => {
+      await client.setSubagentProviders(subagentProviderConnectionIds);
+    });
+    await client.setSubagentProviders([]);
     await focus();
     await afterPaint(page);
     assert.ok(await send.isDisabled());
@@ -365,6 +366,7 @@ void test(
     });
     const run = await host.run(id, "Delegate", {
       text: scrollableReply(100),
+      chunkSize: 4096,
       toolCall: {
         id: "call-child",
         name: "subagent",
@@ -413,7 +415,7 @@ void test(
     await waitForRun(
       host.client,
       id,
-      await host.run(id, "History", { text: scrollableReply(length) }),
+      await host.run(id, "History", { text: scrollableReply(length), chunkSize: 4096 }),
     );
     const workspace = emptyWorkspace();
     workspace.lastSelection = { ...host.llmSelection, modelId: "fixture-b" };

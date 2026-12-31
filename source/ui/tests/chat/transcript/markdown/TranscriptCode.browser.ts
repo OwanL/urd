@@ -15,6 +15,7 @@ void test("one code fence scrolls horizontally as a unit without moving the next
   const rows = Array.from({ length: 66 }, (_, i) => (i < 40 ? `${line} // ${i}` : `walk(${i});`));
   const run = await host.run(session, "Compare routes", {
     text: ["```js", ...rows, "```", "", "```js", line, "```"].join("\n"),
+    chunkSize: 4096,
   });
   await waitForRun(host.client, session, run);
   const page = await host.browserPage(

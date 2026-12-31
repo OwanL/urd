@@ -439,19 +439,31 @@ void test("the composer follows the keyboard without losing the draft or transcr
   const baseline = await bottom();
   for (const size of [280, 330, 0]) {
     await setKeyboard(size);
-    assert.ok(await page.getByRole("button", { name: "Open sessions" }).isVisible());
-    assert.ok(Math.abs((await bottom()) - (baseline - size)) <= 1);
-    const field = await input.evaluate((el) => ({
-      height: el.clientHeight,
-      below: el.scrollHeight - el.clientHeight - el.scrollTop,
-      line: parseFloat(getComputedStyle(el).lineHeight),
-    }));
-    assert.ok(field.height <= (height - size) / 4 + 1);
-    assert.ok(field.below < field.line / 2, "the last line of the draft should stay visible");
-    const remaining = await transcript.evaluate(
-      (el) => el.scrollHeight - el.clientHeight - el.scrollTop,
+    const [sessionsVisible, layout] = await Promise.all([
+      page.getByRole("button", { name: "Open sessions" }).isVisible(),
+      chat.evaluate((pane) => {
+        const composer = pane.querySelector<HTMLElement>(".composer")!;
+        const input = pane.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+        const transcript = pane.querySelector<HTMLElement>(".transcript")!;
+        return {
+          bottom: composer.getBoundingClientRect().bottom,
+          field: {
+            height: input.clientHeight,
+            below: input.scrollHeight - input.clientHeight - input.scrollTop,
+            line: parseFloat(getComputedStyle(input).lineHeight),
+          },
+          remaining: transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop,
+        };
+      }),
+    ]);
+    assert.ok(sessionsVisible);
+    assert.ok(Math.abs(layout.bottom - (baseline - size)) <= 1);
+    assert.ok(layout.field.height <= (height - size) / 4 + 1);
+    assert.ok(
+      layout.field.below < layout.field.line / 2,
+      "the last line of the draft should stay visible",
     );
-    assert.ok(Math.abs(remaining) <= 1);
+    assert.ok(Math.abs(layout.remaining) <= 1);
   }
   await input.evaluate((el) => (el.scrollTop = 0));
   await transcript.evaluate((el) => (el.scrollTop = 100));
@@ -497,10 +509,11 @@ void test("the composer follows the keyboard without losing the draft or transcr
   await setVisualViewport(420, 80, 1);
   await page.getByRole("button", { name: "Open sessions" }).tap();
   const menu = page.getByRole("menu", { name: "Open sessions" });
-  const strip = await page
-    .locator(".top-strip")
-    .evaluate((el) => el.getBoundingClientRect().height);
-  assert.deepEqual(await menu.boundingBox(), { x: 0, y: 80 + strip, width, height: 420 - strip });
+  const [strip, panBounds] = await Promise.all([
+    page.locator(".top-strip").evaluate((el) => el.getBoundingClientRect().height),
+    menu.boundingBox(),
+  ]);
+  assert.deepEqual(panBounds, { x: 0, y: 80 + strip, width, height: 420 - strip });
   await setVisualViewport(height, 0, 1);
   assert.deepEqual(await menu.boundingBox(), { x: 0, y: strip, width, height: height - strip });
   await page.keyboard.press("Escape");
@@ -538,10 +551,11 @@ void test("desktop keeps the full tab strip unless the window is narrow and phon
   assert.ok(await focused(picker), "focus from the strip moves to Open sessions");
   assert.equal(await header.locator('[role="tab"]').count(), 0);
   assert.equal(await header.locator('button[aria-label^="Working sessions:"]').count(), 0);
-  const toggleBounds = await picker.boundingBox();
-  const newChatBounds = await header
-    .getByRole("button", { name: "New chat", exact: true })
-    .boundingBox();
+  const newChat = header.getByRole("button", { name: "New chat", exact: true });
+  const [toggleBounds, newChatBounds] = await Promise.all([
+    picker.boundingBox(),
+    newChat.boundingBox(),
+  ]);
   assert.ok(
     toggleBounds && newChatBounds && toggleBounds.x + toggleBounds.width <= newChatBounds.x,
   );
@@ -562,16 +576,23 @@ void test("desktop keeps the full tab strip unless the window is narrow and phon
   ] as const) {
     await page.setViewportSize({ width, height });
     await afterPaint(page);
-    assert.equal(await picker.isVisible(), compact, `${width} × ${height}`);
-    assert.equal(await header.locator('[role="tab"]').count(), compact ? 0 : 2);
-    assert.equal(
-      await header.locator('button[aria-label^="Working sessions:"]').count(),
-      compact ? 0 : 1,
-    );
-    assert.ok(await header.evaluate((el) => el.scrollHeight <= el.clientHeight));
-    assert.equal(await active.isVisible(), !compact);
-    assert.ok(await input.evaluate((el) => el === document.activeElement));
-    assert.equal(await input.inputValue(), "Keep this draft");
+    const [pickerVisible, tabs, launchers, headerFits, activeVisible, inputFocused, draft] =
+      await Promise.all([
+        picker.isVisible(),
+        header.locator('[role="tab"]').count(),
+        header.locator('button[aria-label^="Working sessions:"]').count(),
+        header.evaluate((el) => el.scrollHeight <= el.clientHeight),
+        active.isVisible(),
+        input.evaluate((el) => el === document.activeElement),
+        input.inputValue(),
+      ]);
+    assert.equal(pickerVisible, compact, `${width} × ${height}`);
+    assert.equal(tabs, compact ? 0 : 2);
+    assert.equal(launchers, compact ? 0 : 1);
+    assert.ok(headerFits);
+    assert.equal(activeVisible, !compact);
+    assert.ok(inputFocused);
+    assert.equal(draft, "Keep this draft");
   }
 
   await page.setViewportSize({ width: 768, height: 480 });
@@ -617,9 +638,11 @@ void test("compact sessions list orders chats, preserves metrics and exposes cha
   const snoozed = header.getByRole("button", { name: "Snoozed chats" });
   assert.equal(await heading.innerText(), "Current conversation");
   assert.ok(!(await settings.isVisible()) && !(await snoozed.isVisible()));
-  const plusBounds = await plus.boundingBox();
-  const toggleBounds = await toggle.boundingBox();
-  const titleBounds = await heading.boundingBox();
+  const [plusBounds, toggleBounds, titleBounds] = await Promise.all([
+    plus.boundingBox(),
+    toggle.boundingBox(),
+    heading.boundingBox(),
+  ]);
   assert.ok(toggleBounds && plusBounds && titleBounds);
   assert.ok(toggleBounds.width >= 44 && plusBounds.width >= 44);
   assert.equal(titleBounds.x + titleBounds.width / 2, 195);
@@ -630,12 +653,15 @@ void test("compact sessions list orders chats, preserves metrics and exposes cha
   await menu.waitFor();
   const openToggle = header.getByRole("button", { name: "Back to conversation" });
   assert.equal(await heading.innerText(), "Sessions");
-  assert.deepEqual(await openToggle.boundingBox(), toggleBounds);
-  assert.deepEqual(await plus.boundingBox(), plusBounds);
+  const [openToggleBounds, openPlusBounds] = await Promise.all([
+    openToggle.boundingBox(),
+    plus.boundingBox(),
+  ]);
+  assert.deepEqual(openToggleBounds, toggleBounds);
+  assert.deepEqual(openPlusBounds, plusBounds);
   assert.ok(await settings.isVisible());
   assert.ok(await snoozed.isVisible());
-  const bounds = await menu.boundingBox();
-  const headerBounds = await header.boundingBox();
+  const [bounds, headerBounds] = await Promise.all([menu.boundingBox(), header.boundingBox()]);
   const viewportHeight = await page.evaluate(() => window.innerHeight);
   assert.ok(bounds && headerBounds);
   assert.equal(bounds.y, headerBounds.y + headerBounds.height);
@@ -675,9 +701,11 @@ void test("compact sessions list orders chats, preserves metrics and exposes cha
     runningRow.getByText("1m", { exact: true }).waitFor(),
     runningRow.getByText("$1.23", { exact: true }).waitFor(),
   ]);
-  const time = await runningRow.getByText("1m", { exact: true }).boundingBox();
-  const cost = await runningRow.getByText("$1.23", { exact: true }).boundingBox();
-  const status = await runningRow.getByText("Running", { exact: true }).boundingBox();
+  const [time, cost, status] = await Promise.all([
+    runningRow.getByText("1m", { exact: true }).boundingBox(),
+    runningRow.getByText("$1.23", { exact: true }).boundingBox(),
+    runningRow.getByText("Running", { exact: true }).boundingBox(),
+  ]);
   assert.ok(time && cost && status);
   assert.ok(Math.abs(time.y - status.y) <= 1);
   assert.ok(Math.abs(cost.y - status.y) <= 1);
@@ -756,8 +784,7 @@ void test("compact header keeps a changing title between the controls and return
   const input = page.getByRole("textbox", { name: "Message" });
   await waitForCompactChat(page, "Chat 1");
   await input.fill("Keep this draft");
-  const left = await toggle.boundingBox();
-  const right = await plus.boundingBox();
+  const [left, right] = await Promise.all([toggle.boundingBox(), plus.boundingBox()]);
   const title = "Review the mobile navigation and simplify the chat header";
   host.retitle(id, title);
   const heading = header.getByRole("heading", { name: title });
@@ -767,8 +794,9 @@ void test("compact header keeps a changing title between the controls and return
       (el) => el.scrollWidth > el.clientWidth && el.scrollHeight === el.clientHeight,
     ),
   );
-  assert.deepEqual(await toggle.boundingBox(), left);
-  assert.deepEqual(await plus.boundingBox(), right);
+  const [currentLeft, currentRight] = await Promise.all([toggle.boundingBox(), plus.boundingBox()]);
+  assert.deepEqual(currentLeft, left);
+  assert.deepEqual(currentRight, right);
   assert.ok(await focused(input));
   await toggle.tap();
   const snoozed = header.getByRole("button", { name: "Snoozed chats" });
@@ -860,16 +888,20 @@ void test("Open sessions closes a row directly and stays open until the last cha
   await page.getByRole("button", { name: "Open sessions" }).tap();
   const menu = page.getByRole("menu", { name: "Open sessions" });
   const closePin = menu.getByLabel("Close Chat 1");
-  const target = await closePin.boundingBox();
-  const title = await menu.getByRole("menuitem", { name: "Pinned Chat 1" }).boundingBox();
+  const [target, title] = await Promise.all([
+    closePin.boundingBox(),
+    menu.getByRole("menuitem", { name: "Pinned Chat 1" }).boundingBox(),
+  ]);
   assert.ok(target && title && target.width >= 44 && target.height >= 44);
   assert.ok(title.x + title.width <= target.x && target.x + target.width <= 320);
   await closeChat(page, pinned, () => closePin.tap());
   await closePin.waitFor({ state: "hidden" });
-  const tally = await page.locator(".tally-chip").boundingBox();
   const back = page.getByRole("button", { name: "Back to conversation" });
-  const toggle = await back.boundingBox();
-  const gear = await page.getByRole("button", { name: "Settings", exact: true }).boundingBox();
+  const [tally, toggle, gear] = await Promise.all([
+    page.locator(".tally-chip").boundingBox(),
+    back.boundingBox(),
+    page.getByRole("button", { name: "Settings", exact: true }).boundingBox(),
+  ]);
   assert.ok(toggle && tally && gear && toggle.x + toggle.width <= tally.x);
   assert.ok(tally.x + tally.width <= gear.x);
   assert.equal(await menu.locator('[aria-current="true"]').innerText(), "Chat 2");

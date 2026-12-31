@@ -52,13 +52,7 @@ async function runAnchorArrivalCase(
     async (page) => {
       // Force read-ahead even on a warm host. Otherwise the first window can
       // cover the whole fling or leave no newer edge to hold on reversal.
-      if (
-        scenario !== "continued-scroll" &&
-        scenario !== "failed-scroll" &&
-        scenario !== "jump-latest" &&
-        scenario !== "long-scroll"
-      )
-        return;
+      if (scenario === "reversed-scroll" || scenario === "drag-upgrade") return;
       await page.route(
         "**/api/events/*/transcript",
         async (route) => {
@@ -140,8 +134,10 @@ async function runAnchorArrivalCase(
         const body = messages.getBoundingClientRect();
         return edge === "before" ? view.top - body.top : body.bottom - view.bottom;
       }, edge);
+    // The wheel can already have crossed into the placeholder by the time the
+    // request is intercepted. Align from either side before measuring travel.
     let top = await distance();
-    for (let step = 0; step < 30 && top > 1; step++) {
+    for (let step = 0; step < 30 && Math.abs(top) > 1; step++) {
       await page.mouse.wheel(0, -top);
       await afterPaint(page);
       top = await distance();
@@ -261,19 +257,21 @@ async function runAnchorArrivalCase(
       scenario === "jump-latest"
     ) {
       const edge = await anchor();
-      for (const pixels of [50, 100, 150, 200]) {
-        await page.mouse.wheel(0, -50);
+      // Exercise incremental travel and reversal once. Retry and Jump to latest
+      // start at the same offset, reached with one uninterrupted wheel gesture.
+      let travel = 0;
+      for (const delta of scenario === "continued-scroll" ? [50, 50, 50, 50, -60] : [140]) {
+        travel += delta;
+        await page.mouse.wheel(0, -delta);
         await afterPaint(page);
         await firstLoadingLine();
         const moved = await anchor();
         assert.equal(moved.line, edge.line);
         assert.ok(
-          Math.abs(moved.offset - edge.offset - pixels) <= 1,
-          `wheel stopped at the loaded edge: ${moved.offset - edge.offset}px of ${pixels}px`,
+          Math.abs(moved.offset - edge.offset - travel) <= 1,
+          `wheel stopped at the loaded edge: ${moved.offset - edge.offset}px of ${travel}px`,
         );
       }
-      await page.mouse.wheel(0, 60);
-      await afterPaint(page);
       const pending = await anchor();
       assert.ok(Math.abs(pending.offset - edge.offset - 140) <= 1);
       if (scenario === "continued-scroll") {
@@ -501,10 +499,13 @@ void test(
           !node.querySelector("[data-loading-edge], [data-transcript-staging]")
         );
       });
-    const stride = await port.evaluate((node) => 2 * node.clientHeight);
+    const stride = await port.evaluate((node) => 4 * node.clientHeight);
+    const pending = port.locator("[data-loading-edge], [data-transcript-staging]").first();
     for (let i = 0; i < 40 && !(await measured()); i++) {
       await page.mouse.wheel(0, -stride);
       await afterPaint(page);
+      // Let this page land before measuring or extending the next fling.
+      await pending.waitFor({ state: "detached" });
     }
     assert.ok(await measured(), "expected measured history below the mounted page");
     const extent = await port.evaluate((node) => node.scrollHeight);

@@ -176,21 +176,22 @@ void describe("subagent title", { concurrency: 2 }, () => {
     const titleButton = page.getByRole("button", { name: title });
     await titleButton.waitFor();
     const surface = page.locator(".subagent-surface"),
-      line = page.locator(".subagent-line"),
       preview = page.locator(".subagent-preview");
     await preview.waitFor();
     const height = (await surface.boundingBox())!.height;
     for (const width of [360, 160, 800]) {
       await page.setViewportSize({ width, height: 480 });
-      assert.equal((await surface.boundingBox())!.height, height, `collapsed height at ${width}px`);
-      assert.ok(
-        await line.evaluate((el) => el.scrollWidth <= el.clientWidth),
-        `header fits at ${width}px`,
-      );
-      assert.ok(
-        (await preview.boundingBox())!.height <= 30,
-        `preview stays on one line at ${width}px`,
-      );
+      const layout = await surface.evaluate((node) => {
+        const line = node.querySelector(".subagent-line")!;
+        return {
+          height: node.getBoundingClientRect().height,
+          fits: line.scrollWidth <= line.clientWidth,
+          preview: node.querySelector(".subagent-preview")!.getBoundingClientRect().height,
+        };
+      });
+      assert.equal(layout.height, height, `collapsed height at ${width}px`);
+      assert.ok(layout.fits, `header fits at ${width}px`);
+      assert.ok(layout.preview > 0 && layout.preview <= 30, `one preview line at ${width}px`);
       if (width === 160) assert.equal(await page.locator(".subagent-model").isVisible(), false);
     }
     assert.equal(reports, 0, "active calls do not fetch reports");
@@ -384,29 +385,38 @@ void describe("subagent title", { concurrency: 2 }, () => {
       { kind: "lastTool", text: "fixture_tool", toolName: "fixture_tool", toolLabel: null },
     ] as const) {
       activity = value;
-      await page.goto(url);
-      await title.waitFor();
-      const row = preview.locator(".tool-row"),
-        activityTitle = row.locator(".tool-row-title"),
-        icon = row.getByRole("img"),
-        detail = row.locator(".tool-row-detail");
-      assert.doesNotMatch(await preview.innerText(), /Preparing context/);
-      assert.equal(await row.locator("button, [data-streaming-field]").count(), 0);
-      assert.equal(await activityTitle.textContent(), value.toolLabel?.title ?? value.toolName);
-      assert.equal(await icon.isVisible(), true);
-      const iconColor = await icon.evaluate((el) => getComputedStyle(el).color);
-      const previewColor = await preview.evaluate((el) => getComputedStyle(el).color);
-      if (value.toolLabel) {
-        assert.equal(await detail.textContent(), value.toolLabel.detail);
-        assert.equal(await detail.evaluate((el) => getComputedStyle(el).color), iconColor);
-      } else assert.equal(await detail.count(), 0);
-      assert.notEqual(iconColor, previewColor);
-      assert.equal(await activityTitle.evaluate((el) => getComputedStyle(el).color), previewColor);
-      assert.notEqual(await title.evaluate((el) => getComputedStyle(el).color), previewColor);
+      // Exercise live replacements on the same call, including removal of old details.
+      await page.clock.runFor(2_500);
       const prefix = value.kind === "lastTool" ? "Last tool:" : "Running tool:";
-      assert.ok((await icon.ariaSnapshot()).includes(prefix));
-      assert.ok(!(await preview.innerText()).includes(prefix));
-      assert.equal((await preview.boundingBox())!.height, height);
+      const icon = preview.getByRole("img", { name: prefix });
+      await icon.waitFor();
+      const state = await icon.evaluate((icon) => {
+        const row = icon.closest(".tool-row")!;
+        const preview = row.closest<HTMLElement>(".subagent-preview")!;
+        const label = row.querySelector(".tool-row-title")!;
+        const detail = row.querySelector(".tool-row-detail");
+        return {
+          text: preview.innerText,
+          height: preview.getBoundingClientRect().height,
+          interactive: !!row.querySelector("button, [data-streaming-field]"),
+          title: label.textContent,
+          detail: detail?.textContent,
+          iconColor: getComputedStyle(icon).color,
+          detailColor: detail && getComputedStyle(detail).color,
+          textColor: getComputedStyle(label).color,
+          previewColor: getComputedStyle(preview).color,
+        };
+      });
+      assert.doesNotMatch(state.text, /Preparing context/);
+      assert.ok(!state.text.includes(prefix));
+      assert.equal(state.interactive, false);
+      assert.equal(state.title, value.toolLabel?.title ?? value.toolName);
+      assert.equal(state.detail, value.toolLabel?.detail);
+      assert.equal(state.detailColor, value.toolLabel ? state.iconColor : null);
+      assert.notEqual(state.iconColor, state.previewColor);
+      assert.equal(state.textColor, state.previewColor);
+      assert.notEqual(await title.evaluate((el) => getComputedStyle(el).color), state.previewColor);
+      assert.equal(state.height, height);
     }
 
     activity = null;

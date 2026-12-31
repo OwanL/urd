@@ -22,9 +22,11 @@ const files = (requested.length ? requested : testFiles("browser")).sort(
 );
 if (!files.length) throw new Error("No Chromium tests found");
 
-// Only overlap cases that own separate membership hosts and browser contexts.
+// These cases own separate browser contexts and either use independent hosts
+// or read a settled transcript through independent watches.
 const independentCases = new Set([
   "TabMotion.browser.ts",
+  "TranscriptHistory.browser.ts",
   "WorkspaceInitialNavigation.browser.ts",
   "WorkspaceMembership.browser.ts",
 ]);

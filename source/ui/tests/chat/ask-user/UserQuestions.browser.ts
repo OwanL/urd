@@ -398,7 +398,7 @@ void describe("user questions", { concurrency: false }, () => {
 
   void test("a live question grows into the followed tail and keyboard focus settles it", async (t) => {
     const page = await openFixture(t, { tall: true, reducedMotion: "no-preference" });
-    await page.getByText("Message 25", { exact: true }).waitFor();
+    await page.getByText("Message 17", { exact: true }).waitFor();
     const sizes = await page.evaluate(async (question) => {
       const tray = document.querySelector<HTMLElement>(".user-question-tray")!;
       const arrival = new Promise<void>((resolve) => {
@@ -544,37 +544,46 @@ void describe("user questions", { concurrency: false }, () => {
     await show(mobile, [mobileQuestion]);
     await mobile.locator(".user-question-text").waitFor();
 
-    const port = mobile.getByRole("region", { name: "Conversation" });
-    const tray = mobile.locator(".user-question-tray");
+    const layout = await mobile
+      .getByRole("button", { name: "Yes", exact: true })
+      .evaluate((answer: HTMLElement) => {
+        const tray = answer.closest<HTMLElement>(".user-question-tray")!;
+        const port = tray.closest<HTMLElement>("[data-transcript]");
+        if (!port) return null;
+        const nestedOverflow = getComputedStyle(tray).overflowY;
+        const scrollable = port.scrollHeight > port.clientHeight;
+        port.scrollTop = port.scrollHeight;
+        const bounds = answer.getBoundingClientRect();
+        return {
+          scrollable,
+          nestedOverflow,
+          scrollTop: port.scrollTop,
+          answer: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+        };
+      });
+    assert.ok(layout, "question tray is outside the native conversation scrollport");
+    assert.ok(layout.scrollable, "long question did not extend the native scroll range");
     assert.ok(
-      await tray.evaluate((element: HTMLElement) => element.closest("[data-transcript]") !== null),
-      "question tray is outside the native conversation scrollport",
-    );
-    assert.ok(
-      await port.evaluate((element: HTMLElement) => element.scrollHeight > element.clientHeight),
-      "long question did not extend the native scroll range",
-    );
-    assert.ok(
-      await tray.evaluate(
-        (element: HTMLElement) => !["auto", "scroll"].includes(getComputedStyle(element).overflowY),
-      ),
+      !["auto", "scroll"].includes(layout.nestedOverflow),
       "question tray creates a nested scrollport",
     );
+    assert.ok(layout.answer.y >= 0 && layout.answer.y + layout.answer.height <= 540);
+    assert.ok(layout.answer.height >= 40, "mobile answer target shrank");
 
-    await port.evaluate((element: HTMLElement) => {
-      element.scrollTop = element.scrollHeight;
-    });
-    const answer = mobile.getByRole("button", { name: "Yes", exact: true });
-    const target = await answer.boundingBox();
-    assert.ok(target && target.y >= 0 && target.y + target.height <= 540);
-    assert.ok(target.height >= 40, "mobile answer target shrank");
-    const before = await port.evaluate((element: HTMLElement) => element.scrollTop);
-    await mobile.mouse.move(target.x + target.width / 2, target.y + target.height / 2);
+    await mobile.mouse.move(
+      layout.answer.x + layout.answer.width / 2,
+      layout.answer.y + layout.answer.height / 2,
+    );
     await mobile.mouse.wheel(0, -120);
     await mobile.waitForFunction(
       (start) => document.querySelector<HTMLElement>("[data-transcript]")!.scrollTop < start,
-      before,
+      layout.scrollTop,
     );
-    assert.equal(await tray.evaluate((element: HTMLElement) => element.scrollTop), 0);
+    assert.equal(
+      await mobile
+        .locator(".user-question-tray")
+        .evaluate((element: HTMLElement) => element.scrollTop),
+      0,
+    );
   });
 });

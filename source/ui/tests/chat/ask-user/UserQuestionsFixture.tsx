@@ -37,8 +37,10 @@ function history(count: number): TranscriptWindow {
   return textWindow(count, rows, blocks);
 }
 
-// Only tests of scrolling, follow and paging need more than one message.
-const tail = history(location.search === "?tall" ? 26 : 1);
+// Only tests of scrolling, follow and paging need a long transcript. Keep it just long enough
+// to overflow the viewport used by those tests.
+const longHistoryCount = 18;
+const tail = history(location.search === "?tall" ? longHistoryCount : 1);
 let earlier: TranscriptWindow | undefined;
 let questions: UserQuestion[] = [];
 let notice = 0;
@@ -61,7 +63,7 @@ const client = {
 } as unknown as SessionClient;
 
 function show(next: UserQuestion[], view: "tail" | "earlier" = "tail") {
-  if (view === "earlier") earlier ??= { ...history(24), hasAfter: true };
+  if (view === "earlier") earlier ??= { ...history(longHistoryCount), hasAfter: true };
   questions = next;
   notice++;
   render(

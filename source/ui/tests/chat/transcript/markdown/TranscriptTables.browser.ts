@@ -11,7 +11,7 @@ const getHost = transcriptHostFixture();
 async function showTable(t: TestContext, rows: string[], width: number, height: number) {
   const host = await getHost();
   const id = await host.create();
-  const run = await host.run(id, "Compare the jobs", { text: rows.join("\n") });
+  const run = await host.run(id, "Compare the jobs", { text: rows.join("\n"), chunkSize: 4096 });
   await waitForRun(host.client, id, run);
   const page = await host.browserPage(
     await chromium.newContext(t, { viewport: { width, height } }),

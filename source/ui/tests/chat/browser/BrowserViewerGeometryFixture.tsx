@@ -18,11 +18,7 @@ function fixturePages() {
   if (hash.startsWith("#login-prompt")) {
     const kind = hash.startsWith("#login-prompt-save") ? "save" : "fill";
     const targetOrigin = kind === "save" ? "https://target.example" : "http://target.example:8080";
-    const staleOrigins: Record<string, string> = {
-      "#login-prompt-stale": "http://stale.example:8080",
-      "#login-prompt-http-wrong-port": "http://target.example:8081",
-      "#login-prompt-http-wrong-scheme": "https://target.example:8080",
-    };
+    const mismatch = hash.split("=")[1];
     return [
       {
         id: "first",
@@ -34,13 +30,13 @@ function fixturePages() {
       {
         id: "target",
         ownerId: "owner",
-        title: "Target",
+        title: mismatch ?? "Target",
         url: hash === "#login-prompt-save" ? "https://redirect.example" : `${targetOrigin}/path`,
         active: false,
         loginPrompt:
           hash === "#login-prompt-save-before"
             ? null
-            : { id: "prompt-1", kind, origin: staleOrigins[hash] ?? targetOrigin },
+            : { id: "prompt-1", kind, origin: mismatch ?? targetOrigin },
       },
     ];
   }
@@ -92,10 +88,9 @@ window.fetch = async (input, init) => {
       method: init?.method,
       body: JSON.parse(String(init?.body)),
     };
-    const fixture = window as unknown as { loginRequests: unknown[]; loginRequest: unknown };
+    const fixture = window as unknown as { loginRequests: unknown[] };
     fixture.loginRequests ??= [];
     fixture.loginRequests.push(request);
-    fixture.loginRequest = request;
     const action = (request.body as { action: string }).action;
     return Response.json({
       status: action === "dismiss-prompt" ? "dismissed" : action === "fill" ? "filled" : "saved",

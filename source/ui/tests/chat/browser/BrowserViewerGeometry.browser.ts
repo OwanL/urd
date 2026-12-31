@@ -28,10 +28,8 @@ async function navigate(page: Page, target: string) {
     const fixture = window as unknown as {
       resetGeometryFixture: () => void;
       loginRequests?: unknown[];
-      loginRequest?: unknown;
     };
     delete fixture.loginRequests;
-    delete fixture.loginRequest;
     fixture.resetGeometryFixture();
   }, target);
 }
@@ -439,10 +437,23 @@ void test("HTTP saved-login actions preserve the exact origin and port", async (
   ]);
 });
 
-void test("an HTTP fill prompt is accepted only for its exact origin and port", async () => {
+void test("a fill prompt must match the selected page's scheme, host and port", async () => {
   const page = await newPage();
   await navigate(page, `${url}#login-prompt-http`);
   await selectLoginTarget(page);
+  // Watch the same selected tab across refreshes. Its title changes with the
+  // response so a negative assertion cannot pass before the update arrives.
+  for (const origin of [
+    "http://stale.example:8080",
+    "http://target.example:8081",
+    "https://target.example:8080",
+  ]) {
+    await page.evaluate((origin) => (location.hash = `login-prompt-mismatch=${origin}`), origin);
+    await page.getByRole("tab", { name: origin, selected: true }).waitFor();
+    assert.equal(await page.getByRole("group", { name: /^(Save|Use saved) login\?$/ }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Saved login" }).count(), 1);
+  }
+  await page.evaluate(() => (location.hash = "login-prompt-http"));
   const prompt = page.getByRole("group", { name: "Use saved login?" });
   await prompt.waitFor();
   assert.equal(await prompt.getByText("http://target.example:8080").count(), 1);
@@ -458,21 +469,4 @@ void test("an HTTP fill prompt is accepted only for its exact origin and port", 
       body: { action: "fill", origin: "http://target.example:8080" },
     },
   ]);
-});
-
-void test("a fill prompt must match the scheme, host and port of the selected page", async () => {
-  const page = await newPage();
-  for (const mismatch of ["stale", "http-wrong-port", "http-wrong-scheme"]) {
-    await navigate(page, `${url}#login-prompt-${mismatch}`);
-    await selectLoginTarget(page);
-    assert.equal(await page.getByRole("group", { name: "Save login?" }).count(), 0);
-    assert.equal(await page.getByRole("group", { name: "Use saved login?" }).count(), 0);
-    assert.equal(await page.getByRole("button", { name: "Saved login" }).count(), 1);
-    assert.equal(
-      await page.evaluate(
-        () => (window as unknown as { loginRequests?: unknown[] }).loginRequests?.length ?? 0,
-      ),
-      0,
-    );
-  }
 });

@@ -11,13 +11,18 @@ before(async () => {
   page.setDefaultTimeout(5_000);
   await page.clock.install({ time: new Date(0) });
   await page.clock.pauseAt(new Date(60_000));
+  await page.goto(await fixture.url());
 });
 
-async function openTranscript(reducedMotion: "reduce" | "no-preference", query = "") {
-  // Each navigation creates new timers relative to the paused clock.
+async function openTranscript(reducedMotion: "reduce" | "no-preference", queued = false) {
   const page = await activityPage();
   await page.emulateMedia({ reducedMotion });
-  await page.goto(await fixture.url(query));
+  await page.waitForFunction(
+    (reduce) => document.documentElement.hasAttribute("data-reduced-motion") === reduce,
+    reducedMotion === "reduce",
+    { polling: 10 },
+  );
+  await page.evaluate((queued) => window.resetActivity(queued), queued);
   const line = page.locator(".run-activity");
   const stage = (name: string) =>
     page.getByRole("button", { name, exact: true }).dispatchEvent("click");
@@ -81,7 +86,7 @@ void test("a draft interrupts the opening bend without a jump or a stale label",
 });
 
 void test("a queued message stays visible as it replaces the queue during a wait", async () => {
-  const { page, stage } = await openTranscript("no-preference", "?queue");
+  const { page, stage } = await openTranscript("no-preference", true);
   await page.clock.runFor(900);
   await page.evaluate(() => {
     const animate = Element.prototype.animate;
@@ -104,7 +109,7 @@ void test("a queued message stays visible as it replaces the queue during a wait
 
 for (const initial of [false, true]) {
   void test(`queueing ${initial ? "before" : "during"} a wait keeps the line attached to the work`, async () => {
-    const { page, line, stage } = await openTranscript("reduce", initial ? "?queue" : "");
+    const { page, line, stage } = await openTranscript("reduce", initial);
     await page.clock.runFor(320);
     if (!initial) await stage("queue");
     const queue = page.getByRole("region", { name: "Queued inputs" });

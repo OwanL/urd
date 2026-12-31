@@ -83,7 +83,7 @@ export interface TranscriptChatView {
 
 const byteBudget = 12 * 1024 * 1024;
 const hiddenBudget = 4 * 1024 * 1024;
-const recentChats = 4;
+const recentChats = 20;
 const reusedByWindow = new WeakMap<TranscriptWindow, readonly TranscriptRecord[]>();
 const latest = { kind: "tail" } as const;
 const inactiveBoard = {

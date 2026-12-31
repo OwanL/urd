@@ -115,9 +115,10 @@ exact block IDs and stamps; the publisher sends bodies only for misses. If the w
 measured board, reuse it without another layout pass. Otherwise measure the replacement before
 applying it. A cached board alone cannot enable current-only actions or settle
 input. A missing or invalid reference triggers one fresh watch without hints. Applied and in-flight
-block/height data share a 12 MiB estimate across the active board and at most three recent boards;
-hidden pages clear their watch and trim to 4 MiB. These are accounting limits, not resident-memory
-guarantees. Image decode work is separately bounded and lazy.
+block/height data share a 12 MiB estimate across up to 20 chats, including the active chat.
+The oldest optional boards are evicted first. Hidden pages clear their watch and trim to 4 MiB.
+These are accounting limits, not resident-memory guarantees. Image decode work is separately
+bounded and lazy.
 
 Send acknowledges locally and restores follow without waiting for formatting. During a held switch
 it targets the displayed composer, then reconciles with the original submission ID and durable
@@ -158,7 +159,7 @@ p50/p95/max and trace breaches with viewport, refresh rate, fonts, RTT and throu
 | Server hot set | ≤24 MiB accounted; ≤1 MiB optional retained blocks per watched chat. Drop speculation under pressure. |
 | Server work | ≤16 MiB extra for scratch, queues and serialization; target ≤5 ms CPU per scheduling slice and ≤5 ms read-connection hold per viewport/metrics read at p95. No speculative formatting or polling without writes or watches. |
 | Server disk | Production derived-cache budget is 256 MiB total. Cache pressure evicts or misses; it never deletes raw history. |
-| Browser visible page | ≤12 MiB block/height accounting including staging across the active and up to three recent boards; image work uses a 24 MiB decoded-image budget and at most two concurrent fetch/decode jobs. An oversized visible image may exceed the budget to keep it usable. Each active surface can reuse ≤12 MiB of encoded image data; deactivation drops it. |
+| Browser visible page | ≤12 MiB block/height accounting including staging across up to 20 chats; image work uses a 24 MiB decoded-image budget and at most two concurrent fetch/decode jobs. An oversized visible image may exceed the budget to keep it usable. Each active surface can reuse ≤12 MiB of encoded image data; deactivation drops it. |
 | Hidden page | No mounted hidden-chat DOM beyond active transitions, image decodes or transcript jobs; trim retained transcript data to ≤4 MiB. Eviction may make a return cold. |
 | Viewport work | Target ≤2,000 mounted transcript elements for an ordinary viewport and ≤8 ms per scheduled main-thread work slice. |
 

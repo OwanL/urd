@@ -414,8 +414,8 @@ void test("fold state survives transcript eviction and is forgotten with the cha
   const { sync, watch } = fixture();
   const entry = { entryId: "tool", executionId: "turn", kind: "tool", historyRevision: 0 } as const;
   const evictAndReturn = () => {
-    for (const id of ["one", "two", "three", "four"])
-      sync.select({ session: id, stream: "stream" });
+    for (let index = 0; index < 20; index++)
+      sync.select({ session: `other-${index}`, stream: "stream" });
     assert.equal(sync.read("chat").foldGeneration, 0, "the chat view was evicted");
     sync.select({ session: "chat", stream: "stream" });
   };
@@ -1082,10 +1082,29 @@ void test("Transcript failed retained layout waits for and measures the authorit
   }
 });
 
-void test("Transcript hidden-budget eviction drops old bodies and stops the watch", () => {
+void test("twenty small chats stay warm and a revisit refreshes eviction order", (t) => {
+  const { sync, frame, watch, apply } = fixture();
+  t.after(() => sync.select({ session: null, stream: null }));
+  for (let index = 0; index < 20; index++) {
+    const session = `chat-${index}`;
+    sync.select({ session, stream: "stream" });
+    sync.receive("transcriptSnapshot", board(frame(1), body(1, session)), 42_000);
+    apply(session);
+  }
+
+  sync.select({ session: "chat-0", stream: "stream" });
+  assert.deepEqual(watch().retainedBlocks?.blocks, [version(body(1, "chat-0"))]);
+  assert.equal(sync.read("chat-0").current, false);
+  sync.select({ session: "next", stream: "stream" });
+  assert.ok(sync.read("chat-0").ready);
+  assert.equal(sync.read("chat-1").ready, null);
+});
+
+void test("transcript byte budgets evict old bodies before the chat count limit", () => {
   const { sync, posted, frame, watch, apply } = fixture();
   try {
-    for (const id of ["old", "recent"]) {
+    // Each board costs 2.25 MiB: five fit while visible, one while hidden.
+    for (const id of ["oldest", "old", "third", "fourth", "fifth", "recent"]) {
       sync.select({ session: id, stream: "stream" });
       const fresh = board(frame(1), body(1));
       for (let index = 0; index < 8; index++) {
@@ -1102,6 +1121,7 @@ void test("Transcript hidden-budget eviction drops old bodies and stops the watc
       }
       apply(id);
     }
+    assert.equal(sync.read("oldest").ready, null);
     assert.ok(sync.read("old").ready);
     const current = watch();
     sync.select({ session: "recent", stream: "stream", displayed: "recent", paused: true });

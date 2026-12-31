@@ -10,6 +10,7 @@ import {
 } from "preact/hooks";
 import { Icon } from "../../../controls/Icon.tsx";
 import "../../../controls/icon-button.css";
+import { prefersReducedMotion } from "../../../preferences/MotionPreference.ts";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import type { QuietPhase } from "../../activity/RunActivity.ts";
 import { RunActivityLine } from "../../activity/RunActivityLine.tsx";
@@ -262,18 +263,21 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       : committed.range.end === committed.segment.items.length && committed.segment.window.hasAfter)
       ? loadingAdjacent
       : null;
-  const lastLoadingEdge = useRef<Direction | null>(null);
-  const loadingEdge =
-    pendingEdge ??
-    (props.seekingLatest &&
+  const seekingFrom =
+    props.seekingLatest &&
     !props.historyUnavailable &&
     committed &&
     committed.segment.window === appliedSurface.current?.segment.window
-      ? lastLoadingEdge.current
-      : null);
+      ? committed
+      : null;
+  // The tail request replaces either kind of read. Keep its visible gap, but
+  // don't turn an already measured spacer into extra scrollable history.
+  const lastGap = useRef({ edge: pendingEdge, spacer: spacerSeek?.edge });
+  const loadingEdge = pendingEdge ?? (seekingFrom ? lastGap.current.edge : null);
+  const measuredEdge = spacerSeek?.edge ?? (seekingFrom ? lastGap.current.spacer : undefined);
   useLayoutEffect(() => {
-    lastLoadingEdge.current = loadingEdge;
-  }, [loadingEdge]);
+    lastGap.current = { edge: loadingEdge, spacer: measuredEdge };
+  }, [loadingEdge, measuredEdge]);
   // A previously visited page already occupies a measured spacer. Only the
   // part of the placeholder beyond that spacer adds to the scroll range.
   const extraSpace = useCallback(
@@ -726,6 +730,34 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     },
     [positionLoadingRows],
   );
+
+  // Only the button starts this short scroll, not a send or a reconnect. The
+  // arriving window takes over immediately, even partway through the motion.
+  const jumpRequested = useRef(false);
+  useLayoutEffect(() => {
+    if (!jumpRequested.current || !seekingFrom || !scroll || !interactive) return;
+    jumpRequested.current = false;
+    if (prefersReducedMotion()) return;
+    const start = scroll.scrollTop;
+    // Never scroll into an unpainted part of the measured history.
+    const gap = edgePlaceholder.current ?? spacerPlaceholder.current;
+    const end = gap?.dataset.edge === "after" ? gap : seekingFrom.viewport.node?.firstElementChild;
+    if (!end) return;
+    const remaining = end.getBoundingClientRect().bottom - scroll.getBoundingClientRect().bottom;
+    const distance = Math.min(remaining, scroll.clientHeight / 3, 220);
+    if (distance <= 0) return;
+    const started = performance.now();
+    let expected = start;
+    let frame = requestAnimationFrame(advance);
+    function advance() {
+      if (!scroll || scroll.scrollTop !== expected || prefersReducedMotion()) return;
+      const progress = Math.min(1, (performance.now() - started) / 210);
+      programScroll(scroll, start + distance * (1 - (1 - progress) ** 3));
+      expected = scroll.scrollTop;
+      if (progress < 1) frame = requestAnimationFrame(advance);
+    }
+    return () => cancelAnimationFrame(frame);
+  }, [interactive, programScroll, scroll, seekingFrom]);
 
   const measureBottom = useCallback((node: HTMLElement) => {
     setAtBottom(node.scrollHeight - node.clientHeight - node.scrollTop <= scrollRoundingTolerance);
@@ -1350,6 +1382,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     heading.current = null;
     requestedSpacer.current = null;
     setSpacerSeek(null);
+    jumpRequested.current = !!committed && !coversTail(committed) && !props.seekingLatest;
     onSeek(latest);
     report(followLatest);
     if (scroll && committed && coversTail(committed)) {
@@ -1385,7 +1418,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     // must be measured and aligned without borrowing that scroll extent.
     const spacerEdge =
       rowActive && !props.historyUnavailable && surface === appliedSurface.current
-        ? spacerSeek?.edge
+        ? measuredEdge
         : undefined;
     const surfaceDrafts = pending ? (stagedDrafts ?? drafts) : drafts;
     const tail =

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
+import { PreferencesClient } from "../../../../src/preferences/PreferencesClient.ts";
 import { deferred } from "../../../support/Deferred.ts";
 import { chromiumFixture } from "../../../support/ChromiumFixture.ts";
 import { afterPaint } from "../../../support/AfterPaint.ts";
@@ -15,6 +16,7 @@ let history: ReturnType<typeof createHistory> | undefined;
 
 async function createHistory() {
   const host = await getHost();
+  await new PreferencesClient(host.origin).setUiPreferences({ alwaysAnimate: false });
   const session = await host.create();
   const lines = Array.from({ length: 1200 }, (_, i) => `history-line-${i}`);
   await waitForRun(
@@ -38,12 +40,13 @@ async function runAnchorArrivalCase(
     | "jump-latest"
     | "reversed-scroll"
     | "drag-upgrade",
+  reducedMotion: "reduce" | "no-preference" = "reduce",
 ) {
   const { host, session, lines } = await (history ??= createHistory());
   const page = await host.browserPage(
     await chromium.newContext(t, {
       viewport: { width: 1280, height: 800 },
-      reducedMotion: "reduce",
+      reducedMotion,
     }),
     session,
     async (page) => {
@@ -338,19 +341,39 @@ async function runAnchorArrivalCase(
           await newer.promise;
           await route.continue();
         });
-        const range = () => port.evaluate((node) => [node.scrollTop, node.scrollHeight]);
-        const before = await range();
+        const before = await distance("after");
+        const extent = await port.evaluate((node) => node.scrollHeight);
         const line = await firstLoadingLine(loading);
+        await page.clock.install({ time: new Date(0) });
+        await page.clock.pauseAt(new Date(1000));
         await page.getByRole("button", { name: "Jump to latest" }).click();
         await held.promise;
-        await afterPaint(page);
+        await page.clock.runFor(48);
         assert.equal(
           await loading.count(),
           1,
           "keep the exposed gap filled until the tail arrives",
         );
-        assert.equal(await firstLoadingLine(loading), line, "keep the skeleton in place");
-        assert.deepEqual(await range(), before, "keep the scroll range through the seek");
+        if (reducedMotion === "reduce") {
+          assert.equal(await firstLoadingLine(loading), line, "keep the skeleton in place");
+          assert.equal(await distance("after"), before);
+        } else {
+          const start = before - (await distance("after"));
+          assert.ok(start > 0, "start moving toward the latest messages without waiting for them");
+          await page.clock.runFor(250);
+          const travel = before - (await distance("after"));
+          assert.ok(
+            travel > start && travel < bounds.height,
+            `expected a short scroll, got ${start} to ${travel}px`,
+          );
+          await firstLoadingLine(loading);
+        }
+        assert.equal(
+          await port.evaluate((node) => node.scrollHeight),
+          extent,
+          "keep the scroll range",
+        );
+        await page.clock.resume();
         newer.resolve();
         await visibleTranscriptText(page, lines.at(-1)!);
         await loading.waitFor({ state: "hidden" });
@@ -569,6 +592,12 @@ void test(
   "Jump to latest keeps the placeholder in an exposed history gap until real messages arrive",
   { timeout: 30_000 },
   (t) => runAnchorArrivalCase(t, "jump-latest"),
+);
+
+void test(
+  "Jump to latest scrolls through the loading rows while the tail is pending",
+  { timeout: 30_000 },
+  (t) => runAnchorArrivalCase(t, "jump-latest", "no-preference"),
 );
 
 void test(

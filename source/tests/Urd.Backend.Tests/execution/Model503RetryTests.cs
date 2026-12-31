@@ -66,7 +66,7 @@ public sealed class Model503RetryTests {
     ProviderConnection connection = await ConnectAsync(providers);
     await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
     new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [new(connection.Id, "aux-model")]);
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)),
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()),
         store, providers.GetModel, new ToolCatalog([]), modelSelector: new ModelSelector(providers));
     TaskCompletionSource titlePublished = Signal();
     using IDisposable subscription = await session.SubscribeAsync(_ => {

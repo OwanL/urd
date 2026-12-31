@@ -359,7 +359,7 @@ public sealed class ProviderSessionExecutionTests {
         connectSocket: (_, _, _) => Task.FromResult<WebSocket>(slow),
         diagnose: diagnostics.Add, readClock: clock);
     ProviderConnection connection = await SignInChatGptAsync(manager, identity);
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()),
         store, manager.GetModel, new ToolCatalog([]));
     try {
       var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
@@ -487,7 +487,7 @@ public sealed class ProviderSessionExecutionTests {
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
         diagnose: diagnostics.Add, retryClock: new ImmediateRetryClock());
     ProviderConnection connection = await SignInChatGptAsync(manager, identity);
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()),
         store, manager.GetModel, new ToolCatalog([]));
     try {
       var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
@@ -530,7 +530,7 @@ public sealed class ProviderSessionExecutionTests {
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
         diagnose: diagnostics.Add, readClock: clock);
     ProviderConnection connection = await SignInChatGptAsync(manager, identity);
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()),
         store, manager.GetModel, new ToolCatalog([]));
     try {
       var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
@@ -694,7 +694,7 @@ public sealed class ProviderSessionExecutionTests {
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
         connectSocket: (_, _, _) => Task.FromResult<WebSocket>(socket), readClock: clock, retryClock: new ImmediateRetryClock());
     ProviderConnection connection = await SignInChatGptAsync(manager, identity);
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!),
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()),
         store, manager.GetModel, new ToolCatalog([]));
     try {
       var paused = Signal();
@@ -1823,9 +1823,10 @@ public sealed class ProviderSessionExecutionTests {
         Connection = await manager.AddCustomAsync(new("managed execution", api, new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));
       }
       modelApi = Connection.Route == ProviderRoute.GitHubCopilot ? api : null;
+      string? directory = tools.Tools.Count == 0 ? null : workingDirectory;
       SessionRecord record = sessionId is { } savedSession
           ? Assert.IsType<SessionRecord>(store.Sessions.Read(savedSession))
-          : store.Sessions.CreatePrimary(Guid.NewGuid(), workingDirectory);
+          : store.Sessions.CreatePrimary(Guid.NewGuid(), directory);
       session = new(record, store, manager.GetModel, tools);
     }
 

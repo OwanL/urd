@@ -49,10 +49,17 @@ const hidden = () => page.getByRole("button", { name: /^Hidden models/ });
 const focused = (locator: Locator) =>
   locator.evaluate((element) => element === document.activeElement);
 async function assertDetailsBeside(row: Locator) {
-  const picker = await page.locator(".model-picker-popover").boundingBox();
-  const anchor = await row.boundingBox();
-  const details = await page.locator(".model-picker-details").boundingBox();
-  assert.ok(picker && anchor && details);
+  const { picker, anchor, details, fits } = await row.evaluate((option) => {
+    const card = document.querySelector(".model-picker-details")!;
+    const content = card.querySelector(".model-picker-details-content")!;
+    return {
+      picker: option.closest(".model-picker-popover")!.getBoundingClientRect().toJSON() as DOMRect,
+      anchor: option.getBoundingClientRect().toJSON() as DOMRect,
+      details: card.getBoundingClientRect().toJSON() as DOMRect,
+      fits:
+        content.scrollHeight <= content.clientHeight && content.scrollWidth <= content.clientWidth,
+    };
+  });
   const viewport = page.viewportSize()!;
   assert.ok(details.x >= picker.x + picker.width, "details must stay to the right of the list");
   assert.ok(details.x + details.width <= viewport.width, "details run off the right edge");
@@ -61,14 +68,7 @@ async function assertDetailsBeside(row: Locator) {
     Math.abs(details.y - Math.max(8, anchor.y - details.height)) < 1,
     "card follows the row",
   );
-  assert.ok(
-    await page
-      .locator(".model-picker-details-content")
-      .evaluate(
-        (card) => card.scrollHeight <= card.clientHeight && card.scrollWidth <= card.clientWidth,
-      ),
-    "details are cut off",
-  );
+  assert.ok(fits, "details are cut off");
 }
 
 void describe("model picker", { concurrency: false }, () => {
@@ -140,10 +140,8 @@ void describe("model picker", { concurrency: false }, () => {
     await details.waitFor();
     await assertDetailsBeside(row);
     await page.setViewportSize({ width: 390, height: 667 });
-    await page.waitForFunction(() => {
-      const card = document.querySelector(".model-picker-details")?.getBoundingClientRect();
-      return card && card.right <= window.innerWidth;
-    });
+    // CSS can fit the card horizontally before ResizeObserver repositions it vertically.
+    await afterPaint(page);
     await assertDetailsBeside(row);
     await details.hover();
     await page.clock.fastForward(1_000);

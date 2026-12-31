@@ -213,6 +213,7 @@ void test(
 void test("shrinking a draft keeps the transcript anchored from the first frame", async (t) => {
   const id = chatId(1);
   const host = await startMembershipHost(t, [id]);
+  host.transcriptSizes.set(id, 40);
   const { page, url } = await host.view(id);
   await page.goto(url);
   const port = page.locator("#chat-view [data-transcript]");
@@ -412,6 +413,7 @@ void test(
 
 void test("the composer follows the keyboard without losing the draft or transcript position", async (t) => {
   const host = await startMembershipHost(t, [chatId(1)]);
+  host.transcriptSizes.set(chatId(1), 40);
   const { page, url } = await host.view(chatId(1), { mobile: true });
   const width = 390;
   const height = 750;

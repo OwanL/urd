@@ -70,7 +70,8 @@ export async function startMembershipHost(
   model = selection,
 ) {
   const sessions = new Set(initialSessions);
-  const transcriptSizes = new Map([[chatId(1), 40]]);
+  // Keep a populated chat and an empty peer. Only scroll tests need a full screen of rows.
+  const transcriptSizes = new Map([[chatId(1), 1]]);
   const views = new Map<string, View>();
   const releaseOnCleanup = new Set<() => void>();
   const closed: string[] = [];

@@ -180,10 +180,11 @@ async function pendingVault(t: TestContext) {
   let refreshes = 0;
   let outcome: "pending" | "success" | "failure" = "pending";
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/providers/available") refreshes++;
+    const { pathname } = new URL(request.url());
+    if (pathname === "/api/providers/available") refreshes++;
+    if (pathname.startsWith("/api/profile-secrets")) methods.push(request.method());
   });
   await page.route("**/api/profile-secrets**", (route) => {
-    methods.push(route.request().method());
     const pending = outcome === "pending";
     const message = pending ? `Waiting ${methods.length}` : "Locked";
     return route.fulfill({
@@ -203,19 +204,7 @@ async function pendingVault(t: TestContext) {
   };
 }
 
-void test("late vault success refreshes provider choices once without focus or Retry", async (t) => {
-  const vault = await pendingVault(t);
-  vault.finish("success");
-  const refreshed = vault.page.waitForRequest("**/api/providers/available");
-  await vault.page.clock.fastForward(2_000);
-  await refreshed;
-  await button(vault.page, "Retry").waitFor({ state: "detached" });
-  await vault.page.clock.fastForward(5_000);
-  assert.equal(vault.refreshes(), 1);
-  assert.deepEqual(vault.methods, ["GET", "GET"]);
-});
-
-void test("a transient vault status error does not end pending observation", async (t) => {
+void test("vault polling survives a transient error and refreshes provider choices exactly once", async (t) => {
   const vault = await pendingVault(t);
   const { page } = vault;
   await page.route("**/api/profile-secrets", (route) => route.fulfill({ status: 503 }), {
@@ -228,7 +217,10 @@ void test("a transient vault status error does not end pending observation", asy
   const refreshed = page.waitForRequest("**/api/providers/available");
   await page.clock.runFor(4_000);
   await refreshed;
-  assert.deepEqual(vault.methods, ["GET", "GET"]);
+  await button(page, "Retry").waitFor({ state: "detached" });
+  await page.clock.fastForward(5_000);
+  assert.equal(vault.refreshes(), 1);
+  assert.deepEqual(vault.methods, ["GET", "GET", "GET"]);
 });
 
 void test("a completed vault failure ends observation", async (t) => {
@@ -241,8 +233,9 @@ void test("a completed vault failure ends observation", async (t) => {
   assert.deepEqual(vault.methods, ["GET", "GET"]);
 });
 
-void test("pending vault reads do not extend the deadline, but focus still checks", async (t) => {
-  const { page, methods } = await pendingVault(t);
+void test("only a manual Retry restarts expired polling, not a pending read or focus", async (t) => {
+  const vault = await pendingVault(t);
+  const { page, methods } = vault;
   await page.clock.fastForward(40_000);
   await page.getByText("Waiting 2").waitFor();
   await page.clock.fastForward(30_000);
@@ -251,12 +244,7 @@ void test("pending vault reads do not extend the deadline, but focus still check
   await page.getByText("Waiting 3").waitFor();
   await page.clock.fastForward(5_000);
   assert.deepEqual(methods, ["GET", "GET", "GET"]);
-});
 
-void test("manual Retry can start a new vault attempt after observation expired", async (t) => {
-  const vault = await pendingVault(t);
-  const { page } = vault;
-  await page.clock.fastForward(70_000);
   await page.route("**/api/profile-secrets/retry", (route) =>
     route.fulfill({ json: { state: "initializing", pending: true } }),
   );
@@ -266,7 +254,7 @@ void test("manual Retry can start a new vault attempt after observation expired"
   const refreshed = page.waitForRequest("**/api/providers/available");
   await page.clock.fastForward(2_000);
   await refreshed;
-  assert.deepEqual(vault.methods, ["GET", "GET"]);
+  assert.deepEqual(methods, ["GET", "GET", "GET", "POST", "GET"]);
 });
 
 void test("pending vault observation pauses when hidden and stops on disposal", async (t) => {

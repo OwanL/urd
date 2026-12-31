@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { basename, relative } from "node:path";
 import { describe } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -16,9 +17,14 @@ const longSuites = new Set([
   "WorkspaceMembership.browser.ts",
 ]);
 const requested = process.argv.slice(2);
-const files = (requested.length ? requested : testFiles("browser")).sort(
+const files = requested.length ? requested : testFiles("browser");
+// After the known slow suites, file size approximates work without a timing cache.
+const sizes = new Map(files.map((file) => [file, statSync(file).size]));
+files.sort(
   (a, b) =>
-    Number(longSuites.has(basename(b))) - Number(longSuites.has(basename(a))) || a.localeCompare(b),
+    Number(longSuites.has(basename(b))) - Number(longSuites.has(basename(a))) ||
+    sizes.get(b)! - sizes.get(a)! ||
+    a.localeCompare(b),
 );
 if (!files.length) throw new Error("No Chromium tests found");
 

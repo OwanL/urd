@@ -83,7 +83,8 @@
   grid-column: 2;
   align-items: center;
   justify-content: flex-end;
-  min-width: 0;
+  min-width: 28px;
+  min-height: 28px;
 }
 
 .chat-pending-input-status {
@@ -166,8 +167,13 @@
   color: var(--text-primary);
 }
 
+/* Reserve the controls' space before the server confirms the queued prompt. */
+.chat-pending-inputs-label,
 .chat-pending-input-check {
   min-height: 32px;
+}
+
+.chat-pending-input-check {
   padding: 3px 5px;
   border: 0;
   border-radius: var(--radius-4);
@@ -197,6 +203,8 @@
 }
 
 @media (pointer: coarse) {
+  .chat-pending-inputs-label,
+  .chat-pending-input-actions,
   .chat-pending-input .icon-button,
   .chat-pending-input-check {
     min-width: 36px;

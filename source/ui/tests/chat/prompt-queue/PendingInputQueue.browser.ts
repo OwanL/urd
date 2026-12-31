@@ -10,7 +10,7 @@ const chromium = chromiumFixture();
 const getHost = transcriptHostFixture();
 
 void test(
-  "a long queued input stays operable while the assistant is busy",
+  "queued inputs stay visible and operable while the assistant is busy",
   { timeout: 20_000 },
   async (t) => {
     const host = await getHost();
@@ -29,16 +29,46 @@ void test(
     );
     await page.getByText("Waiting for model").waitFor();
     const field = page.getByRole("textbox", { name: "Message" });
+    const firstPost = deferred<void>();
+    t.after(() => firstPost.resolve());
+    await page.route(`**/api/sessions/${id}/prompt-queue`, async (route) => {
+      if (route.request().method() === "POST") await firstPost.promise;
+      await route.fallback();
+    });
+    const queue = page.getByRole("region", { name: "Queued inputs" });
+    const preview = queue.locator(".chat-pending-input-preview");
+    await field.fill("What about the bridge?");
+    await field.press("Enter");
+    const insideClip = (confirmed: boolean) =>
+      preview.evaluate(async (element, confirmed) => {
+        const clip = element.closest<HTMLElement>("[data-live-height-tail]")!;
+        // Compare the settled preview with the very start of any confirmation animation.
+        for (const motion of clip.getAnimations()) {
+          if (confirmed) motion.currentTime = 0;
+          else await motion.finished.catch(() => {});
+        }
+        const text = element.getBoundingClientRect();
+        const bounds = clip.getBoundingClientRect();
+        return text.top >= bounds.top && text.bottom <= bounds.bottom;
+      }, confirmed);
+    assert.ok(await insideClip(false), "the first preview starts inside the live-height clip");
+    firstPost.resolve();
+    const remove = queue.getByRole("button", {
+      name: "Remove queued input: What about the bridge?",
+    });
+    await remove.waitFor();
+    assert.ok(await insideClip(true), "showing the queue controls must not clip the preview");
+    await remove.click();
+    await preview.waitFor({ state: "detached" });
+
     await field.fill("Please check the path conditions along the river.\n".repeat(32));
     await field.press("Enter");
     await page.getByRole("button", { name: "Expand input preview" }).press("Enter");
     const collapse = page.getByRole("button", { name: "Collapse input preview" });
     await collapse.waitFor();
     await afterPaint(page);
-    const queue = page.getByRole("region", { name: "Queued inputs" });
     await queue.getByRole("button", { name: "Clear queue" }).waitFor();
     assert.doesNotMatch(await queue.innerText(), /Queued ·/);
-    const preview = queue.locator(".chat-pending-input-preview");
     const layout = await collapse.evaluate((button, selector) => {
       const port = button.closest(selector)!.getBoundingClientRect();
       const control = button.getBoundingClientRect();

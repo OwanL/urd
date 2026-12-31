@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { before, test } from "node:test";
+import { after, before, test } from "node:test";
 import type { BrowserContextOptions, Page } from "playwright";
 import { afterPaint } from "../../support/AfterPaint.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
@@ -9,8 +9,11 @@ let desktop: Page;
 let touch: Page;
 let url: string;
 
-// These pages are shared across serial tests; the fixture closes their browser at file teardown.
+// Keep both pages only for this serial suite, not the lifetime of the Chromium worker.
 const sharedPageLifetime = { after: () => {} };
+after(async () => {
+  await Promise.all([desktop?.close(), touch?.close()]);
+});
 
 before(async () => {
   url = await fixture.url();
@@ -146,8 +149,13 @@ function sameRect(actual: Rect, expected: Rect) {
 }
 
 async function assertCanvasFits(page: Page) {
-  const surface = await rect(page, ".browser-page-surface");
-  const canvas = await rect(page, "canvas");
+  const { surface, canvas } = await page.evaluate(() => ({
+    surface: document
+      .querySelector(".browser-page-surface")!
+      .getBoundingClientRect()
+      .toJSON() as Rect,
+    canvas: document.querySelector("canvas")!.getBoundingClientRect().toJSON() as Rect,
+  }));
   assert.ok(
     canvas.width > 100 && canvas.height > 50,
     `canvas is usable: ${JSON.stringify(canvas)}`,
@@ -175,8 +183,7 @@ async function mode(page: Page, value: string) {
   );
 }
 
-async function drag(page: Page, selector: string, x: number, y: number) {
-  const box = await rect(page, selector);
+async function drag(page: Page, box: Rect, x: number, y: number) {
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(x, y, { steps: 1 });
@@ -197,7 +204,7 @@ async function snap(page: Page, edge: Edge) {
       : edge === "bottom"
         ? workspace.y + workspace.height - 1
         : workspace.y + workspace.height / 2;
-  await drag(page, ".browser-viewer-grip", x, y);
+  await drag(page, await rect(page, ".browser-viewer-grip"), x, y);
   await mode(page, edge);
 }
 
@@ -251,13 +258,14 @@ async function assertSplit(page: Page, edge: Edge) {
       "split seam",
     );
   }
+  return panel;
 }
 
 void test("floating and docked bounds stay usable through resize and minimize", async () => {
   const page = await openViewer();
   const panel = ".browser-viewer-panel";
-  await drag(page, ".browser-viewer-grip", 680, 240);
-  await drag(page, '[data-edge="se"]', 1050, 720);
+  await drag(page, await rect(page, ".browser-viewer-grip"), 680, 240);
+  await drag(page, await rect(page, '[data-edge="se"]'), 1050, 720);
   const floating = await rect(page, panel);
   await page.setViewportSize({ width: 520, height: 380 });
   await afterPaint(page);
@@ -274,23 +282,20 @@ void test("floating and docked bounds stay usable through resize and minimize", 
   ] as const;
   for (const { edge, dx, dy, key, dimension } of edges) {
     await snap(page, edge);
-    const before = await rect(page, panel);
-    await assertSplit(page, edge);
+    const before = await assertSplit(page, edge);
     const divider = await rect(page, ".browser-divider");
     await drag(
       page,
-      ".browser-divider",
+      divider,
       divider.x + divider.width / 2 + dx,
       divider.y + divider.height / 2 + dy,
     );
-    const resized = await rect(page, panel);
+    const resized = await assertSplit(page, edge);
     assert.ok(resized[dimension] > before[dimension] + 50, `${edge} pointer changes split`);
-    await assertSplit(page, edge);
     await page.getByRole("separator", { name: "Browser split" }).focus();
     await page.keyboard.press(key);
-    const keyboard = await rect(page, panel);
+    const keyboard = await assertSplit(page, edge);
     assert.ok(keyboard[dimension] > resized[dimension], `${edge} arrow changes split`);
-    await assertSplit(page, edge);
     await assertCanvasFits(page);
 
     if (edge === "left") {
@@ -298,8 +303,7 @@ void test("floating and docked bounds stay usable through resize and minimize", 
       await page.locator(panel).waitFor({ state: "detached" });
       await page.getByRole("button", { name: "Join browser" }).click();
       await mode(page, edge);
-      sameRect(await rect(page, panel), keyboard);
-      await assertSplit(page, edge);
+      sameRect(await assertSplit(page, edge), keyboard);
 
       await page.setViewportSize({ width: 480, height: 800 });
       await afterPaint(page);
@@ -331,8 +335,7 @@ void test("maximizing and restoring a dock fits both phone and desktop frames", 
   ]) {
     await page.setViewportSize(viewport);
     await afterPaint(page);
-    const dock = await rect(page, panel);
-    await assertSplit(page, "bottom");
+    const dock = await assertSplit(page, "bottom");
     await assertCanvasFits(page);
     await page.getByRole("button", { name: "Maximize viewer" }).click();
     await mode(page, "maximized");
@@ -340,8 +343,7 @@ void test("maximizing and restoring a dock fits both phone and desktop frames", 
     await assertCanvasFits(page);
     await page.getByRole("button", { name: "Restore viewer" }).click();
     await mode(page, "bottom");
-    sameRect(await rect(page, panel), dock);
-    await assertSplit(page, "bottom");
+    sameRect(await assertSplit(page, "bottom"), dock);
     await assertCanvasFits(page);
   }
 });

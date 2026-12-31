@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { before, test } from "node:test";
+import { after, before, test } from "node:test";
 import type { Page } from "playwright";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 import type {
@@ -12,7 +12,6 @@ const fixture = viteBrowserFixture("BrowserPageViewFixture");
 let page: Page;
 
 before(async () => {
-  // The fixture closes the shared browser and its page after the suite.
   page = await fixture.newPage({ after: () => {} });
   await page.goto(await fixture.url());
   await page.locator("canvas").waitFor();
@@ -23,6 +22,8 @@ before(async () => {
     canvas.parentElement!.style.width = "100px";
   });
 });
+
+after(() => page?.close());
 
 async function commands() {
   return page.evaluate(() =>

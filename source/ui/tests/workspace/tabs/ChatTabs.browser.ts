@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 import { focused } from "../../support/ChromeControlsSupport.ts";
+import { afterPaint } from "../../support/AfterPaint.ts";
 
 const tabScroll = viteBrowserFixture("ChatTabsScrollFixture", { mobileViewport: true });
 const optimisticClose = viteBrowserFixture("OptimisticCloseFixture");
@@ -81,6 +82,7 @@ void describe("Chat tabs", { concurrency: 3 }, () => {
     assert.equal(await focused(first), true);
 
     await first.press("ArrowLeft");
+    await afterPaint(page); // Tab focus follows selection on the next animation frame.
     assert.deepEqual(await order(), ["tab-chat-1", "tab-chat-0"]);
     assert.equal(await second.getAttribute("aria-selected"), "true");
     assert.equal(await focused(second), true);

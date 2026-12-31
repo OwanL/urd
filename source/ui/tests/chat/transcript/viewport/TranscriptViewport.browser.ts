@@ -295,14 +295,31 @@ void test("splitting an entering message does not move it away from the composer
   }
 });
 
-void test("placing a multi-block message preserves the visible part of each block", async () => {
-  const page = await sendMessage("?split&header");
+async function settledSplitPreview(query: string) {
+  const page = await sendMessage(query);
   const bubbles = page.locator(".message-user");
   await bubbles.nth(1).evaluate((bubble) => {
     const tail = bubble.closest("[data-live-height-tail]")!;
     for (const animation of tail.getAnimations()) animation.finish();
   });
   await afterPaint(page);
+  return page;
+}
+
+void test("a tall message keeps its visible tail when only its continuation is mounted", async () => {
+  const page = await settledSplitPreview("?split&header&tall");
+  const port = page.locator("[data-transcript]");
+  const height = (await port.boundingBox())!.height;
+  assert.ok((await page.locator(".message-user").last().boundingBox())!.height > height);
+  await page.getByText("Acknowledge").click();
+  await page.locator('[data-transcript-position-version="301"]').waitFor();
+  await afterPaint(page);
+  const tail = port.locator('[data-transcript-row="row-300"]').last();
+  assert.ok((await tail.boundingBox())!.height > height, "do not replay the entrance from zero");
+});
+
+void test("placing a multi-block message preserves the visible part of each block", async () => {
+  const page = await settledSplitPreview("?split&header");
   const geometry = (selector: string) =>
     page.locator(selector).evaluateAll((blocks) =>
       blocks.map((block) => {

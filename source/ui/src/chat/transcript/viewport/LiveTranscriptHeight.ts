@@ -175,7 +175,13 @@ export class LiveTranscriptHeight {
         first = block;
         continue;
       }
-      if (block.previous || first?.target.key !== continuationOf) continue;
+      if (block.previous) continue;
+      // A tall message can fill the viewport without its first block. Its visible
+      // tail is already in place, not a new entrance from the composer.
+      if (first?.target.key !== continuationOf) {
+        block.from = block.size.height;
+        continue;
+      }
       if (first.entrance) block.clock = first.clock;
       const remaining = first.from - first.size.height;
       if (remaining <= 0) continue;

@@ -34,7 +34,10 @@ const split = params.has("split");
 const messageBlocks = (split ? preview.split("\n") : [preview]).map((text, order) => {
   const { block } = textRowAndBlock(300, text, 300);
   const id = `${block.id}-${order}`;
-  return { ...block, id, kind: "markdown" as const, markdown: { ...block.markdown!, id, order } };
+  const markdown = { ...block.markdown!, id, order };
+  // A tall list can fill the first mounted slice without its introductory paragraph.
+  if (order && params.has("tall")) markdown.text = Array(150).fill(markdown.text[0]);
+  return { ...block, id, kind: "markdown" as const, markdown };
 });
 const pending = snapshot({
   sessionId: "fixture",

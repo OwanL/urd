@@ -63,11 +63,41 @@ void test(
 
     await field.fill("Please check the path conditions along the river.\n".repeat(32));
     await field.press("Enter");
-    await page.getByRole("button", { name: "Expand input preview" }).press("Enter");
-    const collapse = page.getByRole("button", { name: "Collapse input preview" });
-    await collapse.waitFor();
-    await afterPaint(page);
     await queue.getByRole("button", { name: "Clear queue" }).waitFor();
+    const expand = queue.getByRole("button", { name: "Expand input preview" });
+    const collapse = queue.getByRole("button", { name: "Collapse input preview" });
+    // Pause at creation so even a busy test worker sees the intermediate layout.
+    await preview.evaluate((node) => {
+      const animate = node.animate.bind(node);
+      node.animate = (frames, options) => {
+        const motion = animate(frames, options);
+        motion.pause();
+        return motion;
+      };
+    });
+    const closed = (await queue.locator(".chat-pending-input").boundingBox())!.height;
+    const checkResize = async (opening: boolean) => {
+      const toggle = opening ? collapse : expand;
+      await toggle.waitFor();
+      const heights = await preview.evaluate((node) => {
+        const [motion] = node.getAnimations();
+        if (!motion) return null;
+        const duration = Number(motion.effect!.getTiming().duration);
+        const heights = [0, duration / 2, duration].map((time) => {
+          motion.currentTime = time;
+          return node.closest(".chat-pending-input")!.getBoundingClientRect().height;
+        });
+        motion.finish();
+        return heights;
+      });
+      assert.ok(heights, "resize the bubble itself rather than clipping the whole queue");
+      const [small, middle, large] = opening ? heights : heights.reverse();
+      assert.equal(small, closed, "stacking the buttons must not force a taller first frame");
+      assert.ok(small < middle! && middle! < large!);
+      assert.ok(await toggle.evaluate((node) => node.matches(":focus")));
+    };
+    await expand.press("Enter");
+    await checkResize(true);
     assert.doesNotMatch(await queue.innerText(), /Queued ·/);
     const layout = await collapse.evaluate((button, selector) => {
       const port = button.closest(selector)!.getBoundingClientRect();
@@ -86,13 +116,21 @@ void test(
     await page.waitForFunction(
       () => document.querySelector(".chat-pending-input-preview")!.scrollTop > 0,
     );
-    await collapse.press("Enter");
-    await page.getByRole("button", { name: "Expand input preview" }).waitFor();
+    await collapse.click();
+    await checkResize(false);
     assert.equal(
       await preview.evaluate((el) => el.scrollTop),
       0,
       "collapse shows the first line again",
     );
+
+    await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
+    await expand.press("Enter");
+    await collapse.waitFor();
+    assert.equal(await preview.evaluate((node) => node.getAnimations().length), 0);
+    await collapse.press("Enter");
+    await expand.waitFor();
+    await page.evaluate(() => document.documentElement.removeAttribute("data-reduced-motion"));
 
     const post = deferred<void>();
     t.after(() => post.resolve());

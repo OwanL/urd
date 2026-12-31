@@ -81,6 +81,10 @@
 .chat-pending-input-actions {
   display: flex;
   grid-column: 2;
+  /* Keep the toggle near the first two lines while a preview closes. */
+  align-self: start;
+  height: 100%;
+  max-height: 2lh;
   align-items: center;
   justify-content: flex-end;
   min-width: 28px;
@@ -104,14 +108,18 @@
   -webkit-line-clamp: 2;
 }
 
-.chat-pending-input-preview.is-expanded {
+/* Restore the two-line ellipsis only after the last closing frame. */
+.chat-pending-input-preview:is(.is-expanded, [data-resizing]) {
   display: block;
+  -webkit-line-clamp: unset;
+}
+
+.chat-pending-input-preview.is-expanded {
   max-height: min(40cqh, 15rem);
   container-type: scroll-state;
   margin-block: 4px;
   overflow-y: auto;
   scrollbar-width: thin;
-  -webkit-line-clamp: unset;
 }
 
 /* Fade only edges with more text, without taking space away from the preview. */
@@ -146,7 +154,20 @@
 .chat-pending-input-preview.is-expanded + .chat-pending-input-actions {
   flex-direction: column;
   align-self: stretch;
+  height: auto;
+  max-height: none;
   justify-content: space-between;
+}
+
+/* The preview sets the height while the two buttons move into a column. */
+.chat-pending-input-preview.is-expanded[data-resizing] + .chat-pending-input-actions {
+  height: 0;
+  min-height: 100%;
+
+  .tooltip-anchor {
+    min-height: 0;
+    overflow: clip;
+  }
 }
 
 .chat-pending-input .icon-button,

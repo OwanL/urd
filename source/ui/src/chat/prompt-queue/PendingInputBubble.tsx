@@ -1,8 +1,17 @@
 import { useMemo, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useLatestRead } from "../useLatestRead.ts";
+import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
+import { liveHeightTiming } from "../transcript/viewport/LiveTranscriptHeight.ts";
 import { IconButton } from "../../controls/IconButton.tsx";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { PendingInputRemovalState } from "../ChatCommands.ts";
+
+function previewSize(node: HTMLElement) {
+  return {
+    height: `${node.getBoundingClientRect().height}px`,
+    marginBlock: getComputedStyle(node).marginBlock,
+  };
+}
 
 export function PendingInputBubble({
   client,
@@ -30,6 +39,7 @@ export function PendingInputBubble({
   onCheck?: (() => void) | undefined;
 }) {
   const previewElement = useRef<HTMLDivElement>(null);
+  const resizingFrom = useRef<ReturnType<typeof previewSize> | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [canExpand, setCanExpand] = useState(false);
   // A supplementary scalar may leave the 256-unit preview at 255 units.
@@ -46,13 +56,35 @@ export function PendingInputBubble({
 
   useLayoutEffect(() => {
     const node = previewElement.current;
-    if (!node || preview === null || expanded) return;
+    const from = resizingFrom.current;
+    resizingFrom.current = null;
+    if (!node || preview === null) return;
 
+    // Measure overflow at rest. A short preview can temporarily fit as it
+    // closes, which would remove the focused toggle in mid-animation.
     const updateOverflow = () => setCanExpand(node.scrollHeight > node.clientHeight + 1);
-    updateOverflow();
-    const observer = new ResizeObserver(updateOverflow);
-    observer.observe(node);
-    return () => observer.disconnect();
+    const observer = expanded ? null : new ResizeObserver(updateOverflow);
+    if (!expanded) updateOverflow();
+
+    // Resize only this preview, not the live status row around all queued inputs.
+    const motion =
+      from && node.animate([from, previewSize(node)], { ...liveHeightTiming, fill: "both" });
+    if (motion) {
+      node.setAttribute("data-resizing", "");
+      motion.onfinish = () => {
+        node.removeAttribute("data-resizing");
+        motion.cancel();
+        observer?.observe(node);
+      };
+    } else observer?.observe(node);
+    return () => {
+      if (motion) {
+        motion.onfinish = null;
+        motion.cancel();
+        node.removeAttribute("data-resizing");
+      }
+      observer?.disconnect();
+    };
   }, [expanded, preview]);
 
   const status =
@@ -82,7 +114,13 @@ export function PendingInputBubble({
             hint={`${expanded ? "Collapse" : "Expand"} preview`}
             class={`chat-pending-input-expand${expanded ? " is-expanded" : ""}`}
             aria-expanded={expanded}
-            onClick={() => setExpanded((value) => !value)}
+            onClick={(event) => {
+              // A focused control also keeps the outer live-height clip open.
+              event.currentTarget.focus({ preventScroll: true });
+              const node = previewElement.current;
+              if (node && !prefersReducedMotion()) resizingFrom.current = previewSize(node);
+              setExpanded((value) => !value);
+            }}
           />
         )}
         {removalStatus === "uncertain" && onCheck && (

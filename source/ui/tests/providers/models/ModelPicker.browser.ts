@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, beforeEach, afterEach, test, type TestContext } from "node:test";
 import type { BrowserContext, Locator, Page } from "playwright";
+import { afterPaint } from "../../support/AfterPaint.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("ModelPickerFixture");
@@ -103,17 +104,19 @@ void describe("model picker", { concurrency: false }, () => {
     assert.equal(await search().inputValue(), "Another");
   });
   void test("keyboard details follow the active row up and to its right on narrow screens", async () => {
+    await page.goto(await url("?many-models"));
+    // Keep the list open through resizes, as when rotating a phone.
+    await page.addStyleTag({ content: ".model-picker { position: fixed; bottom: 12px; }" });
+    await trigger().click();
+    const picker = page.locator(".model-picker-popover");
     for (const [width, height] of [
       [390, 667],
       [390, 320],
       [320, 500],
     ] as const) {
       await page.setViewportSize({ width, height });
-      await page.goto(await url("?many-models"));
-      // Like the composer, anchor the picker near the bottom of the screen.
-      await page.addStyleTag({ content: ".model-picker { position: fixed; bottom: 12px; }" });
-      await trigger().click();
-      const picker = page.locator(".model-picker-popover");
+      await afterPaint(page);
+      assert.equal(await focused(search()), true);
       const before = await picker.boundingBox();
       assert.ok(before);
       for (let index = 0; index < 3; index++) {
@@ -127,10 +130,12 @@ void describe("model picker", { concurrency: false }, () => {
     }
   });
   void test("details stay reachable when resizing from desktop to narrow while hovering", async () => {
+    await page.clock.install();
     await page.goto(await url("?many-models"));
     await trigger().click();
     const row = page.locator(".model-picker-option").nth(2);
     await row.hover();
+    await page.clock.fastForward(500);
     const details = page.locator(".model-picker-details");
     await details.waitFor();
     await assertDetailsBeside(row);
@@ -141,7 +146,7 @@ void describe("model picker", { concurrency: false }, () => {
     });
     await assertDetailsBeside(row);
     await details.hover();
-    await page.waitForTimeout(260);
+    await page.clock.fastForward(1_000);
     assert.ok(await details.isVisible(), "entering the card must cancel hover dismissal");
   });
   void test("hides one connection's model, synchronizes tabs and restores after reload", async () => {

@@ -167,20 +167,6 @@ async function assertCanvasFits(page: Page) {
   );
 }
 
-async function assertChatContentsFit(page: Page) {
-  const chat = await rect(page, ".chat-pane");
-  for (const selector of [".transcript-area", ".composer"]) {
-    const content = await rect(page, selector);
-    assert.ok(
-      content.x >= chat.x - 1 &&
-        content.y >= chat.y - 1 &&
-        content.x + content.width <= chat.x + chat.width + 1 &&
-        content.y + content.height <= chat.y + chat.height + 1,
-      `${selector} fits chat: ${JSON.stringify({ chat, content })}`,
-    );
-  }
-}
-
 async function mode(page: Page, value: string) {
   await page.waitForFunction(
     (expected) =>
@@ -216,11 +202,30 @@ async function snap(page: Page, edge: Edge) {
 }
 
 async function assertSplit(page: Page, edge: Edge) {
-  const workspace = await rect(page, ".chat-view");
-  const panel = await rect(page, ".browser-viewer-panel");
-  const chat = await rect(page, ".chat-pane");
+  // Compare the entire split in one layout frame, including after a resize.
+  const { workspace, panel, chat, transcript, composer } = await page.evaluate(() => {
+    const bounds = (selector: string) =>
+      document.querySelector(selector)!.getBoundingClientRect().toJSON() as Rect;
+    return {
+      workspace: bounds(".chat-view"),
+      panel: bounds(".browser-viewer-panel"),
+      chat: bounds(".chat-pane"),
+      transcript: bounds(".transcript-area"),
+      composer: bounds(".composer"),
+    };
+  });
   assert.ok(chat.width > 0 && chat.height > 0, "chat remains visible");
-  await assertChatContentsFit(page);
+  for (const content of [transcript, composer]) {
+    assert.ok(
+      content.width > 0 &&
+        content.height > 0 &&
+        content.x >= chat.x - 1 &&
+        content.y >= chat.y - 1 &&
+        content.x + content.width <= chat.x + chat.width + 1 &&
+        content.y + content.height <= chat.y + chat.height + 1,
+      `${edge} split fits chat contents: ${JSON.stringify({ chat, content })}`,
+    );
+  }
   if (edge === "left" || edge === "right") {
     close(panel.y, workspace.y, "panel top");
     close(panel.height, workspace.height, "panel height");
@@ -248,100 +253,114 @@ async function assertSplit(page: Page, edge: Edge) {
   }
 }
 
-void test("each edge forms a true chat split", async () => {
-  const page = await openViewer();
-  for (const edge of ["left", "right", "top", "bottom"] as const) {
-    await snap(page, edge);
-    await assertSplit(page, edge);
-  }
-});
-
-void test("docked split resizes by pointer and keyboard and survives minimize", async () => {
-  const page = await openViewer();
-  await snap(page, "left");
-  const before = await rect(page, ".browser-viewer-panel");
-  const divider = await rect(page, ".browser-divider");
-  await drag(
-    page,
-    ".browser-divider",
-    divider.x + divider.width / 2 + 100,
-    divider.y + divider.height / 2,
-  );
-  const resized = await rect(page, ".browser-viewer-panel");
-  assert.ok(resized.width > before.width + 50, "pointer changes split");
-  await assertSplit(page, "left");
-  await page.getByRole("separator", { name: "Browser split" }).focus();
-  await page.keyboard.press("ArrowRight");
-  const keyboard = await rect(page, ".browser-viewer-panel");
-  assert.ok(keyboard.width > resized.width, "arrow changes split");
-  await assertSplit(page, "left");
-  await page.getByRole("button", { name: "Minimize viewer" }).click();
-  await page.locator(".browser-viewer-panel").waitFor({ state: "detached" });
-  await page.getByRole("button", { name: "Join browser" }).click();
-  await mode(page, "left");
-  sameRect(await rect(page, ".browser-viewer-panel"), keyboard);
-  await assertSplit(page, "left");
-});
-
-void test("a temporary workspace constraint does not replace the chosen floating bounds", async () => {
+void test("floating and docked bounds stay usable through resize and minimize", async () => {
   const page = await openViewer();
   const panel = ".browser-viewer-panel";
   await drag(page, ".browser-viewer-grip", 680, 240);
   await drag(page, '[data-edge="se"]', 1050, 720);
-  const preferred = await rect(page, panel);
+  const floating = await rect(page, panel);
   await page.setViewportSize({ width: 520, height: 380 });
   await afterPaint(page);
   sameRect(await rect(page, panel), await rect(page, ".chat-view"));
   await page.setViewportSize({ width: 1200, height: 800 });
   await afterPaint(page);
-  sameRect(await rect(page, panel), preferred);
+  sameRect(await rect(page, panel), floating);
+
+  const edges = [
+    { edge: "left", dx: 100, dy: 0, key: "ArrowRight", dimension: "width" },
+    { edge: "right", dx: -100, dy: 0, key: "ArrowLeft", dimension: "width" },
+    { edge: "top", dx: 0, dy: 100, key: "ArrowDown", dimension: "height" },
+    { edge: "bottom", dx: 0, dy: -100, key: "ArrowUp", dimension: "height" },
+  ] as const;
+  for (const { edge, dx, dy, key, dimension } of edges) {
+    await snap(page, edge);
+    const before = await rect(page, panel);
+    await assertSplit(page, edge);
+    const divider = await rect(page, ".browser-divider");
+    await drag(
+      page,
+      ".browser-divider",
+      divider.x + divider.width / 2 + dx,
+      divider.y + divider.height / 2 + dy,
+    );
+    const resized = await rect(page, panel);
+    assert.ok(resized[dimension] > before[dimension] + 50, `${edge} pointer changes split`);
+    await assertSplit(page, edge);
+    await page.getByRole("separator", { name: "Browser split" }).focus();
+    await page.keyboard.press(key);
+    const keyboard = await rect(page, panel);
+    assert.ok(keyboard[dimension] > resized[dimension], `${edge} arrow changes split`);
+    await assertSplit(page, edge);
+    await assertCanvasFits(page);
+
+    if (edge === "left") {
+      await page.getByRole("button", { name: "Minimize viewer" }).click();
+      await page.locator(panel).waitFor({ state: "detached" });
+      await page.getByRole("button", { name: "Join browser" }).click();
+      await mode(page, edge);
+      sameRect(await rect(page, panel), keyboard);
+      await assertSplit(page, edge);
+
+      await page.setViewportSize({ width: 480, height: 800 });
+      await afterPaint(page);
+      close((await rect(page, panel)).width, 240, "minimum horizontal split");
+      await page.setViewportSize({ width: 1200, height: 800 });
+      await afterPaint(page);
+      sameRect(await rect(page, panel), keyboard);
+    }
+
+    if (edge === "bottom") {
+      await page.setViewportSize({ width: 1200, height: 320 });
+      await afterPaint(page);
+      close((await rect(page, panel)).height, 160, "minimum vertical split");
+      await page.setViewportSize({ width: 1200, height: 800 });
+      await afterPaint(page);
+      sameRect(await rect(page, panel), keyboard);
+    }
+  }
 });
 
-void test("a temporary workspace constraint does not replace the chosen split", async () => {
-  const page = await openViewer();
-  await snap(page, "right");
-  await page.locator(".browser-divider").press("ArrowLeft");
-  const preferred = await rect(page, ".browser-viewer-panel");
-  await page.setViewportSize({ width: 480, height: 800 });
-  await afterPaint(page);
-  close((await rect(page, ".browser-viewer-panel")).width, 240, "minimum split");
-  await page.setViewportSize({ width: 1200, height: 800 });
-  await afterPaint(page);
-  sameRect(await rect(page, ".browser-viewer-panel"), preferred);
-});
-
-void test("a maximized viewer can enlarge the page to 120% without stretching it", async () => {
-  const page = await openViewer(1920, 1080);
-  await page.getByRole("button", { name: "Maximize viewer" }).click();
-  await mode(page, "maximized");
-  await assertCanvasFits(page);
-});
-
-void test("restore returns to the dock and split used before maximizing", async () => {
+void test("maximizing and restoring a dock fits both phone and desktop frames", async () => {
   const page = await openViewer(360, 800);
   await snap(page, "bottom");
   await page.locator(".browser-divider").press("ArrowUp");
-  const dock = await rect(page, ".browser-viewer-panel");
-  await assertSplit(page, "bottom");
-  await assertCanvasFits(page);
-  await page.getByRole("button", { name: "Maximize viewer" }).click();
-  await mode(page, "maximized");
-  sameRect(await rect(page, ".browser-viewer-panel"), await rect(page, ".chat-view"));
-  await assertCanvasFits(page);
-  await page.getByRole("button", { name: "Restore viewer" }).click();
-  assert.equal(await page.locator(".browser-viewer-panel").getAttribute("data-mode"), "bottom");
-  sameRect(await rect(page, ".browser-viewer-panel"), dock);
-  await assertCanvasFits(page);
-  await assertChatContentsFit(page);
+  const panel = ".browser-viewer-panel";
+  for (const viewport of [
+    { width: 360, height: 800 },
+    { width: 1920, height: 1080 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await afterPaint(page);
+    const dock = await rect(page, panel);
+    await assertSplit(page, "bottom");
+    await assertCanvasFits(page);
+    await page.getByRole("button", { name: "Maximize viewer" }).click();
+    await mode(page, "maximized");
+    sameRect(await rect(page, panel), await rect(page, ".chat-view"));
+    await assertCanvasFits(page);
+    await page.getByRole("button", { name: "Restore viewer" }).click();
+    await mode(page, "bottom");
+    sameRect(await rect(page, panel), dock);
+    await assertSplit(page, "bottom");
+    await assertCanvasFits(page);
+  }
 });
 
-void test("three tabs and the volume button stay on one row at every viewer width", async () => {
+void test("viewer controls keep their glyphs, accessible names and responsive layout", async () => {
   const page = await newPage({ hasTouch: true, viewport: { width: 480, height: 800 } });
   await navigate(page, `${url}#saved-login-tabs`);
   await page.getByRole("button", { name: "Join browser" }).click();
+  const glyph = (label: string) => page.getByRole("button", { name: label }).locator("svg path");
   const volume = page.getByRole("button", { name: "Browser audio volume" });
   const slider = page.getByRole("slider", { name: "Browser audio volume" });
   await volume.waitFor();
+  assert.equal(
+    await glyph("Saved login").getAttribute("d"),
+    "M14 3a6 6 0 0 0-5.7 7.9L3 16.2V21h4.8l1.9-1.9v-2.8h2.8l1.6-1.6A6 6 0 0 0 14 3ZM15.5 8.5h.01",
+  );
+  assert.equal(await glyph("Minimize viewer").getAttribute("d"), "M5 16h14");
+  assert.equal(await glyph("Maximize viewer").getAttribute("d"), "M5 5h14v14H5Z");
+
   const fullHeight = (await rect(page, ".browser-viewer-header")).height;
   await snap(page, "right");
   assert.equal(await slider.count(), 0);
@@ -371,33 +390,25 @@ void test("three tabs and the volume button stay on one row at every viewer widt
     fullHeight,
     "wide header stays one row",
   );
-});
-
-void test("viewer controls keep their glyphs and accessible names", async () => {
-  const page = await newPage();
-  await navigate(page, `${url}#saved-login`);
-  await page.getByRole("button", { name: "Join browser" }).click();
-  await page.waitForFunction(() => document.querySelector("canvas")?.width === 1280);
-  const glyph = (label: string) => page.getByRole("button", { name: label }).locator("svg path");
-  assert.equal(
-    await glyph("Saved login").getAttribute("d"),
-    "M14 3a6 6 0 0 0-5.7 7.9L3 16.2V21h4.8l1.9-1.9v-2.8h2.8l1.6-1.6A6 6 0 0 0 14 3ZM15.5 8.5h.01",
-  );
-  assert.equal(await glyph("Minimize viewer").getAttribute("d"), "M5 16h14");
-  assert.equal(await glyph("Maximize viewer").getAttribute("d"), "M5 5h14v14H5Z");
   await page.getByRole("button", { name: "Maximize viewer" }).click();
   await page.getByRole("button", { name: "Restore viewer" }).waitFor();
   assert.equal(await glyph("Restore viewer").getAttribute("d"), "M4 8h12v12H4ZM8 8V4h12v12h-4");
   await page.getByRole("button", { name: "Restore viewer" }).click();
-  await page.getByRole("button", { name: "Maximize viewer" }).waitFor();
+  await mode(page, "right");
   assert.equal(await glyph("Maximize viewer").getAttribute("d"), "M5 5h14v14H5Z");
 });
+
+async function selectLoginTarget(page: Page) {
+  await page.getByRole("button", { name: "Join browser" }).click();
+  await page.getByRole("tab", { name: "Target" }).click();
+  // The prompt and selected tab render together from the same browser page list.
+  await page.getByRole("tab", { name: "Target", selected: true }).waitFor();
+}
 
 void test("a save prompt follows navigation and sends the prompt origin and id", async () => {
   const page = await newPage();
   await navigate(page, `${url}#login-prompt-save-before`);
-  await page.getByRole("button", { name: "Join browser" }).click();
-  await page.getByRole("tab", { name: "Target" }).click();
+  await selectLoginTarget(page);
   assert.equal(await page.getByRole("group", { name: "Save login?" }).count(), 0);
   await page.evaluate(() => (location.hash = "#login-prompt-save"));
   const prompt = page.getByRole("group", { name: "Save login?" });
@@ -439,12 +450,12 @@ void test("HTTP saved-login actions preserve the exact origin and port", async (
 void test("an HTTP fill prompt is accepted only for its exact origin and port", async () => {
   const page = await newPage();
   await navigate(page, `${url}#login-prompt-http`);
-  await page.getByRole("button", { name: "Join browser" }).click();
-  await page.getByRole("tab", { name: "Target" }).click();
+  await selectLoginTarget(page);
   const prompt = page.getByRole("group", { name: "Use saved login?" });
   await prompt.waitFor();
   assert.equal(await prompt.getByText("http://target.example:8080").count(), 1);
   await prompt.getByRole("button", { name: "Fill", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Login filled." }).waitFor();
   const requests = await page.evaluate(
     () => (window as unknown as { loginRequests: unknown[] }).loginRequests,
   );
@@ -461,8 +472,7 @@ void test("a fill prompt must match the scheme, host and port of the selected pa
   const page = await newPage();
   for (const mismatch of ["stale", "http-wrong-port", "http-wrong-scheme"]) {
     await navigate(page, `${url}#login-prompt-${mismatch}`);
-    await page.getByRole("button", { name: "Join browser" }).click();
-    await page.getByRole("tab", { name: "Target" }).click();
+    await selectLoginTarget(page);
     assert.equal(await page.getByRole("group", { name: "Save login?" }).count(), 0);
     assert.equal(await page.getByRole("group", { name: "Use saved login?" }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Saved login" }).count(), 1);

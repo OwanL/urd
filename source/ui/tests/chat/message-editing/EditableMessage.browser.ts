@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { afterPaint } from "../../support/AfterPaint.ts";
 import { deferred } from "../../support/Deferred.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
@@ -156,7 +157,8 @@ void test("the prompt opens editing without a floating action on mouse, touch or
       .click();
     document.querySelector<HTMLInputElement>('input[aria-label="Outside editor"]')!.focus();
   });
-  await page.waitForTimeout(100);
+  await editor.waitFor({ state: "detached" });
+  await afterPaint(page);
   assert.ok(
     await page
       .getByRole("textbox", { name: "Outside editor" })
@@ -174,7 +176,8 @@ void test("the prompt opens editing without a floating action on mouse, touch or
       .click();
     (document.activeElement as HTMLElement).blur();
   });
-  await page.waitForTimeout(100);
+  await editor.waitFor({ state: "detached" });
+  await afterPaint(page);
   assert.equal(
     await page.evaluate(() => document.activeElement === document.body),
     true,
@@ -201,32 +204,37 @@ void test("loading retains the multiline prompt and editing keeps the caret in v
   const prompt = page.locator(".message-user").filter({ hasText: "Walk" });
   const input = page.getByRole("textbox", { name: "Edit message" });
   const outside = page.getByRole("textbox", { name: "Outside editor" });
-  for (const scenario of [
-    "long",
-    "middle",
-    "fitting",
-    "clipped",
-    "manual scroll",
-    "focus moved",
-    "keyboard",
-  ]) {
-    const long = scenario === "long" || scenario === "middle" || scenario === "keyboard";
-    const lines = long ? 45 : 12;
-    const clipped = !long && scenario !== "fitting";
+  // Reopen the same prompt after cancellation. A stale caret, animation or
+  // scroll restoration from the previous edit must not leak into the next one.
+  const prompts = [
+    [45, ["long", "keyboard", "middle"]],
+    [12, ["fitting", "clipped", "manual scroll", "focus moved"]],
+  ] as const;
+  for (const [lines, scenarios] of prompts) {
     await page.goto(await fixture.url(`?lines=${lines}`));
+    const text = await prompt.innerText();
+    const long = (await prompt.boundingBox())!.height > (await port.boundingBox())!.height;
+    assert.equal(long, lines === 45, "exercise both scrolling and fitting prompts");
+    for (const scenario of scenarios) await edit(scenario, text, long);
+  }
+
+  async function edit(scenario: (typeof prompts)[number][1][number], text: string, long: boolean) {
+    const clipped = !long && scenario !== "fitting";
     if (scenario === "long") {
       await page.evaluate(() => {
         const animate = Element.prototype.animate;
         Element.prototype.animate = function (frames, options) {
           const motion = animate.call(this, frames, options);
-          if (this.matches(".message-user")) motion.pause();
+          if (this.matches(".message-user")) {
+            motion.pause();
+            Element.prototype.animate = animate;
+          }
           return motion;
         };
       });
     }
     if (scenario === "middle")
       await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
-    const text = await prompt.innerText();
     const release = deferred<void>();
     await page.route(
       "**/api/sessions/chat/content?*",
@@ -274,7 +282,7 @@ void test("loading retains the multiline prompt and editing keeps the caret in v
     if (scenario === "focus moved") {
       assert.ok(await outside.evaluate((node) => document.activeElement === node));
       assert.equal(await position(), initial);
-      continue;
+      return;
     }
     const surface = page.locator(".message-editor");
     if (scenario === "middle")
@@ -332,23 +340,23 @@ void test("loading retains the multiline prompt and editing keeps the caret in v
       const slot = (await page.locator(".editable-message").boundingBox())!;
       assert.equal(slot.height, editor.height, "do not reserve an empty scroll region");
     }
-    await page.keyboard.type(" Please");
+    if (scenario === "keyboard") await page.keyboard.type(" Please");
+    else await page.keyboard.insertText(" Please");
     assert.equal(await input.inputValue(), `${text.slice(0, caret)} Please${text.slice(caret)}`);
     assert.equal(await position(), ready);
     const scroll = scenario === "manual scroll";
     if (scroll) await port.evaluate((node) => (node.scrollTop += 40));
     await page.keyboard.press("Escape");
     await prompt.waitFor();
+    const motions = await prompt.evaluate((node) => {
+      const animations = node.getAnimations();
+      for (const animation of animations) animation.finish();
+      return animations.length;
+    });
     if (scenario === "long") {
-      assert.ok(
-        await prompt.evaluate((node) => node.getAnimations().length > 0),
-        "collapse on cancel",
-      );
-      await prompt.evaluate((node) =>
-        node.getAnimations().forEach((animation) => animation.finish()),
-      );
+      assert.ok(motions > 0, "collapse on cancel");
       assert.deepEqual(await prompt.boundingBox(), box);
     }
-    assert.equal(await position(), scroll ? ready + 40 : initial);
+    assert.equal(await position(), scroll ? ready + 40 : initial, scenario);
   }
 });

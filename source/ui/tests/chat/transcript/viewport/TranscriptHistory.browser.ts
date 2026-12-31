@@ -21,6 +21,7 @@ async function createHistory() {
     host.client,
     session,
     await host.run(session, "Show a long code block", {
+      chunkSize: 4096, // These reads start after settlement, not during token streaming.
       text: `\`\`\`text\n${lines.join("\n")}\n\`\`\``,
     }),
   );
@@ -56,6 +57,7 @@ async function runAnchorArrivalCase(
       await page.route(
         "**/api/events/*/transcript",
         async (route) => {
+          // Keep native animation frames in sync with Chromium's wheel delivery.
           await delay(180);
           await route.continue();
         },
@@ -116,8 +118,9 @@ async function runAnchorArrivalCase(
   });
   try {
     // Local rows may extend the native range before the server edge is reached.
-    for (let i = 0; i < 100 && heldRequests === 0; i++) {
-      await page.mouse.wheel(0, -90);
+    const step = await port.evaluate((node) => Math.floor(node.clientHeight / 2));
+    for (let i = 0; i < 30 && heldRequests === 0; i++) {
+      await page.mouse.wheel(0, -step);
       await afterPaint(page);
     }
     assert.equal(heldRequests, 1, "expected an older-edge read");
@@ -220,12 +223,14 @@ async function runAnchorArrivalCase(
     if (scenario === "past-text") {
       const edge = await anchor();
       const height = await port.evaluate((node) => node.clientHeight);
-      const travel = height + 280;
+      const extra = Math.round(height / 2);
+      const reverse = Math.round(height / 8);
+      const travel = height + extra - reverse;
       await page.mouse.wheel(0, -height);
       await afterPaint(page);
-      await page.mouse.wheel(0, -380);
+      await page.mouse.wheel(0, -extra);
       await afterPaint(page);
-      await page.mouse.wheel(0, 100);
+      await page.mouse.wheel(0, reverse);
       await afterPaint(page);
       assert.ok(Math.abs((await distance()) + travel) <= 1, "scroll past the last real row");
       await firstLoadingLine();
@@ -438,8 +443,9 @@ void test(
           !node.querySelector("[data-loading-edge], [data-transcript-staging]")
         );
       });
-    for (let i = 0; i < 60 && !(await measured()); i++) {
-      await page.mouse.wheel(0, -460);
+    const stride = await port.evaluate((node) => 2 * node.clientHeight);
+    for (let i = 0; i < 20 && !(await measured()); i++) {
+      await page.mouse.wheel(0, -stride);
       await afterPaint(page);
     }
     assert.ok(await measured(), "expected measured history below the mounted page");

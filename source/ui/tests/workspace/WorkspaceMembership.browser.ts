@@ -506,6 +506,15 @@ void test("the composer follows the keyboard without losing the draft or transcr
   assert.deepEqual(await readingPoint(), anchor);
 });
 
+async function waitForCompactChat(page: Page, title: string) {
+  const heading = page.locator(".top-strip").getByRole("heading", { name: title, exact: true });
+  const chat = page
+    .getByRole("region", { name: title, exact: true })
+    .and(page.locator("#chat-view"));
+  await Promise.all([heading.waitFor(), chat.waitFor()]);
+  return chat;
+}
+
 void test("desktop keeps the full tab strip unless the window is narrow and phone-shaped", async (t) => {
   const host = await startMembershipHost(t, [chatId(1), chatId(2), chatId(3)]);
   host.retitle(chatId(1), "Review the mobile navigation and simplify the chat header");
@@ -523,9 +532,8 @@ void test("desktop keeps the full tab strip unless the window is narrow and phon
   assert.equal(await header.getByRole("tab").count(), 2);
   await active.focus();
   await page.setViewportSize({ width: 480, height: 850 });
-  await picker.waitFor();
+  await waitForCompactChat(page, "Chat 2");
   assert.ok(await focused(picker), "focus from the strip moves to Open sessions");
-  await header.getByRole("heading", { name: "Chat 2" }).waitFor();
   assert.equal(await header.locator('[role="tab"]').count(), 0);
   assert.equal(await header.locator('button[aria-label^="Working sessions:"]').count(), 0);
   const toggleBounds = await picker.boundingBox();
@@ -593,8 +601,8 @@ void test("compact sessions list orders chats, preserves metrics and exposes cha
   await page.goto(url);
 
   const header = page.locator(".top-strip");
-  const pane = page.locator(`#chat-view[data-chat-session="${current}"]`);
-  await pane.waitFor();
+  const pane = await waitForCompactChat(page, "Current conversation");
+  assert.equal(await pane.getAttribute("data-chat-session"), current);
   assert.equal(await pane.getAttribute("role"), "region");
   assert.equal(await pane.getAttribute("aria-label"), "Current conversation");
   assert.equal(await header.locator('[role="tab"]').count(), 0);
@@ -631,9 +639,11 @@ void test("compact sessions list orders chats, preserves metrics and exposes cha
   assert.equal(bounds.y, headerBounds.y + headerBounds.height);
   assert.equal(bounds.height, viewportHeight - bounds.y);
 
-  await menu.getByRole("menuitem", { name: /Chat 3 Answer needed/ }).waitFor();
-  await menu.getByRole("menuitem", { name: /Pinned Chat 2 Running/ }).waitFor();
-  await menu.getByRole("menuitem", { name: /Chat 6 Running/ }).waitFor();
+  await Promise.all(
+    [/Chat 3 Answer needed/, /Pinned Chat 2 Running/, /Chat 6 Running/].map((name) =>
+      menu.getByRole("menuitem", { name }).waitFor(),
+    ),
+  );
   assert.equal(await menu.getByLabel(/^Close Chat [236]$/).count(), 0);
   const rows = menu.locator(".sessions-menu-row");
   assert.deepEqual(await menu.locator(".sessions-menu-title").allTextContents(), [
@@ -659,8 +669,10 @@ void test("compact sessions list orders chats, preserves metrics and exposes cha
   assert.equal(await selected.locator(".sessions-menu-label > .icon").count(), 1);
 
   const runningRow = menu.getByRole("menuitem", { name: /Chat 6 Running/ });
-  await runningRow.getByText("1m", { exact: true }).waitFor();
-  await runningRow.getByText("$1.23", { exact: true }).waitFor();
+  await Promise.all([
+    runningRow.getByText("1m", { exact: true }).waitFor(),
+    runningRow.getByText("$1.23", { exact: true }).waitFor(),
+  ]);
   const time = await runningRow.getByText("1m", { exact: true }).boundingBox();
   const cost = await runningRow.getByText("$1.23", { exact: true }).boundingBox();
   const status = await runningRow.getByText("Running", { exact: true }).boundingBox();
@@ -740,7 +752,7 @@ void test("compact header keeps a changing title between the controls and return
   const toggle = header.getByRole("button", { name: "Open sessions" });
   const plus = header.getByRole("button", { name: "New chat", exact: true });
   const input = page.getByRole("textbox", { name: "Message" });
-  await header.getByRole("heading", { name: "Chat 1" }).waitFor();
+  await waitForCompactChat(page, "Chat 1");
   await input.fill("Keep this draft");
   const left = await toggle.boundingBox();
   const right = await plus.boundingBox();
@@ -777,10 +789,13 @@ void test("rotating a phone keeps the focused chat in view without undoing manua
   const landscape = { width: 844, height: 390 };
   await page.setViewportSize(portrait);
   await page.goto(url);
+  await waitForCompactChat(page, "Chat 20");
   await page.getByRole("button", { name: "Open sessions" }).press("Enter");
   const menu = page.getByRole("menu", { name: "Open sessions" });
   const first = menu.getByRole("menuitem", { name: "Chat 1", exact: true });
   const row = menu.getByRole("menuitem", { name: "Chat 19", exact: true });
+  await Promise.all([first.waitFor(), row.waitFor()]);
+  assert.equal(await menu.getByRole("menuitem").count(), ids.length);
   assert.equal(await menu.evaluate((el) => el.scrollTop), 0);
   assert.ok(await focused(first));
   await page.keyboard.press("ArrowUp");

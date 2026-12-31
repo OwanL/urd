@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test, type TestContext } from "node:test";
 import type { Page } from "playwright";
+import { afterPaint } from "../../../support/AfterPaint.ts";
 import { deferred } from "../../../support/Deferred.ts";
 import { viteBrowserFixture } from "../../../support/ViteBrowserFixture.ts";
 
@@ -110,7 +111,7 @@ void describe("transcript image presentation", { concurrency: true }, () => {
 
       // It exceeds the shared decode budget: near is insufficient, but visible is allowed.
       await scroll(1100);
-      await page.waitForTimeout(200);
+      await afterPaint(page);
       assert.equal(requests.includes("legacy"), false);
       const largeHost = hosts.nth(1);
       const before = await dimensions(largeHost);
@@ -120,12 +121,8 @@ void describe("transcript image presentation", { concurrency: true }, () => {
       await large.waitFor();
       assert.deepEqual(await dimensions(largeHost), before);
       const beforeScroll = await large.getAttribute("src");
-      await root.evaluate(async (element) => {
-        element.scrollTop = 1290;
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        );
-      });
+      await scroll(1290);
+      await afterPaint(page);
       assert.equal(await large.getAttribute("src", { timeout: 500 }), beforeScroll);
       await scroll(1600);
       assert.equal(await large.getAttribute("src"), beforeScroll);
@@ -301,11 +298,16 @@ void describe("transcript image presentation", { concurrency: true }, () => {
     return { page, address };
   }
 
-  const images = new Map<string, Buffer>();
-  async function imageBytes(page: Page, width: number, height: number, mime = "image/png") {
+  // Concurrent cases can request the same large PNG before its first encode finishes.
+  const images = new Map<string, Promise<Buffer>>();
+  function imageBytes(page: Page, width: number, height: number, mime = "image/png") {
     const key = `${width}x${height}:${mime}`;
-    const cached = images.get(key);
-    if (cached) return cached;
+    const bytes = images.get(key) ?? encodeImage(page, width, height, mime);
+    images.set(key, bytes);
+    return bytes;
+  }
+
+  async function encodeImage(page: Page, width: number, height: number, mime: string) {
     const base64 = await page.evaluate(
       ({ width, height, mime }) => {
         const canvas = document.createElement("canvas");
@@ -315,9 +317,7 @@ void describe("transcript image presentation", { concurrency: true }, () => {
       },
       { width, height, mime },
     );
-    const image = Buffer.from(base64, "base64");
-    images.set(key, image);
-    return image;
+    return Buffer.from(base64, "base64");
   }
 
   function imageName(address: string) {

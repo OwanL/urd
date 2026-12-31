@@ -54,14 +54,14 @@ void describe("Chat tabs", { concurrency: 3 }, () => {
 
     await first.click();
     await strip.evaluate((element) => (element.scrollLeft = 0));
-    const start = (await first.boundingBox())!;
-    const target = (await second.boundingBox())!;
     const order = () =>
       strip.getByRole("tab").evaluateAll((tabs) => tabs.slice(0, 2).map(({ id }) => id));
     async function drag() {
-      await page.mouse.move(start.x + start.width / 2, y);
+      await first.hover();
+      const target = (await second.boundingBox())!;
       await page.mouse.down();
-      await page.mouse.move(target.x + target.width - 10, y, { steps: 4 });
+      await page.mouse.move(target.x + target.width / 2, y);
+      await strip.locator('.is-dragging[data-tab-id="chat-0"]').waitFor();
     }
     await drag();
     await page.keyboard.press("Escape");

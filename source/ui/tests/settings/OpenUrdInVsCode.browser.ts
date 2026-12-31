@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { afterPaint } from "../support/AfterPaint.ts";
 import { deferred } from "../support/Deferred.ts";
 import { chatId, startMembershipHost } from "../workspace/WorkspaceMembershipHost.ts";
 
@@ -12,6 +13,7 @@ void test("Open in VS Code checks availability on each visit and retries on fail
   const postBodies: string[] = [];
   const firstPostStarted = deferred<void>();
   const releaseFirstPost = deferred<void>();
+  t.after(() => releaseFirstPost.resolve());
 
   await page.route("**/api/hosting/lan", (route) =>
     route.fulfill({
@@ -96,20 +98,31 @@ void test("Open in VS Code checks availability on each visit and retries on fail
 void test("unavailable and failed VS Code capability reads stay hidden", async (t) => {
   const host = await startMembershipHost(t, []);
 
+  const { page, url } = await host.view("");
+  await page.goto(url);
+  const open = page.getByRole("button", { name: "Open in VS Code" });
   for (const [name, response] of [
+    ["available", { status: 200, json: { available: true } }],
     ["unavailable", { status: 200, json: { available: false } }],
     ["failed", { status: 503, json: { error: "Not supported here." } }],
   ] as const) {
-    const { page, url } = await host.view("");
-    await page.route(endpoint, (route) => route.fulfill(response));
-    await page.goto(url);
+    await page.route(endpoint, (route) => route.fulfill(response), { times: 1 });
     const read = page.waitForResponse(
       (candidate) =>
         candidate.url().endsWith("/api/hosting/vscode") && candidate.request().method() === "GET",
     );
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await read;
-    assert.equal(await page.getByRole("button", { name: "Open in VS Code" }).count(), 0, name);
+    if (name === "available")
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+    else {
+      await page.getByRole("tab", { name: "Providers" }).click();
+      await page.getByRole("tab", { name: "General" }).click();
+    }
+    await (await read).finished();
+    if (name === "available") await open.waitFor();
+    else {
+      await afterPaint(page);
+      assert.equal(await open.count(), 0, name);
+    }
   }
 });
 
@@ -131,17 +144,26 @@ void test("VS Code availability is not queried from an iframe or LAN origin", as
     return route.fulfill({ json: { available: true } });
   });
 
-  await page.goto(url);
-  await page.setContent(`<iframe title="Urd" src="${url}"></iframe>`);
+  // The parent must have the same loopback origin, but needs no workspace of its own.
+  const parent = new URL("/embed", url).href;
+  await page.route(parent, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<iframe title="Urd" src="${url}"></iframe>`,
+    }),
+  );
+  await page.goto(parent);
   const embedded = page.frameLocator("iframe");
   await embedded.getByRole("button", { name: "Settings", exact: true }).click();
   await embedded.getByRole("tab", { name: "General", selected: true }).waitFor();
-  await page.waitForTimeout(100);
+  await afterPaint(page);
+  assert.equal(await embedded.getByRole("button", { name: "Open in VS Code" }).count(), 0);
   assert.deepEqual(reads, []);
 
   await page.goto(alias.href);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("tab", { name: "General", selected: true }).waitFor();
-  await page.waitForTimeout(100);
+  await afterPaint(page);
+  assert.equal(await page.getByRole("button", { name: "Open in VS Code" }).count(), 0);
   assert.deepEqual(reads, []);
 });

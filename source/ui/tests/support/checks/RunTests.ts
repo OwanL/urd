@@ -7,9 +7,14 @@ import { testFiles, testKinds } from "./TestFiles.ts";
 
 const kind = testKinds.find((value) => value === process.argv[2]);
 if (!kind) throw new Error(`Expected one of ${testKinds.join(", ")}`);
-const files = testFiles(kind);
-if (!files.length)
-  throw new Error(`No *.${kind}.ts files found under tests/. Restore suite discovery.`);
+const withIntegration = kind === "browser" && process.argv.includes("--integration");
+const kinds = withIntegration ? (["browser", "integration"] as const) : [kind];
+const files = kinds.flatMap((suite) => {
+  const found = testFiles(suite);
+  if (!found.length)
+    throw new Error(`No *.${suite}.ts files found under tests/. Restore suite discovery.`);
+  return found;
+});
 
 function fail(message: string) {
   console.error(`UI: ${message}`);
@@ -29,8 +34,10 @@ for (const file of files) {
 }
 if (process.exitCode) process.exit(process.exitCode);
 
-// Run integration files together so independent server profiles share one .NET process.
+// A single browser worker can also run integration cases against independent
+// profiles in the same .NET process. Pass exactly the files checked above.
 const results = run({
+  argv: kind === "browser" ? files : [],
   files: kind === "browser" ? [resolve(import.meta.dirname, "../BrowserTests.ts")] : files,
   isolation: kind === "browser" ? "process" : "none",
 });

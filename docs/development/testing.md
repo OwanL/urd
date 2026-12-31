@@ -29,9 +29,11 @@ dotnet restore tools/release-repository/ReleaseRepository.csproj --locked-mode
 
 `urd test` runs [scripts/test.sh](../../scripts/test.sh) with installed tools. To run it
 directly use `bash scripts/test.sh` from the root. It builds the UI and Release backend
-in parallel, stages that UI into the test server and runs the checks above. The runner
-uses `bin/LocalTests/` and `obj/LocalTests/` with the existing locked restore. It doesn't
-replace `source/ui/dist` or a development server's normal output. Only these local builds
+in parallel, stages that UI into the test server and runs the checks above. The combined
+`npm run test:browser -- --integration` stage shares one .NET process across UI suites;
+each server still has its own port and profile. The runner uses `bin/LocalTests/` and
+`obj/LocalTests/` with the existing locked restore. It doesn't replace `source/ui/dist`
+or a development server's normal output. Only these local builds
 omit the Git revision and disable Source Link to avoid rebuilds after commits.
 
 **`urd test` must finish in under 60 seconds.** The runner measures elapsed time from startup

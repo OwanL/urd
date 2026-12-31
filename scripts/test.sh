@@ -97,9 +97,10 @@ if (( status == 0 )) && run stage-ui stage_ui; then
   start command-host bash scripts/command-host.test.sh "$root/source/hosting/server/${output}Release/net10.0"
   # Many independent collections wait on real I/O. Allow a second collection per
   # core without removing xUnit's bound on concurrent tests.
-  start backend-tests dotnet test "$URD_TEST_SERVER_ASSEMBLY" --nologo --logger 'console;verbosity=normal' -- xUnit.MaxParallelThreads=2x
-  start ui-chromium nice -n 1 npm --prefix source/ui run test:browser
-  start ui-integration npm --prefix source/ui run test:integration
+  # Avoid promoting short-lived test methods to a second JIT tier. The UI suites
+  # share a test-server process, not profiles, ports or browser contexts.
+  start backend-tests env DOTNET_TC_CallCounting=0 dotnet test "$URD_TEST_SERVER_ASSEMBLY" --nologo --logger 'console;verbosity=normal' -- xUnit.MaxParallelThreads=2x
+  start ui-browser-integration env DOTNET_TC_CallCounting=0 npm --prefix source/ui run test:browser -- --integration
 else
   printf 'SKIP backend, Chromium and integration tests: build or staging failed\n' >&2
   status=1

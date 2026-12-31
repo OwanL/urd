@@ -14,7 +14,8 @@ const longSuites = new Set([
   "ChatSmoke.browser.ts",
   "WorkspaceMembership.browser.ts",
 ]);
-const files = testFiles("browser").sort(
+const requested = process.argv.slice(2);
+const files = (requested.length ? requested : testFiles("browser")).sort(
   (a, b) =>
     Number(longSuites.has(basename(b))) - Number(longSuites.has(basename(a))) || a.localeCompare(b),
 );
@@ -22,7 +23,7 @@ if (!files.length) throw new Error("No Chromium tests found");
 
 // Keep shared pages and hooks serial. Membership cases own separate servers and
 // contexts, so two can progress together instead of holding up the whole run.
-await describe("Chromium", { concurrency: 5 }, async () => {
+await describe("Browser and server fixtures", { concurrency: 5 }, async () => {
   for (const file of files) {
     const concurrency = basename(file) === "WorkspaceMembership.browser.ts" ? 2 : false;
     await describe(relative(process.cwd(), file), { concurrency }, async () => {

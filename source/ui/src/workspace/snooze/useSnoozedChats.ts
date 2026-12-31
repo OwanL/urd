@@ -33,9 +33,16 @@ export function useSnoozedChats(client: SnoozeClient, enabled: boolean) {
   }, [client, enabled]);
 
   useEffect(() => {
+    if (!enabled) {
+      // Onboarding may take a while. Don't reuse a pre-setup response when it finishes.
+      latest.current.clear();
+      setSnapshot(null);
+      setFailures(0);
+      return;
+    }
     void refresh();
     return () => request.current?.abort();
-  }, [refresh]);
+  }, [enabled, refresh]);
 
   useEffect(() => {
     if (!enabled) return;

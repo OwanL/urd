@@ -46,6 +46,7 @@ void test("stop aborts the stream and its independent registration request", asy
     disconnected() {},
   });
   t.after(() => events.stop());
+  events.update(["s"], []);
   events.start();
   await registrationStarted;
   events.stop();

@@ -15,6 +15,31 @@ import { transcriptHostFixture, waitForRun } from "./transcript/TranscriptHost.t
 const chromium = chromiumFixture();
 const getHost = transcriptHostFixture();
 
+void test("setup and snoozes load together before chat discovery", async (t) => {
+  const host = await getHost();
+  const page = await chromium.newPage(t);
+  const setup = deferred<void>();
+  const reads: string[] = [];
+  await page.route("**/api/setup", async (route) => {
+    await setup.promise;
+    await route.continue();
+  });
+  page.on("request", (request) => reads.push(new URL(request.url()).pathname));
+  try {
+    await Promise.all([
+      page.waitForRequest("**/api/setup", { timeout: 5_000 }),
+      page.waitForResponse("**/api/sessions/snoozed", { timeout: 5_000 }),
+      page.goto(host.origin.href),
+    ]);
+    assert.ok(!reads.includes("/api/sessions"));
+    assert.ok(!reads.includes("/api/events"));
+    assert.equal(await page.getByRole("textbox", { name: "Message" }).count(), 0);
+  } finally {
+    setup.resolve();
+  }
+  await page.getByRole("textbox", { name: "Message" }).waitFor();
+});
+
 void test(
   "first Send waits for refocused defaults and ignores an older read",
   { timeout: 20_000 },

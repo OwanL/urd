@@ -250,7 +250,8 @@ export class SessionEvents {
       this.streamId = event.stream;
       this.boot = event.boot;
       this.registration = null;
-      this.updatePending = true;
+      // New streams start empty. A redundant POST would hold up the first real subscription.
+      this.updatePending = this.desiredOpen.length > 0;
       const capabilities = {
         rowSplices: event.rowSplices === true,
         providerHealthHints: event.providerHealthHints === true,

@@ -119,7 +119,8 @@ export function Workspace({
         preferences.saveBlocks,
       ),
   );
-  const snoozed = useSnoozedChats(snoozeClient, setupComplete);
+  // Read snoozes alongside the setup check. Discovery still needs both results.
+  const snoozed = useSnoozedChats(snoozeClient, setup !== "required");
   const { chats: snoozedChats, isSnoozed, refresh: refreshSnoozed } = snoozed;
   const requestSnoozeRefresh = useCallback(() => void refreshSnoozed(), [refreshSnoozed]);
   const previousSetup = useRef(setup);

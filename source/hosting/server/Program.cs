@@ -364,7 +364,7 @@ internal static class Program {
     builder.Services.AddRouting();
     builder.Services.AddResponseCompression(options =>
         options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(["text/event-stream"]));
-    builder.Services.Replace(ServiceDescriptor.Singleton<IResponseCompressionProvider, EventStreamResponseCompressionProvider>());
+    builder.Services.Replace(ServiceDescriptor.Singleton<IResponseCompressionProvider, ServerResponseCompression>());
     builder.Services.ConfigureHttpJsonOptions(json => {
       json.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
       json.SerializerOptions.RespectRequiredConstructorParameters = true;
@@ -381,13 +381,7 @@ internal static class Program {
     app.UseWebSockets();
     if (Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot"))) {
       app.UseDefaultFiles();
-      app.UseStaticFiles(new StaticFileOptions {
-        OnPrepareResponse = context => {
-          bool asset = context.Context.Request.Path.StartsWithSegments("/assets");
-          context.Context.Response.Headers.CacheControl = asset ? "public, max-age=31536000, immutable" : "no-store";
-          context.Context.Response.Headers["X-Content-Type-Options"] = "nosniff";
-        }
-      });
+      PrecompressedAssets.UseStaticFiles(app);
     }
     app.MapMethods("/health", [HttpMethods.Get, HttpMethods.Head], (HttpContext context) =>
         context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true

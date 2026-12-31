@@ -263,6 +263,10 @@ The browser gate runs before private routes read state or admit work:
   hashed `/assets` files are immutable. The gate is not an authorization boundary against a
   trusted local process.
 
+Published builds serve precompressed Brotli or gzip versions of hashed JavaScript and CSS at
+the original asset URLs. `Accept-Encoding` selects the representation. If the matching `.br` or
+`.gz` file is missing (as in local test builds), the server compresses the response on demand.
+
 `GET` or `HEAD /health` without a body returns 204; a body returns 400. API groups that use
 `JsonRequestFilter` reject GET bodies too, but the filter is not a global rule for every route.
 Unknown paths are 404 after admission checks; unsupported methods are 405. JSON route groups
@@ -380,8 +384,9 @@ with the conflict. The host shares arrangement, not [active selection or drafts]
 ### Browser event stream
 
 `GET /api/events` opens a transient SSE stream. `connected` identifies the stream and server boot
-and advertises optional capabilities. Register open/watched session IDs with
-`POST /api/events/{streamId}`. Watched and metrics sets are disjoint subsets of open sessions.
+and advertises optional capabilities. A new stream has no subscriptions. Register open/watched
+session IDs with `POST /api/events/{streamId}` when there are tabs to observe, and send an empty
+set to clear existing subscriptions. Watched and metrics sets are disjoint subsets of open sessions.
 Include the single transcript watch in that update or set it separately with
 `POST /api/events/{streamId}/transcript`. Events are live hints, not durable history. On reconnect,
 reread saved session IDs and workspace layout, then re-register watches. A changed event means

@@ -332,15 +332,18 @@
   }
 }
 
+/* Share the transcript's inset and native wheel/touch scrolling. The original
+   row still reserves the heading's space in the measured history. */
 .transcript-pinned-work {
-  position: absolute;
-  inset: 0 0 auto;
+  position: sticky;
+  top: 0;
+  height: 0;
   z-index: 1;
-  display: flow-root;
-  background: var(--transcript-surface, #050505);
-  pointer-events: none;
 }
 
-.transcript-pinned-work button {
-  pointer-events: auto;
+.transcript-work-heading {
+  display: flow-root;
+  margin-inline: -7px;
+  padding-inline: 7px;
+  background: var(--surface-page);
 }

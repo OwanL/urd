@@ -174,7 +174,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     () => window && { window, items: transcriptItems(window) },
     [window],
   );
-  const area = useRef<HTMLDivElement>(null);
   const edgeFades = useRef<HTMLDivElement>(null);
   const followRange = useRef<HTMLDivElement>(null);
   const reading = useRef<TranscriptPosition>(position ?? followLatest);
@@ -214,6 +213,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const [layoutVersion, resize] = useState(0);
   const [readingChanged, setReadingChanged] = useState(0);
   const [pinnedWork, setPinnedWork] = useState<TranscriptItem | null>(null);
+  const pinnedHeading = useRef<HTMLDivElement>(null);
   const workFocus = useRef<string | null>(null);
   const programmatic = useRef<number | null>(null);
   const lastTop = useRef(0);
@@ -1072,39 +1072,18 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 
   const updatePinnedWork = useCallback(
     (node: HTMLElement, surface: Surface) => {
-      const top = node.getBoundingClientRect().top;
-      const first = rowsIn(surface.viewport.node).find(
-        (element) => element.getBoundingClientRect().bottom > top,
-      );
-      const index = first ? Number(first.dataset.transcriptIndex) : -1;
-      const item = surface.segment.items[index];
-      const fold = item?.row.fold;
-      const execution = item?.row.entry.entry.executionId;
-      const opener =
-        fold &&
-        surface.segment.items.find(
-          (candidate) =>
-            candidate.row.entryOrder === fold.firstOrder && candidate.block.kind === "workedFor",
-        );
-      const openerNode =
-        opener &&
-        surface.viewport.node?.querySelector<HTMLElement>(
-          `[data-transcript-block="${CSS.escape(opener.block.id)}"]`,
-        );
-      const pinned =
-        item &&
-        fold &&
-        item.row.entryOrder < fold.answerOrder &&
+      const pinned = workAtTop(node, surface, pinnedHeading.current);
+      if (pinned === pinnedWork) return;
+      const focused = node.ownerDocument.activeElement;
+      const execution = focused instanceof HTMLElement && focused.dataset.workTrigger;
+      if (
         execution &&
-        surface.segment.window.openWork?.has(execution) &&
-        (!openerNode || openerNode.getBoundingClientRect().bottom <= top)
-          ? (opener ?? item)
-          : null;
-      if (pinnedWork?.row.entry.entry.executionId !== pinned?.row.entry.entry.executionId) {
-        const focused = document.activeElement as HTMLElement | null;
-        workFocus.current = focused?.dataset.workTrigger ?? null;
-      }
-      setPinnedWork((previous) => (previous === pinned ? previous : pinned));
+        node.contains(focused) &&
+        (execution === pinnedWork?.row.entry.entry.executionId ||
+          execution === pinned?.row.entry.entry.executionId)
+      )
+        workFocus.current = execution;
+      setPinnedWork(pinned);
     },
     [pinnedWork],
   );
@@ -1116,15 +1095,17 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 
   useLayoutEffect(() => {
     const execution = workFocus.current;
-    if (!execution) return;
-    const trigger = area.current?.querySelector<HTMLButtonElement>(
+    if (!execution || !scroll) return;
+    // Wait for the actual handoff, not the window commit that schedules it.
+    workFocus.current = null;
+    const host = pinnedHeading.current ?? appliedSurface.current?.viewport.node;
+    const trigger = host?.querySelector<HTMLButtonElement>(
       `[data-work-trigger="${CSS.escape(execution)}"]`,
     );
-    if (trigger) {
-      workFocus.current = null;
-      trigger.focus({ preventScroll: true });
-    }
-  }, [pinnedWork, committed]);
+    const inView =
+      trigger && trigger.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top;
+    (inView ? trigger : scroll).focus({ preventScroll: true });
+  }, [pinnedWork, scroll]);
 
   function onScroll(node: HTMLDivElement, surface: Surface) {
     if (!interactive || appliedSurface.current?.segment.window !== surface.segment.window) return;
@@ -1505,7 +1486,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 
   return (
     <>
-      <div class="transcript-area transcript-viewport" ref={area}>
+      <div class="transcript-area transcript-viewport">
         {active && props.notice}
         <div
           class={`transcript transcript-scrollport${shown?.state.entryCount === 0 && !props.renderPrepass ? " transcript-empty" : ""}`}
@@ -1522,7 +1503,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           }}
           onKeyDown={(event) => {
             const port = event.currentTarget;
-            if (event.target !== port || event.altKey || event.ctrlKey || event.metaKey) return;
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            if (event.key === "Tab" && pinnedHeading.current?.contains(event.target as Node)) {
+              // Start native Tab navigation at the disclosure's place in reading order,
+              // not at the beginning of the scrollport where the sticky copy lives.
+              committed?.viewport.node
+                ?.querySelector("[data-work-placeholder]")
+                ?.parentElement?.focus({ preventScroll: true });
+            }
+            if (event.target !== port) return;
             if (event.key === "Home" || event.key === "End") {
               gesture.current = null;
               const before = event.key === "Home";
@@ -1546,6 +1535,18 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             }
           }}
         >
+          {interactive && pinnedWork?.row.fold && props.onToggleFold && (
+            <div class="transcript-pinned-work">
+              <div class="transcript-work-heading" ref={pinnedHeading}>
+                <WorkDisclosure
+                  executionId={pinnedWork.row.entry.entry.executionId}
+                  workingMs={pinnedWork.row.fold.workingMs}
+                  open
+                  onToggle={() => toggleInlineWork(pinnedWork.row.entry.entry, 0)}
+                />
+              </div>
+            </div>
+          )}
           <ToolRowInteractionsProvider
             key={sessionId}
             client={client}
@@ -1580,23 +1581,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         </div>
         <div class="transcript-edge-fades" ref={edgeFades} aria-hidden="true" />
         {!committed && !staging && props.children}
-        {interactive && pinnedWork?.row.fold && props.onToggleFold && (
-          <div class="transcript-pinned-work">
-            <WorkDisclosure
-              executionId={pinnedWork.row.entry.entry.executionId}
-              workingMs={pinnedWork.row.fold.workingMs}
-              open
-              onToggle={(trigger) => {
-                if (props.beforeNavigate?.() === false) return;
-                workFocus.current = pinnedWork.row.entry.entry.executionId;
-                props.onToggleFold?.(
-                  pinnedWork.row.entry.entry,
-                  trigger.getBoundingClientRect().top - (scroll?.getBoundingClientRect().top ?? 0),
-                );
-              }}
-            />
-          </div>
-        )}
         {jump && (
           <button
             type="button"
@@ -1793,6 +1777,39 @@ function recentRange(window: TranscriptWindow, destination: Destination): BlockR
     sameTarget(seed.destination.anchor, destination.anchor)
     ? seed.range
     : null;
+}
+
+function workAtTop(node: HTMLElement, surface: Surface, heading: HTMLElement | null) {
+  const { items, window } = surface.segment;
+  if (!window.openWork?.size) return null;
+  const top = node.getBoundingClientRect().top;
+  const rows = rowsIn(surface.viewport.node);
+  const first = rows.find((row) => row.getBoundingClientRect().bottom > top);
+  if (!first || first.getBoundingClientRect().top > top) return null;
+  const order = items[Number(first.dataset.transcriptIndex)]!.row.entryOrder;
+  // A steering message inside the interval has no fold of its own. Prefer the
+  // opener, or the first available work row when the window starts mid-run.
+  const work = items.find(
+    ({ row }) =>
+      row.fold &&
+      row.fold.firstOrder <= order &&
+      order < row.fold.answerOrder &&
+      row.entryOrder < row.fold.answerOrder,
+  );
+  const fold = work?.row.fold;
+  if (!work || !fold || !window.openWork.has(work.row.entry.entry.executionId)) return null;
+
+  // Slide out under the top edge without changing any measured row heights.
+  if (heading) {
+    const answer = rows.find(
+      (row) => items[Number(row.dataset.transcriptIndex)]!.row.entryOrder >= fold.answerOrder,
+    );
+    const offset = answer
+      ? Math.min(0, answer.getBoundingClientRect().top - top - heading.offsetHeight)
+      : 0;
+    heading.style.translate = offset ? `0 ${offset}px` : "";
+  }
+  return work;
 }
 
 function rowsIn(node: HTMLElement | null): HTMLElement[] {

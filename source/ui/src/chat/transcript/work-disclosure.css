@@ -11,7 +11,13 @@
   color: var(--text-secondary);
   font: inherit;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
+}
+
+.work-disclosure:is(:hover, :focus-visible) {
+  color: var(--text-primary);
+  background-color: var(--surface-hover);
 }
 
 .work-disclosure[data-work-placeholder] {

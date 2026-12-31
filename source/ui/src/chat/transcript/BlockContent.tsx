@@ -94,7 +94,11 @@ export const BlockContent = memo(function BlockContent({
       preparationByBoundary.set(summary.boundaryId, summaries);
     }
     return (
-      <div class="transcript-block-content" data-live-height-content>
+      <div
+        class="transcript-block-content"
+        data-live-height-content
+        tabIndex={workPinned ? -1 : undefined}
+      >
         {onToggleFold ? (
           <WorkDisclosure
             executionId={entry.executionId}

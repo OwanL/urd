@@ -130,7 +130,11 @@ function pauseMessageAnimations() {
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (frames, options) {
     const animation = animate.call(this, frames, options);
-    if (this.querySelector(".message-user")) animation.pause();
+    if (this.querySelector(".message-user")) {
+      // pause() takes effect on a frame. Pin the initial geometry even on a busy renderer.
+      animation.pause();
+      animation.currentTime = 0;
+    }
     return animation;
   };
 }

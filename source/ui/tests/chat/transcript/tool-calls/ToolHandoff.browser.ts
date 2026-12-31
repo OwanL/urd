@@ -55,8 +55,10 @@ void test("a promoted question keeps the preview's space until its answer tray a
   assert.ok((await tool.boundingBox())!.height < before.height - 1);
 });
 
-void test("a tall preview stays visible as a promoted row collapses at the scroll limit", async (t) => {
-  const page = await browser.newPage(t, { reducedMotion: "no-preference" });
+const writePage = browser.serialPage({ reducedMotion: "no-preference" });
+
+void test("a tall preview stays visible as a promoted row collapses at the scroll limit", async () => {
+  const page = await writePage();
   await page.goto(await browser.url("?write"));
   const draft = page.locator("[data-streaming-draft]");
   await draft.waitFor();
@@ -102,8 +104,8 @@ void test("a tall preview stays visible as a promoted row collapses at the scrol
   assert.equal(await handoffsSeen(page), false, "skip a moved row even when scrollTop clamps");
 });
 
-void test("a short reply grows into the closing tool preview without bouncing the transcript", async (t) => {
-  const page = await browser.newPage(t, { reducedMotion: "no-preference" });
+void test("a short reply grows into the closing tool preview without bouncing the transcript", async () => {
+  const page = await writePage();
   await page.goto(await browser.url("?write"));
   const draft = page.locator("[data-streaming-draft]");
   await draft.waitFor();

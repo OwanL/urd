@@ -100,7 +100,8 @@ if (( status == 0 )) && run stage-ui stage_ui; then
   # Avoid promoting short-lived test methods to a second JIT tier. The UI suites
   # share a test-server process, not profiles, ports or browser contexts.
   start backend-tests env DOTNET_TC_CallCounting=0 dotnet test "$URD_TEST_SERVER_ASSEMBLY" --nologo --logger 'console;verbosity=normal' -- xUnit.MaxParallelThreads=2x
-  start ui-browser-integration env DOTNET_TC_CallCounting=0 npm --prefix source/ui run test:browser -- --integration
+  # The browser suites already bundle multiple fixtures concurrently.
+  start ui-browser-integration env RAYON_NUM_THREADS=1 DOTNET_TC_CallCounting=0 npm --prefix source/ui run test:browser -- --integration
 else
   printf 'SKIP backend, Chromium and integration tests: build or staging failed\n' >&2
   status=1

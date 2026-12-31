@@ -7,8 +7,8 @@ const command = "printf abcdefghijklmnopqrstuvwxyz";
 const draftSelector = '[data-streaming-draft="entry"]';
 
 void test("Bash drafts use the shared preview and handoff", async (t) => {
-  await t.test("stream, promote and close", async (t) => {
-    const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  await t.test("stream, promote and close", async () => {
     await page.goto(await fixture.url());
     const draft = page.locator(draftSelector);
     const preview = draft.locator('.tool-row-draft-preview [data-streaming-field="preview"]');
@@ -103,8 +103,7 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
   });
 
   for (const field of ["request", "execution"]) {
-    await t.test(`${field} mismatch does not borrow a draft label`, async (t) => {
-      const page = await fixture.newPage(t);
+    await t.test(`${field} mismatch does not borrow a draft label`, async () => {
       await page.goto(await fixture.url());
       await page.getByRole("button", { name: `Mismatched ${field}` }).click();
       const promoted = page.locator(
@@ -119,8 +118,7 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
     });
   }
 
-  await t.test("a command received fully drafted stays open until promotion", async (t) => {
-    const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
+  await t.test("a command received fully drafted stays open until promotion", async () => {
     await page.goto(await fixture.url("?long&drafted"));
     const draft = page.locator(draftSelector);
     const preview = draft.locator(".tool-row-draft-preview");

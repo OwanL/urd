@@ -72,12 +72,14 @@ const long: UserQuestion = {
   context: "A longer question with additional context. ".repeat(12),
 };
 
+const questionPage = fixture.serialPage();
+
 async function openFixture(
-  t: TestContext,
+  t?: TestContext,
   options: BrowserContextOptions & { tall?: boolean } = {},
 ) {
   const { tall, ...context } = options;
-  const page = await fixture.newPage(t, context);
+  const page = t ? await fixture.newPage(t, context) : await questionPage();
   page.setDefaultTimeout(5_000);
   await page.goto(await fixture.url(tall ? "?tall" : ""));
   await page.getByRole("region", { name: "Conversation" }).waitFor();
@@ -102,9 +104,9 @@ async function show(page: Page, questions: UserQuestion[], view: "tail" | "earli
   );
 }
 
-void describe("user questions", { concurrency: 3 }, () => {
-  void test("choice, custom, keyboard, and draft paths work", async (t) => {
-    const page = await openFixture(t);
+void describe("user questions", { concurrency: false }, () => {
+  void test("choice, custom, keyboard, and draft paths work", async () => {
+    const page = await openFixture();
     await show(page, [
       { ...short, id: "choice", question: "Choose an answer", answers: ["Choice A", "Choice B"] },
       { ...short, id: "custom", question: "Write an answer", answers: ["Suggested"] },
@@ -143,8 +145,8 @@ void describe("user questions", { concurrency: 3 }, () => {
     assert.equal(await page.evaluate(() => window.questionFixture.lastAnswer), "Choice A");
   });
 
-  void test("renders Markdown in the pending question and context", async (t) => {
-    const page = await openFixture(t);
+  void test("renders Markdown in the pending question and context", async () => {
+    const page = await openFixture();
     await show(page, [
       {
         ...short,
@@ -215,8 +217,8 @@ void describe("user questions", { concurrency: 3 }, () => {
     assert.equal(paths.length, 1, "an uncaptured image must not cause a request");
   });
 
-  void test("answered question inspection renders Markdown while raw input remains verbatim", async (t) => {
-    const page = await openFixture(t);
+  void test("answered question inspection renders Markdown while raw input remains verbatim", async () => {
+    const page = await openFixture();
     const input = JSON.stringify({
       question: "**bold** `code`",
       context: "**details** `config`",
@@ -248,8 +250,8 @@ void describe("user questions", { concurrency: 3 }, () => {
     assert.ok((await page.locator(".tool-inspection").textContent())?.includes("**bold**"));
   });
 
-  void test("choice Markdown remains noninteractive and submits its original value", async (t) => {
-    const page = await openFixture(t);
+  void test("choice Markdown remains noninteractive and submits its original value", async () => {
+    const page = await openFixture();
     const choice = "**bold** [link](https://example.com)";
     const block = formatted("bold", "link")[0]!;
     const linked: TranscriptMarkdown = {
@@ -273,8 +275,8 @@ void describe("user questions", { concurrency: 3 }, () => {
     assert.equal(await page.evaluate(() => window.questionFixture.lastAnswer!), choice);
   });
 
-  void test("answering the last question returns focus to the composer without stealing later focus", async (t) => {
-    const page = await openFixture(t);
+  void test("answering the last question returns focus to the composer without stealing later focus", async () => {
+    const page = await openFixture();
     await show(page, [short]);
     await page.getByRole("button", { name: "Yes" }).click();
     await page.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
@@ -305,8 +307,8 @@ void describe("user questions", { concurrency: 3 }, () => {
     assert.ok(await page.evaluate(() => document.activeElement === document.body));
   });
 
-  void test("a late answer error remains attached to the submitted question", async (t) => {
-    const page = await openFixture(t);
+  void test("a late answer error remains attached to the submitted question", async () => {
+    const page = await openFixture();
     const first = { ...short, answers: ["Answer A"] };
     const second = { ...short, id: "second", question: "Second question?", answers: ["Answer B"] };
     await show(page, [first, second]);
@@ -327,8 +329,8 @@ void describe("user questions", { concurrency: 3 }, () => {
     assert.equal(await page.evaluate(() => window.questionFixture.lastAnswerQuestionId), "short");
   });
 
-  void test("a late answer success preserves the selected question and its focus", async (t) => {
-    const page = await openFixture(t);
+  void test("a late answer success preserves the selected question and its focus", async () => {
+    const page = await openFixture();
     const questions = ["A", "B", "C"].map((letter) => ({
       ...short,
       id: letter,
@@ -356,8 +358,8 @@ void describe("user questions", { concurrency: 3 }, () => {
     );
   });
 
-  void test("answer completion fences reads that began while it was in flight", async (t) => {
-    const page = await openFixture(t);
+  void test("answer completion fences reads that began while it was in flight", async () => {
+    const page = await openFixture();
     const questions = ["A", "B"].map((letter) => ({
       ...short,
       id: letter,

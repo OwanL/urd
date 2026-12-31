@@ -1,4 +1,6 @@
+using Urd.Backend.Tests.Sessions;
 using Urd.Backend.Tests.Tools;
+using Urd.Backend.Tests.TranscriptProjection;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -6,10 +8,14 @@ using Xunit.Abstractions;
 
 namespace Urd.Backend.Tests.Support;
 
-// Start serial browser collections first so their launch and interaction waits overlap other work.
+// Overlap browser launch and long serial collections with the rest of the suite.
 public sealed class TestCollectionOrder : ITestCollectionOrderer {
   public IEnumerable<ITestCollection> OrderTestCollections(IEnumerable<ITestCollection> testCollections) =>
-      testCollections.OrderByDescending(collection => collection.DisplayName is
-          nameof(BrowserTestDriver.Navigation) or nameof(BrowserTestDriver.Pages)
-          or BrowserLoginFormCases.Name);
+      testCollections.OrderByDescending(collection => StartEarly(collection.DisplayName));
+
+  private static bool StartEarly(string name) =>
+      name is nameof(BrowserTestDriver.Navigation) or nameof(BrowserTestDriver.Pages) or BrowserLoginFormCases.Name
+      // xUnit names a default collection after the fully qualified test class.
+      || name.EndsWith(nameof(SubagentRunTests), StringComparison.Ordinal)
+      || name.EndsWith(nameof(TranscriptProjectionTests), StringComparison.Ordinal);
 }

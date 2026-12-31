@@ -76,6 +76,8 @@ export async function startFixtureServer() {
         : pathname.endsWith(".svg")
           ? "image/svg+xml"
           : "application/octet-stream";
+    // Serial cases load fresh documents but can reuse the content-hashed bundle.
+    response.setHeader("Cache-Control", "private, max-age=3600, immutable");
     response.setHeader("Content-Type", contentType);
     return response.end(asset);
   });

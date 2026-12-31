@@ -257,16 +257,19 @@ void test("loading retains the multiline prompt and editing keeps the caret in v
     if (clipped || scenario === "middle") await port.evaluate((node) => (node.scrollTop = 150));
     const action = page.getByRole("button", { name: "Edit message" });
     if (scenario === "keyboard") await action.focus();
-    const initial = await position();
-    const box = (await prompt.boundingBox())!;
     const index = text.indexOf("next", scenario === "middle" ? 270 : text.lastIndexOf("Walk"));
-    const click = await prompt.evaluate((node, offset) => {
+    const { initial, box, click } = await prompt.evaluate((node, offset) => {
       const text = node.querySelector("[data-transcript-source-mapping]")!.firstChild!;
       const range = document.createRange();
       range.setStart(text, offset);
       range.setEnd(text, offset + 1);
       const rect = range.getBoundingClientRect();
-      return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return {
+        initial: node.closest("[data-transcript]")!.scrollTop,
+        box: { x, y, width, height },
+        click: { x: rect.left + 1, y: rect.top + rect.height / 2 },
+      };
     }, index);
     try {
       if (scenario === "keyboard") await page.keyboard.press("Enter");
@@ -313,7 +316,24 @@ void test("loading retains the multiline prompt and editing keeps the caret in v
     await surface.evaluate((node) =>
       node.getAnimations().forEach((animation) => animation.finish()),
     );
-    const editor = (await surface.boundingBox())!;
+    // Compare the caret, scroll position and editor bounds in the same layout.
+    const { field, editor, ready, slotHeight } = await input.evaluate(
+      (node: HTMLTextAreaElement) => {
+        const { y, height } = node.closest(".message-editor")!.getBoundingClientRect();
+        return {
+          editor: { y, height },
+          ready: node.closest("[data-transcript]")!.scrollTop,
+          slotHeight: node.closest(".editable-message")!.getBoundingClientRect().height,
+          field: {
+            focused: node === document.activeElement,
+            caret: node.selectionStart,
+            top: node.scrollTop,
+            height: node.clientHeight,
+            line: parseFloat(getComputedStyle(node).lineHeight),
+          },
+        };
+      },
+    );
     assert.ok(editor.y >= 0 && editor.y + editor.height <= 541, JSON.stringify(editor));
     if (scenario === "long") {
       assert.ok(
@@ -323,24 +343,13 @@ void test("loading retains the multiline prompt and editing keeps the caret in v
       assert.ok(editor.height > 490, "use the visible message rather than shrinking it to 40vh");
     }
     const caret = scenario === "keyboard" ? text.length : index;
-    const field = await input.evaluate((node: HTMLTextAreaElement) => ({
-      focused: node === document.activeElement,
-      caret: node.selectionStart,
-      top: node.scrollTop,
-      height: node.clientHeight,
-      line: parseFloat(getComputedStyle(node).lineHeight),
-    }));
     assert.ok(field.focused);
     assert.equal(field.caret, caret, scenario);
     const y = (text.slice(0, caret).split("\n").length - 1) * field.line - field.top;
     assert.ok(y >= -1 && y + field.line <= field.height + 1, `caret offscreen: ${y}`);
-    const ready = await position();
     if (clipped) assert.ok(ready < initial);
     if (scenario === "fitting") assert.equal(ready, initial);
-    if (long) {
-      const slot = (await page.locator(".editable-message").boundingBox())!;
-      assert.equal(slot.height, editor.height, "do not reserve an empty scroll region");
-    }
+    if (long) assert.equal(slotHeight, editor.height, "do not reserve an empty scroll region");
     if (scenario === "keyboard") await page.keyboard.type(" Please");
     else await page.keyboard.insertText(" Please");
     assert.equal(await input.inputValue(), `${text.slice(0, caret)} Please${text.slice(caret)}`);

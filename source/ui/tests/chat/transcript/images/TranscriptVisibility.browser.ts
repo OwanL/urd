@@ -48,8 +48,17 @@ void test(
         body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>',
       });
     });
+    // A scroll before observation starts has no direction, so the 320px forward
+    // preload margin would still be the undirected 144px margin.
+    await page.addInitScript(() => {
+      const observe = IntersectionObserver.prototype.observe;
+      IntersectionObserver.prototype.observe = function (target) {
+        observe.call(this, target);
+        if (target.matches(".transcript-image")) target.setAttribute("data-observed", "");
+      };
+    });
     await page.goto(await browser.url());
-    await page.locator("[data-prompt]").waitFor();
+    await page.locator("[data-prompt] [data-observed]").waitFor();
 
     const bottomDistance = await positionPrompt(page, "bottom", 220);
     assert.ok(Math.abs(bottomDistance - 220) < 1, `bottom distance: ${bottomDistance}`);

@@ -135,14 +135,21 @@ function pauseMessageAnimations() {
   };
 }
 
-void test("an outgoing bubble rises from the bottom edge of the scrolling conversation", async (t) => {
-  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
-  await page.goto(await fixture.url());
-  const port = page.locator('[data-transcript-position-version="300"]');
-  await port.waitFor();
+const motionPage = fixture.serialPage({ reducedMotion: "no-preference" });
+
+async function sendMessage(query = "") {
+  const page = await motionPage();
+  await page.goto(await fixture.url(query));
+  await page.locator('[data-transcript-position-version="300"]').waitFor();
   await afterPaint(page);
   await page.evaluate(pauseMessageAnimations);
   await page.getByText("Send", { exact: true }).click();
+  return page;
+}
+
+void test("an outgoing bubble rises from the bottom edge of the scrolling conversation", async () => {
+  const page = await sendMessage();
+  const port = page.locator('[data-transcript-position-version="300"]');
   const bubble = port.locator(".message-user");
   await bubble.waitFor({ state: "attached" });
   await afterPaint(page);
@@ -177,13 +184,8 @@ void test("an outgoing bubble rises from the bottom edge of the scrolling conver
   );
 });
 
-void test("a claimed message continues its entrance when placed in history", async (t) => {
-  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
-  await page.goto(await fixture.url());
-  await page.locator('[data-transcript-position-version="300"]').waitFor();
-  await afterPaint(page);
-  await page.evaluate(pauseMessageAnimations);
-  await page.getByText("Send", { exact: true }).click();
+void test("a claimed message continues its entrance when placed in history", async () => {
+  const page = await sendMessage();
   const textSize = () =>
     page.locator(".message-user").evaluate((bubble) => {
       const text = bubble.querySelector("[data-text-kind]")!;
@@ -224,12 +226,8 @@ void test("a claimed message continues its entrance when placed in history", asy
   assert.equal(await page.locator(".message-user").count(), 1);
 });
 
-void test("a fast question cannot share the entering model header's paint area", async (t) => {
-  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
-  await page.goto(await fixture.url());
-  await page.locator('[data-transcript-position-version="300"]').waitFor();
-  await page.evaluate(pauseMessageAnimations);
-  await page.getByText("Send", { exact: true }).click();
+void test("a fast question cannot share the entering model header's paint area", async () => {
+  const page = await sendMessage();
   await page.getByText("Acknowledge").click();
   await page.locator('[data-transcript-position-version="301"]').waitFor();
   const row = page.locator('[data-transcript-row="row-300"]');
@@ -248,12 +246,8 @@ void test("a fast question cannot share the entering model header's paint area",
   assert.ok(overlap < 1, `model header painted ${overlap}px into the question`);
 });
 
-void test("splitting an entering message does not move it away from the composer", async (t) => {
-  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
-  await page.goto(await fixture.url("?split"));
-  await page.locator('[data-transcript-position-version="300"]').waitFor();
-  await page.evaluate(pauseMessageAnimations);
-  await page.getByText("Send", { exact: true }).click();
+void test("splitting an entering message does not move it away from the composer", async () => {
+  const page = await sendMessage("?split");
   const bubbles = page.locator(".message-user");
   await bubbles.nth(1).evaluate((bubble) => {
     const tail = bubble.closest("[data-live-height-tail]")!;
@@ -297,12 +291,8 @@ void test("splitting an entering message does not move it away from the composer
   }
 });
 
-void test("placing a multi-block message preserves the visible part of each block", async (t) => {
-  const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
-  await page.goto(await fixture.url("?split&header"));
-  await page.locator('[data-transcript-position-version="300"]').waitFor();
-  await page.evaluate(pauseMessageAnimations);
-  await page.getByText("Send", { exact: true }).click();
+void test("placing a multi-block message preserves the visible part of each block", async () => {
+  const page = await sendMessage("?split&header");
   const bubbles = page.locator(".message-user");
   await bubbles.nth(1).evaluate((bubble) => {
     const tail = bubble.closest("[data-live-height-tail]")!;

@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
-import test, { type TestContext } from "node:test";
+import test, { before } from "node:test";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("RunActivityFixture");
 
-async function openTranscript(
-  t: TestContext,
-  reducedMotion: "reduce" | "no-preference",
-  query = "",
-) {
-  const page = await fixture.newPage(t, { reducedMotion });
+const activityPage = fixture.serialPage();
+
+before(async () => {
+  const page = await activityPage();
   page.setDefaultTimeout(5_000);
   await page.clock.install({ time: new Date(0) });
   await page.clock.pauseAt(new Date(60_000));
+});
+
+async function openTranscript(reducedMotion: "reduce" | "no-preference", query = "") {
+  // Each navigation creates new timers relative to the paused clock.
+  const page = await activityPage();
+  await page.emulateMedia({ reducedMotion });
   await page.goto(await fixture.url(query));
   const line = page.locator(".run-activity");
   const stage = (name: string) =>
@@ -21,8 +25,8 @@ async function openTranscript(
   return { page, line, stage, height };
 }
 
-void test("a quiet wait extends the batch only after 320ms and yields to visible work", async (t) => {
-  const { page, line, stage, height } = await openTranscript(t, "reduce");
+void test("a quiet wait extends the batch only after 320ms and yields to visible work", async () => {
+  const { page, line, stage, height } = await openTranscript("reduce");
   await page.clock.runFor(319);
   assert.equal(await line.count(), 0);
   await page.clock.runFor(1);
@@ -46,8 +50,8 @@ void test("a quiet wait extends the batch only after 320ms and yields to visible
   assert.equal(await page.locator(".run-activity.is-batched").count(), 1);
 });
 
-void test("a draft interrupts the opening bend without a jump or a stale label", async (t) => {
-  const { page, line, stage, height } = await openTranscript(t, "no-preference");
+void test("a draft interrupts the opening bend without a jump or a stale label", async () => {
+  const { page, line, stage, height } = await openTranscript("no-preference");
   await page.clock.runFor(520);
   const peak = await height();
   assert.ok(peak > 0 && peak < 30);
@@ -76,8 +80,8 @@ void test("a draft interrupts the opening bend without a jump or a stale label",
   assert.equal(await page.locator("[data-wait-rail], [data-wait-leaving]").count(), 0);
 });
 
-void test("a queued message stays visible as it replaces the queue during a wait", async (t) => {
-  const { page, stage } = await openTranscript(t, "no-preference", "?queue");
+void test("a queued message stays visible as it replaces the queue during a wait", async () => {
+  const { page, stage } = await openTranscript("no-preference", "?queue");
   await page.clock.runFor(900);
   await page.evaluate(() => {
     const animate = Element.prototype.animate;
@@ -99,8 +103,8 @@ void test("a queued message stays visible as it replaces the queue during a wait
 });
 
 for (const initial of [false, true]) {
-  void test(`queueing ${initial ? "before" : "during"} a wait keeps the line attached to the work`, async (t) => {
-    const { page, line, stage } = await openTranscript(t, "reduce", initial ? "?queue" : "");
+  void test(`queueing ${initial ? "before" : "during"} a wait keeps the line attached to the work`, async () => {
+    const { page, line, stage } = await openTranscript("reduce", initial ? "?queue" : "");
     await page.clock.runFor(320);
     if (!initial) await stage("queue");
     const queue = page.getByRole("region", { name: "Queued inputs" });
@@ -123,8 +127,8 @@ for (const initial of [false, true]) {
   });
 }
 
-void test("a running background command shows both the parked wait and the next model wait", async (t) => {
-  const { page, line, stage } = await openTranscript(t, "reduce");
+void test("a running background command shows both the parked wait and the next model wait", async () => {
+  const { page, line, stage } = await openTranscript("reduce");
   await stage("backgroundWait");
   await page.clock.runFor(600);
   assert.equal(await page.locator('[data-tool-background="true"]').count(), 1);
@@ -135,8 +139,8 @@ void test("a running background command shows both the parked wait and the next 
   assert.equal(await label.textContent(), "Waiting for model");
 });
 
-void test("a fresh measured wait with the same label gets its own timer", async (t) => {
-  const { page, line, stage } = await openTranscript(t, "reduce");
+void test("a fresh measured wait with the same label gets its own timer", async () => {
+  const { page, line, stage } = await openTranscript("reduce");
   await page.clock.runFor(320);
   assert.equal(await line.getByRole("timer").count(), 1);
   await stage("restarted");
@@ -145,8 +149,8 @@ void test("a fresh measured wait with the same label gets its own timer", async 
   assert.equal(await line.getByRole("timer").count(), 0);
 });
 
-void test("leading whitespace keeps the current wait and timer until the first rendered block", async (t) => {
-  const { page, line, stage } = await openTranscript(t, "reduce");
+void test("leading whitespace keeps the current wait and timer until the first rendered block", async () => {
+  const { page, line, stage } = await openTranscript("reduce");
   await stage("standalone");
   await page.clock.runFor(600);
   const timer = line.getByRole("timer");

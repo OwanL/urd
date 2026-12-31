@@ -1,29 +1,19 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { before, test } from "node:test";
 import type { BrowserContextOptions, Page } from "playwright";
 import { afterPaint } from "../../support/AfterPaint.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("BrowserViewerGeometryFixture", { mobileViewport: true });
-let desktop: Page;
-let touch: Page;
+const desktop = fixture.serialPage();
+const touch = fixture.serialPage({ hasTouch: true });
 let url: string;
-
-// Keep both pages only for this serial suite, not the lifetime of the Chromium worker.
-const sharedPageLifetime = { after: () => {} };
-after(async () => {
-  await Promise.all([desktop?.close(), touch?.close()]);
-});
-
 before(async () => {
   url = await fixture.url();
-  desktop = await fixture.newPage(sharedPageLifetime);
 });
 
 async function newPage(options?: BrowserContextOptions): Promise<Page> {
-  const page = options?.hasTouch
-    ? (touch ??= await fixture.newPage(sharedPageLifetime, { hasTouch: true }))
-    : desktop;
+  const page = await (options?.hasTouch ? touch() : desktop());
   await page.setViewportSize(options?.viewport || { width: 1280, height: 720 });
   return page;
 }

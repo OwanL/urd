@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RequestError } from "../../../src/http/RequestError.ts";
+import { deferred } from "../../support/Deferred.ts";
 import { snapshot } from "../../support/fixtures/SessionSnapshots.ts";
 import { followLatest } from "../../../src/sessions/transcript/TranscriptPosition.ts";
 import type {
@@ -152,6 +153,63 @@ void test("terminal formatting failure never advertises Retry, even after a late
   unsubscribe();
   assert.equal(posted.length, 1);
   assert.equal(sync.read(session).projection, projection);
+});
+
+for (const progress of ["formatting", "partial snapshot", "applied snapshot"]) {
+  void test(`a late watch POST timeout cannot interrupt ${progress}`, async (t) => {
+    const post = deferred<void>();
+    const { sync, posted, frame, apply, settled } = fixture(() => post.promise);
+    sync.select({ session: "chat", stream: "stream" });
+    t.after(() => sync.select({ session: null, stream: null }));
+    const initial = frame(1);
+    if (progress === "formatting")
+      sync.receive("transcriptProjection", { ...frame(0), projection: pendingFormatting }, 100);
+    else if (progress === "partial snapshot")
+      sync.receive("transcriptSnapshot", { ...initial, partIndex: 0, partCount: 2 }, 100);
+    else {
+      sync.receive("transcriptSnapshot", initial, 100);
+      apply("chat");
+    }
+
+    post.reject(new DOMException("signal timed out", "TimeoutError"));
+    await settled();
+    assert.equal(sync.read("chat").error, null);
+    assert.equal(posted.length, 1);
+    if (progress === "formatting") sync.receive("transcriptSnapshot", initial, 100);
+    else if (progress === "partial snapshot")
+      sync.receive("transcriptSnapshot", { ...initial, partIndex: 1, partCount: 2 }, 100);
+    if (progress !== "applied snapshot") apply("chat");
+    sync.receive("transcriptDelta", { ...frame(2), window: null }, 100);
+    assert.equal(sync.read("chat").ready?.cursor.sequence, 2);
+    assert.equal(sync.read("chat").current, true);
+  });
+}
+
+void test("a watch timeout before any frames retries the pending seek once", async (t) => {
+  const { sync, posted, watch, frame, apply, settled } = fixture((request) =>
+    "target" in request && request.target.kind === "fraction" && !request.retry
+      ? Promise.reject(new DOMException("signal timed out", "TimeoutError"))
+      : Promise.resolve(),
+  );
+  sync.select({ session: "chat", stream: "stream" });
+  t.after(() => sync.select({ session: null, stream: null }));
+  sync.receive("transcriptSnapshot", frame(1), 100);
+  const displayed = apply("chat");
+  const target = { kind: "fraction", fraction: 0 } as const;
+  sync.seek("chat", target);
+  const first = watch();
+  await settled();
+  assert.equal(posted.length, 3, "one initial watch and two attempts at the seek");
+  assert.ok(watch().command > first.command);
+  assert.notEqual(watch().requestId, first.requestId);
+  assert.deepEqual(watch().target, target);
+  assert.equal(sync.read("chat").ready?.window, displayed);
+  assert.equal(sync.read("chat").error, "Transcript connection timed out.");
+  sync.retry("chat");
+  assert.deepEqual(watch().target, target);
+  sync.receive("transcriptSnapshot", frame(1), 100);
+  apply("chat");
+  assert.equal(sync.read("chat").error, null);
 });
 
 void test("Send retains a confirmed live tail watch, not an unconfirmed reconnect", () => {

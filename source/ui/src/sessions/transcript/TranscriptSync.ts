@@ -133,6 +133,7 @@ interface Watch {
   readonly frames: TranscriptFrames;
   pins: ReadonlyMap<string, TranscriptBlock> | null;
   rejectedLayout: boolean;
+  receivedFrame: boolean;
   received: TranscriptPublication | null;
   watermark: string | null;
   repairs: number;
@@ -535,6 +536,7 @@ export class TranscriptSync {
       frame.session !== watch.request.session
     )
       return;
+    watch.receivedFrame = true;
     if (name === "transcriptInvalidate") {
       for (const board of watch.request.retainedBoards ?? []) {
         if (!frame.invalidatedSessions?.includes(board.session)) continue;
@@ -978,6 +980,7 @@ export class TranscriptSync {
       frames: new TranscriptFrames(),
       pins: blocks?.length ? new Map(blocks.map((block) => [block.id, block])) : null,
       rejectedLayout: false,
+      receivedFrame: false,
       received: null,
       watermark: null,
       timer: undefined,
@@ -1034,8 +1037,13 @@ export class TranscriptSync {
       if (!watch || this.watch !== watch || controller.signal.aborted) return;
       if (cause instanceof RequestError && (cause.status === 403 || cause.status === 404))
         this.invalidate(watch.request.session);
-      if (this.watch === watch && this.read(watch.request.session).error === null)
-        this.fail(watch, errorMessage(cause, "Could not watch the transcript."));
+      if (this.watch !== watch || this.read(watch.request.session).error !== null) return;
+      if (cause instanceof DOMException && cause.name === "TimeoutError") {
+        // A matching stream frame proves registration even if the POST acknowledgement was lost.
+        if (!watch.receivedFrame) this.recover(watch, "Transcript connection timed out.");
+        return;
+      }
+      this.fail(watch, errorMessage(cause, "Could not watch the transcript."));
     });
   }
 

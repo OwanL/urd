@@ -209,20 +209,17 @@
 .transcript-skeleton {
   display: flex;
   flex-direction: column;
-  gap: 40px;
+  justify-content: flex-end;
+  gap: 48px;
   height: 100cqh;
-  padding: 16px 0 28px;
+  padding: 24px 0 42px;
   overflow: clip;
   pointer-events: none;
   user-select: none;
 }
 
-/* Start at the same inset as the first message. Soften the cut at the composer. */
-.transcript-skeleton:not([data-edge]) {
-  mask-image: linear-gradient(black 82%, transparent);
-}
-
-/* Only cold reads fade in. Scrolling into unloaded history needs immediate feedback. */
+/* A quick cold read should barely show the placeholder. History edges are
+   already in the scroll path and need full contrast immediately. */
 :where(:root:not([data-reduced-motion])) .transcript-skeleton:not([data-edge]) {
   animation: transcript-skeleton-enter 220ms ease-in both;
 }
@@ -254,93 +251,77 @@
   padding: 0;
 }
 
-/* A page boundary can cut through a single reply. Continue with lines, not
-   new turns, and keep four groups at least as tall as the scrollport. */
+/* Recycle complete pairs of turns outside the visible part of the gap. */
 .transcript-skeleton[data-edge] > div {
-  flex: 0 0 max(148px, 25cqh);
-  align-content: space-evenly;
-  gap: 0;
+  flex: 0 0 max(224px, 25cqh);
   translate: 0 var(--loading-shift, 0px);
 }
 
 .transcript-skeleton[data-edge="before"] {
   bottom: 100%;
   height: var(--loading-before);
-  justify-content: flex-end;
 }
 
 .transcript-skeleton[data-edge="after"] {
   top: 100%;
   height: var(--loading-after);
+  justify-content: flex-start;
 }
 
 .transcript-skeleton > div {
   display: grid;
   flex: 1 0 auto;
   align-content: center;
-  gap: 15px;
+  gap: 13px;
 }
 
 .transcript-skeleton-user {
   margin: 0 0 16px auto;
-  width: min(54%, 20rem);
-  padding: 17px 14px;
+  width: min(48%, 17rem);
+  padding: 14px 16px;
   border-radius: var(--radius-12) var(--radius-12) var(--radius-4) var(--radius-12);
-  background: var(--surface-input);
+  background: color-mix(in srgb, var(--surface-input), var(--surface-hover));
 }
 
 .transcript-skeleton-user::before,
 .transcript-skeleton span {
   content: "";
   display: block;
-  height: 8px;
-  width: 94%;
+  height: 10px;
   border-radius: var(--radius-4);
   background: var(--border-subtle);
 }
 
 .transcript-skeleton span {
-  background: color-mix(in srgb, var(--surface-hover) 76%, var(--surface-page));
+  width: 89%;
+  background: var(--surface-hover);
 }
 
-.transcript-skeleton span:nth-of-type(2) {
-  width: 82%;
+.transcript-skeleton span:first-of-type {
+  width: 35%;
+  margin-bottom: 4px;
+  background: var(--border-subtle);
 }
 
 .transcript-skeleton span:last-child {
-  width: 51%;
+  width: 53%;
 }
 
 .transcript-skeleton > div:nth-child(even) {
   .transcript-skeleton-user {
-    width: min(37%, 14rem);
+    width: min(39%, 14rem);
   }
 
   span:first-of-type {
-    width: 78%;
-  }
-
-  span:nth-of-type(2) {
-    width: 95%;
+    width: 43%;
   }
 
   span:nth-of-type(3) {
-    width: 42%;
-    margin-bottom: 14px;
+    width: 81%;
   }
 
   span:last-child {
-    width: 61%;
-  }
-}
-
-.transcript-skeleton > div:nth-child(4n + 3) {
-  .transcript-skeleton-user {
-    width: min(66%, 28rem);
-  }
-
-  span:last-child {
-    width: 32%;
+    width: 64%;
   }
 }
 

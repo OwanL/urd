@@ -685,7 +685,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     const reserve = Math.max(bounds.height * 4, movement * 2);
     if (edgePlaceholder.current && gap.height - travel < reserve)
       setLoadingExtent(Math.ceil(travel + reserve * 2));
-    // Four groups of lines span at least one viewport. Keep a set on either side
+    // Four turns span at least one viewport. Keep a group on either side
     // so recycling never changes a visible shape, even when reversing.
     const group = turn.getBoundingClientRect().height * 4;
     if (!group) return;
@@ -1633,7 +1633,7 @@ function TranscriptSkeleton({
     >
       {Array.from({ length: edge ? 12 : 6 }, (_, turn) => (
         <div key={turn} aria-hidden="true">
-          {edge ? <span /> : <div class="transcript-skeleton-user" />}
+          <div class="transcript-skeleton-user" />
           <span />
           <span />
           <span />

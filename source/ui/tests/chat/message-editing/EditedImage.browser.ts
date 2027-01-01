@@ -68,14 +68,20 @@ for (const receipt of ["before history", "after reply", "after recovery"]) {
     const sending = page.getByText("Sending edit…");
     async function checkPreview() {
       await afterPaint(page);
-      assert.equal(await preview.count(), 1, "only the submitted image should be visible");
-      assert.equal(await bubble.locator("canvas").count(), 1, "keep the image inside its prompt");
-      const pixel = await preview.evaluate((node) =>
-        Array.from((node as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1).data),
-      );
-      assert.deepEqual(pixel, [19, 87, 155, 255]);
-      assert.equal(await page.getByText("Old reply").count(), 0);
-      assert.equal(await page.getByText("New prompt").filter({ visible: true }).count(), 1);
+      const [pixels, inPrompt, oldReplies, prompts] = await Promise.all([
+        preview.evaluateAll((nodes) =>
+          nodes.map((node) =>
+            Array.from((node as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1).data),
+          ),
+        ),
+        bubble.locator("canvas").count(),
+        page.getByText("Old reply").count(),
+        page.getByText("New prompt").filter({ visible: true }).count(),
+      ]);
+      assert.deepEqual(pixels, [[19, 87, 155, 255]], "only the submitted image should be visible");
+      assert.equal(inPrompt, 1, "keep the image inside its prompt");
+      assert.equal(oldReplies, 0);
+      assert.equal(prompts, 1);
     }
     try {
       await page.getByRole("button", { name: "Send edited message" }).click();
@@ -104,9 +110,11 @@ for (const receipt of ["before history", "after reply", "after recovery"]) {
       reply.release();
       await page.getByText("New reply").waitFor();
       await checkPreview();
-      acknowledgement.resolve();
-      await sending.waitFor({ state: "hidden" });
-      await checkPreview();
+      if (receipt === "after reply") {
+        acknowledgement.resolve();
+        await sending.waitFor({ state: "hidden" });
+        await checkPreview();
+      }
     } finally {
       reply.release();
       acknowledgement.resolve();

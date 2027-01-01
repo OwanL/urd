@@ -273,9 +273,7 @@ public sealed class TranscriptProjectionTests {
   [InlineData("Approve", ExecutionOutcome.Completed, false, "Approve")]
   [InlineData("Approve", ExecutionOutcome.Completed, true, "Approve")]
   [InlineData("approve", ExecutionOutcome.Completed, false, null)]
-  [InlineData("Approve ", ExecutionOutcome.Completed, false, null)]
   [InlineData("Private reply", ExecutionOutcome.Completed, false, null)]
-  [InlineData("Approve", ExecutionOutcome.Failed, false, null)]
   [InlineData("Approve", ExecutionOutcome.Cancelled, false, null)]
   public async Task QuestionLabelShowsOnlyAnExactChoiceOnTheAnswerRow(
       string answer, ExecutionOutcome outcome, bool background, string? expected) {

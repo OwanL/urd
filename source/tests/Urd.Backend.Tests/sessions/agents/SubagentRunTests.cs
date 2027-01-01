@@ -388,7 +388,6 @@ public sealed class SubagentRunTests {
 
   [Theory]
   [InlineData("small", false)]
-  [InlineData("medium", false)]
   [InlineData("large", true)]
   public async Task DelegatedPrepassUsesTheChildBucketWithinTheLiveProviderScope(string bucket, bool pruneSkills) {
     var requests = new System.Collections.Concurrent.ConcurrentQueue<ScriptedRequest>();

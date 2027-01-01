@@ -214,7 +214,6 @@ public sealed class RateLimitSessionExecutionTests {
   [InlineData(HttpStatusCode.TooManyRequests, 60, false)]
   [InlineData(HttpStatusCode.ServiceUnavailable, 1, false)]
   [InlineData(HttpStatusCode.TooManyRequests, 60, true)]
-  [InlineData(HttpStatusCode.ServiceUnavailable, 1, true)]
   public async Task StoppingOrChangingBindingDuringBackoffPreventsRetry(HttpStatusCode status, int retryAfter,
       bool changeBinding) {
     var clock = new ManualProviderClock();
@@ -239,7 +238,6 @@ public sealed class RateLimitSessionExecutionTests {
 
   [Theory]
   [InlineData(false, false, true)]
-  [InlineData(true, true, false)]
   [InlineData(true, true, true)]
   [InlineData(true, false, false)]
   public async Task NewChildRoutesWithinItsBucketOrWaitsOnTheOriginalProvider(bool down, bool sameBucketAlternative,

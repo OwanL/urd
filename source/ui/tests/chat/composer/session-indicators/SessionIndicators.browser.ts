@@ -62,13 +62,37 @@ void test("hover reveals Compact without moving the context count", async (t) =>
   assert.deepEqual(await context.boundingBox(), bounds);
 });
 
-void test("touch shows the Compact action without hiding the context count", async (t) => {
+void test("tapping the context count opens details without compacting", async (t) => {
   const page = await withoutWarning(t, true);
-  const context = page.getByRole("button", {
-    name: "Context window: 1k/128k, Compact",
-    exact: true,
-  });
-  assert.match(await context.innerText(), /^1k\/128k\s+Compact$/);
+  const context = page.getByRole("button", { name: /^Context window: 1k\/128k/ });
+  const details = page.getByRole("dialog", { name: "Context window" });
+  const output = page.locator("output");
+  assert.equal(await context.innerText(), "1k/128k");
   await context.tap();
-  assert.equal(await page.locator("output").innerText(), "Compactions: 1");
+  await details.getByText("Last turn").waitFor();
+  assert.equal(await output.innerText(), "Compactions: 0");
+  await page.keyboard.press("Escape");
+  assert.equal(await details.count(), 0);
+  assert.ok(await context.evaluate((button) => button.matches(":focus")));
+
+  const state = page.getByLabel("Compaction state");
+  for (const [mode, action] of [
+    ["compact", "Compact"],
+    ["queued", "Cancel"],
+    ["check", "Check"],
+  ] as const) {
+    await state.selectOption(mode);
+    const before = await output.innerText();
+    await context.tap();
+    assert.equal(await output.innerText(), before);
+    await details.getByRole("button", { name: action, exact: true }).tap();
+    assert.equal(await details.count(), 0);
+  }
+  assert.equal(await output.innerText(), "Compactions: 3");
+  await state.selectOption("unavailable");
+  await context.tap();
+  await details.getByText("No history to compact").waitFor();
+  assert.equal(await details.getByRole("button").count(), 0);
+  await context.tap();
+  assert.equal(await details.count(), 0);
 });

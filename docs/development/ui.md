@@ -160,7 +160,8 @@ tied to the exact operation.
 
 Fit [session indicators](../../source/ui/src/chat/composer/SessionIndicators.tsx) inline in priority
 order: cost, context, then working time. Skip any that don’t fit. Context reveals **Compact**
-on hover or focus, or shows it beside the count on touch. Use **Cancel** for a queued
+on hover or focus. On touch, tap the count to open its details, then **Compact**. Tapping
+just the count must never start compaction. Use **Cancel** for a queued
 compaction, **Stop** once it starts. Read queued and running states from the snapshot, not
 just the [operation receipt](server.md#manual-compaction). Keep the draft intact. A successful
 compaction adds **History compacted** with an on-demand summary; don't add a marker or retry

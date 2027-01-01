@@ -37,15 +37,24 @@
   }
 }
 
-@media (hover: none) {
-  .session-context-indicator.has-compaction-action {
-    grid-auto-flow: column;
-    gap: 6px;
-  }
+.session-context-indicator[aria-expanded="true"] {
+  background: var(--surface-hover);
+}
 
-  .session-context-indicator.has-compaction-action .session-context-value,
-  .session-context-indicator.has-compaction-action .session-context-action {
-    grid-area: auto;
-    visibility: inherit;
-  }
+.session-context-popover {
+  min-width: min(210px, calc(100vw - 16px));
+}
+
+.session-compaction-action {
+  margin-top: 10px;
+  width: 100%;
+  min-height: 38px;
+  border: 0;
+  border-radius: var(--radius-6);
+  background: var(--surface-hover);
+  font-size: var(--font-size-control);
+}
+
+.session-compaction-action:active:not(:disabled) {
+  background: var(--border-subtle);
 }

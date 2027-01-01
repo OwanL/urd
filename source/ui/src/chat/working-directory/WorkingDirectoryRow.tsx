@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
-import { FolderPicker } from "../../preferences/ProfileToolsLoader.tsx";
+import { FolderPicker } from "../../folder-browser/FolderPicker.tsx";
 import { Icon } from "../../controls/Icon.tsx";
 
 interface WorkingDirectoryRowProps {

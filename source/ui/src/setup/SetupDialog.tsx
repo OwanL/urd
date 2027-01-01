@@ -1,5 +1,13 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "preact/hooks";
 import { FolderPicker } from "../folder-browser/FolderPicker.tsx";
 import { requestJson } from "../http/Requests.ts";
 import { areModelBucketsConfigured } from "../preferences/ModelBucketSelection.ts";
@@ -19,7 +27,6 @@ import {
   signInPending,
 } from "../providers/ProviderConnectionStatus.ts";
 import { useProviderSettings } from "../providers/settings/useProviderSettings.ts";
-import { SetupModal, setupTitles as titles } from "./SetupModal.tsx";
 import { SetupModels } from "./SetupModels.tsx";
 import {
   missingSetupStep,
@@ -30,13 +37,135 @@ import {
 } from "./SetupSteps.ts";
 import { SourceIgnorePicker } from "./SourceIgnorePicker.tsx";
 import "../settings/settings.css";
+import "./setup.css";
+
+export type SetupState = "checking" | "required" | "complete";
 
 const endpoint = new URL("/api/setup", window.location.href);
+const titles = {
+  directory: "Default working directory",
+  provider: "Set up a provider",
+  models: "Assign models",
+  sources: "Sources",
+};
 const missingMessage = {
   directory: "Choose an existing working directory to continue.",
   provider: "No provider with available models.",
   models: "Add a model to each bucket to continue.",
 };
+
+// Fresh profiles configure Urd in a modal over the inert workspace.
+export function SetupDialog({
+  providerClient,
+  state,
+  onStateChange,
+  profileConfigurationRevision = 0,
+}: {
+  providerClient: ProviderClient;
+  state: SetupState;
+  onStateChange(state: SetupState): void;
+  profileConfigurationRevision?: number;
+}) {
+  const [status, setStatus] = useState<SetupStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const readSequence = useRef(0);
+  const previousConfigurationRevision = useRef(profileConfigurationRevision);
+  const read = useCallback(async () => {
+    const sequence = ++readSequence.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const current = await requestJson<SetupStatus>(endpoint, "GET");
+      if (sequence !== readSequence.current) return;
+      setStatus(current);
+      onStateChange(current.required ? "required" : "complete");
+    } catch {
+      if (sequence === readSequence.current) setError("Setup status could not be loaded.");
+    } finally {
+      if (sequence === readSequence.current) setLoading(false);
+    }
+  }, [onStateChange]);
+  useEffect(() => {
+    void read();
+  }, [read]);
+  useEffect(() => {
+    if (previousConfigurationRevision.current === profileConfigurationRevision) return;
+    previousConfigurationRevision.current = profileConfigurationRevision;
+    if (state !== "complete") void read();
+  }, [profileConfigurationRevision, read, state]);
+  if (state === "complete") return null;
+  if (status)
+    return (
+      <Setup
+        providerClient={providerClient}
+        status={status}
+        profileConfigurationRevision={profileConfigurationRevision}
+        onComplete={() => onStateChange("complete")}
+      />
+    );
+  if (!error) return null;
+  return (
+    <SetupModal title="Setup">
+      <div class="setup-content">
+        <p role="alert">{error}</p>
+      </div>
+      <footer class="setup-actions">
+        <button class="setup-primary" type="button" onClick={() => void read()} disabled={loading}>
+          Retry
+        </button>
+      </footer>
+    </SetupModal>
+  );
+}
+
+// Setup cannot be dismissed; it closes by unmounting once the server confirms completion.
+function SetupModal({ title, children }: { title: string; children: ComponentChildren }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const shownTitle = useRef(title);
+  const titleId = useId();
+  useEffect(() => {
+    // Window listeners run after nested popovers handle Escape, then stop the dialog close request.
+    const keepOpen = (event: KeyboardEvent) => {
+      if (event.key === "Escape") event.preventDefault();
+    };
+    window.addEventListener("keydown", keepOpen);
+    return () => window.removeEventListener("keydown", keepOpen);
+  }, []);
+  useLayoutEffect(() => {
+    const opening = !dialog.current?.open;
+    if (opening) dialog.current?.showModal();
+    if (shownTitle.current === title && !(opening && title === titles.provider)) return;
+    shownTitle.current = title;
+    const providerHeading =
+      title === titles.provider
+        ? (dialog.current?.querySelector<HTMLElement>(".provider-settings-panel-heading h3") ??
+          dialog.current?.querySelector<HTMLElement>(".provider-settings"))
+        : null;
+    (providerHeading ?? heading.current)?.focus();
+  });
+  const providerStep = title === titles.provider;
+  return (
+    <dialog
+      ref={dialog}
+      class="setup-dialog"
+      aria-label={providerStep ? title : undefined}
+      aria-labelledby={providerStep ? undefined : titleId}
+      onCancel={(event) => event.preventDefault()}
+      onClose={() => dialog.current?.showModal()}
+    >
+      {!providerStep && (
+        <header class="setup-header">
+          <h2 id={titleId} ref={heading} tabIndex={-1}>
+            {title}
+          </h2>
+        </header>
+      )}
+      {children}
+    </dialog>
+  );
+}
 
 function SetupProgress({ current, total }: { current: number; total: number }) {
   return (
@@ -64,7 +193,7 @@ function SetupProgress({ current, total }: { current: number; total: number }) {
   );
 }
 
-export function SetupDialog({
+function Setup({
   providerClient,
   status,
   profileConfigurationRevision,

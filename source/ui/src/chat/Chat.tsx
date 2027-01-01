@@ -12,7 +12,6 @@ import type { SessionClient } from "../sessions/SessionClient.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import { newUuid } from "../Uuid.ts";
 import { preferenceSaveBlocks } from "../preferences/usePreferences.ts";
-import { useWarmProfileTools } from "../preferences/ProfileToolsLoader.tsx";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
 import type { ProviderHealth } from "../providers/ProviderHealth.ts";
@@ -170,7 +169,6 @@ export function Chat({
   } = useTranscriptPane(sync, sessionId, staging, onTranscriptReady);
   const visible = !transcriptPaused;
   const publication = ready && visible ? live.ready : null;
-  useWarmProfileTools(active && !!publication && !models.loading);
   const confirmed = live.sessionFacts === "confirmed" ? publication : null;
   const heldFacts =
     active && held && live.sessionFacts === "held" && publication?.snapshot?.sessionId === sessionId

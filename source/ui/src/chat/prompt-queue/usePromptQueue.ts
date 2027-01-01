@@ -18,7 +18,7 @@ export function usePromptQueue(
 ) {
   const [list, setList] = useState<PromptQueue | null>(null);
   const [loadError, setLoadError] = useState(false);
-  const [change, setChange] = useState<{ id: string | null; failed: boolean } | null>(null);
+  const [change, setChange] = useState<{ id: string; failed: boolean } | null>(null);
   const changing = useRef(false);
   const reader = useRef<((replace?: boolean) => void) | null>(null);
   const enabled = notice !== null;
@@ -111,23 +111,17 @@ export function usePromptQueue(
     reader.current?.();
   }, [client, sessionId, notice]);
 
-  async function remove(id: string | null) {
+  async function remove(id: string) {
     if (!enabled || changing.current) return;
     changing.current = true;
     setChange({ id, failed: false });
-    const removing = new Set(
-      id === null ? list?.entries.map(({ submission }) => submission.submissionId) : [id],
-    );
     try {
-      if (id === null) await client.clearPromptQueue(sessionId);
-      else await client.removeQueuedPrompt(sessionId, id);
+      await client.removeQueuedPrompt(sessionId, id);
       setList((snapshot) =>
         snapshot?.sessionId === sessionId
           ? {
               ...snapshot,
-              entries: snapshot.entries.filter(
-                ({ submission }) => !removing.has(submission.submissionId),
-              ),
+              entries: snapshot.entries.filter(({ submission }) => submission.submissionId !== id),
             }
           : snapshot,
       );

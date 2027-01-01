@@ -58,7 +58,7 @@ export function PendingInputQueue({
     if (document.activeElement?.matches(":focus-visible")) focusComposer();
   }
 
-  function removeQueued(id: string | null) {
+  function removeQueued(id: string) {
     restoreKeyboardFocus();
     void queue.remove(id);
   }
@@ -101,25 +101,14 @@ export function PendingInputQueue({
   const count = inputs.length + durableInputs.length + previews.length;
   const held = queue.list?.held === true;
   if (!count && !unlistedRemovals.length && !queue.change && !queue.loadError && !held) return null;
+  const showLabel = held || !count || (inputs.length > 0 && !durableInputs.length);
   return (
     <section class="chat-pending-inputs" aria-label="Queued inputs">
-      <div class="chat-pending-inputs-label">
-        {held && <span>Queue held</span>}
-        {!held && !durableInputs.length && (inputs.length > 0 || !count) && (
-          <span>{count ? "Queued" : "Queue update"}</span>
-        )}
-        {durableInputs.length > 0 && (
-          <button
-            type="button"
-            class="chat-pending-input-check"
-            aria-label={inputs.length ? "Clear durable queue" : "Clear queue"}
-            disabled={!ready || queue.change?.failed === false}
-            onClick={() => removeQueued(null)}
-          >
-            Clear queue
-          </button>
-        )}
-      </div>
+      {showLabel && (
+        <div class="chat-pending-inputs-label">
+          {held ? "Queue held" : count ? "Queued" : "Queue update"}
+        </div>
+      )}
       {inputs.map(renderPendingInput)}
       {[...durableInputs, ...previews].map((submission) => {
         const { submissionId } = submission;
@@ -131,9 +120,7 @@ export function PendingInputQueue({
             preview={preview}
             completePreview
             removalStatus={
-              durable &&
-              queue.change?.failed === false &&
-              (queue.change.id === null || queue.change.id === submissionId)
+              durable && queue.change?.failed === false && queue.change.id === submissionId
                 ? "removing"
                 : undefined
             }

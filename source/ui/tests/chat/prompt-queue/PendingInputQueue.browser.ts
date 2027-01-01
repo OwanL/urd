@@ -63,7 +63,8 @@ void test(
 
     await field.fill("Please check the path conditions along the river.\n".repeat(32));
     await field.press("Enter");
-    await queue.getByRole("button", { name: "Clear queue" }).waitFor();
+    const removeFirst = queue.getByRole("button", { name: /Remove queued input: Please/ });
+    await removeFirst.waitFor();
     const expand = queue.getByRole("button", { name: "Expand input preview" });
     const collapse = queue.getByRole("button", { name: "Collapse input preview" });
     // Pause at creation so even a busy test worker sees the intermediate layout.
@@ -146,7 +147,9 @@ void test(
     assert.equal(await preview.last().innerText(), "And the bridges");
     assert.equal(await queue.getByRole("button", { name: /Remove queued input/ }).count(), 1);
     post.resolve();
-    await page.getByRole("button", { name: "Remove queued input: And the bridges" }).waitFor();
+    await queue.getByRole("button", { name: "Remove queued input: And the bridges" }).waitFor();
+    assert.equal(await queue.getByRole("button", { name: /Clear.*queue/ }).count(), 0);
+    assert.equal(await queue.locator(".chat-pending-inputs-label").count(), 0);
     const bubbles = await queue.locator(".chat-pending-input").evaluateAll((items) =>
       items.map((item) => {
         const { top, bottom, width } = item.getBoundingClientRect();
@@ -159,7 +162,7 @@ void test(
       await pending.promise;
       await route.continue();
     });
-    await page.getByRole("button", { name: /Remove queued input: Please/ }).press("Enter");
+    await removeFirst.press("Enter");
     await page.getByText("Removing…").waitFor();
     assert.ok(await field.evaluate((el) => el.matches(":focus")));
     pending.resolve();

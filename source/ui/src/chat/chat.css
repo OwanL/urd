@@ -50,16 +50,10 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
   padding-right: 4px;
   margin-bottom: -3px;
   color: var(--text-secondary);
   font-size: 12px;
-}
-
-.chat-pending-inputs-label button {
-  padding-inline: 7px;
-  text-decoration: none;
 }
 
 .chat-pending-input {
@@ -187,7 +181,6 @@
   color: var(--text-primary);
 }
 
-/* Reserve the controls' space before the server confirms the queued prompt. */
 .chat-pending-inputs-label,
 .chat-pending-input-check {
   min-height: 32px;

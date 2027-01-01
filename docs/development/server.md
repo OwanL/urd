@@ -387,8 +387,11 @@ with the conflict. The host shares arrangement, not [active selection or drafts]
 and advertises optional capabilities. A new stream has no subscriptions. Register open/watched
 session IDs with `POST /api/events/{streamId}` when there are tabs to observe, and send an empty
 set to clear existing subscriptions. Watched and metrics sets are disjoint subsets of open sessions.
-Include the single transcript watch in that update or set it separately with
-`POST /api/events/{streamId}/transcript`. Events are live hints, not durable history. On reconnect,
+With `initialTranscript: true` in `connected`, the first registration can include the selected
+primary's `transcript` watch with membership in `open` alone. A combined child watch still requires
+its root in `watched`. Frames may precede the 204 acknowledgement. Without the capability, or for
+later selections, use `POST /api/events/{streamId}/transcript` after registration.
+Events are live hints, not durable history. On reconnect,
 reread saved session IDs and workspace layout, then re-register watches. A changed event means
 reread the bounded snapshot/transcript APIs; it does not carry a full transcript. Preserve
 standalone `tool-draft` events as well as drafts in frames. Validate the same shape and check

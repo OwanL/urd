@@ -47,7 +47,7 @@ async function runAnchorArrivalCase(
       // cover the whole fling or leave no newer edge to hold on reversal.
       if (scenario === "drag-upgrade") return;
       await page.route(
-        "**/api/events/*/transcript",
+        "**/api/events/*",
         async (route) => {
           // Keep native animation frames in sync with Chromium's wheel delivery.
           await delay(180);

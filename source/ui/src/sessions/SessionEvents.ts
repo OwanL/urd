@@ -6,7 +6,11 @@ import { markTranscript, measureTranscriptTiming } from "./transcript/Transcript
 import { isSessionMetricsValue, type SessionMetricsValue } from "./SessionMetrics.ts";
 import { isBusySessionStatus } from "./SessionStatus.ts";
 import { isTranscriptEvent, isTranscriptFrame } from "./transcript/TranscriptProtocol.ts";
-import type { TranscriptEventName, TranscriptFrame } from "./transcript/TranscriptProtocol.ts";
+import type {
+  TranscriptEventName,
+  TranscriptFrame,
+  TranscriptWatch,
+} from "./transcript/TranscriptProtocol.ts";
 import { isToolDraft, type ToolDraft } from "./ToolDraft.ts";
 
 export type { ToolDraft } from "./ToolDraft.ts";
@@ -20,6 +24,11 @@ interface StreamCapabilities {
 
 export interface SessionEventCallbacks {
   connected(boot: string, streamId: string, capabilities: StreamCapabilities): void;
+  initialTranscript?(
+    streamId: string,
+    open: readonly string[],
+    signal: AbortSignal,
+  ): TranscriptWatch | undefined;
   registered?(streamId: string, open: readonly string[]): void;
   status(
     session: string,
@@ -75,6 +84,7 @@ export class SessionEvents {
   private desiredWatched: string[] = [];
   private desiredMetrics: string[] = [];
   private registration: StreamRegistration | null = null;
+  private initialTranscript = false;
   private updatePending = false;
   private updateWorker: symbol | null = null;
 
@@ -250,6 +260,7 @@ export class SessionEvents {
       this.streamId = event.stream;
       this.boot = event.boot;
       this.registration = null;
+      this.initialTranscript = event.initialTranscript === true;
       // New streams start empty. A redundant POST would hold up the first real subscription.
       this.updatePending = this.desiredOpen.length > 0;
       const capabilities = {
@@ -425,6 +436,7 @@ export class SessionEvents {
         const metrics = [...this.desiredMetrics];
         const controller = new AbortController();
         this.updateController = controller;
+        const initial = this.initialTranscript && this.registration === null;
         this.registration = {
           watched: new Set(watched),
           metrics: new Set(metrics),
@@ -434,14 +446,19 @@ export class SessionEvents {
           handshakeTimeout,
         );
 
+        let accepted: boolean;
         try {
-          await postSessionEventRegistration(
+          const transcript = initial
+            ? this.callbacks.initialTranscript?.(streamId, open, controller.signal)
+            : undefined;
+          accepted = await postSessionEventRegistration(
             this.origin,
             streamId,
             open,
             watched,
             controller.signal,
             metrics,
+            transcript,
           );
         } catch (error) {
           if (this.isCurrent(generation) && this.updateController === controller) {
@@ -455,6 +472,12 @@ export class SessionEvents {
         }
 
         if (!this.isCurrent(generation) || this.streamId !== streamId) return;
+        if (!accepted) {
+          // Plain registration reports unavailable tabs, including a vanished selection.
+          controller.abort();
+          this.updatePending = true;
+          continue;
+        }
         this.call(() => this.callbacks.registered?.(streamId, open));
       }
     } finally {

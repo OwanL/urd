@@ -237,8 +237,40 @@ void test(
     assert.equal(await transcript.locator('.run-activity:not([aria-hidden="true"])').count(), 0);
     await transcript.locator(".run-activity").waitFor({ state: "detached" });
 
-    await page.reload();
+    // Let real SSE frames beat the registration acknowledgement on reload.
+    const acknowledge = deferred<void>();
+    const registration = "**/api/events/*";
+    let standalone = 0;
+    page.on("request", (request) => {
+      if (request.url().endsWith("/transcript")) standalone++;
+    });
+    await page.route(
+      registration,
+      async (route) => {
+        const response = await route.fetch();
+        await acknowledge.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const registering = page.waitForRequest(registration);
+    try {
+      await page.reload();
+      const initial = (await registering).postDataJSON() as {
+        watched: string[];
+        transcript?: TranscriptWatch;
+      };
+      assert.equal(initial.transcript?.session, sessionId);
+      assert.deepEqual(initial.watched, []);
+      await page.waitForFunction(
+        () => performance.getEntriesByName("urd:transcript:frame-parsed").length > 0,
+      );
+      assert.equal(await transcript.getByText(prompt, { exact: true }).count(), 0);
+    } finally {
+      acknowledge.resolve();
+    }
     await transcript.getByText(prompt, { exact: true }).waitFor();
+    assert.equal(standalone, 0);
     const safe = transcript.getByRole("link", { name: "Safe destination" });
     assert.equal(await safe.getAttribute("href"), "https://example.com/private");
     assert.equal(await transcript.getByRole("link", { name: "Unsafe destination" }).count(), 0);

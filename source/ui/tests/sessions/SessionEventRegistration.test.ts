@@ -1,6 +1,40 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { sessionEventStream, waitFor, deferred } from "./SessionEventFixtures.ts";
+import { TranscriptSync } from "../../src/sessions/transcript/TranscriptSync.ts";
+
+void test("a refused initial watch retries membership once without the transcript", async (t) => {
+  const session = "missing";
+  const registrations: object[] = [];
+  const commands: number[] = [];
+  const sync = new TranscriptSync(
+    async (_, watch) => {
+      commands.push(watch.command);
+    },
+    () => ({ width: 800, height: 600 }),
+  );
+  sync.select({ session, stream: null });
+  t.after(() => sync.select({ session: null, stream: null }));
+  const { events } = sessionEventStream(
+    t,
+    {
+      initialTranscript: (stream, open, signal) => sync.prepareInitialWatch(stream, open, signal),
+      registered: (stream) => sync.select({ session, stream }),
+    },
+    async (registration) => {
+      registrations.push(registration);
+      return registrations.length === 1 ? 403 : 204;
+    },
+    { initialTranscript: true },
+  );
+  events.update([session, "other"], [], ["other"]);
+  events.start();
+  await waitFor(() => commands.length > 0);
+  assert.deepEqual(commands, [2], "the refused command number is consumed");
+  assert.equal(registrations.length, 2);
+  assert.ok("transcript" in registrations[0]!);
+  assert.deepEqual(registrations[1], { open: [session, "other"], watched: [], metrics: ["other"] });
+});
 
 void test("serialises registration posts and coalesces updates to the latest watch", async (t) => {
   const connected = deferred<void>();

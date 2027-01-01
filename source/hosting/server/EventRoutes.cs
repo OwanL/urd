@@ -36,7 +36,7 @@ internal static class EventRoutes {
       http.Response.Headers["X-Content-Type-Options"] = "nosniff";
       JsonSerializerOptions json = http.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
       await WriteEventAsync(http, "connected", new {
-        stream = page.Id, boot = page.Boot, rowSplices = true, providerHealthHints = true
+        stream = page.Id, boot = page.Boot, rowSplices = true, providerHealthHints = true, initialTranscript = true
       }, json);
 
       while (!http.RequestAborted.IsCancellationRequested) {
@@ -77,7 +77,9 @@ internal static class EventRoutes {
       return Results.NotFound();
 
     if (update.Transcript is { } watch && (!watch.IsValid()
-        || (!watch.ClearsWatch && !update.Watched.Contains(watch.Root ?? watch.Session))))
+        || (!watch.ClearsWatch && (watch.Root is Guid root
+            ? !update.Watched.Contains(root)
+            : !update.Open.Contains(watch.Session)))))
       return Results.BadRequest();
     return Results.StatusCode(await page.UpdateAsync(sessions, update.Open, update.Watched, http.RequestAborted,
         metrics, update.Transcript));

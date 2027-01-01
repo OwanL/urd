@@ -87,10 +87,12 @@ public sealed class TranscriptSyncRoutesTests {
     Guid firstEpoch = firstSnapshot.GetProperty("epoch").GetGuid();
 
     Guid secondWatch = Guid.NewGuid();
+    var transcript = new { version = 4, command = 1, requestId = secondWatch, session, target = new { kind = "tail" } };
+    using var missingOpen = await RequestAsync(server.Client, HttpMethod.Post, $"/api/events/{second.Stream}",
+        JsonContent.Create(new { open = Array.Empty<Guid>(), watched = Array.Empty<Guid>(), transcript }));
+    Assert.Equal(HttpStatusCode.BadRequest, missingOpen.StatusCode);
     using var secondOpen = await RequestAsync(server.Client, HttpMethod.Post, $"/api/events/{second.Stream}",
-        JsonContent.Create(new { open = new[] { session }, watched = new[] { session }, transcript = new {
-          version = 4, command = 1, requestId = secondWatch, session, target = new { kind = "tail" }
-        } }));
+        JsonContent.Create(new { open = new[] { session }, watched = Array.Empty<Guid>(), transcript }));
     Assert.Equal(HttpStatusCode.NoContent, secondOpen.StatusCode);
     JsonElement secondSnapshot = Assert.Single(await second.BatchAsync("transcriptSnapshot", secondWatch));
     Guid secondEpoch = secondSnapshot.GetProperty("epoch").GetGuid();
@@ -210,6 +212,7 @@ public sealed class TranscriptSyncRoutesTests {
       try {
         var connected = await page.EventAsync();
         Assert.Equal("connected", connected.Name);
+        Assert.True(connected.Data.GetProperty("initialTranscript").GetBoolean());
         page.Stream = connected.Data.GetProperty("stream").GetGuid();
         return page;
       } catch {

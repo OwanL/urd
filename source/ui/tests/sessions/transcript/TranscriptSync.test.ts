@@ -303,6 +303,77 @@ void test("detached scrolling saves exact reading points without publishing chat
   }
 });
 
+void test("an initial watch restores the saved anchor and holds early frames until registration", (t) => {
+  const { sync, posted, saved, frame, apply } = fixture();
+  const session = "chat";
+  const stream = "stream";
+  const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
+  saved.set(session, { target: anchor, viewportOffset: 12, followsLatest: false });
+  sync.select({ session, stream: null });
+  t.after(() => sync.select({ session: null, stream: null }));
+  sync.enableRowSplices(stream);
+  const initial = sync.prepareInitialWatch(stream, [session], t.signal);
+  assert.ok(initial);
+  assert.equal(initial.rowSplices, true);
+  assert.deepEqual(initial.target, anchor);
+  sync.select({ session, stream, registered: false });
+  sync.receive("transcriptSnapshot", { ...board(frame(1, initial), body(1)), anchor }, 100);
+  const delta = { ...frame(2, initial), window: null, partCount: 2 };
+  sync.receive("transcriptDelta", { ...delta, partIndex: 0 }, 100);
+  assert.equal(sync.read(session).staging, null);
+  assert.equal(sync.read(session).sessionFacts, "unconfirmed");
+  sync.select({ session, stream });
+  sync.receive("transcriptDelta", { ...delta, partIndex: 1 }, 100);
+  apply(session);
+  assert.equal(sync.read(session).ready?.cursor.sequence, 2);
+  assert.equal(sync.read(session).position.viewportOffset, 12);
+  assert.deepEqual(posted, []);
+});
+
+void test("an early missing-anchor reset waits for registration before repairing the target", (t) => {
+  const { sync, saved, frame, watch, posted } = fixture();
+  const session = "chat";
+  const stream = "stream";
+  const target = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
+  saved.set(session, { target, viewportOffset: 12, followsLatest: false });
+  sync.select({ session, stream, registered: false });
+  t.after(() => sync.select({ session: null, stream: null }));
+  const initial = sync.prepareInitialWatch(stream, [session], t.signal);
+  assert.ok(initial);
+  sync.receive("transcriptReset", { ...frame(1, initial), reason: "targetUnavailable" }, 100);
+  assert.deepEqual(posted, []);
+  sync.select({ session, stream });
+  assert.equal(posted.length, 1);
+  assert.deepEqual(watch().target, { kind: "fraction", fraction: 1 });
+  assert.equal(sync.read(session).position.followsLatest, false);
+});
+
+for (const change of ["switch back", "pause", "seek", "reset", "reconnect"] as const) {
+  void test(`an initial watch cannot replace a newer selection or target: ${change}`, (t) => {
+    const { sync, watch, frame } = fixture();
+    const session = "chat";
+    const stream = "stream";
+    const pending = { session, stream, registered: false };
+    sync.select(pending);
+    t.after(() => sync.select({ session: null, stream: null }));
+    const initial = sync.prepareInitialWatch(stream, [session], t.signal);
+    assert.ok(initial);
+    sync.receive("transcriptSnapshot", frame(1, initial), 100);
+    if (change === "switch back") {
+      sync.select({ ...pending, session: "other" });
+      sync.select(pending);
+    } else if (change === "pause") sync.select({ ...pending, paused: true });
+    else if (change === "seek") sync.seek(session, { kind: "fraction", fraction: 0 });
+    else if (change === "reset")
+      sync.receive("transcriptReset", { ...frame(2, initial), reason: "historyChanged" }, 100);
+    sync.select({ session, stream: change === "reconnect" ? "new" : stream });
+    assert.ok(watch().command > initial.command);
+    assert.equal(watch().target.kind, change === "seek" ? "fraction" : "tail");
+    sync.receive("transcriptSnapshot", frame(1, initial), 100);
+    assert.equal(sync.read(session).staging, null);
+  });
+}
+
 void test("Transcript watches supersede held posts and clear with increasing commands", async () => {
   let rejectFirst!: (error: Error) => void;
   const held = new Promise<void>((_resolve, reject) => {

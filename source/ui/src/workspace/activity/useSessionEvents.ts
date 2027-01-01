@@ -26,7 +26,7 @@ export function useSessionEvents(
   active: string | null,
   refreshSnoozed: () => void,
   playAttention: (kind: AttentionKind) => void,
-  transcript?: Pick<TranscriptSync, "receive" | "enableRowSplices">,
+  transcript?: Pick<TranscriptSync, "receive" | "enableRowSplices" | "prepareInitialWatch">,
   tabs?: Pick<WorkspaceTabSync, "refresh" | "returnTab">,
   membership?: { refresh(): void; pause(): void },
   metricsCandidates: readonly string[] = noMetricsCandidates,
@@ -95,6 +95,9 @@ export function useSessionEvents(
         if (capabilities.rowSplices) transcript?.enableRowSplices(nextStreamId);
         setHealthRevision(capabilities.providerHealthHints ? 0 : null);
         reconnectView();
+      },
+      initialTranscript(stream, open, signal) {
+        if (visible) return transcript?.prepareInitialWatch(stream, open, signal);
       },
       registered(stream, open) {
         if (visible) setRegistered({ stream, open: new Set(open) });

@@ -23,7 +23,8 @@ export { deferred } from "../support/Deferred.ts";
 export function sessionEventStream(
   t: TestContext,
   callbacks: Partial<SessionEventCallbacks>,
-  register?: (registration: { open: string[]; watched: string[] }) => Promise<void>,
+  register?: (registration: { open: string[]; watched: string[] }) => Promise<void | number>,
+  capabilities: { initialTranscript?: boolean } = {},
 ) {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   const body = new ReadableStream<Uint8Array>({
@@ -34,7 +35,7 @@ export function sessionEventStream(
   function emit(event: string, data: object) {
     controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
   }
-  emit("connected", { stream: "a", boot: "b" });
+  emit("connected", { stream: "a", boot: "b", ...capabilities });
   let connections = 0;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, options?: RequestInit) => {
     assert.ok(input instanceof URL);
@@ -43,8 +44,8 @@ export function sessionEventStream(
       return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
     }
     assert.equal(input.pathname, "/api/events/a");
-    await register?.(JSON.parse(String(options?.body)));
-    return new Response(null, { status: 204 });
+    const status = await register?.(JSON.parse(String(options?.body)));
+    return new Response(null, { status: status ?? 204 });
   });
   const events = new SessionEvents(new URL("https://server.example"), {
     connected() {},

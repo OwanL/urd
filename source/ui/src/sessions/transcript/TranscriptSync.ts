@@ -125,6 +125,13 @@ type Register = (
   signal: AbortSignal,
 ) => Promise<void>;
 
+interface WatchOptions {
+  readonly explicit?: boolean;
+  readonly repairs?: number;
+  readonly retry?: boolean;
+  readonly coverage?: CoveragePlan | undefined;
+}
+
 interface Watch {
   readonly started: number;
   readonly request: TranscriptWatch;
@@ -135,6 +142,7 @@ interface Watch {
   rejectedLayout: boolean;
   receivedFrame: boolean;
   received: TranscriptPublication | null;
+  replacement?: { target: TranscriptTarget; options: WatchOptions };
   watermark: string | null;
   repairs: number;
   timer: ReturnType<typeof setTimeout> | undefined;
@@ -186,6 +194,37 @@ export class TranscriptSync {
   // Older v4 hosts reject unknown watch properties. Support belongs to one connection.
   enableRowSplices(stream: string): void {
     this.rowSpliceStream = stream;
+  }
+
+  prepareInitialWatch(
+    stream: string,
+    open: readonly string[],
+    signal: AbortSignal,
+  ): TranscriptWatch | undefined {
+    const session = this.session;
+    if (
+      !session ||
+      this.root ||
+      !open.includes(session) ||
+      this.registered ||
+      this.watch ||
+      this.deferred ||
+      (this.stream && this.stream !== stream)
+    )
+      return;
+    // The stream handshake can precede the next layout effect. Match frames immediately,
+    // but don't offer a board or enable commands until select sees the registration ack.
+    this.stream = stream;
+    const watch = this.startWatch(session, stream, this.readingTarget(session), {});
+    signal.addEventListener(
+      "abort",
+      () => {
+        if (this.watch === watch) this.stopWatch();
+      },
+      { once: true },
+    );
+    markWatchSent(watch.request);
+    return watch.request;
   }
 
   get extendedReadAhead(): boolean {
@@ -241,21 +280,24 @@ export class TranscriptSync {
     this.displayed = displayed;
     this.displayedRoot = displayedRoot;
     const switching = this.session !== session;
-    if (
-      switching ||
-      this.root !== root ||
-      priorStream !== stream ||
-      this.registered !== registered
-    ) {
+    const changed = switching || this.root !== root || priorStream !== stream;
+    const initial = this.watch;
+    if (!changed && !this.registered && registered && initial && !this.deferred) {
+      this.registered = true;
+      if (initial.replacement) this.open(initial.replacement.target, initial.replacement.options);
+      else if (initial.received)
+        this.offer(initial, this.read(initial.request.session), initial.received);
+    } else if (changed || this.registered !== registered) {
       if (switching && session) markTranscript("open");
       this.deferred = switching ? null : this.pendingExplicitTarget();
       // Destination registration can lag; the displayed composer still owns its commands.
       const handoff =
         switching && session !== null && displayed === this.session && connectionContinues;
+      const hadWatch = this.registered || this.watch !== null;
       this.stopWatch(handoff ? "held" : "unconfirmed");
       this.flushPosition();
       // Disconnect disposes the page; hiding it drops all subscriptions in one update.
-      if (priorStream && connectionContinues && this.registered && !registered)
+      if (priorStream && connectionContinues && hadWatch && !registered)
         this.post(priorStream, { version: 4, command: ++this.command });
       this.session = session;
       this.root = root;
@@ -532,6 +574,7 @@ export class TranscriptSync {
     const watch = this.watch;
     if (
       !watch ||
+      watch.replacement ||
       frame.requestId !== watch.request.requestId ||
       frame.session !== watch.request.session
     )
@@ -731,13 +774,14 @@ export class TranscriptSync {
     // A complete batch supersedes earlier formatting notices. Layout alone never does.
     const active = this.read(frame.session);
     const updated = active.projection ? { ...active, projection: null } : active;
-    if (active.staging) {
+    if (!this.registered || active.staging) {
       if (active.projection) this.publish(frame.session, updated);
-    } else if (nextWindow === active.ready?.window) {
-      this.confirm(watch, updated, watch.received);
-    } else {
-      this.stage(watch, updated, watch.received);
-    }
+    } else this.offer(watch, updated, watch.received);
+  }
+
+  private offer(watch: Watch, view: TranscriptChatView, publication: TranscriptPublication): void {
+    if (publication.window === view.ready?.window) this.confirm(watch, view, publication);
+    else this.stage(watch, view, publication);
   }
 
   private stage(watch: Watch, view: TranscriptChatView, staging: TranscriptPublication): void {
@@ -901,22 +945,27 @@ export class TranscriptSync {
     return followsLatest ? latest : (target ?? latest);
   }
 
-  private open(
-    target: TranscriptTarget,
-    {
-      explicit = false,
-      repairs = 0,
-      retry = false,
-      coverage,
-    }: {
-      explicit?: boolean;
-      repairs?: number;
-      retry?: boolean;
-      coverage?: CoveragePlan | undefined;
-    } = {},
-  ): void {
+  private open(target: TranscriptTarget, options: WatchOptions = {}): void {
     const { session, stream } = this;
-    if (!session || !stream || !this.registered) return;
+    if (!session || !stream) return;
+    if (!this.registered) {
+      // An early reset can require a different target or a body-only retry after the ack.
+      if (this.watch) {
+        this.release(this.watch);
+        this.watch.replacement = { target, options };
+      }
+      return;
+    }
+    const watch = this.startWatch(session, stream, target, options);
+    this.post(stream, watch.request, watch);
+  }
+
+  private startWatch(
+    session: string,
+    stream: string,
+    target: TranscriptTarget,
+    { explicit = false, repairs = 0, retry = false, coverage }: WatchOptions,
+  ): Watch {
     this.stopWatch();
     const view = this.read(session);
     const size = this.measure();
@@ -996,7 +1045,7 @@ export class TranscriptSync {
       error: null,
       projection: null,
     });
-    this.post(stream, request, watch);
+    return watch;
   }
 
   private release(watch: Watch): void {
@@ -1076,13 +1125,17 @@ function sameRetainedLayout(before: TranscriptWindow, next: TranscriptWindow): b
   );
 }
 
+function markWatchSent(watch: TranscriptWatch): void {
+  if (measureTranscriptTiming)
+    markTranscript("watch-sent", { requestId: watch.requestId, target: watch.target.kind });
+}
+
 export function createTranscriptSync(origin: URL): TranscriptSync {
   return new TranscriptSync(async (stream, watch, signal) => {
     // Let synchronous selection and navigation settle before sending the surviving command.
     await Promise.resolve();
     signal.throwIfAborted();
-    if (measureTranscriptTiming && "target" in watch)
-      markTranscript("watch-sent", { requestId: watch.requestId, target: watch.target.kind });
+    if ("target" in watch) markWatchSent(watch);
     await requestEmpty(
       new URL(`/api/events/${encodeURIComponent(stream)}/transcript`, origin),
       "POST",

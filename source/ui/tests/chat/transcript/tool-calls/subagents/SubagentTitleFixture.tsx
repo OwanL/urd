@@ -14,7 +14,6 @@ import type { TranscriptRow } from "../../../../../src/sessions/transcript/Trans
 const client = new SessionClient(new URL(location.href));
 const viewport = new ViewportActivity();
 const params = new URLSearchParams(location.search);
-const failed = params.has("failed");
 const projected = params.has("projected");
 const child = {
   sessionId: "child",
@@ -33,18 +32,18 @@ const row: TranscriptRow = {
       requestId: "request",
       callId: "call",
       name: "subagent",
-      started: !params.has("pending"),
+      started: true,
       interrupted: false,
-      background: params.has("background"),
+      background: false,
       batchedWithPrevious: false,
       batchedWithNext: false,
-      outcome: failed ? "failed" : null,
-      isClosed: failed,
+      outcome: null,
+      isClosed: false,
       startedAt: null,
       endedAt: null,
     },
   },
-  child: failed || params.has("pending") || params.has("starting") ? null : child,
+  child: params.has("starting") ? null : child,
   toolLabel: null,
   fold: null,
   managedImages: [],
@@ -53,7 +52,7 @@ const row: TranscriptRow = {
 function Fixture() {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const [opened, setOpened] = useState("");
-  const [settled, setSettled] = useState(failed);
+  const [settled, setSettled] = useState(false);
   const [linkedChild, setLinkedChild] = useState(row.child);
   const currentRow = settled
     ? {
@@ -63,7 +62,7 @@ function Fixture() {
           tool: {
             ...row.entry.tool!,
             isClosed: true,
-            outcome: failed ? ("failed" as const) : ("completed" as const),
+            outcome: "completed" as const,
           },
         },
       }

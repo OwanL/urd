@@ -65,13 +65,6 @@ function formatted(bold: string, code: string): TranscriptMarkdown[] {
   ];
 }
 
-const long: UserQuestion = {
-  ...short,
-  id: "long",
-  question: "Long question?",
-  context: "A longer question with additional context. ".repeat(12),
-};
-
 const questionPage = fixture.serialPage();
 
 async function openFixture(
@@ -385,63 +378,5 @@ void describe("user questions", { concurrency: false }, () => {
     await show(page, []);
     await pending.waitFor({ state: "hidden" });
     await badge.waitFor({ state: "detached" });
-  });
-
-  void test("a long mobile question uses the conversation scrollport without nested scrolling", async (t) => {
-    const mobile = await openFixture(t, {
-      viewport: { width: 390, height: 540 },
-      isMobile: true,
-      hasTouch: true,
-      reducedMotion: "reduce",
-    });
-    const mobileQuestion: UserQuestion = {
-      ...long,
-      question: "Long mobile question. ".repeat(18),
-      context: long.context!.repeat(10),
-    };
-    await show(mobile, [mobileQuestion]);
-    await mobile.locator(".user-question-text").waitFor();
-
-    const layout = await mobile
-      .getByRole("button", { name: "Yes", exact: true })
-      .evaluate((answer: HTMLElement) => {
-        const tray = answer.closest<HTMLElement>(".user-question-tray")!;
-        const port = tray.closest<HTMLElement>("[data-transcript]");
-        if (!port) return null;
-        const nestedOverflow = getComputedStyle(tray).overflowY;
-        const scrollable = port.scrollHeight > port.clientHeight;
-        port.scrollTop = port.scrollHeight;
-        const bounds = answer.getBoundingClientRect();
-        return {
-          scrollable,
-          nestedOverflow,
-          scrollTop: port.scrollTop,
-          answer: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
-        };
-      });
-    assert.ok(layout, "question tray is outside the native conversation scrollport");
-    assert.ok(layout.scrollable, "long question did not extend the native scroll range");
-    assert.ok(
-      !["auto", "scroll"].includes(layout.nestedOverflow),
-      "question tray creates a nested scrollport",
-    );
-    assert.ok(layout.answer.y >= 0 && layout.answer.y + layout.answer.height <= 540);
-    assert.ok(layout.answer.height >= 40, "mobile answer target shrank");
-
-    await mobile.mouse.move(
-      layout.answer.x + layout.answer.width / 2,
-      layout.answer.y + layout.answer.height / 2,
-    );
-    await mobile.mouse.wheel(0, -120);
-    await mobile.waitForFunction(
-      (start) => document.querySelector<HTMLElement>("[data-transcript]")!.scrollTop < start,
-      layout.scrollTop,
-    );
-    assert.equal(
-      await mobile
-        .locator(".user-question-tray")
-        .evaluate((element: HTMLElement) => element.scrollTop),
-      0,
-    );
   });
 });

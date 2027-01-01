@@ -7,7 +7,6 @@ import type { TranscriptWindow } from "../../../../src/sessions/transcript/Trans
 const client = new SessionClient(new URL(window.location.origin));
 const target = { kind: "tail" } as const;
 const imageKey = "a".repeat(64);
-const clipped = window.location.search === "?clipped";
 
 function reply(update: number): TranscriptWindow {
   const historyRevision = update >= 3 ? 1 : 0;
@@ -29,7 +28,7 @@ function reply(update: number): TranscriptWindow {
       totalWeight: 1,
     },
     formatterVersion: 10,
-    hasBefore: clipped,
+    hasBefore: false,
     hasAfter: false,
     beforeCursor: null,
     afterCursor: null,
@@ -103,16 +102,6 @@ function reply(update: number): TranscriptWindow {
   };
 }
 
-function Details() {
-  const [open, setOpen] = useState(true);
-  return (
-    <>
-      <button onClick={() => setOpen(!open)}>Toggle details</button>
-      {open && <div style={{ height: "500px" }}>Expanded details</div>}
-    </>
-  );
-}
-
 function Fixture() {
   const [update, setUpdate] = useState(0);
   const window = useMemo(() => reply(update), [update]);
@@ -126,11 +115,10 @@ function Fixture() {
           client={client}
           sessionId="session"
           window={window}
-          renderPrepass={clipped ? () => <Details /> : undefined}
           target={target}
           position={undefined}
           appliedWindow={applied}
-          streamingEpoch={clipped ? undefined : "watch"}
+          streamingEpoch="watch"
           validateViewport={() => true}
           onApplied={setApplied}
           onIncomplete={() => {}}

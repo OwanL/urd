@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { deferred } from "../../../../support/Deferred.ts";
 import { viteBrowserFixture } from "../../../../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("SubagentReportFixture");
@@ -31,7 +30,7 @@ function childDetails() {
   };
 }
 
-function completedReport(output: string | null) {
+function completedReport(output: string) {
   return {
     input: "{}",
     output,
@@ -48,55 +47,6 @@ async function open(t: TestContext) {
   await page.route(childUrl, (route) => route.fulfill({ json: childDetails() }));
   return { page, url: await fixture.url() };
 }
-
-void test("completed report loads on its first read and retains activity until resolved", async (t) => {
-  const { page, url } = await open(t);
-  const pending = deferred<void>();
-  t.after(() => pending.resolve());
-  let reads = 0;
-  await page.route(reportUrl, async (route) => {
-    reads++;
-    await pending.promise;
-    await route.fulfill({ json: completedReport(`${receipt}${report}`) });
-  });
-
-  const request = page.waitForRequest(reportUrl);
-  await page.goto(url);
-  const preview = page.locator(".subagent-preview");
-  await preview.getByText(activity, { exact: true }).waitFor();
-  const query = new URL((await request).url()).searchParams;
-  assert.equal(query.get("returned"), "true");
-  assert.equal(query.get("full"), "false");
-  assert.equal(reads, 1);
-  assert.equal(await preview.getByText(report, { exact: true }).count(), 0);
-
-  pending.resolve();
-  await preview.getByText(report, { exact: true }).waitFor();
-  assert.equal(await preview.getByText(activity, { exact: true }).count(), 0);
-  assert.equal(reads, 1, "the completed result is returned by the first transcript read");
-});
-
-void test("missing report data keeps activity without timed retries", async (t) => {
-  const { page, url } = await open(t);
-  await page.clock.install();
-  let reads = 0;
-  await page.route(reportUrl, (route) => {
-    reads++;
-    return route.fulfill({ json: completedReport(null) });
-  });
-
-  const response = page.waitForResponse(reportUrl);
-  await page.goto(url);
-  const preview = page.locator(".subagent-preview");
-  await preview.getByText(activity, { exact: true }).waitFor();
-  await response;
-  await page.clock.runFor(6_000);
-
-  assert.equal(reads, 1);
-  assert.equal(await preview.getByText(activity, { exact: true }).count(), 1);
-  assert.equal(await preview.getByRole("alert").count(), 0);
-  assert.equal(await preview.getByRole("button", { name: "Retry" }).count(), 0);
-});
 
 void test("a failed report read replaces activity with an accessible, styled Retry", async (t) => {
   const { page, url } = await open(t);

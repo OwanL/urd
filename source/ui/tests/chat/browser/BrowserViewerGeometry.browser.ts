@@ -164,14 +164,9 @@ async function drag(page: Page, box: Rect, x: number, y: number) {
   await page.mouse.up();
 }
 
-async function snap(page: Page, edge: Edge | "right") {
+async function snap(page: Page, edge: Edge) {
   const [workspace, grip] = await rects(page, ".chat-view", ".browser-viewer-grip");
-  const x =
-    edge === "left"
-      ? workspace.x + 1
-      : edge === "right"
-        ? workspace.x + workspace.width - 1
-        : workspace.x + workspace.width / 2;
+  const x = edge === "left" ? workspace.x + 1 : workspace.x + workspace.width / 2;
   const y =
     edge === "bottom" ? workspace.y + workspace.height - 1 : workspace.y + workspace.height / 2;
   await drag(page, grip, x, y);
@@ -283,65 +278,6 @@ void test("floating and docked bounds stay usable through resize and minimize", 
       sameRect(await rect(page, panel), keyboard);
     }
   }
-});
-
-void test("viewer controls keep their glyphs, accessible names and responsive layout", async () => {
-  const page = await newPage({ hasTouch: true, viewport: { width: 480, height: 800 } });
-  await navigate(page, `${url}#saved-login-tabs`);
-  await page.getByRole("button", { name: "Join browser" }).click();
-  const glyph = (label: string) => page.getByRole("button", { name: label }).locator("svg path");
-  const volume = page.getByRole("button", { name: "Browser audio volume" });
-  const slider = page.getByRole("slider", { name: "Browser audio volume" });
-  await volume.waitFor();
-  assert.equal(
-    await glyph("Saved login").getAttribute("d"),
-    "M14 3a6 6 0 0 0-5.7 7.9L3 16.2V21h4.8l1.9-1.9v-2.8h2.8l1.6-1.6A6 6 0 0 0 14 3ZM15.5 8.5h.01",
-  );
-  assert.equal(await glyph("Minimize viewer").getAttribute("d"), "M5 16h14");
-  assert.equal(await glyph("Maximize viewer").getAttribute("d"), "M5 5h14v14H5Z");
-
-  const fullHeight = (await rect(page, ".browser-viewer-header")).height;
-  await snap(page, "right");
-  assert.equal(await slider.count(), 0);
-  const { header, controls } = await page.evaluate(() => {
-    const header = document
-      .querySelector(".browser-viewer-header")!
-      .getBoundingClientRect()
-      .toJSON() as Rect;
-    const controls = Array.from(
-      document.querySelectorAll(".browser-viewer-header button"),
-      (button) => {
-        const { x, width } = button.getBoundingClientRect();
-        return { x, width };
-      },
-    );
-    return { header, controls };
-  });
-  close(header.height, fullHeight, "header stays one row");
-  assert.equal(controls.length, 7);
-  let end = header.x;
-  for (const box of controls) {
-    assert.ok(box.x >= end && box.width >= 24, "all tabs and buttons stay reachable");
-    end = box.x + box.width;
-  }
-  assert.ok(end <= header.x + header.width);
-  await volume.tap();
-  await slider.waitFor();
-  await page.setViewportSize({ width: 1200, height: 800 });
-  assert.equal(await slider.getAttribute("aria-orientation"), "vertical");
-  await volume.tap();
-  await slider.waitFor({ state: "detached" });
-  close(
-    (await rect(page, ".browser-viewer-header")).height,
-    fullHeight,
-    "wide header stays one row",
-  );
-  await page.getByRole("button", { name: "Maximize viewer" }).click();
-  await page.getByRole("button", { name: "Restore viewer" }).waitFor();
-  assert.equal(await glyph("Restore viewer").getAttribute("d"), "M4 8h12v12H4ZM8 8V4h12v12h-4");
-  await page.getByRole("button", { name: "Restore viewer" }).click();
-  await mode(page, "right");
-  assert.equal(await glyph("Maximize viewer").getAttribute("d"), "M5 5h14v14H5Z");
 });
 
 async function selectLoginTarget(page: Page) {

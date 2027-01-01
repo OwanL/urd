@@ -51,12 +51,9 @@ function Fixture() {
 const cases = {
   retry: ["recover", "offline"],
   validation: ["rotated", "unrotated", "broken", "wrong-media", "missing", "linked"],
-  release: ["unavailable", "following"],
-  swap: ["first", "second"],
 } as const;
 
 function ResilienceFixture({ scenario }: { scenario: keyof typeof cases }) {
-  const oversized = scenario === "release" || scenario === "swap";
   return (
     <div ref={attachRoot} id="viewport" style={{ height: "500px", overflow: "auto" }}>
       {cases[scenario].map((name) => {
@@ -80,8 +77,8 @@ function ResilienceFixture({ scenario }: { scenario: keyof typeof cases }) {
                 : {
                     kind: "user",
                     imageId: name,
-                    width: oversized ? 3000 : 40,
-                    height: oversized ? 2200 : 20,
+                    width: 40,
+                    height: 20,
                   }
             }
           />

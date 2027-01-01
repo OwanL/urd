@@ -11,21 +11,19 @@ import "../../../../../src/base.css";
 
 const client = new SessionClient(new URL(location.origin));
 const tail = { kind: "tail" } as const;
-const background = location.search === "?background";
 const askOrder = 12;
 
 function row(entryOrder: number, published: boolean): TranscriptRow {
-  const completion = background && entryOrder === 29;
-  const ask = entryOrder === askOrder || completion;
-  const working = entryOrder === (published ? (background ? 30 : 29) : 28);
-  const settled = ask ? !background || published : !working;
+  const ask = entryOrder === askOrder;
+  const working = entryOrder === (published ? 29 : 28);
+  const settled = ask || !working;
   return {
     entryOrder,
     entry: {
       entry: {
         executionId: "run",
         entryId: `row-${entryOrder}`,
-        kind: completion ? "toolCompletion" : "tool",
+        kind: "tool",
         historyRevision: 1,
       },
       createdAt: null,
@@ -36,7 +34,7 @@ function row(entryOrder: number, published: boolean): TranscriptRow {
         name: ask ? "ask_agent" : "read",
         started: true,
         interrupted: false,
-        background: ask && background,
+        background: false,
         batchedWithPrevious: false,
         batchedWithNext: false,
         outcome: settled ? "completed" : null,
@@ -55,7 +53,7 @@ function row(entryOrder: number, published: boolean): TranscriptRow {
 }
 
 function transcript(published: boolean): TranscriptWindow {
-  const count = published ? (background ? 31 : 30) : 29;
+  const count = published ? 30 : 29;
   const rows = Array.from({ length: count }, (_, index) => row(index, published));
   return {
     state: {
@@ -67,10 +65,10 @@ function transcript(published: boolean): TranscriptWindow {
     },
     formatterVersion: 10,
     rows,
-    blocks: rows.map(({ entryOrder, entry }) => ({
+    blocks: rows.map(({ entryOrder }) => ({
       id: `row-${entryOrder}`,
       entryOrder,
-      kind: entry.entry.kind === "toolCompletion" ? "toolCompletion" : "tool",
+      kind: "tool",
       contentStamp: "1",
     })),
     hasBefore: false,

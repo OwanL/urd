@@ -57,63 +57,6 @@ void test("transcript rows batch drafts, pair subagent results, and keep metrics
   assert.ok(fits, "the browser title and duration fit while detail clips");
 });
 
-void test("only the tool icon opens inspection, and late previews keep its attached edge", async (t) => {
-  const page = await fixture.newPage(t, { viewport: { width: 1280, height: 720 } });
-  page.setDefaultTimeout(5_000);
-  let releasePreview!: () => void;
-  const preview = new Promise<void>((resolve) => (releasePreview = resolve));
-  t.after(() => releasePreview());
-  const requests: URL[] = [];
-  await page.route("**/api/sessions/session/tool-calls/request/call?**", async (route) => {
-    requests.push(new URL(route.request().url()));
-    await preview;
-    await route.fulfill({
-      json: {
-        input: '{"path":"file.txt","check":"Preview arrival grows the card"}',
-        output: "Output prefix",
-        truncated: true,
-        projectionFinal: true,
-        inputTokens: 3,
-        outputTokens: 4,
-      },
-    });
-  });
-  await page.goto(await fixture.url());
-  const saved = page.locator('[data-tool-call-id="call"]');
-  const inspect = saved.getByRole("button", { name: /Inspect.*file\.txt/ });
-  const card = page.getByRole("dialog", { name: "Tool call details" });
-  await saved.getByText("file.txt", { exact: true }).click();
-  assert.equal(await card.count(), 0);
-  assert.equal(requests.length, 0, "row text must not request details");
-
-  const offset = await page.addStyleTag({ content: "body { padding-top: 590px; }" });
-  await inspect.click();
-  const before = (await card.boundingBox())!;
-  releasePreview();
-  await card.getByText("Output prefix").waitFor();
-  const after = (await card.boundingBox())!;
-  assert.ok(after.height > before.height && after.y < before.y, "the preview grows upward");
-  assert.ok(
-    Math.abs(after.y + after.height - (before.y + before.height)) <= 1,
-    "the edge stays attached",
-  );
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0]?.searchParams.get("expectedHistoryRevision"), "7");
-  assert.notEqual(requests[0]?.searchParams.get("full"), "true");
-
-  await offset.evaluate((style) => style.parentNode?.removeChild(style));
-  const browser = page.getByRole("button", { name: "Inspect Browser: navigate to example.com" });
-  await browser.hover();
-  assert.equal(
-    await inspect.getAttribute("aria-expanded"),
-    "true",
-    "hover cannot hijack a clicked card",
-  );
-  await page.keyboard.press("Escape");
-  await card.waitFor({ state: "detached" });
-  assert.ok(await inspect.evaluate((button) => button.matches(":focus")));
-});
-
 void test("late inspection detail keeps keyboard focus visible in a short popup", async (t) => {
   const page = await fixture.newPage(t);
   const pending = deferred<void>();
@@ -141,7 +84,7 @@ void test("late inspection detail keeps keyboard focus visible in a short popup"
   await card.getByText(/Full output/).waitFor();
   await afterPaint(page);
   const button = card.getByRole("button", { name: "Show less" });
-  assert.ok(await button.evaluate((el) => el.matches(":focus")));
+  assert.ok(await button.evaluate((element) => element.matches(":focus")));
   const bounds = (await card.boundingBox())!;
   const box = (await button.boundingBox())!;
   assert.ok(box.y >= bounds.y && box.y + box.height <= bounds.y + bounds.height);

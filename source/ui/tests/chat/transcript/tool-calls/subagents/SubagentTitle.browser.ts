@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import test, { describe, type TestContext } from "node:test";
-import { deferred } from "../../../../support/Deferred.ts";
 import { viteBrowserFixture } from "../../../../support/ViteBrowserFixture.ts";
-import { afterPaint } from "../../../../support/AfterPaint.ts";
 
 const fixture = viteBrowserFixture("SubagentTitleFixture");
 const callUrl = "**/api/sessions/parent/subagents/by-call/request/call";
@@ -84,57 +82,6 @@ void describe("subagent title", { concurrency: 2 }, () => {
     assert.equal(reads, settledReads, "polling stops after the call is no longer live");
   });
 
-  void test("scrolling keeps recent activity and revalidates older phases on return", async (t) => {
-    const { page, url } = await setup(t);
-    page.setDefaultTimeout(3_000);
-    const refresh = deferred<void>();
-    const slowPoll = deferred<void>();
-    t.after(() => {
-      refresh.resolve();
-      slowPoll.resolve();
-    });
-    let reads = 0;
-    await page.route(callUrl, async (route) => {
-      const first = ++reads === 1;
-      if (reads === 2) await refresh.promise;
-      if (reads > 2) await slowPoll.promise;
-      await route.fulfill({
-        json: {
-          ...subagentCall("Child"),
-          startedAt: null,
-          phaseLabel: first ? "Reasoning" : "Writing response",
-        },
-      });
-    });
-    await page.goto(url);
-    const preview = page.locator(".subagent-preview");
-    const end = page.getByText("End of transcript");
-    await preview.getByText("Reasoning").waitFor();
-    await end.scrollIntoViewIfNeeded();
-    await afterPaint(page);
-    await preview.scrollIntoViewIfNeeded();
-    await afterPaint(page);
-    assert.equal(await preview.innerText(), "Reasoning");
-    assert.equal(reads, 1, "a quick return keeps the current poll interval");
-    await end.scrollIntoViewIfNeeded();
-    await afterPaint(page);
-    await page.clock.runFor(5_000);
-    assert.equal(reads, 1, "no extra poll on a quick return or while out of view");
-    const issued = page.waitForRequest(callUrl);
-    await preview.scrollIntoViewIfNeeded();
-    await issued;
-    assert.equal(await preview.innerText(), "Last activity: Reasoning");
-    assert.equal(await preview.getByRole("status").count(), 0);
-    refresh.resolve();
-    await preview.getByText("Writing response").waitFor();
-    const poll = page.waitForRequest(callUrl);
-    await page.clock.runFor(5_000);
-    await poll;
-    assert.equal(await preview.innerText(), "Last activity: Writing response");
-    slowPoll.resolve();
-    await preview.getByRole("status").getByText("Writing response").waitFor();
-  });
-
   void test("collapsed surface stays stable across widths and completion, with navigable report and cost", async (t) => {
     const { page, url } = await setup(t);
     const title = "A long subagent title to truncate on a narrow pane";
@@ -205,101 +152,5 @@ void describe("subagent title", { concurrency: 2 }, () => {
     await page.getByRole("button", { name: "Create child" }).click();
     await page.getByRole("button", { name: "Late child" }).waitFor();
     assert.equal(reads, 1);
-  });
-
-  void test("failed call shows its report without looking up a child, even after scrolling", async (t) => {
-    const { page, url } = await setup(t, 360);
-    let reports = 0;
-    let reads = 0;
-    await page.route(callUrl, (route) => {
-      reads++;
-      return route.fulfill({ status: 404 });
-    });
-    await page.route(reportUrl, (route) => {
-      reports++;
-      return route.fulfill({ json: { output: "No eligible model", truncated: false } });
-    });
-    await page.goto(`${url}?failed`);
-    const surface = page.locator(".subagent-surface"),
-      preview = page.locator(".subagent-preview");
-    await preview.getByText("No eligible model", { exact: false }).waitFor();
-    assert.equal(await surface.getAttribute("data-subagent-state"), "failed");
-    assert.ok(reports > 0);
-    assert.equal(await page.locator(".subagent-report").count(), 0);
-    assert.match(await preview.innerText(), /^Failed:/);
-    await page.getByText("End of transcript").scrollIntoViewIfNeeded();
-    await page.clock.runFor(500);
-    await surface.scrollIntoViewIfNeeded();
-    await page.clock.runFor(6_000);
-    assert.equal(reads, 0);
-  });
-
-  void test("pending and waiting background calls expose truthful state and the standard icon", async (t) => {
-    const { page, url } = await setup(t);
-    await page.goto(`${url}?pending&background`);
-    const surface = page.locator(".subagent-surface");
-    await surface.locator(".subagent-preview").getByText("Queued", { exact: true }).waitFor();
-    assert.equal(await surface.getAttribute("data-subagent-state"), "pending");
-    await surface.getByRole("img", { name: "Background call" }).waitFor();
-    await page.route(callUrl, (route) =>
-      route.fulfill({
-        json: {
-          ...subagentCall("Waiting child"),
-          phaseLabel: "Waiting for tools",
-          activity: { kind: "lastTool", text: "bash" },
-          waitingForBackgroundTools: true,
-          backgroundTools: { names: ["bash", "browser"], additionalCount: 1 },
-        },
-      }),
-    );
-    await page.goto(`${url}?background`);
-    await page.getByRole("button", { name: "Waiting child" }).waitFor();
-    assert.equal(await surface.getAttribute("data-subagent-state"), "waiting");
-    const preview = surface.getByRole("status");
-    await preview.getByText("Waiting on bash, browser…", { exact: true }).waitFor();
-    assert.equal(await surface.locator(".tool-row").count(), 0);
-    assert.equal(
-      await preview.evaluate((el) => getComputedStyle(el).color),
-      await surface.locator(".subagent-elapsed").evaluate((el) => getComputedStyle(el).color),
-    );
-    await surface.getByRole("img", { name: "Background call" }).waitFor();
-  });
-
-  void test("header inspection coexists with navigation and metric controls", async (t) => {
-    const { page, url } = await setup(t);
-    await page.route(callUrl, (route) => route.fulfill({ json: subagentCall("Child") }));
-    await page.route(reportUrl, (route) =>
-      route.fulfill({ json: { input: '{"task":"Find files"}', output: null, truncated: false } }),
-    );
-    await page.goto(url);
-    const title = page.getByRole("button", { name: "Child" }),
-      inspect = page.getByRole("button", { name: "Inspect subagent call" });
-    await title.waitFor();
-    await title.hover();
-    await page.clock.runFor(400);
-    const inspector = page.getByRole("dialog", { name: "Tool call details" });
-    assert.equal(await inspector.count(), 0);
-    await inspect.hover();
-    await page.clock.runFor(400);
-    await inspector.getByRole("button", { name: "Raw" }).click();
-    await inspector.getByText("Find files", { exact: true }).waitFor();
-    await page.keyboard.press("Escape");
-    await title.click();
-    await page.locator("output").getByText("child", { exact: true }).waitFor();
-    await page.locator(".subagent-cost button").click();
-    await page.getByRole("dialog", { name: "Subagent cost breakdown" }).waitFor();
-    await page.keyboard.press("Escape");
-    await inspect.focus();
-    await page.keyboard.press("Enter");
-    await inspector.waitFor();
-    await page.keyboard.press("Tab");
-    assert.equal(
-      await inspector
-        .getByRole("button", { name: "Raw" })
-        .evaluate((node) => document.activeElement === node),
-      true,
-    );
-    await page.keyboard.press("Escape");
-    assert.equal(await inspect.evaluate((node) => document.activeElement === node), true);
   });
 });

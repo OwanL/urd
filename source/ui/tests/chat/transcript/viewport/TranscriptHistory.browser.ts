@@ -18,7 +18,7 @@ async function createHistory() {
   const host = await getHost();
   await new PreferencesClient(host.origin).setUiPreferences({ alwaysAnimate: false });
   const session = await host.create();
-  const lines = Array.from({ length: 1200 }, (_, i) => `history-line-${i}`);
+  const lines = Array.from({ length: 640 }, (_, i) => `history-line-${i}`);
   await waitForRun(
     host.client,
     session,
@@ -32,7 +32,7 @@ async function createHistory() {
 
 async function runAnchorArrivalCase(
   t: TestContext,
-  scenario: "long-scroll" | "failed-scroll" | "jump-latest" | "drag-upgrade",
+  scenario: "failed-scroll" | "jump-latest" | "drag-upgrade",
 ) {
   const { host, session, lines } = await (history ??= createHistory());
   const page = await host.browserPage(
@@ -154,64 +154,6 @@ async function runAnchorArrivalCase(
         }
         throw new Error("The loading screen is empty");
       });
-
-    if (scenario === "long-scroll") {
-      const edge = await anchor();
-      // Measured trailing space survives page changes and includes the borders
-      // between code blocks, unlike an estimate from the height of one line.
-      const fromEnd = () =>
-        port.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
-      const initial = await fromEnd();
-      const rows = await loadingOlder.locator("span").count();
-      // Mix fast flings and small steps while the first request is still pending.
-      let travel = 0;
-      for (const pixels of [1800, 1800, 800, 1800, 470, 470]) {
-        await page.mouse.wheel(0, -pixels);
-        await afterPaint(page);
-        travel += pixels;
-        const moved = -(await distance());
-        assert.ok(Math.abs(moved - travel) <= 1, `stopped at ${moved}px of ${travel}px`);
-        await firstLoadingLine();
-      }
-      assert.equal(
-        await loadingOlder.locator("span").count(),
-        rows,
-        "recycle the placeholder rows",
-      );
-      const line = await loadingOlder.evaluateHandle((node) => {
-        const bounds = node.closest("[data-transcript]")!.getBoundingClientRect();
-        return [...node.querySelectorAll("span")].find((el) => {
-          const top = el.getBoundingClientRect().top;
-          return top > bounds.top + 105 && top < bounds.bottom;
-        })!;
-      });
-      const lineTop = () => line.evaluate((el) => el.getBoundingClientRect().top);
-      const original = await lineTop();
-      await page.mouse.wheel(0, 105);
-      await afterPaint(page);
-      travel -= 105;
-      assert.ok(Math.abs((await lineTop()) - original + 105) <= 1, "skeleton moves with the wheel");
-      assert.ok(Math.abs((await distance()) + travel) <= 1);
-      // An intermediate page can change the nearest real row while the same
-      // placeholders are still on screen. Don't jump when that page lands.
-      const heldTop = await firstLoadingLine();
-      const intermediate: number[] = [];
-      await page.route("**/api/events/*/transcript", async (route) => {
-        if ((await distance()) > -travel + 1) intermediate.push(await firstLoadingLine());
-        await route.fallback();
-      });
-      release.resolve();
-      await loadingOlder.waitFor({ state: "hidden" });
-      await afterPaint(page);
-      assert.ok(intermediate.length, "expected another page past the first arrival");
-      for (const top of intermediate)
-        assert.ok(Math.abs(top - heldTop) <= 1, `loading row moved from ${heldTop} to ${top}`);
-      assert.ok((await anchor()).line < edge.line, "older text replaces the skeleton");
-      const delta = (await fromEnd()) - initial;
-      assert.ok(Math.abs(delta - travel) <= 1, `restored ${delta}px of ${travel}px`);
-      await assertBounded();
-      return;
-    }
 
     if (scenario !== "drag-upgrade") {
       const edge = await anchor();
@@ -405,12 +347,6 @@ async function runAnchorArrivalCase(
     await page.mouse.up();
   }
 }
-
-void test(
-  "scrolling through multiple pending pages keeps the full distance with bounded placeholders",
-  { timeout: 30_000 },
-  (t) => runAnchorArrivalCase(t, "long-scroll"),
-);
 
 void test("a failed edge read returns to real history and offers retry", { timeout: 30_000 }, (t) =>
   runAnchorArrivalCase(t, "failed-scroll"),

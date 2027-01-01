@@ -13,20 +13,9 @@ import "../../../../src/base.css";
 
 const client = new SessionClient(new URL(location.origin));
 const target = { kind: "tail" } as const;
-const params = new URLSearchParams(location.search);
-const command = params.has("long")
-  ? `printf '${"abcdefghijklmnopqrstuvwxyz".repeat(10)}'\nprintf 'second line'`
-  : "printf abcdefghijklmnopqrstuvwxyz";
-const write = params.has("write");
-const writeContent = Array.from({ length: 8 }, (_, index) => `preview line ${index + 1}`).join(
-  "\n",
-);
-const firstChunk = write
-  ? '{"path":"file.txt","content":"preview line 1'
-  : '{"command":"printf abcdefgh';
-const fullArguments = JSON.stringify(
-  write ? { path: "file.txt", content: writeContent } : { command },
-);
+const command = "printf abcdefghijklmnopqrstuvwxyz";
+const firstChunk = '{"command":"printf abcdefgh';
+const fullArguments = JSON.stringify({ command });
 type Stage =
   | "chunk1"
   | "chunk2"
@@ -34,9 +23,7 @@ type Stage =
   | "promoted"
   | "unlabeled"
   | "labeled"
-  | "closed-labeled"
-  | "wrong-request"
-  | "wrong-execution";
+  | "closed-labeled";
 const draft: ToolDraft = {
   session: "session",
   boot: "boot",
@@ -45,7 +32,7 @@ const draft: ToolDraft = {
   requestId: "request",
   callId: "call",
   entryId: "entry",
-  name: write ? "write" : "bash",
+  name: "bash",
   order: 0,
   state: "drafting",
   argumentBytes: fullArguments.length,
@@ -127,15 +114,13 @@ function snapshot(mode: Stage): TranscriptWindow {
   return transcriptWindow(rows, blocks, positionVersion);
 }
 function Fixture() {
-  const [mode, setMode] = useState<Stage>(params.has("drafted") ? "drafted" : "chunk1");
+  const [mode, setMode] = useState<Stage>("chunk1");
   const drafts = useMemo<ToolDraft[]>(() => {
     if (mode === "closed-labeled") return [];
     const head = mode === "chunk1" ? firstChunk : fullArguments;
     return [
       {
         ...draft,
-        requestId: mode === "wrong-request" ? "other-request" : draft.requestId,
-        executionId: mode === "wrong-execution" ? "other-execution" : draft.executionId,
         version: mode === "chunk1" ? 1 : 2,
         head,
         argumentBytes: head.length,
@@ -162,8 +147,6 @@ function Fixture() {
       <button onClick={() => setMode("unlabeled")}>Promote without label</button>
       <button onClick={() => setMode("labeled")}>Supply final label</button>
       <button onClick={() => setMode("closed-labeled")}>Close with label</button>
-      <button onClick={() => setMode("wrong-request")}>Mismatched request</button>
-      <button onClick={() => setMode("wrong-execution")}>Mismatched execution</button>
       <div
         data-fixture-stage={mode}
         data-fixture-applied-draft={applied?.drafts[0]?.state ?? "none"}

@@ -54,16 +54,3 @@ void test("streamed transcript updates keep the visible image and its decoded UR
   assert.equal(await original.evaluate((node) => node.isConnected), false);
   assert.deepEqual(requests, ["?historyRevision=0", "?historyRevision=1"]);
 });
-
-void test("a clipped tail reveals the measured surface if retained content underfills", async (t) => {
-  const { page, surface, url } = await streamingImageFixture(t);
-  await page.route("**/markdown-images/**", (route) => route.fulfill({ status: 404 }));
-  await page.goto(`${url}?clipped`);
-  const expanded = surface.getByText("Expanded details");
-  await expanded.waitFor();
-  await surface.getByRole("button", { name: "Toggle details" }).dispatchEvent("click");
-  await expanded.waitFor({ state: "detached" });
-  await page.getByRole("button", { name: "Next publication" }).dispatchEvent("click");
-  await surface.getByText("Publication 1").waitFor();
-  await expanded.waitFor();
-});

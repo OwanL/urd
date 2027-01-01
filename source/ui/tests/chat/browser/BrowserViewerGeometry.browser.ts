@@ -55,8 +55,7 @@ void test("one composer edge follows the launcher, resizing and multiline drafts
   await page.getByRole("button", { name: "Join browser" }).waitFor();
   const checkEdge = async (shoulder: number) => {
     await afterPaint(page);
-    const composer = await rect(page, ".composer");
-    const edge = await rect(page, ".composer-edge path");
+    const [composer, edge] = await rects(page, ".composer", ".composer-edge path");
     close(edge.x, composer.x, "left");
     close(edge.y, composer.y - shoulder, "top");
     close(edge.x + edge.width, composer.x + composer.width, "right");
@@ -95,8 +94,7 @@ for (const hasTouch of [false, true]) {
     await page.evaluate(() => (location.hash = "multiple-pages"));
     const join = page.getByRole("button", { name: "Join browser" });
     await join.waitFor();
-    const composer = await rect(page, ".composer");
-    const launcher = await rect(page, ".browser-launcher");
+    const [composer, launcher] = await rects(page, ".composer", ".browser-launcher");
     close(composer.x + composer.width - (launcher.x + launcher.width), 9, "launcher right inset");
     assert.ok(
       launcher.width >= (hasTouch ? 36 : 34) && launcher.height >= (hasTouch ? 36 : 32),
@@ -120,6 +118,23 @@ for (const hasTouch of [false, true]) {
     assert.equal(await page.locator(".browser-viewer-panel").count(), 0);
     sameRect(await rect(page, ".transcript"), transcript);
   });
+}
+
+// Read related bounds in the same frame after the layout has settled.
+async function rects(page: Page, first: string, second: string): Promise<[Rect, Rect]> {
+  return page.evaluate(
+    ([first, second]) => {
+      function bounds(selector: string): Rect {
+        const matches = document.querySelectorAll(selector);
+        if (matches.length !== 1 || !matches[0]!.checkVisibility({ visibilityProperty: true }))
+          throw new Error(`Expected one visible ${selector}`);
+        const { x, y, width, height } = matches[0]!.getBoundingClientRect();
+        return { x, y, width, height };
+      }
+      return [bounds(first), bounds(second)] as [Rect, Rect];
+    },
+    [first, second] as const,
+  );
 }
 
 async function rect(page: Page, selector: string): Promise<Rect> {
@@ -179,7 +194,7 @@ async function drag(page: Page, box: Rect, x: number, y: number) {
 }
 
 async function snap(page: Page, edge: Edge | "right") {
-  const workspace = await rect(page, ".chat-view");
+  const [workspace, grip] = await rects(page, ".chat-view", ".browser-viewer-grip");
   const x =
     edge === "left"
       ? workspace.x + 1
@@ -188,7 +203,7 @@ async function snap(page: Page, edge: Edge | "right") {
         : workspace.x + workspace.width / 2;
   const y =
     edge === "bottom" ? workspace.y + workspace.height - 1 : workspace.y + workspace.height / 2;
-  await drag(page, await rect(page, ".browser-viewer-grip"), x, y);
+  await drag(page, grip, x, y);
   await mode(page, edge);
 }
 
@@ -245,7 +260,7 @@ void test("floating and docked bounds stay usable through resize and minimize", 
   const floating = await rect(page, panel);
   await page.setViewportSize({ width: 520, height: 380 });
   await afterPaint(page);
-  sameRect(await rect(page, panel), await rect(page, ".chat-view"));
+  sameRect(...(await rects(page, panel, ".chat-view")));
   await page.setViewportSize({ width: 1200, height: 800 });
   await afterPaint(page);
   sameRect(await rect(page, panel), floating);
@@ -314,7 +329,7 @@ void test("maximizing and restoring a dock fits both phone and desktop frames", 
     await assertCanvasFits(page);
     await page.getByRole("button", { name: "Maximize viewer" }).click();
     await mode(page, "maximized");
-    sameRect(await rect(page, panel), await rect(page, ".chat-view"));
+    sameRect(...(await rects(page, panel, ".chat-view")));
     await assertCanvasFits(page);
     await page.getByRole("button", { name: "Restore viewer" }).click();
     await mode(page, "bottom");
@@ -341,14 +356,21 @@ void test("viewer controls keep their glyphs, accessible names and responsive la
   const fullHeight = (await rect(page, ".browser-viewer-header")).height;
   await snap(page, "right");
   assert.equal(await slider.count(), 0);
-  const header = await rect(page, ".browser-viewer-header");
+  const { header, controls } = await page.evaluate(() => {
+    const header = document
+      .querySelector(".browser-viewer-header")!
+      .getBoundingClientRect()
+      .toJSON() as Rect;
+    const controls = Array.from(
+      document.querySelectorAll(".browser-viewer-header button"),
+      (button) => {
+        const { x, width } = button.getBoundingClientRect();
+        return { x, width };
+      },
+    );
+    return { header, controls };
+  });
   close(header.height, fullHeight, "header stays one row");
-  const controls = await page.locator(".browser-viewer-header button").evaluateAll((buttons) =>
-    buttons.map((button) => {
-      const { x, width } = button.getBoundingClientRect();
-      return { x, width };
-    }),
-  );
   assert.equal(controls.length, 7);
   let end = header.x;
   for (const box of controls) {

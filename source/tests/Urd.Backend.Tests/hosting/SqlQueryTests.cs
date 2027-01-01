@@ -50,6 +50,9 @@ public sealed class SqlQueryTests {
     const string numbers = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<501) SELECT x FROM n";
     Assert.Equal(500, Query(profile, numbers + " LIMIT 500").GetProperty("Rows").GetArrayLength());
     Assert.Contains("500 rows", Error(numbers), StringComparison.Ordinal);
+    // Test SQLite's budget without racing the worker's separate process startup deadline.
+    const string slow = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<100000000) SELECT sum(x) FROM n";
+    Assert.Contains("execution limit", Error(slow), StringComparison.Ordinal);
     Assert.Contains("64 KiB", Error("SELECT zeroblob(50000)"), StringComparison.Ordinal);
     Assert.Contains("1 MiB", Error("SELECT randomblob(2000000)"), StringComparison.Ordinal);
     Assert.Contains("infinite", Error("SELECT 1e999"), StringComparison.Ordinal);

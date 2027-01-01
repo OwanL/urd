@@ -29,7 +29,6 @@ public sealed class SqlReaderTests {
     await stopping.CancelAsync();
     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
     Assert.Contains("[[42]]", await Run(fast), StringComparison.Ordinal);
-    Assert.Contains("execution limit", await Run(slow), StringComparison.Ordinal);
     Task<string> interrupted = Run(slow);
     await caller.DisposeAsync();
     Assert.Contains("ended before", await interrupted, StringComparison.Ordinal);

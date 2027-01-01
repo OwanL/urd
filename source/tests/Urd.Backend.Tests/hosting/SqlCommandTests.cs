@@ -34,6 +34,8 @@ public sealed class SqlCommandTests {
         .Where(line => line.StartsWith("urd sql ", StringComparison.Ordinal) && !line.Contains("<<'SQL'", StringComparison.Ordinal))
         .ToArray();
     Assert.Equal(6, examples.Length);
+    Assert.Contains("urd sql --tables", examples);
+    Assert.Contains("urd sql --schema execution_tools", examples);
     foreach (string example in examples) {
       string[] args = ParseExample(example);
       var (exit, output, error) = await Run(args, options.DataRoot);
@@ -45,14 +47,13 @@ public sealed class SqlCommandTests {
       Assert.Empty(error);
       using JsonDocument result = JsonDocument.Parse(output);
       Assert.Equal(new[] { "version", "columns", "rows" }, result.RootElement.EnumerateObject().Select(property => property.Name));
+      if (args is ["--tables"]) {
+        Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, result.RootElement.GetProperty("version").GetInt64());
+        Assert.Contains(result.RootElement.GetProperty("rows").EnumerateArray(), row => row[1].GetString() == "execution_tools");
+      }
+      if (args is ["--schema", "execution_tools"])
+        Assert.Contains("execution_tools", output, StringComparison.Ordinal);
     }
-
-    using JsonDocument tables = JsonDocument.Parse((await Run(["--tables"], options.DataRoot)).Output);
-    Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, tables.RootElement.GetProperty("version").GetInt64());
-    Assert.Contains(tables.RootElement.GetProperty("rows").EnumerateArray(), row => row[1].GetString() == "execution_tools");
-    var (schemaExit, schemaOutput, _) = await Run(["--schema", "execution_tools"], options.DataRoot);
-    Assert.Equal(0, schemaExit);
-    Assert.Contains("execution_tools", schemaOutput, StringComparison.Ordinal);
   }
 
   [Fact]

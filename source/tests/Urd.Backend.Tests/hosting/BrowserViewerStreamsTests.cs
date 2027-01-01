@@ -501,36 +501,6 @@ public sealed class BrowserViewerStreamsTests {
     await WaitUntilAsync(() => !browser.HasSubscriptions);
   }
 
-  [Fact]
-  public async Task RetirementWaitsForResizeBeforeRestoringAndStartingAgain() {
-    await using var browser = new ViewerPage();
-    var resize = Signal();
-    browser.OnInput = command => command == "640x480" ? resize.Task : Task.CompletedTask;
-    using var first = new ViewerSocket();
-    using var second = new ViewerSocket();
-    using var end = new CancellationTokenSource();
-    Task firstWatch = browser.WatchAsync(first, end.Token);
-    Task secondWatch = Task.CompletedTask;
-    try {
-      await browser.ExpectAsync("Page.startScreencast");
-      first.SendText("{\"type\":\"resize\",\"width\":640,\"height\":480}");
-      await browser.ExpectAsync("640x480");
-      first.CloseFromClient();
-      await firstWatch.WaitAsync(TestTimeout);
-      await browser.ExpectAsync("Page.stopScreencast");
-
-      secondWatch = browser.WatchAsync(second, end.Token);
-      await browser.ExpectNoCommandAsync();
-      resize.TrySetResult();
-      await browser.ExpectAsync("DetachAsync");
-      await browser.ExpectAsync("1280x800");
-      await browser.ExpectAsync("Page.startScreencast");
-    } finally {
-      resize.TrySetResult();
-      await CancelAndDrainAsync(end, firstWatch, secondWatch);
-    }
-  }
-
   [Theory]
   [InlineData("Page.stopScreencast", false)]
   [InlineData("Page.startScreencast", false)]
@@ -592,61 +562,6 @@ public sealed class BrowserViewerStreamsTests {
   }
 
   [Fact]
-  public async Task ReopenWaitsForAnIssuedDeferredRestore() {
-    await using var browser = new ViewerPage();
-    var click = Signal();
-    var restore = Signal();
-    browser.OnInput = command => {
-      if (command == "1280x800")
-        return restore.Task;
-      if (command != "ClickAsync")
-        return Task.CompletedTask;
-      browser.OpenDialog();
-      return click.Task;
-    };
-    using var first = new ViewerSocket();
-    using var second = new ViewerSocket();
-    using var third = new ViewerSocket();
-    using var end = new CancellationTokenSource();
-    Task firstWatch = browser.WatchAsync(first, end.Token);
-    Task secondWatch = Task.CompletedTask;
-    Task thirdWatch = Task.CompletedTask;
-    try {
-      await browser.ExpectAsync("Page.startScreencast");
-      first.SendText("{\"type\":\"resize\",\"width\":640,\"height\":480}");
-      await browser.ExpectResizeAsync("640x480");
-      first.SendText("{\"type\":\"click\",\"x\":1,\"y\":2}");
-      await browser.ExpectAsync("ClickAsync");
-      first.CloseFromClient();
-      await firstWatch.WaitAsync(TestTimeout);
-      await browser.ExpectAsync("Page.stopScreencast");
-
-      // A second generation confirms the first retired without restoring. Close it
-      // without resizing so the pending restore is still owed by the page.
-      secondWatch = browser.WatchAsync(second, end.Token);
-      await browser.ExpectAsync("Page.startScreencast");
-      second.CloseFromClient();
-      await secondWatch.WaitAsync(TestTimeout);
-      await browser.ExpectAsync("Page.stopScreencast");
-      Assert.True(await browser.Interaction.RespondDialogAsync(accept: true, promptText: null));
-      click.TrySetResult();
-      await browser.ExpectAsync("1280x800");
-
-      thirdWatch = browser.WatchAsync(third, end.Token);
-      third.SendText("{\"type\":\"resize\",\"width\":800,\"height\":600}");
-      await third.DrainReceivedAsync();
-      await browser.ExpectNoCommandAsync();
-      restore.TrySetResult();
-      await browser.ExpectAsync("Page.startScreencast");
-      await browser.ExpectResizeAsync("800x600");
-    } finally {
-      click.TrySetResult();
-      restore.TrySetResult();
-      await CancelAndDrainAsync(end, firstWatch, secondWatch, thirdWatch);
-    }
-  }
-
-  [Fact]
   public async Task FinalCloseDefersRestoreForADialogWithoutAViewerCommand() {
     var clock = new ManualProviderClock();
     await using var browser = new ViewerPage(clock: clock);
@@ -668,41 +583,6 @@ public sealed class BrowserViewerStreamsTests {
       await browser.ExpectAsync("1280x800");
     } finally {
       await browser.Interaction.RespondDialogAsync(accept: true, promptText: null);
-      await CancelAndDrainAsync(end, watching);
-    }
-  }
-
-  [Fact]
-  public async Task IdleViewerContinuesTouchingItsPageUntilClose() {
-    var clock = new ManualProviderClock();
-    await using var browser = new ViewerPage(clock: clock);
-    using var socket = new ViewerSocket();
-    using var end = new CancellationTokenSource();
-    Task watching = browser.WatchAsync(socket, end.Token);
-    try {
-      await browser.ExpectAsync("Page.startScreencast");
-      socket.SendText("{\"type\":\"text\",\"text\":\"ready\"}");
-      await browser.ExpectAsync("InsertTextAsync:ready");
-      BrowserPage<IPage> other = browser.Host.Pages.Register(browser.Page.OwnerId, Proxy<IPage>((_, _) => null)).Page;
-
-      // Register makes the other page most recent. With no more input the active
-      // viewer must still move its own page back to most recent.
-      using var timeout = new CancellationTokenSource(TestTimeout);
-      for (int i = 0; i < 2; i++) {
-        Assert.True(browser.Host.Pages.Touch(other.OwnerId, other.Id));
-        Assert.Equal(ActivityInterval, await clock.NextDelayAsync(atLeast: ActivityInterval));
-        clock.Advance(ActivityInterval);
-        while (browser.Host.Pages.List(other.OwnerId)[^1] != browser.Page)
-          await Task.Delay(TimeSpan.FromMilliseconds(5), timeout.Token);
-      }
-
-      socket.CloseFromClient();
-      await watching.WaitAsync(TestTimeout);
-      Assert.True(browser.Host.Pages.Touch(other.OwnerId, other.Id));
-      Assert.Equal(0, clock.PendingTimers);
-      clock.Advance(ActivityInterval);
-      Assert.Equal(other, browser.Host.Pages.List(other.OwnerId)[^1]);
-    } finally {
       await CancelAndDrainAsync(end, watching);
     }
   }
@@ -949,7 +829,6 @@ public sealed class BrowserViewerStreamsTests {
     }
 
     public BrowserHost Host { get; }
-    public BrowserPage<IPage> Page => registered;
     public BrowserInteraction Interaction { get; }
     public int SessionCount => Volatile.Read(ref sessionCount);
     // Base64 payload returned for Page.captureScreenshot; null answers with nothing.

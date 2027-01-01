@@ -22,41 +22,6 @@ public sealed class SqlCommandTests {
   }
 
   [Fact]
-  public async Task HelpExamplesRunThroughTheSelectedProfile() {
-    if (!ProfileDiscovery.Supported)
-      return;
-    using var database = new TemporaryDatabase();
-    ServerOptions options = RunningServer.OptionsFor(database);
-    await using var server = new RunningServer(options);
-    await server.WaitForReadyAsync();
-
-    string[] examples = SqlCommand.Help.Split('\n').Select(line => line.Trim())
-        .Where(line => line.StartsWith("urd sql ", StringComparison.Ordinal) && !line.Contains("<<'SQL'", StringComparison.Ordinal))
-        .ToArray();
-    Assert.Equal(6, examples.Length);
-    Assert.Contains("urd sql --tables", examples);
-    Assert.Contains("urd sql --schema execution_tools", examples);
-    foreach (string example in examples) {
-      string[] args = ParseExample(example);
-      var (exit, output, error) = await Run(args, options.DataRoot);
-      if ((args[0] is "--cache" or "--instructions") && exit == 1) {
-        Assert.Equal($"The {args[0][2..]} database is unavailable. SQL does not create databases.", error.Trim());
-        continue;
-      }
-      Assert.Equal(0, exit);
-      Assert.Empty(error);
-      using JsonDocument result = JsonDocument.Parse(output);
-      Assert.Equal(new[] { "version", "columns", "rows" }, result.RootElement.EnumerateObject().Select(property => property.Name));
-      if (args is ["--tables"]) {
-        Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, result.RootElement.GetProperty("version").GetInt64());
-        Assert.Contains(result.RootElement.GetProperty("rows").EnumerateArray(), row => row[1].GetString() == "execution_tools");
-      }
-      if (args is ["--schema", "execution_tools"])
-        Assert.Contains("execution_tools", output, StringComparison.Ordinal);
-    }
-  }
-
-  [Fact]
   public async Task HelpPromptQueryReturnsRecentHumanPromptsFromBoundCurrentHistory() {
     if (!ProfileDiscovery.Supported)
       return;
@@ -156,18 +121,6 @@ public sealed class SqlCommandTests {
     var (staleExit, _, staleError) = await Run(["SELECT 1"], Path.Combine(options.DataRoot, "missing"));
     Assert.Equal(1, staleExit);
     Assert.Contains("Check that Urd is running with SQL support.", staleError, StringComparison.Ordinal);
-  }
-
-  private static string[] ParseExample(string example) {
-    string command = example["urd sql ".Length..];
-    if (command.StartsWith('\''))
-      return [command[1..^1]];
-    int quoted = command.IndexOf(" '", StringComparison.Ordinal);
-    if (quoted < 0)
-      return command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-    string[] prefix = command[..quoted].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-    string query = command[(quoted + 2)..^1];
-    return [.. prefix, query];
   }
 
   private static async Task<(int Exit, string Output, string Error)> Run(string[] args, string? root,

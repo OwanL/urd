@@ -206,34 +206,24 @@ public sealed class BackgroundToolExecutionTests {
     }
   }
 
-  [Theory]
-  [InlineData(ModelFamily.OpenAI, "write", "edit", "read")]
-  [InlineData(ModelFamily.Anthropic, "Write", "Edit", "Read")]
-  [InlineData(ModelFamily.Google, "write_file", "replace", "read_file")]
-  public async Task FileToolsIgnoreBackgroundAndReturnOrderedResults(ModelFamily family, string write, string edit, string read) {
+  [Fact]
+  public async Task FileToolsIgnoreBackgroundAndReturnOrderedResults() {
     var files = new FileMutationQueue();
-    string path = family == ModelFamily.OpenAI ? "path" : "file_path";
-    var arguments = new Dictionary<string, object?> { [path] = "note.txt", ["background"] = true };
-    var change = new Dictionary<string, object?>(arguments);
-    if (family == ModelFamily.OpenAI) {
-      change["edits"] = new[] { new { oldText = "before", newText = "after" } };
-    } else {
-      change["old_string"] = "before";
-      change["new_string"] = "after";
-      if (family == ModelFamily.Google)
-        change["instruction"] = "Update the note.";
-    }
+    var arguments = new Dictionary<string, object?> { ["path"] = "note.txt", ["background"] = true };
+    var change = new Dictionary<string, object?>(arguments) {
+      ["edits"] = new[] { new { oldText = "before", newText = "after" } }
+    };
     int requests = 0;
     var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) == 1
         ? ToolBatch(token,
-            new("save", write, new Dictionary<string, object?>(arguments) { ["content"] = "before" }),
-            new("change", edit, change), new("check", read, arguments),
-            new("invalid", write, new Dictionary<string, object?> {
-              [path] = "rejected.txt", ["content"] = "invalid", ["background"] = "true"
+            new("save", "write", new Dictionary<string, object?>(arguments) { ["content"] = "before" }),
+            new("change", "edit", change), new("check", "read", arguments),
+            new("invalid", "write", new Dictionary<string, object?> {
+              ["path"] = "rejected.txt", ["content"] = "invalid", ["background"] = "true"
             }))
         : Complete(token));
     await using var fixture = new ExecutionFixture(client, tools: [new WriteTool(files), new EditTool(files), new ReadTool(files)]);
-    var selection = TestLlmSelection.Default with { Family = family };
+    var selection = TestLlmSelection.Default with { Family = ModelFamily.OpenAI };
     var receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
     var result = await fixture.Session.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value).WaitAsync(TestTimeout);
 

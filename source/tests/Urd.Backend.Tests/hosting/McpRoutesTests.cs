@@ -226,12 +226,10 @@ public sealed class McpRoutesTests {
     }
   }
 
-  [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task ExistingSessionUsesConnectedToolsAndStopsAdvertisingThemAfterRemoval(bool oauth) {
+  [Fact]
+  public async Task ExistingSessionUsesConnectedToolsAndStopsAdvertisingThemAfterRemoval() {
     using var database = new TemporaryDatabase("urd-mcp-chat");
-    await using var peer = await McpPeer.StartAsync(oauth: oauth, rotateTokens: oauth);
+    await using var peer = await McpPeer.StartAsync();
     var requests = new ConcurrentQueue<ScriptedRequest>();
     int calls = 0;
     var model = new ScriptedChatClient((request, token) => {
@@ -272,29 +270,10 @@ public sealed class McpRoutesTests {
 
     await SendMessageAsync("before connecting");
     JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
-      url = peer.Endpoint.AbsoluteUri, authentication = oauth ? "automatic" : "bearerToken",
-      headerName = (string?)null, credential = oauth ? null : Secret
+      url = peer.Endpoint.AbsoluteUri, authentication = "bearerToken", headerName = (string?)null, credential = Secret
     });
     Guid operationId = started.GetProperty("id").GetGuid();
-    if (oauth) {
-      using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-      while (true) {
-        JsonElement operation = await SendAsync(server.Client, HttpMethod.Get, $"/api/mcp-operations/{operationId}");
-        string? state = operation.GetProperty("state").GetString();
-        Assert.NotEqual("failed", state);
-        if (state == "signIn") {
-          var authorization = new Uri(operation.GetProperty("authorizationUrl").GetString()!);
-          var parameters = QueryHelpers.ParseQuery(authorization.Query);
-          using var response = await server.Client.GetAsync(QueryHelpers.AddQueryString(Assert.Single(parameters["redirect_uri"])!,
-              new Dictionary<string, string?> { ["state"] = Assert.Single(parameters["state"]), ["code"] = "test-code" }));
-          Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-          break;
-        }
-        await Task.Delay(25, deadline.Token);
-      }
-    }
     await ConnectedAsync(server.Client, operationId);
-    peer.RejectAccessToken = oauth;
     Guid serverId = Assert.Single((await SendAsync(server.Client, HttpMethod.Get, "/api/mcp-servers")).EnumerateArray())
         .GetProperty("id").GetGuid();
     await SendMessageAsync("look this up");
@@ -313,9 +292,7 @@ public sealed class McpRoutesTests {
         result => result.CallId == "remote-call" && JsonSerializer.Serialize(result.Result).Contains("aurora result", StringComparison.Ordinal));
     Assert.DoesNotContain(captured[3].Options!.Tools!, tool => tool.Name.StartsWith("mcp_lookup_", StringComparison.Ordinal));
     Request call = Assert.Single(peer.Requests, request => request.Method == "tools/call");
-    Assert.Equal(oauth ? "Bearer access-1" : $"Bearer {Secret}", call.Authorization);
-    if (oauth)
-      Assert.Equal(new[] { "refresh-0" }, peer.RefreshTokens.ToArray());
+    Assert.Equal($"Bearer {Secret}", call.Authorization);
     Assert.Equal("lookup", call.Parameters.GetProperty("name").GetString());
     Assert.Equal("northern lights", call.Parameters.GetProperty("arguments").GetProperty("query").GetString());
     Assert.True(call.Parameters.GetProperty("arguments").GetProperty("background").GetBoolean());

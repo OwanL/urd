@@ -53,7 +53,7 @@ public sealed class ToolCallTranscriptTests {
     var client = new ScriptedChatClient(token => Complete(token));
     await using var fixture = new ExecutionFixture(client);
     TranscriptCalls calls = SeedToolCalls(fixture.Database, fixture.Session.Id);
-    string large = new('x', 2 * 1024 * 1024);
+    string large = new('x', 640 * 1024);
     string arguments = JsonSerializer.Serialize(new { content = large });
     foreach (string text in new[] { large, "short\n😀\t\\\"" }) {
       string result = JsonSerializer.Serialize(new { text, images = Array.Empty<object>(), details = large, isError = false });

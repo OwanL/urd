@@ -78,12 +78,14 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestDriver driver
     ToolOutput first = await EvaluateAsync(expression);
     Assert.Contains("Console error: noise", first.Text);
     Assert.Contains("Resource (fetch) failed: GET http://127.0.0.1:1/noise", first.Text);
+    // Chromium may report its own network error later than the failed fetch.
+    // Check the duplicate diagnostics this expression actually emitted.
     ToolOutput repeated = await EvaluateAsync(expression);
-    Assert.DoesNotContain("Console error:", repeated.Text);
+    Assert.DoesNotContain("Console error: noise", repeated.Text);
     Assert.DoesNotContain("Resource (", repeated.Text);
     await EvaluateAsync("location.hash = 'section'");
     ToolOutput sameDocument = await EvaluateAsync(expression);
-    Assert.DoesNotContain("Console error:", sameDocument.Text);
+    Assert.DoesNotContain("Console error: noise", sameDocument.Text);
     Assert.DoesNotContain("Resource (", sameDocument.Text);
     ToolOutput fresh = await EvaluateAsync("console.error('new noise')");
     Assert.Contains("Console error: new noise", fresh.Text);

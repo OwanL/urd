@@ -25,11 +25,11 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
     string spill = Assert.Single(SpillPaths(flooded.Text));
     Assert.True(ToolOutputLimit.Fits(flooded.Text));
     Assert.DoesNotContain("Page view truncated", flooded.Text);
-    Assert.DoesNotContain("item-0100", flooded.Text);
+    Assert.DoesNotContain("item-0080", flooded.Text);
     string full = await File.ReadAllTextAsync(spill);
     Assert.False(ToolOutputLimit.Fits(full));
     Assert.Contains("item-0001", full);
-    Assert.Contains("item-0100", full);
+    Assert.Contains("item-0080", full);
     Assert.Contains("<redacted credentials>", full);
     Assert.DoesNotContain(dummy, full);
 

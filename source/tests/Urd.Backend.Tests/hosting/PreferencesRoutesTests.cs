@@ -128,9 +128,10 @@ public sealed class PreferencesRoutesTests {
           "/api/preferences/compaction-trigger", JsonBody(invalidBody));
       Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
       AssertPrivateResponse(invalid);
+    }
 
-      using HttpResponseMessage current = await RequestAsync(server.Client, HttpMethod.Get, "/api/preferences");
-      JsonElement preferences = await current.Content.ReadFromJsonAsync<JsonElement>();
+    using (HttpResponseMessage unchanged = await RequestAsync(server.Client, HttpMethod.Get, "/api/preferences")) {
+      JsonElement preferences = await unchanged.Content.ReadFromJsonAsync<JsonElement>();
       Assert.Equal(32768, preferences.GetProperty("compactionTriggerTokenCount").GetInt32());
     }
 
@@ -277,11 +278,12 @@ public sealed class PreferencesRoutesTests {
       using HttpResponseMessage invalid = await RequestAsync(server.Client, HttpMethod.Post, path, JsonBody(invalidBody));
       Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
       AssertPrivateResponse(invalid);
-      using HttpResponseMessage current = await RequestAsync(server.Client, HttpMethod.Get, "/api/preferences");
-      JsonElement[] favorites = (await current.Content.ReadFromJsonAsync<JsonElement>())
-          .GetProperty("modelFavorites").EnumerateArray().ToArray();
-      Assert.Equal("second-model", Assert.Single(favorites).GetProperty("modelId").GetString());
     }
+
+    using HttpResponseMessage unchanged = await RequestAsync(server.Client, HttpMethod.Get, "/api/preferences");
+    JsonElement[] retained = (await unchanged.Content.ReadFromJsonAsync<JsonElement>())
+        .GetProperty("modelFavorites").EnumerateArray().ToArray();
+    Assert.Equal("second-model", Assert.Single(retained).GetProperty("modelId").GetString());
   }
 
   [Fact]

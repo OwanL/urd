@@ -137,7 +137,7 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime {
       function flood() {
         let html = '';
         // Keep the byte-overflow case while traversing fewer DOM nodes.
-        for (let i = 1; i <= 100; i++)
+        for (let i = 1; i <= 80; i++)
           html += `<button>item-${String(i).padStart(4, '0')}: ${'ridge lantern '.repeat(50)}</button>`;
         document.getElementById('list').innerHTML = html;
       }

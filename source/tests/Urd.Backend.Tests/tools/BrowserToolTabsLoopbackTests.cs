@@ -33,30 +33,15 @@ public sealed class BrowserToolTabsLoopbackTests(BrowserTestDriver driver) : Bro
   }
 
   [Fact]
-  public async Task TabsTreatsEmptyAndOmittedIdsAsListRequests() {
-    string url = Site.Url("/click");
-    await CallAsync("navigate", ("url", url));
-
-    ToolOutput[] listings = [
-      await CallAsync("tabs"),
-      await CallAsync("tabs", ("select", ""), ("close", "")),
-      await CallAsync("tabs", ("select", " "), ("close", "\t"))
-    ];
-    string pageId = PageIdFor(listings[0].Text, url);
-    foreach (ToolOutput listing in listings) {
-      Assert.Contains("Open pages (oldest first):", listing.Text);
-      Assert.Equal(pageId, PageIdFor(listing.Text, url));
-      Assert.DoesNotContain("Act", listing.Text);
-      Assert.DoesNotContain("idle", listing.Text);
-    }
-  }
-
-  [Fact]
-  public async Task TabsSelectReturnsTheSelectedPagesNormalDiffAndUnchangedView() {
+  public async Task TabsListSelectAndClosePreserveTheSelectedPagesDiff() {
     string firstUrl = Site.Url("/grow");
-    await CallAsync("navigate", ("url", firstUrl));
+    await NavigateAsync("/grow");
     ToolOutput listing = await CallAsync("tabs");
+    Assert.Contains("Open pages (oldest first):", listing.Text);
+    Assert.DoesNotContain("parked:", listing.Text);
     string firstId = PageIdFor(listing.Text, firstUrl);
+    ToolOutput blank = await CallAsync("tabs", ("select", " "), ("close", "\t"));
+    Assert.Equal(listing.Text, blank.Text);
 
     await EvaluateAsync("document.getElementById('out').textContent = 'changed while unselected'");
     string secondUrl = Site.Url("/click");
@@ -69,7 +54,8 @@ public sealed class BrowserToolTabsLoopbackTests(BrowserTestDriver driver) : Bro
     ToolOutput snapshot = await CallAsync("snapshot");
     Assert.Contains($"{secondUrl}\nurd:browser/{secondId}", snapshot.Text);
 
-    ToolOutput selected = await CallAsync("tabs", ("select", firstId));
+    ToolOutput selected = await CallAsync("tabs", ("select", firstId), ("close", ""));
+    Assert.Contains($"Selected page {firstId}.", selected.Text);
     Assert.Contains("Changed since browser call ", selected.Text);
     Assert.Contains("changed while unselected", selected.Text);
     Assert.Contains("HTTP status: 200", selected.Text);
@@ -79,16 +65,6 @@ public sealed class BrowserToolTabsLoopbackTests(BrowserTestDriver driver) : Bro
 
     ToolOutput unchanged = await CallAsync("tabs", ("select", firstId));
     Assert.Contains("Page unchanged since browser call ", unchanged.Text);
-  }
-
-  [Fact]
-  public async Task TabsAcceptsOnePageIdWhenTheOtherIdIsEmpty() {
-    string firstUrl = Site.Url("/click");
-    string secondUrl = Site.Url("/targets");
-    (string firstId, string secondId) = await OpenTwoTabsAsync(firstUrl, secondUrl);
-
-    ToolOutput selected = await CallAsync("tabs", ("select", firstId), ("close", ""));
-    Assert.Contains($"Selected page {firstId}.", selected.Text);
 
     ToolOutput closed = await CallAsync("tabs", ("select", ""), ("close", secondId));
     Assert.Contains($"Closed page {secondId}.", closed.Text);
@@ -113,13 +89,6 @@ public sealed class BrowserToolTabsLoopbackTests(BrowserTestDriver driver) : Bro
 
     Assert.Contains("not-a-page-id", error.Message);
     Assert.Contains("not a page id from the tabs listing", error.Message);
-  }
-
-  private async Task<(string First, string Second)> OpenTwoTabsAsync(string firstUrl, string secondUrl) {
-    await CallAsync("navigate", ("url", firstUrl));
-    await CallAsync("navigate", ("url", secondUrl), ("new_tab", true));
-    ToolOutput listing = await CallAsync("tabs");
-    return (PageIdFor(listing.Text, firstUrl), PageIdFor(listing.Text, secondUrl));
   }
 
   private static string PageIdFor(string listing, string url) =>

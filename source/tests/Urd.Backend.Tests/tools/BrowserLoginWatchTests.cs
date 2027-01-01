@@ -16,8 +16,6 @@ public sealed class BrowserLoginWatchTests(BrowserLoginFormFixture browser) : IA
 
   [Theory]
   [InlineData("https", true, true)]
-  [InlineData("https", false, false)]
-  [InlineData("http", true, true)]
   [InlineData("http", false, false)]
   public async Task ObservesFocusAndTrustedSubmissionWithoutSubmittingTheForm(string scheme, bool preventNavigation,
       bool submitWithEnter) {

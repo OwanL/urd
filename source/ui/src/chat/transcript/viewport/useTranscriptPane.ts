@@ -48,6 +48,7 @@ export function useTranscriptPane(
     loadingAdjacent: view.loadingAdjacent,
     extendedReadAhead: sync.extendedReadAhead,
     historyUnavailable: !!(view.error || view.projection),
+    requestedWork: view.error ? undefined : view.openWork,
     onApplied: useCallback(
       (window: TranscriptWindow) => {
         measured.current.add(window);

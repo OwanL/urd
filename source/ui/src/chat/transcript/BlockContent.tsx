@@ -50,6 +50,7 @@ export const BlockContent = memo(function BlockContent({
   sessionId,
   viewport,
   openWork,
+  requestedOpen,
   onToggleFold,
   responseStatusContext,
 }: {
@@ -67,6 +68,7 @@ export const BlockContent = memo(function BlockContent({
   sessionId: string;
   viewport: ViewportActivity;
   openWork?: ReadonlySet<string> | undefined;
+  requestedOpen?: boolean | undefined;
   onToggleFold?: ((entry: TranscriptEntryRef, viewportOffset: number) => void) | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
 }) {
@@ -100,6 +102,7 @@ export const BlockContent = memo(function BlockContent({
           <WorkDisclosure
             workingMs={row.fold.workingMs}
             open={open}
+            requestedOpen={requestedOpen ?? open}
             onToggle={(trigger) => {
               const root = viewport.root;
               if (!root) return;

@@ -5,10 +5,12 @@ import "./work-disclosure.css";
 export function WorkDisclosure({
   workingMs,
   open,
+  requestedOpen,
   onToggle,
 }: {
   workingMs: number | null;
   open: boolean;
+  requestedOpen: boolean;
   onToggle: (trigger: HTMLButtonElement) => void;
 }) {
   return (
@@ -16,6 +18,8 @@ export function WorkDisclosure({
       class="work-disclosure"
       type="button"
       aria-expanded={open}
+      aria-busy={open !== requestedOpen || undefined}
+      data-open={requestedOpen || undefined}
       onClick={(event) => onToggle(event.currentTarget)}
     >
       <Icon name="chevron" />

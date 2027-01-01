@@ -428,7 +428,8 @@ export class TranscriptSync {
   ): void {
     if (session !== this.session) return;
     const view = this.read(session);
-    const openWork = new Set(view.openWork);
+    // Supersede pending toggles, but after a failure toggle what is still visible.
+    const openWork = new Set(view.error && view.ready ? view.ready.window.openWork : view.openWork);
     if (!openWork.delete(entry.executionId)) {
       if (openWork.size === 128) openWork.delete(openWork.values().next().value!);
       openWork.add(entry.executionId);

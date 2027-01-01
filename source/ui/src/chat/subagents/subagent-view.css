@@ -40,9 +40,29 @@
   text-align: left;
 }
 
-.subagent-breadcrumb button:hover {
+.subagent-breadcrumb button:hover:not([aria-busy="true"]) {
   color: var(--text-primary);
   text-decoration: underline;
+}
+
+:is(button.subagent-title, .subagent-breadcrumb button)[aria-busy="true"] {
+  position: relative;
+  cursor: progress;
+  color: var(--text-primary);
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    border-radius: 1px;
+    background: currentColor;
+  }
+}
+
+:where(:root:not([data-reduced-motion]))
+  :is(button.subagent-title, .subagent-breadcrumb button)[aria-busy="true"]::after {
+  animation: activity-pulse 1.6s ease-in-out infinite;
 }
 
 .subagent-view-status {

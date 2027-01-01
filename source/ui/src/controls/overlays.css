@@ -35,7 +35,7 @@
   border-radius: var(--radius-9);
   font: inherit;
   overflow-wrap: anywhere;
-  animation: popover-appear 100ms ease-out;
+  animation: popover-appear 60ms ease-out;
 }
 
 .popover::backdrop {
@@ -159,7 +159,7 @@
 }
 
 :where(:root:not([data-reduced-motion])) .detail-skeleton {
-  animation: popover-appear 50ms ease-in;
+  animation: detail-appear 50ms ease-in;
 }
 
 :where(:root:not([data-reduced-motion])) .detail-skeleton > span {
@@ -191,10 +191,13 @@
 
 @keyframes popover-appear {
   from {
-    opacity: 0;
+    opacity: 0.85;
   }
-  to {
-    opacity: 1;
+}
+
+@keyframes detail-appear {
+  from {
+    opacity: 0;
   }
 }
 

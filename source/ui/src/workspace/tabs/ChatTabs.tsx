@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentLink, LiveSubagent } from "../../sessions/SubagentCall.ts";
 import type { CloseTally } from "../../sessions/SessionClient.ts";
 import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
+import { useTranscriptFailed } from "../../sessions/transcript/useTranscript.ts";
 import { sessionStatusLabels } from "../../sessions/SessionStatus.ts";
 import type { ModelOption } from "../../providers/models/ModelOptions.ts";
 import { Icon } from "../../controls/Icon.tsx";
@@ -93,23 +94,7 @@ export function ChatTabs(props: ChatTabsProps) {
   const { compact, tabs, emptyFocusTarget, opening, onClose, animateChanges = true } = props;
   const closeTally = useTabCloseTally(emptyFocusTarget);
   const [announcement, setAnnouncement] = useState("");
-  const openingSession = opening?.session;
-  const sync = opening?.sync;
-  const [, invalidateOpening] = useState(0);
-  const openingFailed = !!(sync && openingSession && sync.read(openingSession).error);
-  useLayoutEffect(() => {
-    if (!sync || !openingSession) return;
-    let failed = openingFailed;
-    const update = () => {
-      const next = !!sync.read(openingSession).error;
-      if (next === failed) return;
-      failed = next;
-      invalidateOpening((version) => version + 1);
-    };
-    const unsubscribe = sync.listen(openingSession, update);
-    update();
-    return unsubscribe;
-  }, [sync, openingSession, openingFailed]);
+  const openingFailed = useTranscriptFailed(opening?.sync, opening?.session);
 
   async function closeTab(id: string) {
     const closingTab = compact ? null : document.getElementById(tabButtonId(id));

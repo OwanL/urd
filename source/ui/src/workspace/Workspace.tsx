@@ -30,7 +30,11 @@ import { savedTabMoveAnchor } from "./tabs/TabOrder.ts";
 import { useCompactTabs } from "./tabs/useCompactTabs.ts";
 import { WorkspaceChatPane } from "./WorkspaceChatPane.tsx";
 import { useWorkspaceViewport } from "./useWorkspaceViewport.ts";
-import { SubagentNavigationContext } from "../chat/subagents/SubagentNavigation.ts";
+import {
+  OpeningConversationContext,
+  SubagentNavigationContext,
+} from "../chat/subagents/SubagentNavigation.ts";
+import { useTranscriptFailed } from "../sessions/transcript/useTranscript.ts";
 import type { SubagentLink } from "../sessions/SubagentCall.ts";
 import { SubagentView } from "../chat/subagents/SubagentView.tsx";
 import { usePersistedWorkspace } from "./usePersistedWorkspace.ts";
@@ -267,6 +271,8 @@ export function Workspace({
   }, [promotedChat, setPromotedChat, showingAcceptedDraft]);
   const visibleSession = conversationId(handoff.visible);
   const stagingSession = conversationId(handoff.staging);
+  const opening = handoff.staging?.rootId === shownActiveId ? stagingSession : null;
+  const openingFailed = useTranscriptFailed(sync, opening);
   const promotedFailed = showingAcceptedDraft && promotedChat?.failed === true;
   useLayoutEffect(() => {
     if (!showingAcceptedDraft || promotedFailed || !stagingSession) return;
@@ -788,5 +794,11 @@ export function Workspace({
       </SubagentNavigationContext.Provider>
     </main>
   );
-  return <PreferencesContext.Provider value={preferences}>{view}</PreferencesContext.Provider>;
+  return (
+    <PreferencesContext.Provider value={preferences}>
+      <OpeningConversationContext.Provider value={openingFailed ? null : opening}>
+        {view}
+      </OpeningConversationContext.Provider>
+    </PreferencesContext.Provider>
+  );
 }

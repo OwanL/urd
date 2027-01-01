@@ -106,6 +106,7 @@ interface TranscriptViewportProps {
   children?: ComponentChildren;
   renderPrepass?: RenderPrepass | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
+  requestedWork?: ReadonlySet<string> | undefined;
   onToggleFold?:
     | ((entry: TranscriptEntryRef, viewportOffset: number, reading?: TranscriptPosition) => void)
     | undefined;
@@ -1428,6 +1429,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                   client={client}
                   sessionId={sessionId}
                   viewport={surface.viewport}
+                  requestedWork={props.requestedWork}
                   onToggleFold={props.onToggleFold && toggleInlineWork}
                   batchContinuesFrom={tail?.continuesFrom}
                   responseStatusContext={props.responseStatusContext}

@@ -27,8 +27,14 @@
   transform: rotate(-90deg);
 }
 
-.work-disclosure[aria-expanded="true"] .icon {
+.work-disclosure[data-open] .icon {
   transform: none;
+}
+
+.work-disclosure[aria-busy="true"] {
+  cursor: progress;
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
 }
 
 [data-transcript-kind="workedFor"]:has(> [data-work-fold]) {
@@ -81,5 +87,5 @@
 }
 
 :where(:root:not([data-reduced-motion])) .work-disclosure .icon {
-  transition: transform 160ms ease-out;
+  transition: transform 90ms ease-out;
 }

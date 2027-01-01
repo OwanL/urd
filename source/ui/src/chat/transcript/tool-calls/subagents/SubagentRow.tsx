@@ -16,7 +16,10 @@ import {
   subagentCostLabel,
   subagentElapsed,
 } from "../../../subagents/SubagentMetrics.ts";
-import { SubagentNavigationContext } from "../../../subagents/SubagentNavigation.ts";
+import {
+  OpeningConversationContext,
+  SubagentNavigationContext,
+} from "../../../subagents/SubagentNavigation.ts";
 import {
   LiveExecutionContext,
   useViewport,
@@ -86,6 +89,7 @@ export function SubagentRow({
   viewport: ViewportActivity;
 }) {
   const navigate = useContext(SubagentNavigationContext);
+  const opening = useContext(OpeningConversationContext);
   const { child } = row;
   const tool = row.entry.tool;
   const node = useRef<HTMLDivElement>(null);
@@ -275,6 +279,7 @@ export function SubagentRow({
               <button
                 type="button"
                 class="subagent-title"
+                aria-busy={opening === childId || undefined}
                 title={title}
                 onClick={() =>
                   navigate({ id: childId, parentId: sessionId, title: knownTitle || title })

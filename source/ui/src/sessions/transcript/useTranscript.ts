@@ -1,6 +1,26 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TranscriptSync } from "./TranscriptSync.ts";
 
+// Navigation controls only need to stop showing progress on failure, not on every frame.
+export function useTranscriptFailed(sync?: TranscriptSync, session?: string | null) {
+  const [, invalidate] = useState(0);
+  const failed = !!(sync && session && sync.read(session).error);
+  useLayoutEffect(() => {
+    if (!sync || !session) return;
+    let previous = failed;
+    const update = () => {
+      const next = !!sync.read(session).error;
+      if (next === previous) return;
+      previous = next;
+      invalidate((version) => version + 1);
+    };
+    const unsubscribe = sync.listen(session, update);
+    update();
+    return unsubscribe;
+  }, [sync, session, failed]);
+  return failed;
+}
+
 export function useTranscript(
   sync: TranscriptSync,
   session: string,

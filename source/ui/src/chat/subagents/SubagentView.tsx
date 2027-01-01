@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useState } from "preact/hooks";
 import { RequestError } from "../../http/RequestError.ts";
 import { TranscriptNotice } from "../../sessions/transcript/TranscriptNotice.tsx";
 import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
@@ -9,7 +9,7 @@ import type { SubagentViewSnapshot } from "../../sessions/SessionSnapshot.ts";
 import { MessageEditingContext } from "../message-editing/EditableMessage.tsx";
 import { SubagentComposer } from "./SubagentComposer.tsx";
 import { quietPhase, runActivity } from "../activity/RunActivity.ts";
-import { SubagentNavigationContext } from "./SubagentNavigation.ts";
+import { OpeningConversationContext, SubagentNavigationContext } from "./SubagentNavigation.ts";
 import type { SubagentLink } from "../../sessions/SubagentCall.ts";
 import "./subagent-view.css";
 
@@ -46,6 +46,7 @@ export function SubagentView({
   connected,
   questionsNotice,
 }: SubagentViewProps) {
+  const opening = useContext(OpeningConversationContext);
   const child = path[path.length - 1];
   const id = child?.id;
   const {
@@ -112,7 +113,11 @@ export function SubagentView({
       aria-labelledby={tabbed ? `tab-${rootId}` : undefined}
     >
       <nav class="subagent-breadcrumb" aria-label="Conversation path">
-        <button type="button" onClick={() => onNavigate([], "breadcrumb")}>
+        <button
+          type="button"
+          aria-busy={opening === rootId || undefined}
+          onClick={() => onNavigate([], "breadcrumb")}
+        >
           {rootTitle || rootId}
         </button>
         {path.map((item, index) => (
@@ -123,6 +128,7 @@ export function SubagentView({
             ) : (
               <button
                 type="button"
+                aria-busy={opening === item.id || undefined}
                 onClick={() => onNavigate(path.slice(0, index + 1), "breadcrumb")}
               >
                 {item.title || item.id}

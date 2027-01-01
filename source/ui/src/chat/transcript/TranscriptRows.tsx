@@ -36,6 +36,7 @@ export const TranscriptRows = memo(function TranscriptRows({
   client,
   sessionId,
   viewport,
+  requestedWork,
   onToggleFold,
   batchContinuesFrom,
   responseStatusContext,
@@ -48,6 +49,7 @@ export const TranscriptRows = memo(function TranscriptRows({
   client: SessionClient;
   sessionId: string;
   viewport: ViewportActivity;
+  requestedWork?: ReadonlySet<string> | undefined;
   onToggleFold: ((entry: TranscriptEntryRef, viewportOffset: number) => void) | undefined;
   batchContinuesFrom?: string | undefined;
   responseStatusContext: ResponseStatusContext | undefined;
@@ -117,6 +119,9 @@ export const TranscriptRows = memo(function TranscriptRows({
           sessionId={sessionId}
           viewport={viewport}
           openWork={block.kind === "workedFor" ? window.openWork : undefined}
+          requestedOpen={
+            block.kind === "workedFor" ? requestedWork?.has(entry.executionId) : undefined
+          }
           onToggleFold={block.kind === "workedFor" ? onToggleFold : undefined}
           responseStatusContext={
             row.entry.response ||

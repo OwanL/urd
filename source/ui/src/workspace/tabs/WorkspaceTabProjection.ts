@@ -2,7 +2,8 @@ import { isBusySessionStatus, type PendingQuestionStatus } from "../activity/Ses
 import { tabGroup, type TabGroup } from "./TabOrder.ts";
 
 interface TabActivity {
-  statuses: Readonly<Record<string, string | undefined>>;
+  observedSessions: ReadonlySet<string>;
+  knownStatuses: Readonly<Record<string, string | undefined>>;
   questionStatuses: Readonly<Record<string, PendingQuestionStatus | undefined>>;
 }
 
@@ -12,7 +13,7 @@ export function projectWorkspaceTabs(
   activeId: string | null,
   pinnedTabs: ReadonlySet<string>,
   layoutKnown: boolean,
-  { statuses, questionStatuses }: TabActivity,
+  { observedSessions, knownStatuses, questionStatuses }: TabActivity,
   exposedTabId: string | null,
 ) {
   if (!layoutKnown)
@@ -24,7 +25,9 @@ export function projectWorkspaceTabs(
   for (const id of openTabs) {
     const group = tabGroup(pinnedTabs.has(id), !!questionStatuses[id]);
     groups[group].push(id);
-    if (questionStatuses[id] || !isBusySessionStatus(statuses[id])) continue;
+    // A visibility pause isn't a completion. Only observed chats will get fresh statuses.
+    const status = observedSessions.has(id) ? knownStatuses[id] : undefined;
+    if (questionStatuses[id] || !isBusySessionStatus(status)) continue;
     busy.add(id);
     if (id !== exposedTabId && group === "regular") working.add(id);
   }

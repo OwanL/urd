@@ -14,10 +14,10 @@ void test("question tabs lead the unpinned strip without changing saved order", 
     "opening",
   ]);
   const pinned = new Set(["pinned", "pinned-question"]);
-  const statuses = {
+  const knownStatuses = {
     "first-question": "waiting",
     working: "running",
-    "last-known-question": "updates-paused",
+    "last-known-question": "waiting",
     "active-working": "running",
     opening: "running",
   };
@@ -26,12 +26,13 @@ void test("question tabs lead the unpinned strip without changing saved order", 
     "first-question": "pending",
     "last-known-question": "last-known",
   } as const;
+  const activity = { observedSessions: new Set(saved), knownStatuses, questionStatuses: questions };
   const projected = projectWorkspaceTabs(
     saved,
     "active-working",
     pinned,
     true,
-    { statuses, questionStatuses: questions },
+    activity,
     "opening",
   );
   assert.deepEqual(projected, {
@@ -62,7 +63,11 @@ void test("question tabs lead the unpinned strip without changing saved order", 
     "active-working",
     pinned,
     true,
-    { statuses: { ...statuses, "first-question": "idle" }, questionStatuses: {} },
+    {
+      ...activity,
+      knownStatuses: { ...knownStatuses, "first-question": "idle", "last-known-question": "idle" },
+      questionStatuses: {},
+    },
     "opening",
   );
   assert.deepEqual(
@@ -72,14 +77,24 @@ void test("question tabs lead the unpinned strip without changing saved order", 
 });
 
 void test("the sessions list puts work last without changing the strip or saved order", () => {
-  const open = Object.freeze(["pinned-work", "pinned", "running", "idle", "question", "active"]);
+  const open = Object.freeze([
+    "pinned-work",
+    "pinned",
+    "running",
+    "idle",
+    "question",
+    "active",
+    "beyond-cap",
+  ]);
   const result = projectWorkspaceTabs(
     open,
     "active",
     new Set(["pinned-work", "pinned"]),
     true,
     {
-      statuses: {
+      observedSessions: new Set(open.slice(0, -1)),
+      knownStatuses: {
+        "beyond-cap": "running",
         "pinned-work": "compacting",
         running: "running",
         question: "waiting",
@@ -93,11 +108,19 @@ void test("the sessions list puts work last without changing the strip or saved 
     "pinned",
     "question",
     "idle",
+    "beyond-cap",
     "pinned-work",
     "running",
     "active",
   ]);
-  assert.deepEqual(result.visibleTabs, ["pinned-work", "pinned", "question", "idle", "active"]);
+  assert.deepEqual(result.visibleTabs, [
+    "pinned-work",
+    "pinned",
+    "question",
+    "idle",
+    "active",
+    "beyond-cap",
+  ]);
   assert.deepEqual(result.workingTabs, ["running", "active"]);
 });
 
@@ -108,7 +131,11 @@ void test("unknown layout keeps all tabs in their original positions", () => {
     "ordinary",
     new Set(),
     false,
-    { statuses: {}, questionStatuses: { question: "pending" } },
+    {
+      observedSessions: new Set(open),
+      knownStatuses: {},
+      questionStatuses: { question: "pending" },
+    },
     null,
   );
   assert.equal(projected.visibleTabs, open);

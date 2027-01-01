@@ -275,6 +275,7 @@ export function useSessionEvents(
     healthRevision,
     provisioning,
     unread: activity.unread,
+    observedSessions,
     questionNotices: activity.questionNotices,
     questionStatuses: Object.fromEntries(
       open.map((session) => [

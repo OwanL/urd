@@ -189,6 +189,44 @@ void test("the table must end one newline earlier in the same entry", () => {
   );
 });
 
+void test("a streaming bold phrase keeps its weight and byte ranges through the first closing star", () => {
+  const block = paragraph("🦆 Keep ", "**", "your files safe");
+  const closing = {
+    ...block,
+    source: { start: 0, end: 28 },
+    contexts: [
+      ...block.contexts,
+      { kind: "emphasis" as const, parent: 1, sourceStart: 11, textStart: 2 },
+    ],
+    text: [
+      block.text[0]!,
+      { ...block.text[1]!, text: "*", source: { start: 10, end: 11 } },
+      { ...block.text[2]!, context: 2 },
+    ],
+  };
+  for (const phase of [block, closing]) {
+    const shown = streamingMarkdown(phase, false)!;
+    assert.deepEqual(shown.contexts, [
+      ...block.contexts,
+      { kind: "strong", parent: 1, sourceStart: 10, textStart: 1 },
+    ]);
+    assert.deepEqual(shown.text, [block.text[0], { ...block.text[2], context: 2 }]);
+  }
+});
+
+void test("literal, escaped and ambiguous stars aren't mistaken for bold text", () => {
+  for (const block of [
+    paragraph("Use *"),
+    paragraph("Use **"),
+    paragraph("2 ", "**", " 3"),
+    paragraph("src/", "**", "/index.ts"),
+    paragraph("Use ", "**", "*.txt"),
+    paragraph("Use ", "*", "word"),
+    paragraph("Use \\", "**", "word"),
+  ])
+    assert.equal(streamingMarkdown(block, false), block);
+});
+
 void test("unfinished inline code keeps exact UTF-8 offsets across streamed fragments", () => {
   // The formatter can emit a trailing underscore separately from the identifier.
   for (const marker of ["`", "``"]) {

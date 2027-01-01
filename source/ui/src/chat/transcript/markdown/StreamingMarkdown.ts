@@ -36,6 +36,10 @@ function pendingDestination(value: string) {
   return true;
 }
 
+function exactText(piece: TranscriptMarkdownText) {
+  return piece.kind === "text" && (!piece.mapping || piece.mapping === "exact");
+}
+
 function textSlice(piece: TranscriptMarkdownText, from: number, to: number) {
   const text = piece.text.slice(from, to);
   const start = piece.source.start + encoder.encode(piece.text.slice(0, from)).length;
@@ -72,8 +76,7 @@ function pendingInlineCode(markdown: TranscriptMarkdown) {
     const piece = text[i]!;
     if (
       piece.context !== opening.context ||
-      piece.kind !== "text" ||
-      (piece.mapping && piece.mapping !== "exact") ||
+      !exactText(piece) ||
       (i > first && (text[i - 1]!.source.end !== piece.source.start || /[\r\n]/u.test(piece.text)))
     )
       return;
@@ -97,6 +100,55 @@ function pendingInlineCode(markdown: TranscriptMarkdown) {
   };
 }
 
+// The formatter splits ** from plain text, then briefly parses **word* as
+// a literal star and emphasis. Keep one strong run through both stages.
+function pendingStrong(markdown: TranscriptMarkdown, tail: TranscriptMarkdownText) {
+  const { contexts, text } = markdown;
+  const marker = text.at(-2);
+  const last = contexts[tail.context - 1];
+  const closing = last?.kind === "emphasis";
+  if (
+    marker?.text !== (closing ? "*" : "**") ||
+    !exactText(marker) ||
+    !exactText(tail) ||
+    tail.source.start !== marker.source.start + 2 ||
+    !/^[\p{L}\p{N}][^*\r\n]*$/u.test(tail.text)
+  )
+    return;
+  const parent = marker.context;
+  const paragraph = contexts[parent - 1];
+  const previous = text.at(-3);
+  if (
+    paragraph?.kind !== "paragraph" ||
+    (marker.source.start !== paragraph.sourceStart &&
+      !(previous?.source.end === marker.source.start && /\s$/u.test(previous.text)))
+  )
+    return;
+  if (closing) {
+    if (
+      last.parent !== parent ||
+      last !== contexts.at(-1) ||
+      last.textStart !== text.length - 1 ||
+      last.sourceStart !== marker.source.end ||
+      tail.source.end + 1 !== markdown.source.end
+    )
+      return;
+  } else if (tail.context !== parent) return;
+
+  const shown = closing ? contexts.slice(0, -1) : [...contexts];
+  shown.push({
+    kind: "strong",
+    parent,
+    sourceStart: marker.source.start,
+    textStart: text.length - 2,
+  });
+  return {
+    ...markdown,
+    contexts: shown,
+    text: [...text.slice(0, -2), { ...tail, context: shown.length }],
+  };
+}
+
 export function streamingMarkdown(
   markdown: TranscriptMarkdown,
   afterTable: boolean,
@@ -105,7 +157,7 @@ export function streamingMarkdown(
   const tail = text.at(-1);
   if (!tail) return markdown;
   if (!afterTable && !text.some((piece) => piece.text.includes("[")))
-    return pendingInlineCode(markdown) ?? markdown;
+    return pendingInlineCode(markdown) ?? pendingStrong(markdown, tail) ?? markdown;
 
   // Treat formatted runs as opaque. An angle-bracket destination can
   // temporarily parse as an autolink before its outer link closes.
@@ -131,7 +183,7 @@ export function streamingMarkdown(
       break;
     }
     if (piece.context === paragraph) {
-      if (piece.kind !== "text" || (piece.mapping && piece.mapping !== "exact")) break;
+      if (!exactText(piece)) break;
       const next = text[i + 1];
       if (next?.context === paragraph && next.source.start !== piece.source.end) break;
       runs.push(piece.text);

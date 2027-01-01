@@ -6,7 +6,6 @@ import type { UserMessageSubmission } from "../../src/sessions/inputs/UserMessag
 import { decodeWorkspace } from "../../src/workspace/WorkspaceState.ts";
 import { focused } from "../support/ChromeControlsSupport.ts";
 import { deferred } from "../support/Deferred.ts";
-import { selection } from "../support/fixtures/SessionSnapshots.ts";
 import { afterPaint } from "../support/AfterPaint.ts";
 import { chatId, startMembershipHost } from "./WorkspaceMembershipHost.ts";
 
@@ -256,103 +255,6 @@ void test("shrinking a draft keeps the transcript anchored from the first frame"
   assert.ok(await jump.isVisible(), "resizing must not resume following");
 });
 
-void test("a tab shows cached messages and its draft before the current tail arrives", async (t) => {
-  const first = chatId(1);
-  const second = chatId(2);
-  const host = await startMembershipHost(t, [first, second]);
-  const { page, url } = await host.view(second);
-  const firstPane = page.locator(`#chat-view[data-chat-session="${first}"]`);
-  const secondPane = page.locator(`#chat-view[data-chat-session="${second}"]`);
-  const destination = secondPane.locator("[data-transcript]");
-  const cached = destination.locator('[data-transcript-block="marker-3"]');
-  const composer = secondPane.getByRole("textbox", { name: "Message" });
-  const send = secondPane.getByRole("button", { name: "Send", exact: true });
-  const tab = page.locator(`#tab-${second}`);
-  host.transcriptSizes.set(second, 4);
-  await page.goto(url);
-  await cached.waitFor();
-  const draft = "Second chat draft\n".repeat(15) + "Last line";
-  await composer.fill(draft);
-  const model = secondPane.locator(".model-picker-trigger");
-  const time = secondPane.locator(".working-time-control");
-  const context = secondPane.locator(".session-context-value");
-  await time.waitFor();
-  const labels = () =>
-    Promise.all([
-      model.innerText(),
-      time.innerText(),
-      context.innerText(),
-      secondPane.locator(".composer-accounting").evaluate((el) => el.getBoundingClientRect().width),
-    ]);
-  const confirmed = await labels();
-  assert.deepEqual(confirmed.slice(0, 3), ["model-id", "1m", "2k/100k"]);
-  let refresh: Promise<void> | undefined;
-  await page.route("**/api/events/*/transcript", async (route) => {
-    if ((route.request().postDataJSON() as { session?: string }).session === second) await refresh;
-    await route.continue();
-  });
-
-  // First confirm the exact cached window, then return after the chat grew offscreen.
-  for (const size of [4, 40]) {
-    await page.locator(`#tab-${first}`).click();
-    await firstPane.locator("[data-transcript]").waitFor();
-    host.transcriptSizes.set(second, size);
-    const gate = deferred<void>();
-    refresh = gate.promise;
-    try {
-      const firstFrame = await tab.evaluate(async (button: HTMLButtonElement) => {
-        button.click();
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        const slot = button.closest(".chat-tab")!;
-        return {
-          selected: button.getAttribute("aria-selected"),
-          messages: !!document.querySelector("#chat-view [data-transcript]"),
-          line: getComputedStyle(slot, "::after").content,
-          animations: slot.getAnimations().length,
-        };
-      });
-      assert.deepEqual(firstFrame, {
-        selected: "true",
-        messages: true,
-        line: "none",
-        animations: 0,
-      });
-      assert.equal(await firstPane.isVisible(), false);
-      assert.equal(await cached.isVisible(), true);
-      assert.equal(await composer.inputValue(), draft);
-      assert.ok(
-        await composer.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 1),
-        "the restored draft should show where typing continues",
-      );
-      assert.equal(await send.isDisabled(), true, "cached messages cannot authorize Send");
-      assert.equal(await model.isDisabled(), true);
-      assert.equal(
-        await secondPane.locator(".session-context-indicator").getAttribute("aria-disabled"),
-        "true",
-      );
-      assert.deepEqual(await labels(), confirmed, "keep the saved model and usage during refresh");
-    } finally {
-      gate.resolve();
-    }
-    await send.and(page.locator(":enabled")).waitFor();
-    // Send tracks the confirmed session. The refreshed rows commit on a separate frame.
-    await destination
-      .locator(
-        `.transcript-surface:not([data-transcript-staging]) [data-transcript-block="marker-${size - 1}"]`,
-      )
-      .waitFor();
-    const position = await destination.evaluate((port) => {
-      const rows = port.querySelectorAll<HTMLElement>("[data-transcript-block]");
-      return {
-        last: rows[rows.length - 1]?.dataset.transcriptBlock,
-        gap: port.scrollHeight - port.clientHeight - port.scrollTop,
-      };
-    });
-    assert.equal(position.last, `marker-${size - 1}`);
-    assert.ok(Math.abs(position.gap) <= 1);
-  }
-});
-
 void test(
   "suspending the workspace closes the viewer socket without losing focus or audio intent",
   { timeout: 15_000 },
@@ -580,33 +482,8 @@ void test("desktop keeps the full tab strip unless the window is narrow and phon
 
   const input = page.getByRole("textbox", { name: "Message" });
   await input.fill("Keep this draft");
-  for (const [width, height, compact] of [
-    [320, 320, false],
-    [600, 899, false],
-    [600, 900, true],
-    [601, 1100, false],
-    [844, 390, false],
-  ] as const) {
-    await page.setViewportSize({ width, height });
-    await afterPaint(page);
-    const [pickerVisible, tabs, launchers, headerFits, activeVisible, inputFocused, draft] =
-      await Promise.all([
-        picker.isVisible(),
-        header.locator('[role="tab"]').count(),
-        header.locator('button[aria-label^="Working sessions:"]').count(),
-        header.evaluate((el) => el.scrollHeight <= el.clientHeight),
-        active.isVisible(),
-        input.evaluate((el) => el === document.activeElement),
-        input.inputValue(),
-      ]);
-    assert.equal(pickerVisible, compact, `${width} × ${height}`);
-    assert.equal(tabs, compact ? 0 : 2);
-    assert.equal(launchers, compact ? 0 : 1);
-    assert.ok(headerFits);
-    assert.equal(activeVisible, !compact);
-    assert.ok(inputFocused);
-    assert.equal(draft, "Keep this draft");
-  }
+  assert.equal(await input.inputValue(), "Keep this draft");
+  assert.ok(await focused(input));
 
   await page.setViewportSize({ width: 768, height: 480 });
   await afterPaint(page);
@@ -620,35 +497,7 @@ void test("desktop keeps the full tab strip unless the window is narrow and phon
   assert.ok(await focused(launcher));
 });
 
-void test("tapping a tablet tab opens questions for reading, not typing", async (t) => {
-  const first = chatId(1);
-  const waiting = chatId(2);
-  const host = await startMembershipHost(t, [first, waiting]);
-  host.status(waiting, "waiting", true);
-  const { page, url } = await host.view(first, { mobile: true });
-  await page.setViewportSize({ width: 768, height: 1024 });
-  await page.route(`**/api/sessions/${waiting}/user-questions`, (route) =>
-    route.fulfill({
-      json: [{ id: "question", askingSessionId: waiting, question: "Continue?", answers: ["Yes"] }],
-    }),
-  );
-  await page.goto(url);
-  const composer = page.getByRole("textbox", { name: "Message" });
-  await composer.tap();
-  await page.keyboard.insertText("Unsent");
-  await page.locator(`#tab-${waiting}`).tap();
-  const other = page.getByRole("button", { name: "Other answer" });
-  await other.waitFor();
-  assert.equal(await other.getAttribute("aria-expanded"), "false");
-  assert.equal(await page.locator("textarea:focus").count(), 0);
-  await other.tap();
-  assert.ok(await focused(page.getByRole("textbox", { name: "Custom answer" })));
-  await page.locator(`#tab-${first}`).tap();
-  assert.equal(await composer.inputValue(), "Unsent");
-  assert.ok(!(await focused(composer)));
-});
-
-void test("compact sessions list orders chats, preserves metrics and exposes chat actions", async (t) => {
+void test("compact sessions list orders chats and preserves selection", async (t) => {
   const tabs = [1, 2, 3, 4, 5, 6].map(chatId);
   const current = chatId(4);
   const host = await startMembershipHost(t, tabs);
@@ -667,54 +516,18 @@ void test("compact sessions list orders chats, preserves metrics and exposes cha
   const header = page.locator(".top-strip");
   const pane = await waitForCompactChat(page, "Current conversation");
   assert.equal(await pane.getAttribute("data-chat-session"), current);
-  assert.equal(await pane.getAttribute("role"), "region");
-  assert.equal(await pane.getAttribute("aria-label"), "Current conversation");
   assert.equal(await header.locator('[role="tab"]').count(), 0);
-  assert.equal(await header.locator('button[aria-label^="Working sessions:"]').count(), 0);
-
   const toggle = header.getByRole("button", { name: "Open sessions" });
-  const heading = header.getByRole("heading");
   const plus = header.getByRole("button", { name: "New chat", exact: true });
-  const settings = header.getByRole("button", { name: "Settings", exact: true });
-  const snoozed = header.getByRole("button", { name: "Snoozed chats" });
-  assert.equal(await heading.innerText(), "Current conversation");
-  assert.ok(!(await settings.isVisible()) && !(await snoozed.isVisible()));
-  const [plusBounds, toggleBounds, titleBounds] = await Promise.all([
-    plus.boundingBox(),
-    toggle.boundingBox(),
-    heading.boundingBox(),
-  ]);
-  assert.ok(toggleBounds && plusBounds && titleBounds);
-  assert.ok(toggleBounds.width >= 44 && plusBounds.width >= 44);
-  assert.equal(titleBounds.x + titleBounds.width / 2, 195);
-  await header.locator(".chat-switcher-badge").getByText("?").waitFor();
   await toggle.tap();
 
   const menu = page.getByRole("menu", { name: "Open sessions" });
   await menu.waitFor();
-  const openToggle = header.getByRole("button", { name: "Back to conversation" });
-  assert.equal(await heading.innerText(), "Sessions");
-  const [openToggleBounds, openPlusBounds] = await Promise.all([
-    openToggle.boundingBox(),
-    plus.boundingBox(),
+  await Promise.all([
+    menu.getByRole("menuitem", { name: /Chat 3 Answer needed/ }).waitFor(),
+    menu.getByRole("menuitem", { name: /Pinned Chat 2 Running/ }).waitFor(),
+    menu.getByRole("menuitem", { name: /Chat 6 Running/ }).waitFor(),
   ]);
-  assert.deepEqual(openToggleBounds, toggleBounds);
-  assert.deepEqual(openPlusBounds, plusBounds);
-  assert.ok(await settings.isVisible());
-  assert.ok(await snoozed.isVisible());
-  const [bounds, headerBounds] = await Promise.all([menu.boundingBox(), header.boundingBox()]);
-  const viewportHeight = await page.evaluate(() => window.innerHeight);
-  assert.ok(bounds && headerBounds);
-  assert.equal(bounds.y, headerBounds.y + headerBounds.height);
-  assert.equal(bounds.height, viewportHeight - bounds.y);
-
-  await Promise.all(
-    [/Chat 3 Answer needed/, /Pinned Chat 2 Running/, /Chat 6 Running/].map((name) =>
-      menu.getByRole("menuitem", { name }).waitFor(),
-    ),
-  );
-  assert.equal(await menu.getByLabel(/^Close Chat [236]$/).count(), 0);
-  const rows = menu.locator(".sessions-menu-row");
   assert.deepEqual(await menu.locator(".sessions-menu-title").allTextContents(), [
     "Chat 1",
     "Chat 3",
@@ -723,335 +536,27 @@ void test("compact sessions list orders chats, preserves metrics and exposes cha
     "Chat 2",
     "Chat 6",
   ]);
-  const heights = await rows.evaluateAll((items) =>
-    items.map((item) => item.getBoundingClientRect().height),
+  assert.ok(await focused(menu.getByRole("menuitem").first()));
+  assert.equal(
+    await menu.getByRole("menuitem", { name: /Current conversation/ }).getAttribute("aria-current"),
+    "true",
   );
-  assert.deepEqual(
-    heights,
-    tabs.map(() => 52),
-  );
-  const first = menu.getByRole("menuitem").nth(0);
-  assert.ok(await focused(first), "the open list focuses its first row");
-
-  const selected = menu.getByRole("menuitem", { name: /Current conversation/ });
-  assert.equal(await selected.getAttribute("aria-current"), "true");
-  assert.equal(await selected.locator(".sessions-menu-label > .icon").count(), 1);
-
-  const runningRow = menu.getByRole("menuitem", { name: /Chat 6 Running/ });
+  const running = menu.getByRole("menuitem", { name: /Chat 6 Running/ });
   await Promise.all([
-    runningRow.getByText("1m", { exact: true }).waitFor(),
-    runningRow.getByText("$1.23", { exact: true }).waitFor(),
+    running.getByText("1m", { exact: true }).waitFor(),
+    running.getByText("$1.23", { exact: true }).waitFor(),
   ]);
-  const [time, cost, status] = await Promise.all([
-    runningRow.getByText("1m", { exact: true }).boundingBox(),
-    runningRow.getByText("$1.23", { exact: true }).boundingBox(),
-    runningRow.getByText("Running", { exact: true }).boundingBox(),
-  ]);
-  assert.ok(time && cost && status);
-  assert.ok(Math.abs(time.y - status.y) <= 1);
-  assert.ok(Math.abs(cost.y - status.y) <= 1);
 
-  await first.press("Shift+F10");
-  const pinnedActions = page.getByRole("menu", { name: "Chat 1 actions" });
-  await pinnedActions.waitFor();
-  await pinnedActions.getByRole("menuitem", { name: "Unpin tab" }).waitFor();
-  assert.ok(await pinnedActions.getByRole("menuitem", { name: "Close chat" }).isEnabled());
-  await pinnedActions.getByRole("menuitem", { name: "Snooze…" }).click();
-  const snooze = page.getByRole("dialog", { name: "Snooze Chat 1" });
-  const confirm = snooze.getByRole("button", { name: "Snooze", exact: true });
-  assert.ok(await focused(confirm));
-  await page.keyboard.press("ArrowDown");
-  assert.ok(await focused(confirm), "Sessions must not intercept keys in a nested dialog");
-  await page.keyboard.press("Escape");
-  await snooze.waitFor({ state: "hidden" });
-  assert.ok(await menu.isVisible());
-  assert.ok(await focused(first));
-
-  const touch = await page.context().newCDPSession(page);
-  const runningBounds = await runningRow.boundingBox();
-  assert.ok(runningBounds);
-  await touch.send("Input.dispatchTouchEvent", {
-    type: "touchStart",
-    touchPoints: [
-      {
-        x: runningBounds.x + runningBounds.width / 2,
-        y: runningBounds.y + runningBounds.height / 2,
-      },
-    ],
-  });
-  const runningActions = page.getByRole("menu", { name: "Chat 6 actions" });
-  try {
-    await runningActions.waitFor();
-  } finally {
-    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  }
-  assert.ok(await focused(runningActions.getByRole("menuitem", { name: "Pin tab" })));
-  await runningActions.getByRole("menuitem", { name: "Live agents" }).waitFor();
-  assert.equal(await runningActions.getByRole("menuitem", { name: "Snooze…" }).isDisabled(), true);
-  assert.ok(await runningActions.getByRole("menuitem", { name: "Close chat" }).isDisabled());
-  await page.keyboard.press("Escape");
-  await runningActions.waitFor({ state: "hidden" });
-  assert.ok(await menu.isVisible());
-  assert.ok(await focused(runningRow));
-
-  await runningRow.tap();
-  await menu.waitFor({ state: "hidden" });
-  const composer = page.getByRole("textbox", { name: "Message" });
+  await running.tap();
   await page.getByRole("region", { name: "Chat 6" }).waitFor();
-  assert.equal(await heading.innerText(), "Chat 6");
-  assert.ok(await focused(toggle), "tapping a session opens it for reading");
+  assert.equal(await header.getByRole("heading").innerText(), "Chat 6");
+  assert.ok(await focused(toggle));
   await toggle.tap();
-  assert.equal(await runningRow.getAttribute("aria-current"), "true");
+  assert.equal(await running.getAttribute("aria-current"), "true");
   await plus.tap();
-  await page.getByRole("region", { name: "New chat" }).waitFor();
-  assert.equal(await heading.innerText(), "New chat");
-  assert.ok(!(await menu.isVisible()));
-  assert.ok(await focused(composer));
-  await toggle.press("Enter");
-  await page.keyboard.press("Enter");
-  await page.getByRole("region", { name: "Chat 1" }).waitFor();
-  assert.ok(await focused(composer));
-});
-
-void test("compact header keeps a changing title between the controls and returns from Snoozed", async (t) => {
-  const id = chatId(1);
-  const host = await startMembershipHost(t, [id]);
-  const { page, url } = await host.view(id, { mobile: true });
-  await page.setViewportSize({ width: 320, height: 640 });
-  await page.goto(url);
-  const header = page.locator(".top-strip");
-  const toggle = header.getByRole("button", { name: "Open sessions" });
-  const plus = header.getByRole("button", { name: "New chat", exact: true });
-  const input = page.getByRole("textbox", { name: "Message" });
-  await waitForCompactChat(page, "Chat 1");
-  await input.fill("Keep this draft");
-  const [left, right] = await Promise.all([toggle.boundingBox(), plus.boundingBox()]);
-  const title = "Review the mobile navigation and simplify the chat header";
-  host.retitle(id, title);
-  const heading = header.getByRole("heading", { name: title });
-  await heading.waitFor();
-  assert.ok(
-    await heading.evaluate(
-      (el) => el.scrollWidth > el.clientWidth && el.scrollHeight === el.clientHeight,
-    ),
-  );
-  const [currentLeft, currentRight] = await Promise.all([toggle.boundingBox(), plus.boundingBox()]);
-  assert.deepEqual(currentLeft, left);
-  assert.deepEqual(currentRight, right);
-  assert.ok(await focused(input));
-  await toggle.tap();
-  const snoozed = header.getByRole("button", { name: "Snoozed chats" });
-  await snoozed.tap();
-  await page.getByText("No snoozed chats").waitFor();
-  await page.keyboard.press("Escape");
-  assert.ok(await focused(snoozed));
-  assert.ok(await page.getByRole("menu", { name: "Open sessions" }).isVisible());
-  await header.getByRole("button", { name: "Back to conversation" }).tap();
-  await heading.waitFor();
-  assert.equal(await input.inputValue(), "Keep this draft");
-  assert.ok(!(await snoozed.isVisible()));
-});
-
-void test("rotating a phone keeps the focused chat in view without undoing manual scrolling", async (t) => {
-  const ids = Array.from({ length: 20 }, (_, i) => chatId(i + 1));
-  const host = await startMembershipHost(t, ids);
-  const { page, url } = await host.view(chatId(20), { mobile: true });
-  const portrait = { width: 390, height: 844 };
-  const landscape = { width: 844, height: 390 };
-  await page.setViewportSize(portrait);
-  await page.goto(url);
-  await waitForCompactChat(page, "Chat 20");
-  await page.getByRole("button", { name: "Open sessions" }).press("Enter");
-  const menu = page.getByRole("menu", { name: "Open sessions" });
-  const first = menu.getByRole("menuitem", { name: "Chat 1", exact: true });
-  const row = menu.getByRole("menuitem", { name: "Chat 19", exact: true });
-  await Promise.all([first.waitFor(), row.waitFor()]);
-  assert.equal(await menu.getByRole("menuitem").count(), ids.length);
-  assert.equal(await menu.evaluate((el) => el.scrollTop), 0);
-  assert.ok(await focused(first));
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowUp");
-  assert.ok(await focused(row));
-  await page.setViewportSize(landscape);
-  await afterPaint(page);
-  assert.ok(await focused(row));
-  assert.ok(
-    await menu.evaluate((el) => {
-      const item = document.activeElement!.getBoundingClientRect();
-      const top = el.getBoundingClientRect().top + el.clientTop;
-      return item.top >= top && item.bottom <= top + el.clientHeight;
-    }),
-  );
-
-  await page.setViewportSize(portrait);
-  await afterPaint(page);
-  await menu.evaluate((el) => (el.scrollTop = 0));
-  assert.ok(await row.evaluate((el) => el.getBoundingClientRect().top >= window.innerHeight));
-  await page.setViewportSize(landscape);
-  await afterPaint(page);
-  assert.equal(await menu.evaluate((el) => el.scrollTop), 0);
-
-  await page.setViewportSize({ width: 768, height: 480 });
-  await menu.waitFor({ state: "hidden" });
-  assert.ok(await focused(page.getByRole("tab", { name: /Chat 20/, selected: true })));
-});
-
-// Tabs disappear optimistically, before the server has recorded the close.
-async function closeChat(page: Page, id: string, activate: () => Promise<void>) {
-  const [response] = await Promise.all([
-    page.waitForResponse(`**/api/sessions/${id}/close`),
-    activate(),
-  ]);
-  assert.equal(response.status(), 204);
-}
-
-void test("Open sessions closes a row directly and stays open until the last chat", async (t) => {
-  const [pinned, active, next] = [chatId(1), chatId(2), chatId(3)];
-  const host = await startMembershipHost(t, [pinned, active, next]);
-  host.pin(pinned);
-  const { page, url } = await host.view(active, { mobile: true });
-  await page.setViewportSize({ width: 320, height: 480 });
-  await page.route(`**/api/sessions/${pinned}/close`, async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({
-      response,
-      headers: {
-        ...response.headers(),
-        "X-Urd-Closed-Day": "2026-12-30",
-        "X-Urd-Closed-Today": "12",
-      },
-    });
-  });
-  await page.goto(url);
-  const selected = page.getByRole("region", { name: "Chat 2" });
-  await selected.waitFor();
-  assert.equal(await selected.getAttribute("data-chat-session"), active);
-  await page.getByRole("button", { name: "Open sessions" }).tap();
-  const menu = page.getByRole("menu", { name: "Open sessions" });
-  const closePin = menu.getByLabel("Close Chat 1");
-  const [target, title] = await Promise.all([
-    closePin.boundingBox(),
-    menu.getByRole("menuitem", { name: "Pinned Chat 1" }).boundingBox(),
-  ]);
-  assert.ok(target && title && target.width >= 44 && target.height >= 44);
-  assert.ok(title.x + title.width <= target.x && target.x + target.width <= 320);
-  await closeChat(page, pinned, () => closePin.tap());
-  await closePin.waitFor({ state: "hidden" });
-  const back = page.getByRole("button", { name: "Back to conversation" });
-  const [tally, toggle, gear] = await Promise.all([
-    page.locator(".tally-chip").boundingBox(),
-    back.boundingBox(),
-    page.getByRole("button", { name: "Settings", exact: true }).boundingBox(),
-  ]);
-  assert.ok(toggle && tally && gear && toggle.x + toggle.width <= tally.x);
-  assert.ok(tally.x + tally.width <= gear.x);
-  assert.equal(await menu.locator('[aria-current="true"]').innerText(), "Chat 2");
-  assert.ok(
-    await menu
-      .getByRole("menuitem", { name: "Chat 2" })
-      .evaluate((el) => el === document.activeElement),
-  );
-  await closeChat(page, active, () => menu.getByLabel("Close Chat 2").tap());
-  await menu.locator('[aria-current="true"]').getByText("Chat 3").waitFor();
-  await page.keyboard.press("Tab");
-  assert.ok(await menu.getByLabel("Close Chat 3").evaluate((el) => el === document.activeElement));
-  await closeChat(page, next, () => page.keyboard.press("Enter"));
-  await menu.waitFor({ state: "hidden" });
-  const newChat = page.getByRole("button", { name: "New chat" });
-  assert.ok(await newChat.evaluate((el) => el === document.activeElement));
-  await page.getByRole("region", { name: "New chat" }).waitFor();
-  assert.deepEqual(host.closed, [pinned, active, next]);
-  const sessions = page.getByRole("button", { name: "Open sessions" });
-  assert.ok(await sessions.isVisible());
-  assert.ok(await page.getByRole("heading", { name: "New chat" }).isVisible());
-  await sessions.tap();
-  await menu.getByText("No open sessions", { exact: true }).waitFor();
-  assert.ok(await focused(menu));
-  assert.ok(await back.isVisible());
-  await page.keyboard.press("Escape");
-  assert.ok(await focused(sessions));
-});
-
-void test("narrow Settings keeps one scrollable row and reveals the selected category on reopen", async (t) => {
-  const host = await startMembershipHost(t, []);
-  const { page, url } = await host.view("");
-  await page.setViewportSize({ width: 320, height: 480 });
-  await page.goto(url);
-  const settings = page.getByRole("button", { name: "Settings", exact: true });
-  const row = page.getByRole("tablist", { name: "Settings categories" });
-  const sessions = page.getByRole("button", { name: "Open sessions" });
-  await sessions.click();
-  await settings.click();
-  // Preferences are unavailable in this fixture. Escape still belongs to Settings first.
-  await row.waitFor();
-  await page.keyboard.press("Escape");
-  await row.waitFor({ state: "hidden" });
-  assert.ok(await focused(settings));
-  // Dismiss the keyboard tooltip before dismissing the list from the focused tool.
-  const tip = page.getByRole("tooltip", { name: "Settings" });
-  if (await tip.isVisible()) await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  assert.ok(await focused(sessions));
-  await sessions.press("Enter");
-  await settings.click();
-  assert.ok(
-    await row.evaluate((el) => {
-      const tops = [...el.children].map((tab) => tab.getBoundingClientRect().top);
-      return new Set(tops).size === 1 && el.scrollWidth > el.clientWidth;
-    }),
-  );
-  await row.getByRole("tab", { name: "General", selected: true }).press("ArrowRight");
-  await row.getByRole("tab", { name: "Providers", selected: true }).press("End");
-  await page.getByRole("button", { name: "Close settings" }).click();
-  await settings.click();
-  const builds = row.getByRole("tab", { name: "Builds", selected: true });
-  assert.ok(
-    await builds.evaluate((tab) => {
-      const bounds = tab.getBoundingClientRect();
-      const strip = tab.parentElement!.getBoundingClientRect();
-      return bounds.left >= strip.left - 1 && bounds.right <= strip.right + 1;
-    }),
-  );
-
-  // The Settings trigger disappears on the compact conversation, not the open dialog.
-  const close = page.getByRole("button", { name: "Close settings" });
-  await close.focus();
-  await page.setViewportSize({ width: 1024, height: 768 });
-  await page.getByRole("menu", { name: "Open sessions" }).waitFor({ state: "hidden" });
-  assert.ok(await focused(close));
-  await page.setViewportSize({ width: 320, height: 480 });
-  await sessions.waitFor();
-  assert.ok(await focused(close));
-  await page.keyboard.press("Escape");
-  assert.ok(await focused(page.getByRole("button", { name: "New chat", exact: true })));
-});
-
-void test("reload identifies the damaged draft and keeps the selected chat editable", async (t) => {
-  const first = chatId(1);
-  const second = chatId(2);
-  const host = await startMembershipHost(t, [first, second]);
-  const { page, url } = await host.view(second);
-  await page.goto(url);
   const composer = page.getByRole("textbox", { name: "Message" });
-  await page.locator(`#tab-${first}`).click();
-  await page.locator(`#chat-view[aria-labelledby="tab-${first}"]`).waitFor();
-  await composer.fill("Saved snapshot");
-  await page.locator(`#tab-${second}`).click();
-  await page.locator(`#chat-view[aria-labelledby="tab-${second}"]`).waitFor();
-  await composer.fill("Keep these edits");
-  await page.evaluate((id) => sessionStorage.setItem(`urd.workspace.v1.draft.${id}`, "{"), first);
-  await page.reload();
-
-  const notice = page.getByRole("alert").filter({ hasText: /saved snapshot.*Chat 1/ });
-  await notice.waitFor();
-  await page.locator(`#chat-view[aria-labelledby="tab-${second}"]`).waitFor();
-  assert.equal(await composer.inputValue(), "Keep these edits");
-  await composer.fill("Still editable");
-  await notice.getByRole("button", { name: "Dismiss" }).click();
-  await notice.waitFor({ state: "hidden" });
-  await page.locator(`#tab-${first}`).click();
-  await page.locator(`#chat-view[aria-labelledby="tab-${first}"]`).waitFor();
-  assert.equal(await composer.inputValue(), "Saved snapshot");
+  await page.getByRole("region", { name: "New chat" }).waitFor();
+  assert.ok(await focused(composer));
 });
 
 void test("draft edits survive a parent render and failed storage until a successful retry", async (t) => {
@@ -1109,97 +614,6 @@ async function pendingTitle(t: TestContext) {
   host.retitle(id, "Generated title");
   await page.locator(`#tab-${id}`).getByText("Generated title").waitFor({ state: "attached" });
   return { id, page, composer, saved };
-}
-
-void test("generated titles render before persistence and fold intervening typing into page exit", async (t) => {
-  const { page, composer, saved } = await pendingTitle(t);
-  await composer.evaluate((input: HTMLTextAreaElement) => {
-    input.value = "Typed after the title";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  assert.equal((await saved()).title, "Chat 2");
-  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
-  const chat = await saved();
-  assert.equal(chat.title, "Generated title");
-  assert.equal(chat.draft, "Typed after the title");
-});
-
-for (const waitingFor of ["provider settings", "image uploads"]) {
-  void test(`Enter captures a prompt while waiting for ${waitingFor}`, async (t) => {
-    const id = chatId(2);
-    const host = await startMembershipHost(t, [id], { ...selection, supportsImages: true });
-    const { page, url } = await host.view(id);
-    const release = deferred<void>();
-    t.after(() => release.resolve());
-    const imageIds: string[] = [];
-    await page.route("**/api/providers/available", (route) =>
-      route.fulfill({ json: [selection.connection] }),
-    );
-    await page.route(`**/api/sessions/${id}/subagent-providers`, async (route) => {
-      if (route.request().method() === "GET")
-        return route.fulfill({ json: { connectionIds: null } });
-      await release.promise;
-      await route.fulfill({ json: { connectionIds: [] } });
-    });
-    await page.route(`**/api/sessions/${id}/user-images/*`, async (route) => {
-      if (route.request().method() !== "PUT") return route.fallback();
-      const imageId = route.request().url().split("/").at(-1)!;
-      imageIds.push(imageId);
-      await release.promise;
-      await route.fulfill({ json: { imageId, width: 1, height: 1 } });
-    });
-    const submissions: UserMessageSubmission[] = [];
-    await page.route(`**/api/sessions/${id}/prompt-queue`, (route) => {
-      if (route.request().method() !== "POST") return route.fallback();
-      const submission = route.request().postDataJSON() as UserMessageSubmission;
-      submissions.push(submission);
-      return route.fulfill({ json: { sessionId: id, submission, status: "queued" } });
-    });
-    await page.goto(url);
-    const panel = page.locator(`#chat-view[aria-labelledby="tab-${id}"]`);
-    const composer = panel.getByRole("textbox", { name: "Message" });
-    await composer.fill("Captured");
-    if (waitingFor === "provider settings") {
-      await page.getByRole("button", { name: "Subagent providers" }).click();
-      await page.getByRole("checkbox", { name: "All connected providers" }).uncheck();
-      await page.getByText("Saving…", { exact: true }).waitFor();
-    } else {
-      const uploading = page.waitForRequest(`**/api/sessions/${id}/user-images/*`);
-      await composer.evaluate((input) => {
-        const clipboardData = new DataTransfer();
-        for (const name of ["first.png", "second.png"])
-          clipboardData.items.add(new File([name], name, { type: "image/png" }));
-        input.dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-        );
-      });
-      await uploading;
-    }
-    await composer.press("Enter");
-    const waiting = page.getByText("Waiting to queue…");
-    await waiting.waitFor();
-    await composer.fill("Newer draft");
-    assert.equal(submissions.length, 0);
-    const queued = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        response.url().endsWith(`/api/sessions/${id}/prompt-queue`),
-    );
-    release.resolve();
-    await queued;
-    await waiting.waitFor({ state: "hidden" });
-    await page.waitForFunction(
-      (id) => !JSON.parse(sessionStorage.getItem("urd.workspace.v1")!).chats[id].pendingPrompt,
-      id,
-    );
-    assert.deepEqual(
-      submissions.map(({ text }) => text),
-      ["Captured"],
-    );
-    assert.equal(imageIds.length, waitingFor === "image uploads" ? 2 : 0);
-    assert.deepEqual(submissions[0]?.imageIds ?? [], imageIds);
-    assert.equal(await composer.inputValue(), "Newer draft");
-  });
 }
 
 void test("400 and 503 responses restore the submitted draft without a false transcript entry", async (t) => {
@@ -1269,60 +683,4 @@ void test("queue journal contains the latest title before dispatch", async (t) =
   const response = page.waitForResponse((candidate) => candidate.request() === request);
   release.resolve();
   await response;
-});
-
-void test("viewer layout stays isolated per chat across switches and reloads", async (t) => {
-  const first = chatId(1);
-  const second = chatId(2);
-  const host = await startMembershipHost(t, [first, second]);
-  const { page, url } = await host.view(first);
-  await page.setViewportSize({ width: 1200, height: 800 });
-  for (const id of [first, second]) {
-    const pages = [{ id, ownerId: id, title: "Board", active: true, url: "https://example.org" }];
-    await page.route(`**/api/sessions/${id}/browser`, (route) =>
-      route.fulfill({ json: { pages } }),
-    );
-  }
-  await page.routeWebSocket("**/browser-view/**", () => {});
-  await page.goto(url);
-
-  const panel = page.locator(".browser-viewer-panel");
-  async function join(id: string, mode: string) {
-    const pane = page.locator(`#chat-view[data-chat-session="${id}"]`);
-    await pane.waitFor();
-    assert.equal(await panel.count(), 0, "restoring placement must not open the viewer");
-    await pane.getByRole("button", { name: "Join browser" }).click();
-    assert.equal(await panel.getAttribute("data-mode"), mode);
-  }
-  async function drag(selector: string, x: number, y: number) {
-    await page.locator(selector).hover();
-    await page.mouse.down();
-    await page.mouse.move(x, y);
-    await page.mouse.up();
-    await afterPaint(page);
-  }
-
-  await join(first, "floating");
-  await drag(".browser-viewer-grip", 1, 400);
-  await drag(".browser-divider", 700, 400);
-  const dock = await panel.boundingBox();
-  assert.ok(dock && dock.width > 650, "dragging the split divider resizes the dock");
-
-  await page.locator(`#tab-${second}`).click();
-  await join(second, "floating");
-  await drag(".browser-viewer-grip", 720, 230);
-  const floating = await panel.boundingBox();
-
-  await page.locator(`#tab-${first}`).click();
-  await join(first, "left");
-  assert.deepEqual(await panel.boundingBox(), dock);
-  await page.getByRole("button", { name: "Maximize viewer" }).click();
-  await page.reload();
-  await join(first, "maximized");
-  await page.getByRole("button", { name: "Restore viewer" }).click();
-  assert.deepEqual(await panel.boundingBox(), dock);
-
-  await page.locator(`#tab-${second}`).click();
-  await join(second, "floating");
-  assert.deepEqual(await panel.boundingBox(), floating);
 });

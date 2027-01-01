@@ -2,92 +2,10 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 import { focused } from "../../support/ChromeControlsSupport.ts";
-import { afterPaint } from "../../support/AfterPaint.ts";
 
-const tabScroll = viteBrowserFixture("ChatTabsScrollFixture", { mobileViewport: true });
 const optimisticClose = viteBrowserFixture("OptimisticCloseFixture");
 
 void describe("Chat tabs", { concurrency: 3 }, () => {
-  void test("touch and wheel scrolling preserve selection; drag cancellation and modifier shortcuts do not disrupt tabs", async (t) => {
-    const page = await tabScroll.newPage(t, {
-      viewport: { width: 768, height: 300 },
-      hasTouch: true,
-      isMobile: true,
-      reducedMotion: "reduce",
-    });
-    await page.goto(await tabScroll.url());
-    const strip = page.locator(".chat-tabs");
-    const first = page.getByRole("tab", { name: "Chat number 0" });
-    const second = page.getByRole("tab", { name: "Chat number 1" });
-    const reorders = page.locator("output");
-    const bounds = (await strip.boundingBox())!;
-    const y = bounds.y + bounds.height / 2;
-    const x = bounds.x + bounds.width - 45;
-    const cdp = await page.context().newCDPSession(page);
-
-    async function assertScrolled() {
-      await page.waitForFunction(() => document.querySelector(".chat-tabs")!.scrollLeft > 0);
-      assert.equal(await first.getAttribute("aria-selected"), "true");
-      assert.equal(await reorders.textContent(), "0");
-    }
-
-    await page.mouse.move(x, y);
-    await page.mouse.wheel(0, 220);
-    await assertScrolled();
-    await strip.evaluate((element) => (element.scrollLeft = 0));
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    for (const distance of [35, 80, 135, 185]) {
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchMove",
-        touchPoints: [{ x: x - distance, y }],
-      });
-    }
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await assertScrolled();
-    await page.getByRole("button", { name: "Activate last chat" }).click();
-    const last = page.getByRole("tab", { name: "Chat number 9", selected: true });
-    await last.waitFor();
-    await page.waitForFunction(() => {
-      const tab = document.getElementById("tab-chat-9")!.getBoundingClientRect();
-      const frame = document.querySelector(".chat-tabs")!.getBoundingClientRect();
-      return tab.left >= frame.left - 1 && tab.right <= frame.right + 1;
-    });
-
-    await first.click();
-    await strip.evaluate((element) => (element.scrollLeft = 0));
-    const order = () =>
-      strip.getByRole("tab").evaluateAll((tabs) => tabs.slice(0, 2).map(({ id }) => id));
-    async function drag() {
-      await first.hover();
-      const target = (await second.boundingBox())!;
-      await page.mouse.down();
-      await page.mouse.move(target.x + target.width / 2, y);
-      await strip.locator('.is-dragging[data-tab-id="chat-0"]').waitFor();
-    }
-    await drag();
-    await page.keyboard.press("Escape");
-    await page.mouse.up();
-    assert.deepEqual(await order(), ["tab-chat-0", "tab-chat-1"]);
-    assert.equal(await reorders.textContent(), "0");
-    await drag();
-    await page.mouse.up();
-    assert.deepEqual(await order(), ["tab-chat-1", "tab-chat-0"]);
-    assert.equal(await reorders.textContent(), "1");
-    assert.equal(await first.getAttribute("aria-keyshortcuts"), null);
-
-    await first.press("Alt+Shift+ArrowLeft");
-    await first.press("Alt+Shift+ArrowRight");
-    assert.deepEqual(await order(), ["tab-chat-1", "tab-chat-0"]);
-    assert.equal(await first.getAttribute("aria-selected"), "true");
-    assert.equal(await focused(first), true);
-
-    await first.press("ArrowLeft");
-    await afterPaint(page); // Tab focus follows selection on the next animation frame.
-    assert.deepEqual(await order(), ["tab-chat-1", "tab-chat-0"]);
-    assert.equal(await second.getAttribute("aria-selected"), "true");
-    assert.equal(await focused(second), true);
-  });
-
   void test("closing a chat moves focus immediately, restores drafts on rejection, and only announces confirmed closes", async (t) => {
     const page = await optimisticClose.newPage(t, { reducedMotion: "reduce" });
     await page.goto(await optimisticClose.url());

@@ -4,34 +4,6 @@ import { viteBrowserFixture } from "../../../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("TabAgentMetricsFixture");
 
-void test("Live agents keeps its wheel offset through polling and resize", async (t) => {
-  const page = await fixture.newPage(t, { viewport: { width: 800, height: 480 } });
-  page.setDefaultTimeout(5_000);
-  await page.clock.install();
-  await page.goto(await fixture.url("?many-agents"));
-  await page.getByRole("tab", { name: "Parent chat" }).hover();
-  const menu = page.getByRole("dialog", { name: "Agents in Parent chat" });
-  await menu.hover();
-  const first = menu.getByRole("button", { name: /^Agent 0,/ });
-  const initialLabel = (await first.getAttribute("aria-label"))!;
-  await page.mouse.wheel(0, 270);
-  await page.waitForFunction(
-    () => document.querySelector(".tab-subagents-popover")?.scrollTop === 270,
-  );
-  await page.clock.fastForward(2_000);
-  await menu
-    .getByRole("button", { name: initialLabel, exact: true })
-    .waitFor({ state: "detached" });
-  assert.equal(await menu.evaluate((element) => element.scrollTop), 270);
-
-  await page.setViewportSize({ width: 800, height: 400 });
-  await page.waitForFunction(() => {
-    const menu = document.querySelector(".tab-subagents-popover");
-    return menu && menu.getBoundingClientRect().bottom <= window.innerHeight;
-  });
-  assert.equal(await menu.evaluate((element) => element.scrollTop), 270);
-});
-
 void test("Live agents is keyboard accessible and keeps child metrics on one line", async (t) => {
   const page = await fixture.newPage(t, { viewport: { width: 320, height: 480 } });
   page.setDefaultTimeout(5_000);

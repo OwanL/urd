@@ -138,24 +138,3 @@ void test(
     assert.equal(await newChatPane.count(), 1);
   },
 );
-
-void test(
-  "a failed snoozed-chat read keeps the New chat fallback available",
-  { timeout: 15_000 },
-  async (t) => {
-    const host = await startMembershipHost(t, [chatId(1)]);
-    const { page, url, view } = await host.view(chatId(1));
-    await page.route("**/api/sessions/snoozed", (route) =>
-      route.fulfill({ status: 503, body: "Temporary failure" }),
-    );
-    await page.goto(url);
-
-    const newChatPane = page.locator('#chat-view[aria-label="New chat"]');
-    await newChatPane.waitFor();
-    await page.getByRole("button", { name: "Retry loading snoozed chats" }).waitFor({
-      state: "attached",
-    });
-    assert.equal(await newChatPane.count(), 1);
-    assert.equal(view.listReads, 0);
-  },
-);

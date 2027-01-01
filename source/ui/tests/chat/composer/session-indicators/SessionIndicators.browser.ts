@@ -19,6 +19,12 @@ void test("compaction states keep check and cancel on the indicator", async (t) 
   const context = page.getByRole("button", { name: /^Context window: 1k\/128k/ });
   const state = page.getByLabel("Compaction state");
   const output = page.locator("output");
+  await page.getByRole("button", { name: "Agent working time: 12s" }).waitFor();
+  const bounds = await context.boundingBox();
+  await context.hover();
+  assert.equal(await context.innerText(), "Compact");
+  assert.deepEqual(await context.boundingBox(), bounds);
+  await state.hover();
   await state.selectOption("check");
   await page.keyboard.press("Tab");
   await context.focus();
@@ -49,34 +55,16 @@ void test("compaction states keep check and cancel on the indicator", async (t) 
   assert.equal(await output.innerText(), "Compactions: 2");
 });
 
-void test("only desktop shows working time even when all indicators fit", async (t) => {
-  for (const hasTouch of [false, true]) {
-    const page = await withoutWarning(t, hasTouch);
-    await page.getByRole("button", { name: /^Context window:/ }).waitFor();
-    const time = page.getByRole("button", { name: "Agent working time: 12s" });
-    assert.equal(await time.isVisible(), !hasTouch);
-  }
-});
-
-void test("hover reveals Compact without moving the context count", async (t) => {
-  const page = await withoutWarning(t);
-  const context = page.getByRole("button", {
-    name: "Context window: 1k/128k, Compact",
-    exact: true,
-  });
-  assert.equal(await context.innerText(), "1k/128k");
-  const bounds = await context.boundingBox();
-  await context.hover();
-  assert.equal(await context.innerText(), "Compact");
-  assert.deepEqual(await context.boundingBox(), bounds);
-});
-
 void test("tapping the context count opens details without compacting", async (t) => {
   const page = await withoutWarning(t, true);
   const context = page.getByRole("button", { name: /^Context window: 1k\/128k/ });
   const details = page.getByRole("dialog", { name: "Context window" });
   const output = page.locator("output");
   assert.equal(await context.innerText(), "1k/128k");
+  assert.equal(
+    await page.getByRole("button", { name: "Agent working time: 12s" }).isVisible(),
+    false,
+  );
   await context.tap();
   await details.getByText("Last turn").waitFor();
   assert.equal(await output.innerText(), "Compactions: 0");

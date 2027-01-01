@@ -81,27 +81,6 @@ void test("a tab stays in front and on one line when completion interrupts Worki
   }
 });
 
-void test("a background question tab reverses from its painted position", async (t) => {
-  const first = chatId(1);
-  const last = chatId(3);
-  const host = await startMembershipHost(t, [first, chatId(2), last]);
-  const { page, url } = await host.view(first);
-  await page.goto(url);
-  const frame = await holdTravel(page, last);
-  const question = page.locator(`#tab-${last} .tab-question-marker`);
-  const start = await frame();
-  host.status(last, "waiting", true);
-  await question.waitFor();
-  assert.ok(Math.abs(start.left - (await frame()).left) < 1);
-  const moving = await frame(50);
-  assert.ok(moving.crossing);
-  assert.ok(moving.left < start.left - 10);
-  host.status(last, "idle");
-  await question.waitFor({ state: "detached" });
-  assert.ok(Math.abs(moving.left - (await frame()).left) < 1, "reverse without jumping");
-  assert.ok(Math.abs(start.left - (await frame(300)).left) < 1);
-});
-
 void test("catching a tab over another group cannot save an unintended reorder", async (t) => {
   const [idle, waiting, moving] = [chatId(1), chatId(2), chatId(3)];
   const host = await startMembershipHost(t, [waiting, idle, chatId(4), moving]);

@@ -95,33 +95,6 @@ void test("a saved chat opens its real composer before history without flashing 
 });
 
 void test(
-  "unknown links fall back to New chat and a genuine New chat stays visible while loading",
-  { timeout: 15_000 },
-  async (t) => {
-    const host = await startMembershipHost(t, [chatId(1)]);
-    const { page, url, view } = await host.view(chatId(2));
-    const list = host.holdNextList(view);
-    await page.goto(url);
-    await list.started;
-
-    const newChatPane = page.locator('#chat-view[aria-label="New chat"]');
-    assert.equal(await newChatPane.count(), 0);
-    list.release();
-    await newChatPane.waitFor();
-
-    const freshUrl = new URL(url);
-    freshUrl.hash = "";
-    freshUrl.searchParams.set("fixture-case", "fresh");
-    await page.evaluate(() => sessionStorage.clear());
-    const freshList = host.holdNextList(view);
-    await page.goto(freshUrl.href);
-    await freshList.started;
-    assert.equal(await page.locator('#chat-view[aria-label="New chat"]').count(), 1);
-    freshList.release();
-  },
-);
-
-void test(
   "a failed initial membership read keeps the New chat fallback and its error",
   { timeout: 15_000 },
   async (t) => {

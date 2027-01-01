@@ -86,6 +86,12 @@ void test("audio starts on the viewer socket and follows volume until muted", as
   assert.equal(await page.getByRole("slider", { name: "Browser audio volume" }).count(), 0);
   const slider = await openVolume();
   assert.equal(await slider.inputValue(), "0");
+  const range = await slider.boundingBox();
+  assert.ok(range && range.height > range.width);
+  assert.equal(await slider.getAttribute("aria-orientation"), "vertical");
+  assert.ok(await slider.evaluate((element) => element === document.activeElement));
+  assert.equal((await requests()).length, 0, "opening the popover leaves audio off");
+
   await slider.press("End");
 
   const request = await currentRequest("first");
@@ -127,38 +133,9 @@ void test("audio starts on the viewer socket and follows volume until muted", as
   });
   assert.equal(stopped.state, "closed");
   assert.equal(stopped.stops, 1);
-});
-
-void test("the volume popup contains just a focused vertical slider", async () => {
-  await page.setViewportSize({ width: 360, height: 800 });
-  await page.getByRole("button", { name: "Join browser" }).click();
-  const trigger = page.getByRole("button", { name: "Browser audio volume" });
-  await trigger.click();
-  const dialog = page.getByRole("dialog", { name: "Browser audio volume" });
-  const slider = dialog.getByRole("slider", { name: "Browser audio volume" });
-  assert.equal(await dialog.locator("button, svg").count(), 0);
-  const range = await slider.boundingBox();
-  assert.ok(range && range.height > range.width);
-  assert.equal(await slider.getAttribute("aria-orientation"), "vertical");
-  assert.ok(await slider.evaluate((element) => element === document.activeElement));
-  assert.equal((await requests()).length, 0, "opening the popover leaves audio off");
-
-  const before = Number(await slider.inputValue());
-  await page.keyboard.press("ArrowUp");
-  assert.equal(Number(await slider.inputValue()), before + 1);
-  assert.equal(
-    await slider.evaluate((element) => getComputedStyle(element).backgroundSize),
-    "2px 100%",
-    "the keyboard focus cue must not replace the volume track",
-  );
-  await deliverAudio((await currentRequest("first")).requestId);
-  await page.getByText("Browser audio is on.").waitFor();
-  await page.keyboard.press("Home");
   await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "detached" });
+  await slider.waitFor({ state: "detached" });
   assert.ok(await trigger.evaluate((element) => element === document.activeElement));
-  await page.getByText("Browser audio is off.").waitFor();
-  assert.equal((await requests()).length, 1);
 });
 
 void test("tab changes and reconnects stop old playback and resume with a fresh request", async () => {

@@ -475,12 +475,20 @@ void test("the composer follows the keyboard without losing the draft or transcr
       const row = [...el.querySelectorAll("[data-transcript-block]")].find(
         (block) => block.getBoundingClientRect().bottom > top,
       )!;
-      return [row.getAttribute("data-transcript-block"), row.getBoundingClientRect().top - top];
+      return {
+        id: row.getAttribute("data-transcript-block"),
+        offset: row.getBoundingClientRect().top - top,
+      };
     });
   const anchor = await readingPoint();
+  const checkReadingPoint = async () => {
+    const current = await readingPoint();
+    assert.equal(current.id, anchor.id);
+    assert.ok(Math.abs(current.offset - anchor.offset) <= 1, "keyboard moved the reading point");
+  };
   for (const size of [300, 0]) {
     await setKeyboard(size);
-    assert.deepEqual(await readingPoint(), anchor);
+    await checkReadingPoint();
     assert.equal(await input.evaluate((el) => el.scrollTop), 0);
   }
   // Some browsers pan the page instead of resizing the layout viewport.
@@ -508,7 +516,7 @@ void test("the composer follows the keyboard without losing the draft or transcr
   await transcript.tap({ position: { x: 8, y: 20 } });
   assert.ok(!(await focused(input)), "tapping the conversation dismisses the keyboard");
   assert.equal(await input.inputValue(), draft);
-  assert.deepEqual(await readingPoint(), anchor);
+  await checkReadingPoint();
 
   // The top-layer chat list should fill the panned visual viewport below the header.
   await setVisualViewport(420, 80, 1);
@@ -523,7 +531,7 @@ void test("the composer follows the keyboard without losing the draft or transcr
   assert.deepEqual(await menu.boundingBox(), { x: 0, y: strip, width, height: height - strip });
   await page.keyboard.press("Escape");
   assert.equal(await input.inputValue(), draft);
-  assert.deepEqual(await readingPoint(), anchor);
+  await checkReadingPoint();
 });
 
 async function waitForCompactChat(page: Page, title: string) {

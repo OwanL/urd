@@ -69,6 +69,8 @@ export function resizeBubble(
   if (!to.width) return;
   const timing = { duration: 180, easing: "cubic-bezier(0.25, 0.05, 0.2, 1)" };
   const field = input?.getBoundingClientRect();
+  const initialTrayHeight =
+    bubble.querySelector<HTMLElement>(".draft-image-previews")?.getBoundingClientRect().height ?? 0;
   bubble.animate(
     { width: [`${from.width}px`, `${to.width}px`], overflow: ["clip", "clip"] },
     timing,
@@ -89,13 +91,45 @@ export function resizeBubble(
   if (growth <= 0 || (growth > 80 && !fullyVisible)) return;
   const resize = bubble.animate({ height: [`${from.height}px`, `${to.height}px`] }, timing);
   if (!input || !field) return;
-  const height = `${field.height}px`;
-  const lock = input.animate({ minHeight: [height, height] }, timing);
-  // Typing can immediately change the line count without stopping expansion.
+  const lock = input.animate({ minHeight: [`${field.height}px`, `${field.height}px`] }, timing);
   const unlock = () => {
     resize.cancel();
     lock.cancel();
   };
   input.addEventListener("input", unlock, { once: true });
   resize.onfinish = () => input.removeEventListener("input", unlock);
+  return () => {
+    if (resize.playState !== "running" && resize.playState !== "paused") return;
+    const tray = bubble.querySelector<HTMLElement>(".draft-image-previews");
+    if (!tray || tray.getBoundingClientRect().height <= initialTrayHeight) return;
+    const currentHeight = bubble.getBoundingClientRect().height;
+    resize.cancel();
+    lock.cancel();
+    input.removeEventListener("input", unlock);
+    const targetHeight = bubble.getBoundingClientRect().height;
+    const trayGrowth = Math.max(0, targetHeight - to.height);
+    if (targetHeight <= currentHeight) return;
+    if (!trayGrowth) {
+      bubble.animate({ height: [`${currentHeight}px`, `${targetHeight}px`] }, timing);
+      return;
+    }
+    // The tray accounts for new image room. A negative action margin absorbs
+    // any unfinished opening so the field/buttons keep their original positions.
+    const openingGap = Math.max(0, targetHeight - currentHeight - trayGrowth);
+    tray.animate(
+      [
+        {
+          marginBlockStart: `${-trayGrowth}px`,
+          clipPath: `inset(${trayGrowth}px 0 0 0)`,
+          opacity: 0,
+        },
+        { marginBlockStart: "0px", clipPath: "inset(0 0 0 0)", opacity: 1 },
+      ],
+      timing,
+    );
+    if (openingGap > 0)
+      bubble
+        .querySelector<HTMLElement>(".message-editor-actions")
+        ?.animate([{ marginBlockEnd: `${-openingGap}px` }, { marginBlockEnd: "0px" }], timing);
+  };
 }

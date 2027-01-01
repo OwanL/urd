@@ -33,6 +33,7 @@ export function EditableMessage({
   const shell = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const original = useRef<ReturnType<typeof editOrigin> | null>(null);
+  const openingResize = useRef<ReturnType<typeof resizeBubble>>(undefined);
   const closing = useRef<DOMRect | undefined>(undefined);
   const reveal = useRef<ReturnType<typeof revealEditor>>(undefined);
   const pointer = useRef<{ x: number; y: number } | null>(null);
@@ -45,6 +46,7 @@ export function EditableMessage({
     target.historyRevision === entry.historyRevision;
   useLayoutEffect(() => {
     if (editing) return;
+    openingResize.current = undefined;
     if (closing.current) {
       const bubble = shell.current?.querySelector<HTMLElement>(".message-user");
       if (bubble) {
@@ -61,11 +63,14 @@ export function EditableMessage({
     returnFocus.current = false;
     if (document.activeElement === shell.current) button.current?.focus({ preventScroll: true });
   }, [editing]);
+  useLayoutEffect(() => {
+    openingResize.current?.();
+  }, [context?.draft?.images, context?.uploads.images]);
   const openEditor = useCallback((editor: HTMLElement, input: HTMLTextAreaElement) => {
     const from = original.current;
     if (from) reveal.current = revealEditor(editor, from.scrollTop);
     focusEditText(input, from?.point);
-    if (from?.bubble) resizeBubble(editor, from.bubble, { input });
+    openingResize.current = from?.bubble ? resizeBubble(editor, from.bubble, { input }) : undefined;
   }, []);
   if (!context || entry.kind !== "user") return <>{children}</>;
   // The receipt can arrive while the superseded row is still mounted.

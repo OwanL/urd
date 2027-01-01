@@ -1,10 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Locator, Page } from "playwright";
 import { afterPaint } from "../../support/AfterPaint.ts";
 import { deferred } from "../../support/Deferred.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("EditableMessageFixture");
+const fixtureImage = '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64"/>';
+
+async function routeFixtureImage(page: Page) {
+  await page.route("**/api/sessions/chat/user-images/*", (route) => {
+    const imageId = route.request().url().split("/").at(-1);
+    return route.request().method() === "PUT"
+      ? route.fulfill({ json: { imageId, width: 96, height: 64 } })
+      : route.fulfill({ contentType: "image/svg+xml", body: fixtureImage });
+  });
+}
+
+async function pasteFixtureImage(input: Locator) {
+  await input.evaluate((node, content) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([content], "fixture.svg", { type: "image/svg+xml" }));
+    node.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData }));
+  }, fixtureImage);
+}
 
 void test("a failed edit read replaces loading with the error and keeps the original readable", async (t) => {
   const page = await fixture.newPage(t);
@@ -198,11 +217,14 @@ void test("the prompt opens editing without a floating action on mouse, touch or
 
 // Pause at creation: a busy worker can miss the whole animation between a
 // click and the next measurement. Capture both width and height on cancel.
-function pauseBubbleResize() {
+function pauseBubbleResize(includeContents: boolean) {
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (frames, options) {
     const motion = animate.call(this, frames, options);
-    if (this.matches(".message-user")) {
+    if (includeContents && this.closest(".message-editor")) {
+      motion.pause();
+      motion.currentTime = 0;
+    } else if (this.matches(".message-user")) {
       motion.pause();
       if (!this.matches(".message-editor"))
         queueMicrotask(() => {
@@ -237,7 +259,7 @@ void test("loading retains the multiline prompt and editing keeps the caret in v
 
   async function edit(scenario: (typeof prompts)[number][1][number], text: string, long: boolean) {
     const clipped = !long && scenario !== "fitting";
-    if (scenario === "long") await page.evaluate(pauseBubbleResize);
+    if (scenario === "long") await page.evaluate(pauseBubbleResize, false);
     if (scenario === "middle")
       await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
     const release = deferred<void>();
@@ -375,27 +397,74 @@ void test("loading retains the multiline prompt and editing keeps the caret in v
   }
 });
 
+for (const scenario of ["first frame", "remove mid-reveal", "reduced motion"]) {
+  void test(`image paste during editor opening: ${scenario}`, async (t) => {
+    const page = await fixture.newPage(t, { viewport: { width: 430, height: 760 } });
+    await routeFixtureImage(page);
+    await page.goto(await fixture.url("?images"));
+    const reduced = scenario === "reduced motion";
+    if (reduced)
+      await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
+    else await page.evaluate(pauseBubbleResize, true);
+    await page.locator(".message-user").click();
+    const editor = page.locator(".message-editor");
+    const input = editor.locator("textarea");
+    const tray = editor.locator(".draft-image-previews");
+    const measure = (progress: number) =>
+      editor.evaluate((node, progress) => {
+        const animations = node.getAnimations({ subtree: true });
+        for (const motion of animations)
+          motion.currentTime = Number(motion.effect!.getTiming().duration) * progress;
+        const bounds = node.getBoundingClientRect();
+        const field = node.querySelector("textarea")!.getBoundingClientRect();
+        const actions = node.querySelector(".message-editor-actions")!.getBoundingClientRect();
+        return {
+          animations: animations.length,
+          height: bounds.height,
+          fieldTop: field.top - bounds.top,
+          fieldVisible: field.top >= bounds.top && field.bottom <= bounds.bottom + 1,
+          actionsVisible: actions.top >= bounds.top && actions.bottom <= bounds.bottom + 1,
+        };
+      }, progress);
+    const opening = scenario === "remove mid-reveal" ? 0.75 : 0;
+    const before = await measure(opening);
+    await pasteFixtureImage(input);
+    await tray.waitFor();
+    if (!reduced) {
+      const start = await measure(0);
+      assert.ok(Math.abs(start.height - before.height) < 1, "grow from the current opening height");
+      assert.ok(
+        Math.abs(start.fieldTop - before.fieldTop) < 1 && start.fieldVisible,
+        "keep the text in place",
+      );
+      const middle = await measure(0.5);
+      assert.ok(middle.height > start.height && middle.fieldVisible && middle.actionsVisible);
+      if (scenario === "remove mid-reveal") {
+        await tray.getByRole("button", { name: "Remove image 1" }).press("Enter");
+        await tray.waitFor({ state: "detached" });
+      } else assert.ok((await measure(1)).height > middle.height, "reveal the tray gradually");
+    }
+    const end = await measure(1);
+    assert.ok(end.fieldVisible && end.actionsVisible);
+    if (reduced) assert.equal(end.animations, 0);
+    await input.fill("Still editable");
+    assert.equal(await input.inputValue(), "Still editable");
+    await page.keyboard.press("Escape");
+    await page.getByText("Example prompt").waitFor();
+  });
+}
+
 void test("canceling an edit with a pasted image collapses the bubble from its full height", async (t) => {
   const page = await fixture.newPage(t, { reducedMotion: "no-preference" });
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64"/>';
-  await page.route("**/api/sessions/chat/user-images/*", (route) => {
-    const imageId = route.request().url().split("/").at(-1);
-    return route.request().method() === "PUT"
-      ? route.fulfill({ json: { imageId, width: 96, height: 64 } })
-      : route.fulfill({ contentType: "image/svg+xml", body: svg });
-  });
+  await routeFixtureImage(page);
   await page.goto(await fixture.url("?images"));
-  await page.evaluate(pauseBubbleResize);
+  await page.evaluate(pauseBubbleResize, false);
   const prompt = page.locator(".message-user");
   const original = (await prompt.boundingBox())!.height;
   await prompt.click();
   const editor = page.locator(".message-editor");
   await editor.evaluate((node) => node.getAnimations().forEach((motion) => motion.finish()));
-  await editor.locator("textarea").evaluate((node, svg) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.items.add(new File([svg], "fixture.svg", { type: "image/svg+xml" }));
-    node.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData }));
-  }, svg);
+  await pasteFixtureImage(editor.locator("textarea"));
   await editor.getByAltText("Attached image").waitFor();
   const expanded = (await editor.boundingBox())!.height;
   assert.ok(expanded > original + 80, "the attachment exceeds the small action row allowance");

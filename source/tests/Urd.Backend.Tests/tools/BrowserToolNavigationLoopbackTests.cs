@@ -9,6 +9,43 @@ namespace Urd.Backend.Tests.Tools;
 [Collection(nameof(BrowserTestDriver.Navigation))]
 public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task DirectDownloadReportsTheTransferInsteadOfAnAbortedNavigation(bool redirect) {
+    Site.AddAttachment("/attachment", "report.txt", "saved report"u8.ToArray());
+    if (redirect) {
+      await NavigateAsync("/click");
+      await Page.RouteAsync(Site.Url("/redirect"), route => route.FulfillAsync(new() {
+        Status = 302, Headers = new Dictionary<string, string> { ["Location"] = Site.Url("/attachment?token=private") }
+      }));
+    }
+
+    ToolOutput result = await NavigateAsync(redirect ? "/redirect" : "/attachment#fragment");
+
+    Assert.False(result.IsError);
+    Assert.Contains("Download started: report.txt", result.Text);
+    Assert.DoesNotContain("aborted", result.Text);
+    Assert.DoesNotContain("token=private", result.Text);
+    Assert.Equal(redirect ? Site.Url("/click") : "about:blank", Page.Url);
+    const string saved = "Saved download \"report.txt\" to \"";
+    if (!result.Text.Contains(saved, StringComparison.Ordinal))
+      result = await WaitForSnapshotTextAsync(saved);
+    string path = result.Text.Split(saved)[1].Split('"')[0];
+    Assert.Equal("saved report", await File.ReadAllTextAsync(path));
+    Assert.DoesNotContain("aborted", (await CallAsync("tabs")).Text);
+  }
+
+  [Fact]
+  public async Task AbortedDirectNavigationStillFailsAndReportsTheRequest() {
+    await NavigateAsync("/click");
+    await Page.RouteAsync(Site.Url("/abort"), route => route.AbortAsync("aborted"));
+
+    await Assert.ThrowsAsync<PlaywrightException>(() => NavigateAsync("/abort"));
+
+    await WaitForSnapshotTextAsync($"Main navigation request aborted: GET {Site.Url("/abort")}");
+  }
+
+  [Theory]
   [InlineData("press")]
   [InlineData("click")]
   public async Task NavigationTriggeredByAnActionReturnsTheLoadedDocument(string action) {

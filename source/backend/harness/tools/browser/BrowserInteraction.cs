@@ -27,6 +27,7 @@ internal sealed class BrowserInteraction : IAsyncDisposable {
   private readonly HashSet<string> seenErrors = new();
   private readonly HashSet<string> seenRequests = new();
   private readonly HashSet<Task> dialogCommands = [];
+  private readonly List<DownloadNavigation> navigations = [];
   private PendingDialog? openDialog;
   private ScreenshotRecord? screenshot;
   private TaskCompletionSource dialogAppeared = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -41,6 +42,7 @@ internal sealed class BrowserInteraction : IAsyncDisposable {
     page.Dialog += OnDialog;
     page.Console += OnConsole;
     page.RequestFailed += OnRequestFailed;
+    page.Download += OnDownload;
     page.Close += (_, _) => Navigation.Closed();
     page.Crash += (_, _) => Navigation.Closed();
     page.FrameNavigated += (_, frame) => {
@@ -263,24 +265,67 @@ internal sealed class BrowserInteraction : IAsyncDisposable {
     }
   }
 
+  internal async Task<(IResponse? Response, string? Download)> NavigateAsync(string url, CancellationToken cancellation) {
+    var navigation = new DownloadNavigation(url);
+    lock (gate)
+      navigations.Add(navigation);
+    string? download = null;
+    try {
+      return (await page.GotoAsync(url).ConfigureAwait(false), null);
+    } catch (PlaywrightException error) when (error.Message.StartsWith("Download is starting", StringComparison.Ordinal)) {
+      // Chromium reports the navigation outcome and the download on separate channels.
+      download = await navigation.ConfirmAsync(cancellation).ConfigureAwait(false);
+      if (download is null)
+        throw;
+      return (null, download);
+    } finally {
+      lock (gate) {
+        navigations.Remove(navigation);
+        if (download is null && navigation.Aborted is { } aborted)
+          RecordFailure(aborted);
+      }
+    }
+  }
+
+  private void OnDownload(object? sender, IDownload download) {
+    lock (gate) {
+      foreach (DownloadNavigation navigation in navigations)
+        navigation.Started(download);
+    }
+  }
+
   private void OnRequestFailed(object? sender, IRequest request) {
+    lock (gate) {
+      if (request is { IsNavigationRequest: true, Method: "GET", Failure: "net::ERR_ABORTED" }
+          && RequestFrame(request) == page.MainFrame && navigations.Any(navigation => navigation.DeferAbort(request)))
+        return;
+      RecordFailure(request);
+    }
+  }
+
+  // Caller holds the gate. A deferred abort only enters the dedupe set if it really failed.
+  private void RecordFailure(IRequest request) {
     string detail = string.IsNullOrWhiteSpace(request.Failure) ? "" : $" - {request.Failure}";
     string outcome = request.Failure == "net::ERR_ABORTED" ? "aborted" : "failed";
     string text = Trim($"{RequestLabel(request)} {outcome}: {request.Method} {request.Url}{detail}");
-    lock (gate) {
-      if (IsSeenOnce(seenRequests, text))
-        Record(failedRequests, text, null);
-    }
+    if (IsSeenOnce(seenRequests, text))
+      Record(failedRequests, text, null);
   }
 
   private string RequestLabel(IRequest request) {
     if (!request.IsNavigationRequest)
       return $"Resource ({request.ResourceType})";
+    if (RequestFrame(request) is not { } frame)
+      return "Navigation request";
+    return frame == page.MainFrame ? "Main navigation request" : "Frame navigation request";
+  }
+
+  private static IFrame? RequestFrame(IRequest request) {
     try {
-      return request.Frame == page.MainFrame ? "Main navigation request" : "Frame navigation request";
+      return request.Frame;
     } catch (PlaywrightException) {
       // An early navigation request may have no frame yet.
-      return "Navigation request";
+      return null;
     }
   }
 

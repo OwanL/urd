@@ -200,9 +200,11 @@ user instead.
 
 ### Downloads and private data
 
-Downloads save to a per-session folder in the OS temp directory, removed when the chat closes;
-the agent moves files elsewhere if they should be kept. The action result gives the path. Headless
-Chromium downloads PDFs rather than displaying them. The general `read` tool supports UTF-8 text
+When `navigate` starts a download instead of loading a document, it reports the filename and
+leaves the current document in place. The same or a later browser result reports the saved path
+or a transfer failure. Downloads save to a per-session folder in the OS temp directory, removed
+when the chat closes; the agent moves files elsewhere if they should be kept. Headless Chromium
+downloads PDFs rather than displaying them. The general `read` tool supports UTF-8 text
 and supported images, not PDF extraction. `web_read` can extract a public PDF's text layer through
 its separate unauthenticated browser; private downloaded PDFs need a suitable local extraction tool.
 

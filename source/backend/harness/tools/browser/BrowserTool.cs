@@ -205,11 +205,14 @@ internal sealed partial class BrowserTool(BrowserHost host, TimeProvider? clock 
         : await host.OpenAsync(owner, cancellation).ConfigureAwait(false);
     BrowserInteraction interaction = BrowserInteraction.For(page.Page);
     host.Touch(owner, page.Id);
-    Task<IResponse?>? navigation = null;
-    if (await RunPagedCommandAsync(interaction, () => navigation = page.Page.GotoAsync(url), cancellation)
+    Task<(IResponse? Response, string? Download)>? navigation = null;
+    if (await RunPagedCommandAsync(interaction, () => navigation = interaction.NavigateAsync(url, cancellation), cancellation)
             .ConfigureAwait(false) == PageCommandResult.Dialog)
       return await ResultAsync(owner, [], cancellation, target: page).ConfigureAwait(false);
-    IResponse? response = await navigation!.ConfigureAwait(false);
+    (IResponse? response, string? download) = await navigation!.ConfigureAwait(false);
+    if (download is not null)
+      return await ResultAsync(owner, [$"Download started: {download}"], [], withSnapshot: false, cancellation,
+          target: page).ConfigureAwait(false);
     await host.ObserveVisitAsync(context, page.Page, url, response).ConfigureAwait(false);
     string note = newTab ? "Opened a new page." : "Navigated.";
     if (url != page.Page.Url)

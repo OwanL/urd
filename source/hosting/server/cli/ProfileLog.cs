@@ -87,7 +87,7 @@ internal sealed class ProfileLog(LogWindow? window, bool summary) {
       string? value = name.GetString();
       return value is "http-exception" or "http-response-error" or "provider-failure" or "provider-recovery" or "provider-warning"
           or "output-retraction" or "replacement-outcome" or "tool-rejected" or "prompt-dispatch-uncertain"
-          or "session-metrics-read" or "transcript-sync-read" or "profile-secrets-prompt-queues"
+          or "session-metrics-read" or "transcript-sync-read" or "profile-secrets-prompt-queues" or "browser-software-rendering"
           ? new LogEvent(timestamp, value) : null;
     } catch (JsonException) {
       return null;

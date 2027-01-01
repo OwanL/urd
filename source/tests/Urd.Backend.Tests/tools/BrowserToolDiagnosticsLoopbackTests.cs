@@ -8,6 +8,24 @@ namespace Urd.Backend.Tests.Tools;
 [Collection(nameof(BrowserTestDriver.Pages))]
 public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
+  public async Task SharedBrowserRequestsHardwareAccelerationWithoutDisablingTheSandbox() {
+    await NavigateAsync("/click");
+    ICDPSession session = await Page.Context.Browser!.NewBrowserCDPSessionAsync();
+    try {
+      var info = await session.SendAsync("SystemInfo.getInfo");
+      string[] switches = info!.Value.GetProperty("commandLine").GetString()!.Split(' ');
+      Assert.Contains("--enable-gpu", switches);
+      bool displayless = OperatingSystem.IsLinux() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))
+          && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));
+      Assert.Equal(displayless, switches.Contains("--use-angle=vulkan"));
+      Assert.DoesNotContain("--no-sandbox", switches);
+      Assert.DoesNotContain("--disable-gpu-sandbox", switches);
+    } finally {
+      await session.DetachAsync();
+    }
+  }
+
+  [Fact]
   public async Task RedirectAndHistoryChangesIdentifyTheDestinationEvenWhenTheTreeIsUnchanged() {
     await NavigateAsync("/click");
     string requested = Site.Url("/redirect");

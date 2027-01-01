@@ -2,6 +2,8 @@ namespace Urd.Core.Tools;
 
 // Starts the shared browser on first use and exits it, saving cookies, when it retires.
 internal sealed partial class BrowserHost {
+  internal Action<BrowserSoftwareRendering>? ReportSoftwareRendering { get; set; }
+
   // Launches lazily, once; callers waiting on a shared launch each cancel only their own wait.
   private Task<PersistentContext> BeginLaunchAsync(CancellationToken cancellation) {
     Task<PersistentContext> shared;
@@ -25,7 +27,10 @@ internal sealed partial class BrowserHost {
   private async Task<PersistentContext> RunLaunchAsync(Task predecessor) {
     await Task.Yield();
     await predecessor;
-    return await PersistentContext.StartAsync(profilePath, cookiePath, browserCache, shutdown.Token, secretProtector, launchSource);
+    var browser = await PersistentContext.StartAsync(profilePath, cookiePath, browserCache, shutdown.Token, secretProtector, launchSource);
+    if (ReportSoftwareRendering is { } report && browser.Context.Browser is { } chromium)
+      _ = BrowserGraphics.ReportFallbackAsync(chromium, report);
+    return browser;
   }
 
   private static async Task ExitBrowserAsync(Task<PersistentContext> pending) {

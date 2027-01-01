@@ -231,6 +231,17 @@ protect against processes running as the same user or an administrator, and does
 rest of the Chromium profile or its backups. A crash can lose cookies since the last save.
 Sites can end sessions server-side. `web_read` uses a separate browser.
 
+## Graphics
+
+The integrated browser requests GPU acceleration by default. On Linux without an X11 or
+Wayland display it requests Vulkan through ANGLE. A working compute driver alone is not enough:
+headless NVIDIA hosts also need the matching graphics libraries, Vulkan driver and EGL loader.
+Chromium can fall back to software rendering.
+
+At launch Urd checks Chromium's rendering status without delaying page creation. A reported
+software fallback for compositing or WebGL appears as `browser-software-rendering` in
+`urd logs`. An absent event does not prove hardware acceleration.
+
 ## Startup failures
 
 Urd requires Chromium's sandbox. On Ubuntu, AppArmor's user-namespace restriction can

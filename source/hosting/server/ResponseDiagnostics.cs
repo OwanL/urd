@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
+using Urd.Core.Tools;
 
 namespace Urd.Server;
 
@@ -32,6 +33,8 @@ internal sealed class ResponseDiagnostics {
 
     Enqueue("provider-failure", diagnostic);
   }
+
+  internal void Report(BrowserSoftwareRendering fallback) => Enqueue("browser-software-rendering", fallback);
 
   internal void Report(OutputRecovery recovery) =>
       Enqueue(recovery.Retraction is null ? "replacement-outcome" : "output-retraction", recovery);

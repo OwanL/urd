@@ -19,6 +19,7 @@ Do not interpret log counts as defect counts or missing events as success.
 | `provider-failure`, `provider-recovery`, `provider-warning` | Attempt outcomes and transport or stream metadata. A slow warning isn't a failure. Check the recovery stage: it can mean progress resumed or report the outcome of an HTTPS retry, including failure or cancellation. |
 | `output-retraction`, `replacement-outcome` | A response-recovery decision and, when available, its replacement outcome. Correlate with `recoveryId`; an exchange returning is not proof its result was saved or tools dispatched. The replacement is tool-free; never infer tool replay. |
 | `tool-rejected` | A main or child session rejected the shared `background` option because it was not boolean. `requestId` identifies the batch, not a particular call. Provider argument rejection is a separate reason on `provider-failure`. |
+| `browser-software-rendering` | On shared browser launch Chromium reported software compositing or WebGL. The two flags identify the affected paths. This is not a launch failure or a continuous check. |
 | `prompt-dispatch-uncertain` | A scheduled dispatch fault, with a redacted stage/disposition, exception type and short Urd method list. `fenceSession` and `faultRegisteredStart` describe distinct recovery actions; neither proves whether the input committed. |
 | `session-metrics-read`, `transcript-sync-read`, `profile-secrets-prompt-queues` | An internal read/wakeup path failed; records contain an identifier where useful and exception type, not the private content. |
 
@@ -33,10 +34,10 @@ for a provider attempt, not an entire session execution. See
 
 The `ResponseDiagnostics` queue has 16 slots. It uses nonblocking enqueue for slow-stream
 warnings/recoveries, output recovery, opaque/oversized output and provider argument-rejection
-records, and tool rejections. A full or closed queue drops a diagnostic without retry or direct
-fallback. Other provider/HTTP/dispatch events write directly and can appear ahead of earlier
-queued records. Normal shutdown drains accepted diagnostics before closing the log; a stuck write
-can delay shutdown.
+records, tool rejections and browser rendering fallbacks. A full or closed queue drops a
+diagnostic without retry or direct fallback. Other provider/HTTP/dispatch events write directly
+and can appear ahead of earlier queued records. Normal shutdown drains accepted diagnostics
+before closing the log; a stuck write can delay shutdown.
 
 Structured records are intentionally redacted: no chat, tool arguments/results, credentials,
 URLs, headers or raw provider exception messages. This is not a guarantee about separate stderr

@@ -184,6 +184,7 @@ internal static class Program {
       var logins = new BrowserLogins(OperatingSystem.IsWindows()
           ? new WindowsBrowserLoginStore(options.DataRoot) : store.BrowserLogins);
       manager.ConfigureBrowser(options.DataRoot, logins, profileSecrets);
+      manager.BrowserHost!.ReportSoftwareRendering = diagnostics.Report;
       sessionMetrics = new SessionMetricsPublisher(store.Snapshots.ReadMetricsBatch, store.Usage.ReadLifetimeTotals,
           (session, cancellation) => session.ReadMetricsAsync(cancellation), id => store.ReadUsage(id, detail: false),
           (id, failure) => errorLog.Write("session-metrics-read", new { session = id, error = failure.GetType().Name }));

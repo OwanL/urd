@@ -1,11 +1,33 @@
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
+using Urd.Core.Tools;
 using Urd.Server;
 using Xunit;
 
 namespace Urd.Backend.Tests.Hosting;
 
 public sealed class LogCommandTests {
+  [Fact]
+  public async Task BrowserSoftwareRenderingIsRecognisedWithoutReadingPrivateDetails() {
+    if (!ProfileDiscovery.Supported)
+      return;
+    using var database = new TemporaryDatabase();
+    string root = Path.GetDirectoryName(database.Path)!;
+    var log = new ServerErrorLog(root);
+    var diagnostics = new ResponseDiagnostics(log.Write);
+    JsonElement info = JsonSerializer.SerializeToElement(new {
+      commandLine = "private", gpu = new { auxAttributes = new { glRenderer = "SwiftShader private" } }
+    });
+    diagnostics.Report(Assert.IsType<BrowserSoftwareRendering>(BrowserGraphics.Fallback(info)));
+    await diagnostics.DrainAsync();
+    string line = await File.ReadAllTextAsync(Path.Combine(root, "errors.jsonl"));
+    Assert.DoesNotContain("private", line);
+    Assert.Contains("\"webGL\":true", line);
+    ProfileLog result = ProfileLog.Read(root);
+    Assert.False(result.Incomplete);
+    Assert.Equal("browser-software-rendering", Assert.Single(result.Events).Event);
+  }
+
   [Fact]
   public void FiltersBothRotationsBeforeLimitingAndSortsQueuedEventsByTimestamp() {
     if (!ProfileDiscovery.Supported)

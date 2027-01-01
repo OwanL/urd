@@ -91,6 +91,14 @@ internal sealed class PersistentContext : IAsyncDisposable {
     string audio = Path.Combine(AppContext.BaseDirectory, "browser-audio");
     // Chrome treats commas in extension switches as separators, not literal path characters.
     bool enableAudio = !audio.Contains(',') && File.Exists(Path.Combine(audio, "manifest.json"));
+    List<string> args = ["--enable-gpu", "--disable-blink-features=AutomationControlled"];
+    // Linux's default GL discovery needs a display. ANGLE can use Vulkan without one.
+    if (OperatingSystem.IsLinux() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))
+        && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"))) {
+      args.Add("--use-angle=vulkan");
+    }
+    if (enableAudio)
+      args.AddRange(["--disable-audio-output", $"--disable-extensions-except={audio}", $"--load-extension={audio}"]);
     return ChromiumLaunch.WithDiagnosticsAsync(started.Chromium.LaunchPersistentContextAsync(profilePath,
       new BrowserTypeLaunchPersistentContextOptions {
         ExecutablePath = executable,
@@ -98,10 +106,7 @@ internal sealed class PersistentContext : IAsyncDisposable {
         Headless = true,
         // --mute-audio silences tab capture too. Disable physical output instead.
         IgnoreDefaultArgs = enableAudio ? ["--enable-automation", "--disable-extensions", "--mute-audio"] : ["--enable-automation"],
-        Args = enableAudio
-            ? ["--disable-blink-features=AutomationControlled", "--disable-audio-output",
-               $"--disable-extensions-except={audio}", $"--load-extension={audio}"]
-            : ["--disable-blink-features=AutomationControlled"],
+        Args = args,
         UserAgent = userAgent,
         ViewportSize = new ViewportSize { Width = 1280, Height = 800 },
         DeviceScaleFactor = 1, // Viewer frames and pointer coordinates use CSS pixels.

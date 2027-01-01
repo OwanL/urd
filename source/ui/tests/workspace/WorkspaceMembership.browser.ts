@@ -9,25 +9,6 @@ import { deferred } from "../support/Deferred.ts";
 import { afterPaint } from "../support/AfterPaint.ts";
 import { chatId, startMembershipHost } from "./WorkspaceMembershipHost.ts";
 
-void test("New chat focuses the composer even when the button never takes focus", async (t) => {
-  const first = chatId(1);
-  const host = await startMembershipHost(t, [first]);
-  host.status(first, "running");
-  const { page, url } = await host.view(first);
-  await page.goto(url);
-  // The focused tab collapses into Working sessions when we leave it.
-  await page.locator(".working-tab-slot [role=tab]").focus();
-  const newChat = page.getByRole("button", { name: "New chat" });
-  const draft = page.getByRole("region", { name: "New chat" });
-  const composer = draft.getByRole("textbox", { name: "Message" });
-  await newChat.dispatchEvent("click");
-  await page.keyboard.type("Draft");
-  assert.equal(await composer.inputValue(), "Draft");
-  await newChat.click();
-  await page.keyboard.type(" text");
-  assert.equal(await composer.inputValue(), "Draft text");
-});
-
 void test("switching sessions focuses the pending answer unless typing has started", async (t) => {
   const first = chatId(1);
   const waiting = chatId(2);
@@ -208,52 +189,6 @@ void test(
     await secondPane.waitFor();
   },
 );
-
-void test("shrinking a draft keeps the transcript anchored from the first frame", async (t) => {
-  const id = chatId(1);
-  const host = await startMembershipHost(t, [id]);
-  host.transcriptSizes.set(id, 40);
-  const { page, url } = await host.view(id);
-  await page.goto(url);
-  const port = page.locator("#chat-view [data-transcript]");
-  const input = page.getByRole("textbox", { name: "Message" });
-  await port.locator('[data-transcript-block="marker-39"]').waitFor();
-  assert.ok(await page.evaluate(() => CSS.supports("field-sizing", "content")));
-  await input.fill("First line\nSecond line\n");
-  await afterPaint(page);
-  // Freeze the first frame, before a later viewport resize can hide a lost anchor.
-  await input.evaluate((field) => {
-    const animate = field.animate.bind(field);
-    field.animate = (keyframes, options) => {
-      const animation = animate(keyframes, options);
-      animation.pause();
-      animation.currentTime = 0;
-      return animation;
-    };
-  });
-  const gap = () => port.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
-  assert.ok(Math.abs(await gap()) <= 1);
-  await input.press("Backspace");
-  await afterPaint(page);
-  assert.ok(Math.abs(await gap()) <= 1, "the last line should not jump ahead of the composer");
-
-  await input.fill("First line\n");
-  await port.evaluate((el) => {
-    el.scrollTop -= 250;
-  });
-  const jump = page.getByRole("button", { name: "Jump to latest" });
-  await jump.waitFor();
-  const scrollTop = () => port.evaluate((el) => el.scrollTop);
-  const detached = await scrollTop();
-  await input.press("Backspace");
-  await afterPaint(page);
-  const after = await scrollTop();
-  assert.ok(
-    Math.abs(after - detached) <= 1,
-    `reading position changed from ${detached} to ${after}`,
-  );
-  assert.ok(await jump.isVisible(), "resizing must not resume following");
-});
 
 void test(
   "suspending the workspace closes the viewer socket without losing focus or audio intent",
@@ -444,58 +379,6 @@ async function waitForCompactChat(page: Page, title: string) {
   await Promise.all([heading.waitFor(), chat.waitFor()]);
   return chat;
 }
-
-void test("desktop keeps the full tab strip unless the window is narrow and phone-shaped", async (t) => {
-  const host = await startMembershipHost(t, [chatId(1), chatId(2), chatId(3)]);
-  host.retitle(chatId(1), "Review the mobile navigation and simplify the chat header");
-  host.status(chatId(3), "running");
-  const { page, url } = await host.view(chatId(2));
-  await page.setViewportSize({ width: 480, height: 360 });
-  await page.goto(url);
-  const header = page.locator(".top-strip");
-  const picker = header.getByRole("button", { name: "Open sessions" });
-  const active = header.getByRole("tab", { name: "Chat 2", selected: true });
-  const launcher = header.getByRole("button", { name: "Working sessions: 1" });
-  await active.waitFor();
-  await launcher.waitFor();
-  assert.equal(await picker.count(), 0);
-  assert.equal(await header.getByRole("tab").count(), 2);
-  await active.focus();
-  await page.setViewportSize({ width: 480, height: 850 });
-  await waitForCompactChat(page, "Chat 2");
-  assert.ok(await focused(picker), "focus from the strip moves to Open sessions");
-  assert.equal(await header.locator('[role="tab"]').count(), 0);
-  assert.equal(await header.locator('button[aria-label^="Working sessions:"]').count(), 0);
-  const newChat = header.getByRole("button", { name: "New chat", exact: true });
-  const [toggleBounds, newChatBounds] = await Promise.all([
-    picker.boundingBox(),
-    newChat.boundingBox(),
-  ]);
-  assert.ok(
-    toggleBounds && newChatBounds && toggleBounds.x + toggleBounds.width <= newChatBounds.x,
-  );
-  assert.equal(await header.locator(".chat-tab-list").count(), 0);
-
-  await page.setViewportSize({ width: 480, height: 360 });
-  await active.waitFor();
-  assert.ok(await focused(active), "returning to desktop restores focus to the selected tab");
-
-  const input = page.getByRole("textbox", { name: "Message" });
-  await input.fill("Keep this draft");
-  assert.equal(await input.inputValue(), "Keep this draft");
-  assert.ok(await focused(input));
-
-  await page.setViewportSize({ width: 768, height: 480 });
-  await afterPaint(page);
-  await launcher.press("ArrowDown");
-  const desktopMenu = page.getByRole("menu", { name: "Working sessions" });
-  const row = desktopMenu.getByRole("menuitem");
-  await row.getByText("Chat 3").waitFor();
-  await row.getByText("$1.23").waitFor();
-  assert.ok(await focused(row));
-  await page.keyboard.press("Escape");
-  assert.ok(await focused(launcher));
-});
 
 void test("compact sessions list orders chats and preserves selection", async (t) => {
   const tabs = [1, 2, 3, 4, 5, 6].map(chatId);

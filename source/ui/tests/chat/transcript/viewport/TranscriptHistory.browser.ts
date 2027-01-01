@@ -109,7 +109,7 @@ async function runAnchorArrivalCase(
   });
   try {
     // Local rows may extend the native range before the server edge is reached.
-    const step = await port.evaluate((node) => Math.floor(node.clientHeight / 2));
+    const step = await port.evaluate((node) => node.clientHeight * 2);
     for (let i = 0; i < 30 && heldRequests === 0; i++) {
       await page.mouse.wheel(0, -step);
       await afterPaint(page);
@@ -159,7 +159,7 @@ async function runAnchorArrivalCase(
       const edge = await anchor();
       // Reverse the wheel before jumping. Retry starts at the same offset in one gesture.
       let travel = 0;
-      for (const delta of scenario === "jump-latest" ? [50, 50, 50, 50, -60] : [140]) {
+      for (const delta of scenario === "jump-latest" ? [200, -60] : [140]) {
         travel += delta;
         await page.mouse.wheel(0, -delta);
         await afterPaint(page);

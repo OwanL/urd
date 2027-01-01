@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Locator, Page } from "playwright";
-import { afterPaint } from "../../support/AfterPaint.ts";
 import { focused } from "../../support/ChromeControlsSupport.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
@@ -110,9 +109,11 @@ void test("the read-only subagent view fits child metrics by priority and preser
   const row = panel.locator(".composer-controls");
   const fit = async (width: number, ...visible: Locator[]) => {
     await row.evaluate((element, width) => (element.style.width = `${width}px`), width);
-    await afterPaint(page);
-    for (const item of [cost, context, time])
-      assert.equal(await item.isVisible(), visible.includes(item), `${item} at ${width}px`);
+    await Promise.all(
+      [cost, context, time].map((item) =>
+        item.waitFor({ state: visible.includes(item) ? "visible" : "hidden" }),
+      ),
+    );
   };
   await time.click();
   const breakdown = page.getByRole("dialog", { name: "Working time breakdown" });

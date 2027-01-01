@@ -64,10 +64,8 @@ export function ComposerAction({
   );
   const pressedAction = useRef<string | null | undefined>(undefined);
   const anchor = useRef<HTMLButtonElement>(null);
-  const activityAnchor = useRef<HTMLButtonElement>(null);
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [explicit, setExplicit] = useState(false);
   const enterTimer = useRef<number | undefined>(undefined);
   const leaveTimer = useRef<number | undefined>(undefined);
   const available = activityEnabled && state !== "idle";
@@ -79,10 +77,7 @@ export function ComposerAction({
   }, [actionIdentity]);
 
   useLayoutEffect(() => {
-    if (!available) {
-      setOpen(false);
-      setExplicit(false);
-    }
+    if (!available) setOpen(false);
     return () => {
       window.clearTimeout(enterTimer.current);
       window.clearTimeout(leaveTimer.current);
@@ -93,13 +88,12 @@ export function ComposerAction({
     window.clearTimeout(enterTimer.current);
     window.clearTimeout(leaveTimer.current);
     setOpen(false);
-    setExplicit(false);
   }
 
   function closeAfterGap() {
     window.clearTimeout(enterTimer.current);
     window.clearTimeout(leaveTimer.current);
-    if (!visible || explicit) return;
+    if (!visible) return;
     // Give the pointer time to cross the gap between the button and the surface.
     leaveTimer.current = window.setTimeout(() => {
       const focus = document.activeElement;
@@ -110,27 +104,6 @@ export function ComposerAction({
 
   return (
     <>
-      {available && (
-        <button
-          ref={activityAnchor}
-          type="button"
-          class="composer-activity-trigger"
-          aria-haspopup="dialog"
-          aria-expanded={visible && explicit}
-          aria-controls={visible && explicit ? id : undefined}
-          onClick={() => {
-            if (visible && explicit) close();
-            else {
-              window.clearTimeout(enterTimer.current);
-              window.clearTimeout(leaveTimer.current);
-              setExplicit(true);
-              setOpen(true);
-            }
-          }}
-        >
-          Activity
-        </button>
-      )}
       <Tooltip content={hint} disabled={state !== "idle"}>
         <button
           ref={anchor}
@@ -194,7 +167,7 @@ export function ComposerAction({
       {state !== "idle" && (
         <ActivityPopover
           key={JSON.stringify([activitySessionId, executionId])}
-          anchor={explicit ? activityAnchor : anchor}
+          anchor={anchor}
           id={id}
           open={visible}
           client={activityClient}

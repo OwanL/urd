@@ -275,6 +275,7 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     await input.tap();
     await page.keyboard.insertText("Follow\nup");
     assert.equal(await input.inputValue(), "Follow\nup");
+    assert.equal(await page.getByRole("button", { name: "Activity" }).count(), 0);
     assert.equal(await page.locator(".composer-action").getAttribute("aria-label"), "Stop");
     await page.keyboard.press("Enter");
     assert.deepEqual(await calls(), ["send", "send"]);
@@ -295,7 +296,9 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     await input.dispatchEvent("compositionend");
     assert.equal(await lineBreak(), false);
     assert.equal(await focused(input), false);
-    assert.deepEqual(await calls(), ["send", "send", "send"]);
+    await page.getByRole("button", { name: "Stop", exact: true }).tap();
+    assert.deepEqual(await calls(), ["send", "send", "send", "stop"]);
+    assert.equal(await page.getByRole("dialog", { name: "Activity" }).count(), 0);
   });
 
   void test("the first line stays inside the composer as it grows", async (t) => {

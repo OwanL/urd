@@ -297,26 +297,6 @@
 .composer-overflow-popover .session-indicator-name {
   display: inline;
 }
-.composer-activity-trigger {
-  display: none;
-}
-@media (any-pointer: coarse) {
-  .composer-activity-trigger {
-    display: inline-flex;
-    align-items: center;
-    min-height: 38px;
-    padding: 0 8px;
-    border: 0;
-    border-radius: var(--radius-5);
-    background: transparent;
-    color: var(--text-secondary);
-    font-size: 12px;
-  }
-  .composer-activity-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
-    background: var(--surface-hover);
-    color: var(--text-primary);
-  }
-}
 .composer .composer-action {
   border-radius: var(--radius-7);
   color: var(--text-primary);

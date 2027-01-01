@@ -3,6 +3,7 @@ import type {
   TranscriptMarkdown,
   TranscriptMarkdownText,
 } from "../../../sessions/transcript/TranscriptProtocol.ts";
+import { transcriptMarkdownValue } from "./TranscriptMarkdownModel.ts";
 
 // The server emits the next paragraph as a separate block. Require a single
 // newline between them so a literal pipe after a blank line stays visible.
@@ -149,6 +150,72 @@ function pendingStrong(markdown: TranscriptMarkdown, tail: TranscriptMarkdownTex
   };
 }
 
+// A partial closing fence gets its own code line and a generated, zero-byte LF.
+// Once a real newline arrives the backticks are literal code.
+function pendingFence(markdown: TranscriptMarkdown, tail: TranscriptMarkdownText) {
+  const { text, contexts, source } = markdown;
+  const ticks = text.at(-2);
+  if (
+    tail.text !== "\n" ||
+    tail.mapping !== "container" ||
+    tail.source.start !== source.end ||
+    tail.source.end !== source.end ||
+    (ticks?.text !== "`" && ticks?.text !== "``")
+  )
+    return false;
+
+  const line = contexts.at(-1);
+  return (
+    line?.kind === "codeLine" &&
+    line.parent !== undefined &&
+    (line.textStart ?? 0) === text.length - 2 &&
+    line.sourceStart === ticks.source.start &&
+    ticks.kind === "code" &&
+    (!ticks.mapping || ticks.mapping === "exact") &&
+    ticks.source.end === source.end &&
+    ticks.context === contexts.length &&
+    tail.context === ticks.context &&
+    transcriptMarkdownValue(markdown, line.parent, "fenceInfo") !== undefined
+  );
+}
+
+// Leave the header in place while the separator streams. Only the formatter
+// decides when the two lines actually form a table.
+function pendingTableSeparator(markdown: TranscriptMarkdown, tail: TranscriptMarkdownText) {
+  const { text, contexts } = markdown;
+  const header = text.at(-3);
+  const newline = text.at(-2);
+  const paragraph = contexts.at(-1);
+  if (
+    !header ||
+    !exactText(header) ||
+    !exactText(tail) ||
+    newline?.kind !== "softBreak" ||
+    newline.context !== tail.context ||
+    header.context !== tail.context ||
+    tail.context !== contexts.length ||
+    paragraph?.kind !== "paragraph" ||
+    paragraph.parent ||
+    header.source.start !== paragraph.sourceStart ||
+    header.source.end !== newline.source.start ||
+    newline.source.end !== tail.source.start ||
+    !header.text.startsWith("|") ||
+    !header.text.endsWith("|") ||
+    header.text.includes("\\")
+  )
+    return false;
+
+  const labels = header.text.slice(1, -1).split("|");
+  if (labels.length < 2 || labels.some((label) => !label.trim())) return false;
+  const cells = tail.text.slice(1).split("|");
+  if (cells.length > labels.length) return false;
+  return cells.every((value, index) => {
+    const cell = value.trim();
+    if (index === cells.length - 1 && (!cell || cell === ":")) return true;
+    return /^:?-+:?$/u.test(cell);
+  });
+}
+
 export function streamingMarkdown(
   markdown: TranscriptMarkdown,
   afterTable: boolean,
@@ -156,6 +223,12 @@ export function streamingMarkdown(
   const { text, contexts } = markdown;
   const tail = text.at(-1);
   if (!tail) return markdown;
+  if (tail.kind === "code") {
+    if (!pendingFence(markdown, tail)) return markdown;
+    return { ...markdown, contexts: contexts.slice(0, -1), text: text.slice(0, -2) };
+  }
+  if (tail.text.startsWith("|") && pendingTableSeparator(markdown, tail))
+    return { ...markdown, text: text.slice(0, -2) };
   if (!afterTable && !text.some((piece) => piece.text.includes("[")))
     return pendingInlineCode(markdown) ?? pendingStrong(markdown, tail) ?? markdown;
 

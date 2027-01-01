@@ -56,13 +56,15 @@ void test("links in parentheses and emphasized links keep their surrounding punc
   }
 });
 
+function twoLines(first: string, second: string): TranscriptMarkdown {
+  const block = paragraph(first, "\n", second);
+  const newline = { ...block.text[1]!, kind: "softBreak" as const };
+  return { ...block, text: [block.text[0]!, newline, block.text[2]!] };
+}
+
 void test("links after a line break retain earlier text and the break", () => {
-  const block = paragraph("First", "\n", "[docs](https://example.org");
-  const line = { ...block.text[1]!, kind: "softBreak" as const };
-  const projected = streamingMarkdown(
-    { ...block, text: [block.text[0]!, line, block.text[2]!] },
-    false,
-  )!;
+  const block = twoLines("First", "[docs](https://example.org");
+  const projected = streamingMarkdown(block, false)!;
   assert.deepEqual(
     projected.text.map((piece) => piece.text),
     ["First", "\n", "docs"],
@@ -153,6 +155,28 @@ void test("literal syntax and parsed inline contexts remain the parser's respons
   }
 });
 
+void test("a streaming separator doesn't add a temporary line below a plain table header", () => {
+  const separator = "| :--- | ---: | :---:";
+  for (let length = 1; length <= separator.length; length++) {
+    const block = twoLines("| Café | Count | Price |", separator.slice(0, length));
+    const shown = streamingMarkdown(block, false)!;
+    assert.deepEqual(shown.text, [block.text[0]]);
+    assert.equal(shown.contexts, block.contexts);
+    assert.equal(block.text.length, 3);
+  }
+});
+
+void test("literal pipe lines stay visible without a matching header and separator", () => {
+  for (const header of ["a | b", "| a |", "| a |   |", "| a \\| b |", "| a | b"]) {
+    const block = twoLines(header, "| ---");
+    assert.equal(streamingMarkdown(block, false), block);
+  }
+  for (const next of ["||", "| -2", "| text", "| --- | word", "| -- | -- | -", "| -- :"]) {
+    const block = twoLines("| a | b |", next);
+    assert.equal(streamingMarkdown(block, false), block);
+  }
+});
+
 void test("only a standalone pipe immediately following a table is deferred", () => {
   const pipe = paragraph("|");
   assert.equal(streamingMarkdown(pipe, true), null);
@@ -223,6 +247,54 @@ void test("literal, escaped and ambiguous stars aren't mistaken for bold text", 
     paragraph("Use ", "**", "*.txt"),
     paragraph("Use ", "*", "word"),
     paragraph("Use \\", "**", "word"),
+  ])
+    assert.equal(streamingMarkdown(block, false), block);
+});
+
+// A final line without an actual line break gets a generated, zero-byte LF.
+function fencedCode(lastLine: string, terminated = false): TranscriptMarkdown {
+  const block = paragraph("```sh\n", "npm run dev", "\n", lastLine, terminated ? "\n" : "");
+  const marker = block.text[3]!;
+  return {
+    ...block,
+    contexts: [
+      { kind: "code", sourceStart: 0 },
+      { kind: "codeLine", parent: 1, sourceStart: 6 },
+      { kind: "codeLine", parent: 1, sourceStart: marker.source.start, textStart: 2, position: 1 },
+    ],
+    values: [{ context: 1, kind: "fenceInfo", text: "", source: { start: 0, end: 0 } }],
+    text: [
+      { ...block.text[1]!, context: 2, kind: "code" },
+      { ...block.text[2]!, context: 2, kind: "code" },
+      { ...marker, context: 3, kind: "code" },
+      {
+        ...block.text[4]!,
+        context: 3,
+        kind: "code",
+        text: "\n",
+        mapping: terminated ? "exact" : "container",
+      },
+    ],
+  };
+}
+
+void test("a split closing fence doesn't add a temporary code line", () => {
+  for (const ticks of ["`", "``"]) {
+    const block = fencedCode(ticks);
+    const shown = streamingMarkdown(block, false)!;
+    assert.deepEqual(shown.contexts, block.contexts.slice(0, 2));
+    assert.deepEqual(shown.text, block.text.slice(0, 2));
+    assert.equal(block.text.length, 4);
+  }
+});
+
+void test("literal code and backticks followed by a real newline stay visible", () => {
+  for (const block of [
+    fencedCode("`", true),
+    fencedCode("``", true),
+    fencedCode("`template"),
+    fencedCode("const name = `"),
+    { ...fencedCode("`"), values: [] },
   ])
     assert.equal(streamingMarkdown(block, false), block);
 });

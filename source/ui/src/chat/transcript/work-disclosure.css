@@ -31,6 +31,55 @@
   transform: none;
 }
 
+[data-transcript-kind="workedFor"]:has(> [data-work-fold]) {
+  position: relative;
+
+  /* Keep details anchored to the answer and clear a strip for the summary
+     at the moving edge. No text should slide through the answer. */
+  > [data-work-fold] {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    overflow: clip;
+    mask-image: linear-gradient(transparent 36px, black 64px);
+    mask-size: 100% calc(100% + 64px);
+    animation: work-retract 175ms ease-in-out both;
+
+    > * {
+      flex: none;
+    }
+  }
+
+  > [data-live-height-content] {
+    animation: work-fade 105ms 68ms ease-out both;
+  }
+}
+
+@keyframes work-retract {
+  from {
+    mask-position: bottom;
+  }
+  42% {
+    mask-position: top;
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes work-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 :where(:root:not([data-reduced-motion])) .work-disclosure .icon {
   transition: transform 160ms ease-out;
 }

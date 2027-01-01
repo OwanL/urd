@@ -196,7 +196,7 @@ button.tool-row-icon:hover {
 
 @keyframes tool-row-flash {
   from {
-    background-color: #262626;
+    background-color: #191919;
   }
 }
 

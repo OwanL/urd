@@ -17,11 +17,15 @@ import "../../../../src/base.css";
 
 const client = new SessionClient(new URL(location.origin));
 const question = location.search === "?question";
-const write = location.search === "?write";
-const name = question ? "ask_user" : write ? "write" : "read";
-const head = question
-  ? JSON.stringify({ question: "Which route? ".repeat(50) })
-  : JSON.stringify({ path: "file.txt", ...(write && { content: "line\n".repeat(12) }) });
+const command = location.search === "?command";
+const name = question ? "ask_user" : command ? "bash" : "read";
+const head = JSON.stringify(
+  question
+    ? { question: "Which route? ".repeat(50) }
+    : command
+      ? { command: "echo first\necho second\necho third" }
+      : { path: "file.txt" },
+);
 const target = { kind: "tail" } as const;
 const draft: ToolDraft = {
   session: "session",
@@ -64,7 +68,7 @@ function row(entryId: string, order: number): TranscriptRow {
     fold: null,
     managedImages: [],
     toolLabel: {
-      icon: question ? "askUser" : write ? "write" : "read",
+      icon: question ? "askUser" : command ? "terminal" : "read",
       title: entryId === "entry" ? "file.txt" : "another.txt",
       detail: null,
       path: "file.txt",
@@ -110,7 +114,7 @@ function Fixture() {
       <button onClick={() => setMode("multi-draft")}>Prepare simultaneous</button>
       <button onClick={() => setMode("multi-promoted")}>Promote simultaneously</button>
       <button onClick={() => setMode("draft")}>Reset</button>
-      <div style={{ display: "grid", height: write ? "215px" : "400px", width: "720px" }}>
+      <div style={{ display: "grid", height: "400px", width: "720px" }}>
         <TranscriptViewport
           active
           client={client}

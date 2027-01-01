@@ -172,6 +172,61 @@ function pauseMessageAnimations() {
 
 const motionPage = fixture.serialPage({ reducedMotion: "no-preference" });
 
+void test("automatic work folding closes the space above the answer without a jump", async () => {
+  const page = await motionPage();
+  await page.goto(await fixture.url("?work"));
+  const answer = page.locator('[data-transcript] [data-transcript-row="row-3"]');
+  await answer.waitFor();
+  await afterPaint(page);
+  const before = (await answer.boundingBox())!.y;
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (this.matches('[data-transcript-kind="workedFor"]')) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
+      return animation;
+    };
+  });
+  await page.getByRole("button", { name: "Complete" }).click();
+  const work = page.locator('[data-transcript] [data-transcript-kind="workedFor"]');
+  await work.waitFor();
+  await afterPaint(page);
+  assert.ok(Math.abs((await answer.boundingBox())!.y - before) <= 1, "answer moved on handoff");
+  assert.ok(await work.locator('[inert][aria-hidden="true"]').count());
+  const handoff = await work.evaluate((row) => {
+    for (const animation of row.getAnimations({ subtree: true })) {
+      animation.pause();
+      animation.currentTime = 100;
+    }
+    const details = row.querySelector("[data-work-fold]")!;
+    const summary = row.querySelector("[data-live-height-content]")!;
+    return {
+      lastEdge: details.lastElementChild!.getBoundingClientRect().bottom,
+      answerEdge: row.getBoundingClientRect().bottom,
+      details: Number(getComputedStyle(details).opacity),
+      summary: Number(getComputedStyle(summary).opacity),
+    };
+  });
+  assert.ok(
+    Math.abs(handoff.lastEdge - handoff.answerEdge) <= 1,
+    "outgoing details should stay anchored just above the answer",
+  );
+  assert.ok(handoff.details > 0 && handoff.summary > 0, "no empty interval before the summary");
+  await afterPaint(page);
+  const during = (await answer.boundingBox())!.y;
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await work.locator("[inert]").waitFor({ state: "detached" });
+  const after = (await answer.boundingBox())!.y;
+  assert.ok(
+    before > during && during > after,
+    `expected continuous collapse: ${before}, ${during}, ${after}`,
+  );
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+});
+
 async function sendMessage(query = "") {
   const page = await motionPage();
   await page.goto(await fixture.url(query));

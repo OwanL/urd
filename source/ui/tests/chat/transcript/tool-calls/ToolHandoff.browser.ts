@@ -55,86 +55,52 @@ void test("a promoted question keeps the preview's space until its answer tray a
   assert.ok((await tool.boundingBox())!.height < before.height - 1);
 });
 
-const writePage = browser.serialPage({ reducedMotion: "no-preference" });
-
-void test("a tall preview stays visible as a promoted row collapses at the scroll limit", async () => {
-  const page = await writePage();
-  await page.goto(await browser.url("?write"));
+void test("a delayed reply uses the closing preview's space without pushing history back", async (t) => {
+  const page = await browser.newPage(t, { reducedMotion: "no-preference" });
+  await page.goto(await browser.url("?command"));
   const draft = page.locator("[data-streaming-draft]");
   await draft.waitFor();
   await draft.evaluate(async (node) => Promise.all(node.getAnimations().map((a) => a.finished)));
-  const port = page.locator(".transcript-scrollport");
-  assert.ok(await port.evaluate((node) => node.scrollTop > 0));
+  const initial = (await draft.boundingBox())!.height;
   await page.evaluate(() => {
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (frames, options) {
       const animation = animate.call(this, frames, options);
-      if (this.closest('[data-transcript-kind="tool"]')) animation.pause();
+      if (this.matches("[data-transcript-row]")) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
       return animation;
     };
   });
   await page.getByRole("button", { name: "Promote", exact: true }).click();
-  const tool = page.locator('[data-transcript-kind="tool"]');
-  await tool.waitFor();
-  assert.ok((await tool.boundingBox())!.height > 140, "preview space retained");
-  assert.ok(
-    await tool.locator("[data-tool-handoff-outgoing] .tool-row-draft-preview").isVisible(),
-    "a native scroll clamp must not leave the preview space blank",
-  );
-  const handoff = await tool.evaluate((row) => {
-    const initial = row.getBoundingClientRect().height;
-    for (const animation of row.getAnimations({ subtree: true })) animation.currentTime = 90;
-    const outgoing = row.querySelector("[data-tool-handoff-outgoing]")!;
-    return {
-      drop: initial - row.getBoundingClientRect().height,
-      opacity: Number(getComputedStyle(outgoing).opacity),
-    };
+  // The candidate surface can mount before its height animation has started.
+  const animatedRow = async (id: string) => {
+    const selector = `[data-transcript-row="${id}"]`;
+    await page.waitForFunction((s) => document.querySelector(s)?.getAnimations().length, selector);
+    return page.locator(selector);
+  };
+  const tool = await animatedRow("entry");
+  const waiting = await tool.evaluate((row) => {
+    row.getAnimations()[0]!.currentTime = 400;
+    return row.getBoundingClientRect().height;
   });
-  assert.ok(
-    handoff.drop > 0 && handoff.drop < 40,
-    "make room for the next row, not the entire preview",
-  );
-  assert.ok(handoff.opacity > 0.5, "the retained space still contains the outgoing preview");
-
-  await page.getByRole("button", { name: "Reset" }).click();
-  await draft.waitFor();
-  await recordHandoffs(page);
-  await page.getByRole("button", { name: "Move and promote" }).click();
-  await page.locator('[data-transcript-row="other"]').waitFor();
-  assert.equal(await handoffsSeen(page), false, "skip a moved row even when scrollTop clamps");
-});
-
-void test("a short reply grows into the closing tool preview without bouncing the transcript", async () => {
-  const page = await writePage();
-  await page.goto(await browser.url("?write"));
-  const draft = page.locator("[data-streaming-draft]");
-  await draft.waitFor();
-  await draft.evaluate(async (node) => Promise.all(node.getAnimations().map((a) => a.finished)));
-  const before = (await draft.boundingBox())!.height;
-  await page.evaluate(() => {
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function (frames, options) {
-      const animation = animate.call(this, frames, options);
-      if (this.matches("[data-transcript-row]")) animation.pause();
-      return animation;
-    };
-  });
+  assert.ok(waiting < initial, "excess preview lines should retract promptly");
   await page.getByRole("button", { name: "Reply" }).click();
-  const reply = page.locator('[data-transcript-row="row-2"]');
-  await reply.waitFor({ state: "attached" });
+  const reply = await animatedRow("row-2");
   const heights = await reply.evaluate((node) => {
     const tool = document.querySelector('[data-transcript-row="entry"]')!;
-    const animations = [...tool.getAnimations(), ...node.getAnimations()];
-    return [40, 90, 180, 300].map((time) => {
-      for (const animation of animations) animation.currentTime = time;
+    const clocks = [...tool.getAnimations(), ...node.getAnimations()].map((animation) => ({
+      animation,
+      start: Number(animation.currentTime),
+    }));
+    return [0, 60, 180, 400].map((time) => {
+      for (const { animation, start } of clocks) animation.currentTime = start + time;
       return node.getBoundingClientRect().bottom - tool.getBoundingClientRect().top;
     });
   });
   for (const height of heights)
-    assert.ok(
-      Math.abs(height - before) < 2,
-      `preview and reply moved from ${before}px to ${height}px`,
-    );
+    assert.ok(Math.abs(height - waiting) <= 1, `handoff moved from ${waiting} to ${height}`);
 });
 
 void test("tool promotion cross-fades in place, with accessible and bounded overlay", async (t) => {

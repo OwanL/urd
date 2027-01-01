@@ -61,7 +61,7 @@
 
   .run-activity[aria-hidden="true"] .run-activity-caption {
     opacity: 0;
-    transition: opacity 232ms ease-in-out;
+    transition: opacity 110ms ease-in-out;
   }
 
   /* Tools and promoted inputs were already visible. Don't replay the wait
@@ -72,7 +72,7 @@
       [data-transcript-kind="tool"],
       [data-transcript-kind="toolCompletion"]
     ) {
-    animation: activity-arrival 380ms ease-out;
+    animation: activity-arrival 240ms ease-out;
   }
 
   /* Keep retracting the rail and its space, but never paint the old waiting
@@ -113,8 +113,8 @@
 
 @keyframes activity-arrival {
   from,
-  30% {
+  20% {
     opacity: 0;
-    translate: 0 24px;
+    translate: 0 15px;
   }
 }

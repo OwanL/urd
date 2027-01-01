@@ -23,6 +23,7 @@ interface RevealSurface {
 
 interface LiveTail {
   readonly epoch: string;
+  readonly items: readonly TranscriptItem[];
   readonly window: TranscriptWindow;
   readonly lastOrder: number;
   readonly drafts: ReadonlySet<string>;
@@ -84,6 +85,7 @@ export function useLiveTranscriptMotion(
     const draftIds = new Set(drafts?.map(({ entryId }) => entryId));
     baseline.current = {
       epoch,
+      items,
       window,
       lastOrder: Math.max(previous?.lastOrder ?? -1, window.rows.at(-1)?.entryOrder ?? -1),
       drafts: draftIds,
@@ -126,6 +128,12 @@ export function useLiveTranscriptMotion(
   return useCallback(() => height.current?.releaseQuestionPreview(), []);
 }
 
+function heightKey({ block, row }: TranscriptItem) {
+  return block.kind === "tool" || block.kind === "toolCompletion"
+    ? `tool/${row.entry.entry.entryId}`
+    : `block/${block.id}`;
+}
+
 function heightTargets(
   root: HTMLElement,
   items: readonly TranscriptItem[],
@@ -138,7 +146,7 @@ function heightTargets(
     row: HTMLElement,
     key: string,
     enter: boolean,
-    options?: Pick<LiveHeightTarget, "continuationOf" | "awaitingQuestion">,
+    options?: Pick<LiveHeightTarget, "continuationOf" | "awaitingQuestion" | "foldedKeys">,
   ) => {
     const content = row.firstElementChild;
     if (!(content instanceof HTMLElement) || !content.hasAttribute("data-live-height-content"))
@@ -181,13 +189,38 @@ function heightTargets(
     const { entryOrder, entry } = item.row;
     if (entry.entry.entryId === editedEntry) continue;
     const { block } = item;
-    const tool = block.kind === "tool" || block.kind === "toolCompletion";
+    const key = heightKey(item);
+    if (block.kind === "workedFor") {
+      // The answer may arrive with the disclosure or already be streaming.
+      // Manual toggles and history loads have no matching live baseline.
+      const { fold } = item.row;
+      if (
+        previous &&
+        fold &&
+        previousTail &&
+        !previousTail.fold &&
+        previousTail.entryOrder >= fold.firstOrder &&
+        previousTail.entryOrder <= fold.answerOrder &&
+        previousTail.entry.entry.executionId === entry.entry.executionId &&
+        !previous.window.openWork?.has(entry.entry.executionId)
+      ) {
+        const foldedKeys = previous.items
+          .filter(
+            ({ row }) =>
+              row.entryOrder >= fold.firstOrder &&
+              row.entryOrder < fold.answerOrder &&
+              row.entry.entry.executionId === entry.entry.executionId,
+          )
+          .map(heightKey);
+        add(row, key, false, { foldedKeys });
+      } else add(row, key, false);
+      continue;
+    }
     const enter =
       previous !== null &&
       (entryOrder > previous.lastOrder ||
         (entryOrder === openProse && previousProse?.has(block.id) === false));
-    const key = tool ? `tool/${entry.entry.entryId}` : `block/${block.id}`;
-    if (entry.entry.kind === "user" && block.kind !== "workedFor") {
+    if (entry.entry.kind === "user") {
       const pending = `tail/user/${entry.entry.entryId}`;
       if (item.first) add(row, pending, enter);
       else add(row, key, enter, { continuationOf: pending });

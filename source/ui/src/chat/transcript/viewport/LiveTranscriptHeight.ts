@@ -4,6 +4,7 @@ export interface LiveHeightTarget {
   readonly content: HTMLElement;
   readonly enter: boolean;
   readonly continuationOf?: string;
+  readonly foldedKeys?: readonly string[];
   readonly entryFloor?: HTMLElement;
   readonly preview?: HTMLElement;
   readonly awaitingQuestion?: boolean;
@@ -31,15 +32,28 @@ interface HeightState {
 }
 
 export const liveHeightTiming = { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" };
+export const collapseTiming = { duration: 215, easing: "cubic-bezier(0.33, 0, 0.2, 1)" };
+export const previewFadeTiming = { duration: 220, easing: "ease-in-out" };
 const tolerance = 0.25;
 
-// Incoming rows take the space as they grow. Ease away any leftover height
-// if the next response is shorter than the preview or doesn't arrive.
-export function previewCollapseTiming(distance: number) {
-  const duration = Math.min(640, distance * 5);
-  return duration > liveHeightTiming.duration
-    ? { duration, easing: "cubic-bezier(0.67, 0, 0.86, 0.48)" }
-    : liveHeightTiming;
+// Only the last preview in a batch leaves space for a line of prose. Shrink
+// excess lines first, then release the remainder if no reply took its place.
+// Put both phases in the easing so currentHeight also works on detached rows.
+function previewCollapseTiming(preview: HTMLElement, distance: number) {
+  if (preview.dataset.continueBatch === "true") return previewFadeTiming;
+  const replyLine = 40;
+  const reserved = Math.min(1, replyLine / distance);
+  const releaseAt = 500;
+  const duration = releaseAt + previewFadeTiming.duration;
+  const samples = 36;
+  const ease = (t: number) => t * t * (3 - 2 * t);
+  const points = Array.from({ length: samples + 1 }, (_, index) => {
+    const elapsed = (index / samples) * duration;
+    const shrink = ease(Math.min(1, elapsed / 260));
+    const release = ease(Math.max(0, (elapsed - releaseAt) / previewFadeTiming.duration));
+    return (1 - reserved) * shrink + reserved * release;
+  });
+  return { duration, easing: `linear(${points.join(",")})` };
 }
 
 function playback(animation?: Animation | null) {
@@ -110,9 +124,15 @@ function sharePreviewSpace(rows: MeasuredRow[]) {
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
     const { previous, target, size, from } = row;
-    if (target.awaitingQuestion || target.key.startsWith("tail/")) continue;
+    if (
+      target.awaitingQuestion ||
+      target.key.startsWith("tail/") ||
+      previous?.outgoing?.hasAttribute("data-work-fold")
+    )
+      continue;
     if (growth > 0 && !target.preview && (previous?.outgoing || previous?.target.preview)) {
-      const available = row.limit ?? (previous.outgoing ? previous.from : from);
+      // Space already retracted or promised to an earlier row can't be spent twice.
+      const available = Math.min(from, row.limit ?? from);
       const taken = Math.min(growth, Math.max(0, available - size.height));
       row.limit = available - taken;
       row.limitFrom = Math.max(row.limit, from - immediate);
@@ -153,17 +173,23 @@ export class LiveTranscriptHeight {
     // Read every height before cancelling or starting any animation.
     const measurements = targets.map((target) => {
       const previous = this.states.get(target.key);
+      const size = measure(target.content);
+      const fold =
+        target.foldedKeys && !previous && animate && !widthChanged && !this.reduced()
+          ? this.foldWork(target.foldedKeys, size.height, root.clientHeight)
+          : null;
       return {
         target,
         previous,
+        fold,
         entrance: previous?.entrance ?? null,
         clock: playback(previous?.animation),
         limit: previous?.limit?.to,
         limitFrom: 0,
-        size: measure(target.content),
+        size,
         from: previous
           ? this.currentHeight(previous)
-          : (target.entryFloor?.getBoundingClientRect().height ?? 0),
+          : (fold?.height ?? target.entryFloor?.getBoundingClientRect().height ?? 0),
       };
     });
     // One pending row can become several consecutive blocks. Carry its visible
@@ -261,6 +287,7 @@ export class LiveTranscriptHeight {
     for (const {
       target,
       previous,
+      fold,
       size,
       from,
       entrance,
@@ -271,7 +298,7 @@ export class LiveTranscriptHeight {
       const replaced =
         previous &&
         (previous.target.row !== target.row || previous.target.content !== target.content);
-      const preview = previous?.outgoing ?? previous?.target.preview;
+      const preview = fold?.content ?? previous?.outgoing ?? previous?.target.preview;
       if (replaced) this.remove(previous);
       const state = replaced || !previous ? this.create(target, size) : previous;
       const contentWidthChanged = previous && Math.abs(previous.width - size.width) > tolerance;
@@ -293,7 +320,11 @@ export class LiveTranscriptHeight {
         this.interacting(target.row)
       ) {
         this.finish(state);
-      } else if (changed || (!previous && target.enter && (entrance || size.height > from))) {
+      } else if (
+        fold ||
+        changed ||
+        (!previous && target.enter && (entrance || size.height > from))
+      ) {
         this.start(
           state,
           from,
@@ -423,6 +454,37 @@ export class LiveTranscriptHeight {
     this.contents.delete(state.target.content);
   }
 
+  // Carry only a short mounted group into its replacement. The inert copy
+  // fades within the shrinking row, never in the viewport's anchor list.
+  private foldWork(keys: readonly string[], summary: number, viewport: number) {
+    const rows: HTMLElement[] = [];
+    let height = 0;
+    for (const key of keys) {
+      const state = this.states.get(key);
+      if (!state) return null;
+      height += this.currentHeight(state);
+      if (height > viewport) return null;
+      rows.push(state.target.content);
+    }
+    if (height <= summary || rows.some((row) => row.querySelector("img, video, iframe")))
+      return null;
+    const content = document.createElement("div");
+    content.setAttribute("data-work-fold", "");
+    content.setAttribute("data-live-height-outgoing", "");
+    content.setAttribute("aria-hidden", "true");
+    content.inert = true;
+    for (const row of rows) content.append(row.cloneNode(true));
+    for (const node of content.querySelectorAll(
+      "[id], [data-streaming-field], [data-transcript-source-mapping], [data-live-height-content]",
+    )) {
+      node.removeAttribute("id");
+      node.removeAttribute("data-streaming-field");
+      node.removeAttribute("data-transcript-source-mapping");
+      node.removeAttribute("data-live-height-content");
+    }
+    return { height, content };
+  }
+
   private currentHeight(state: HeightState): number {
     if (!state.animation) return state.height;
     if (state.target.row.isConnected) return state.target.row.getBoundingClientRect().height;
@@ -453,13 +515,11 @@ export class LiveTranscriptHeight {
     state.entrance = entrance;
     if (entrance) row.setAttribute("data-from-composer", "");
     const closingPreview = from > to && !state.target.preview && preview;
+    const folding = closingPreview && preview.hasAttribute("data-work-fold");
+    const tool = closingPreview && !folding && !state.target.awaitingQuestion;
     // A surface swap can remove the handoff overlay mid-collapse. Carry the
     // preview and its clock across that swap, without painting a second copy.
-    if (
-      closingPreview &&
-      !state.target.awaitingQuestion &&
-      row.querySelector("[data-tool-handoff-outgoing]")
-    ) {
+    if (tool && row.querySelector("[data-tool-handoff-outgoing]")) {
       state.outgoing = preview;
     } else if (closingPreview) {
       // Preview text has already left the layout. Keep a visual copy under the
@@ -470,6 +530,13 @@ export class LiveTranscriptHeight {
       if (entryFloor)
         outgoing.style.insetBlockStart = `${entryFloor.getBoundingClientRect().bottom - row.getBoundingClientRect().top}px`;
       row.appendChild(outgoing);
+      if (tool) {
+        const fade = outgoing.animate([{ opacity: 1 }, { opacity: 0 }], {
+          ...previewFadeTiming,
+          fill: "both",
+        });
+        if (clock) fade.currentTime = clock.elapsed;
+      }
       outgoing.scrollTop = outgoing.scrollHeight;
       state.outgoing = outgoing;
     }
@@ -479,9 +546,11 @@ export class LiveTranscriptHeight {
     state.from = Math.max(0, from);
     state.to = Math.max(0, to);
     const animation = row.animate(heightFrames(state.from, state.to, entrance), {
-      ...(closingPreview && !state.target.awaitingQuestion
-        ? previewCollapseTiming(from - to)
-        : liveHeightTiming),
+      ...(folding
+        ? collapseTiming
+        : tool
+          ? previewCollapseTiming(preview, from - to)
+          : liveHeightTiming),
       ...(entrance && { easing: "ease-out" }),
       fill: "both",
     });

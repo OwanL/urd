@@ -5,8 +5,9 @@ import { RequestError } from "../../http/RequestError.ts";
 import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
-import { liveHeightTiming } from "../transcript/viewport/LiveTranscriptHeight.ts";
+import { collapseTiming, liveHeightTiming } from "../transcript/viewport/LiveTranscriptHeight.ts";
 import type { ViewportActivity } from "../transcript/viewport/ViewportActivity.ts";
+import { QuestionMarkdown } from "./QuestionMarkdown.tsx";
 import { QuestionPrompt } from "./QuestionPrompt.tsx";
 import "./user-questions.css";
 
@@ -86,6 +87,7 @@ export function UserQuestions({
   const focusAnswer = useInitialAnswerFocus(focusFrom, connected && loaded === null && !readFailed);
   const [answerError, setAnswerError] = useState<{ key: string; message: string } | null>(null);
   const panel = useRef<HTMLElement>(null);
+  const [dismissal, setDismissal] = useState<{ prompt: UserQuestion; height: number } | null>(null);
   const currentQuestionId = useRef<string | null>(null);
   const refresh = useRef<() => void>(() => {});
   const sendingGate = useRef(false);
@@ -184,6 +186,10 @@ export function UserQuestions({
               ?.focus({ preventScroll: true });
         }
       }
+      if (stillSelected && questions.length === 1 && !readFailed && !prefersReducedMotion()) {
+        const height = trayRef?.current?.getBoundingClientRect().height;
+        if (height) setDismissal({ prompt: question, height });
+      }
       setQuestions((current) => current?.filter((item) => item.id !== questionId) ?? null);
       if (stillSelected) setSelected(null);
     } catch (failure) {
@@ -201,6 +207,32 @@ export function UserQuestions({
   }
 
   const open = !!(question || readFailed || visibleAnswerError);
+
+  // Drop controls immediately on confirmation. Only the inert title remains
+  // while the tray gives its measured space back to the transcript.
+  useLayoutEffect(() => {
+    if (!dismissal) return;
+    const tray = trayRef?.current;
+    const finish = () => setDismissal(null);
+    if (open || hidden || !tray || prefersReducedMotion()) return finish();
+    const animation = tray.animate(
+      [
+        { height: `${dismissal.height}px`, opacity: 1, overflow: "clip" },
+        { height: "0px", opacity: 0, overflow: "clip" },
+      ],
+      { ...collapseTiming, fill: "both" },
+    );
+    animation.onfinish = finish;
+    const preference = new MutationObserver(() => {
+      if (prefersReducedMotion()) finish();
+    });
+    preference.observe(document.documentElement, { attributeFilter: ["data-reduced-motion"] });
+    return () => {
+      preference.disconnect();
+      animation.onfinish = null;
+      animation.cancel();
+    };
+  }, [dismissal, open, hidden, trayRef]);
 
   // Only grow an incoming question, not an initial read, page change or return to the tail.
   const empty = loaded !== null && !open;
@@ -234,7 +266,18 @@ export function UserQuestions({
   }, [empty, open, hasQuestion, followPort, trayRef, hidden, releasePreview]);
 
   return (
-    <div ref={trayRef ?? null} class="user-question-tray" hidden={hidden || !open}>
+    <div ref={trayRef ?? null} class="user-question-tray" hidden={hidden || (!open && !dismissal)}>
+      {!open && dismissal && (
+        <div class="user-question-current" inert aria-hidden="true">
+          <Icon name="question" />
+          <div class="user-question-text">
+            <QuestionMarkdown
+              text={dismissal.prompt.question}
+              blocks={dismissal.prompt.questionMarkdown}
+            />
+          </div>
+        </div>
+      )}
       {open && (
         <section
           ref={(element) => {

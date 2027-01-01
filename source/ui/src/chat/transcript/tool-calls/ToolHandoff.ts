@@ -1,4 +1,4 @@
-import { previewCollapseTiming } from "../viewport/LiveTranscriptHeight.ts";
+import { previewFadeTiming } from "../viewport/LiveTranscriptHeight.ts";
 
 interface Snapshot {
   readonly entryId: string;
@@ -94,6 +94,10 @@ export class ToolHandoff {
       );
       if (!node || !this.visible(node)) continue;
       const clone = node.cloneNode(true) as HTMLElement;
+      // Promotion can follow the start of the preview fade. Cloning the DOM
+      // alone would restore the command to full opacity for a frame.
+      const closing = node.querySelector("[data-live-height-outgoing]");
+      if (closing) clone.style.opacity = getComputedStyle(closing).opacity;
       for (const element of [clone, ...clone.querySelectorAll<HTMLElement>("*")]) {
         element.removeAttribute("id");
         element.removeAttribute("data-streaming-draft");
@@ -172,14 +176,10 @@ export class ToolHandoff {
       preview.scrollTop = preview.scrollHeight;
     }
     content.setAttribute("data-tool-handoff-incoming", "");
-    const fade = preview
-      ? previewCollapseTiming(snapshot.rect.height - content.getBoundingClientRect().height)
-          .duration
-      : duration;
-    const outgoing = clone.animate([{ opacity: 1 }, { opacity: 0 }], {
-      duration: fade,
-      easing: fade > duration ? "ease-in" : "ease-out",
-    });
+    const outgoing = clone.animate(
+      [{ opacity: clone.style.opacity || 1 }, { opacity: 0 }],
+      preview ? { ...previewFadeTiming, fill: "both" } : { duration, easing: "ease-out" },
+    );
     const incoming = preview
       ? null
       : content.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: "ease-out" });

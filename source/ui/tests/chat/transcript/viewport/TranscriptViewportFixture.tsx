@@ -59,7 +59,7 @@ function Fixture() {
   const [question, setQuestion] = useState<ToolDraft>();
   const [count, setCount] = useState(300);
   const [applied, setApplied] = useState<TranscriptWindow | null>(null);
-  const [current, setCurrent] = useState(() => history(300));
+  const [current, setCurrent] = useState(() => history(params.has("work") ? 4 : 300));
   return (
     <>
       <button
@@ -70,6 +70,24 @@ function Fixture() {
       >
         Append
       </button>
+      {params.has("work") && (
+        <button
+          onClick={() => {
+            const fold = { firstOrder: 1, answerOrder: 3, workingMs: 1700 };
+            setCurrent({
+              ...current,
+              rows: [rows[0]!, { ...rows[1]!, fold }, { ...rows[3]!, fold }],
+              blocks: [
+                blocks[0]!,
+                { id: "work", entryOrder: 1, contentStamp: "work", kind: "workedFor" },
+                blocks[3]!,
+              ],
+            });
+          }}
+        >
+          Complete
+        </button>
+      )}
       <button onClick={() => setSending(true)}>Send</button>
       <button
         onClick={() => {
@@ -148,6 +166,7 @@ function Fixture() {
           active
           position={undefined}
           target={{ kind: "tail" }}
+          onToggleFold={() => {}}
           onPositionChange={() => {}}
           onSeek={(target) => {
             // The latest row may be outside the mounted range after a resize.

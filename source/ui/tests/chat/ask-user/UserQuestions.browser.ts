@@ -315,6 +315,57 @@ void describe("user questions", { concurrency: false }, () => {
     assert.equal(await page.getByText("Question A?").count(), 0);
   });
 
+  void test("a confirmed answer releases the tray gradually, without retaining its controls", async (t) => {
+    const page = await openFixture(t, { reducedMotion: "no-preference" });
+    const tray = page.locator(".user-question-tray");
+    const yes = page.getByRole("button", { name: "Yes", exact: true });
+    await show(page, [short]);
+    await yes.waitFor();
+    // Pause only the outgoing tray. Incoming questions must still open normally.
+    await tray.evaluate((node) => {
+      const animate = node.animate.bind(node);
+      node.animate = (frames, options) => {
+        const animation = animate(frames, options);
+        if (Array.isArray(frames) && frames.at(-1)?.height === "0px") {
+          animation.pause();
+          animation.currentTime = 0;
+        }
+        return animation;
+      };
+    });
+    await answerHeld(page, "Yes", short.id);
+    const before = (await tray.boundingBox())!.height;
+    await page.evaluate(() => window.questionFixture.releaseAnswer());
+    await yes.waitFor({ state: "detached" });
+    assert.equal(await tray.locator("button, textarea").count(), 0);
+    assert.equal(await tray.locator('[inert][aria-hidden="true"]').textContent(), short.question);
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute("aria-label")),
+      "Message",
+    );
+    const during = await tray.evaluate((node) => {
+      const animation = node.getAnimations()[0]!;
+      animation.currentTime = Number(animation.effect!.getTiming().duration) / 2;
+      return node.getBoundingClientRect().height;
+    });
+    assert.ok(during > 0 && during < before);
+
+    // A replacement must not be hidden by the outgoing animation's completion.
+    const next = { ...short, id: "next", question: "Another question?" };
+    await show(page, [next]);
+    await page.getByText(next.question).waitFor();
+    assert.equal(await tray.locator("[inert]").count(), 0);
+    assert.equal(await page.getByText(short.question).count(), 0);
+    await yes.click();
+    await tray.locator("[inert]").waitFor({ state: "attached" });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await tray.waitFor({ state: "hidden" });
+    await show(page, [short]);
+    await yes.click();
+    await tray.waitFor({ state: "hidden" });
+    assert.equal(await tray.locator("[inert]").count(), 0);
+  });
+
   void test("Jump reveals pending questions and a new arrival preserves the detached reading anchor", async (t) => {
     const page = await openFixture(t, {
       tall: true,

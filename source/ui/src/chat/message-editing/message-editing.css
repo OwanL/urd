@@ -152,14 +152,3 @@
   font-size: 12px;
   background: var(--surface-input);
 }
-
-/* A quick read should never flash a loading label between prompt and editor. */
-.message-edit-loading .message-editor-actions[aria-busy="true"]:not(:focus-within) {
-  animation: show-edit-progress 150ms step-end;
-}
-
-@keyframes show-edit-progress {
-  from {
-    visibility: hidden;
-  }
-}

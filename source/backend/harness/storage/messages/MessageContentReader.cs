@@ -7,17 +7,20 @@ namespace Urd.Core.Storage;
 
 // Reads bounded message content without splitting UTF-8 scalars.
 internal sealed class MessageContentReader {
+  // Edits need the original prompt, not a preview. Bound each read without a round trip per 16 KiB.
+  private const int EditPageBytes = 64 * 1024;
   private readonly Database database;
 
   internal MessageContentReader(Database database) {
     this.database = database;
   }
 
-  internal MessageContentPage Read(Guid sessionId, MessageContentCursor cursor) {
+  internal MessageContentPage Read(Guid sessionId, MessageContentCursor cursor, bool forEdit = false) {
     return database.Read(transaction => {
       ValidateCursorAndLimit(sessionId, cursor, int.MaxValue);
       CheckHistoryRevision(transaction, sessionId, cursor.Message.HistoryRevision);
-      return ReadValidated(transaction, sessionId, cursor, int.MaxValue);
+      int maximumBytes = forEdit && cursor.Message.Role == MessageRole.User ? EditPageBytes : StorageText.MaximumBytes;
+      return ReadValidated(transaction, sessionId, cursor, int.MaxValue, maximumBytes);
     });
   }
 
@@ -135,11 +138,11 @@ internal sealed class MessageContentReader {
   }
 
   private MessageContentPage ReadValidated(SqliteTransaction transaction, Guid sessionId, MessageContentCursor cursor,
-      int maximumUtf16Units) {
+      int maximumUtf16Units, int maximumBytes = StorageText.MaximumBytes) {
     MessageMetadata metadata = ReadMetadata(transaction, sessionId, cursor.Message);
     cursor = NormalizeCursor(cursor, metadata.FirstChunkIndex);
     ValidateCommittedTail(cursor, metadata.FirstChunkIndex, metadata.EndChunkIndex);
-    return ReadSegments(transaction, sessionId, cursor, metadata, maximumUtf16Units);
+    return ReadSegments(transaction, sessionId, cursor, metadata, maximumUtf16Units, maximumBytes);
   }
 
   private static void ValidateCursorAndLimit(Guid sessionId, MessageContentCursor cursor, int maximumUtf16Units) {
@@ -229,7 +232,7 @@ internal sealed class MessageContentReader {
   }
 
   private MessageContentPage ReadSegments(SqliteTransaction transaction, Guid sessionId, MessageContentCursor cursor,
-      MessageMetadata metadata, int maximumUtf16Units) {
+      MessageMetadata metadata, int maximumUtf16Units, int maximumBytes) {
     var text = new StringBuilder();
     long segmentIndex = cursor.SegmentIndex;
     int utf8Offset = cursor.Utf8Offset;
@@ -237,13 +240,12 @@ internal sealed class MessageContentReader {
     for (int examined = 0; segmentIndex < metadata.EndChunkIndex && examined < StorageText.MaximumSegments; examined++) {
       // Exhausted text budgets still permit length probes to normalize empty final segments.
       // These probes share the same segment budget.
-      int remainingBytes = StorageText.MaximumBytes - utf8Bytes;
+      int remainingBytes = maximumBytes - utf8Bytes;
       int remainingUtf16Units = maximumUtf16Units - text.Length;
       bool textBudgetExhausted = remainingBytes == 0 || remainingUtf16Units == 0;
       // A UTF-16 unit needs at most three UTF-8 bytes. Three lookahead bytes
       // let the decoder finish a scalar that starts at the budget boundary.
-      int prefixBytes = textBudgetExhausted ? 0 : (int)Math.Min(StorageText.MaximumBytes,
-          Math.Min(remainingBytes, (long)remainingUtf16Units * 3) + 3);
+      int prefixBytes = textBudgetExhausted ? 0 : (int)Math.Min(remainingBytes, (long)remainingUtf16Units * 3) + 3;
       (long segmentByteLength, byte[] prefix) = ReadSegment(transaction, sessionId, cursor, metadata,
           segmentIndex, utf8Offset, prefixBytes);
       int appendedBytes = StorageText.AppendPrefix(prefix, text, remainingBytes, maximumUtf16Units);

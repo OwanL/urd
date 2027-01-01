@@ -217,6 +217,7 @@ export class SessionClient {
     sessionId: string,
     cursor: MessageContentCursor,
     signal?: AbortSignal,
+    purpose?: "edit",
   ): Promise<MessageContentPage> {
     const url = this.sessionUrl(sessionId, "content");
     const { message, segmentIndex, utf8Offset } = cursor;
@@ -227,6 +228,7 @@ export class SessionClient {
       historyRevision: String(message.historyRevision),
       segmentIndex: String(segmentIndex),
       utf8Offset: String(utf8Offset),
+      ...(purpose === "edit" && { forEdit: "true" }),
     }).toString();
     return requestJson(url, "GET", undefined, signal);
   }

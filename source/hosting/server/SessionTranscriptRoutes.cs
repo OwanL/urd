@@ -84,12 +84,13 @@ internal static class SessionTranscriptRoutes {
     var message = new MessageRef(query.ExecutionId, query.MessageId, role.Value, query.HistoryRevision);
     var cursor = new MessageContentCursor(message, query.SegmentIndex, query.Utf8Offset);
     return WithTranscriptAsync(http, sessions, sessionId, async transcript =>
-        Results.Ok(await transcript.ReadContentAsync(cursor, http.RequestAborted)));
+        Results.Ok(await transcript.ReadContentAsync(cursor, query.ForEdit, http.RequestAborted)));
   }
 
   private sealed record ToolCallTranscriptQuery(long ExpectedHistoryRevision, bool? Returned, bool? Full);
 
   // Flat, required query members construct Core's segment-local content cursor.
   private sealed record ContentQuery(
-      Guid ExecutionId, Guid MessageId, string Role, long HistoryRevision, long SegmentIndex, int Utf8Offset);
+      Guid ExecutionId, Guid MessageId, string Role, long HistoryRevision, long SegmentIndex, int Utf8Offset,
+      bool ForEdit = false);
 }

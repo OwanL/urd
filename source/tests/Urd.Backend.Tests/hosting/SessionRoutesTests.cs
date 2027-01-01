@@ -318,6 +318,13 @@ public sealed class SessionRoutesTests {
     }
     Assert.Equal(text, savedText.ToString());
 
+    using HttpResponseMessage edit = await RequestAsync(server.Client, HttpMethod.Get, contentPath + "&forEdit=true");
+    MessageContentPage prompt = Assert.IsType<MessageContentPage>(await edit.Content.ReadFromJsonAsync<MessageContentPage>(json));
+    Assert.Equal(cursor, prompt.From);
+    Assert.Equal(text, prompt.Text);
+    Assert.False(prompt.HasMore);
+    Assert.Equal(prompt.AvailableThrough, prompt.Next);
+
     await AssertContinuationRoutesAsync(server.Client, sessionId, snapshot);
   }
 

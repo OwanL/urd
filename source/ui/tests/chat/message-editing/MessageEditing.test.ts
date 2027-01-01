@@ -157,7 +157,8 @@ void test("removing all images sends an explicit empty list and rejects empty dr
 void test("opening reads every page, cancel preserves history and composer draft, and reload retains an edit", async () => {
   const f = fixture();
   let reads = 0;
-  f.client.getMessageContent = async (_id, from) => {
+  f.client.getMessageContent = async (_id, from, _signal, purpose) => {
+    assert.equal(purpose, "edit");
     reads++;
     const next = reads === 1 ? { ...cursor, utf8Offset: 4 } : facts.availableThrough;
     return {
@@ -181,6 +182,55 @@ void test("opening reads every page, cancel preserves history and composer draft
   assert.equal(f.read().messageEdit, undefined);
   assert.equal(f.read().draft, "untouched composer draft");
   assert.equal(f.read().knownExecutionId, null);
+
+  const reopening = controller.open("session", target, structuredClone(facts));
+  assert.equal(f.read().messageEdit?.status, "editing");
+  assert.equal(f.read().messageEdit?.text, "one 雪🙂");
+  await reopening;
+  assert.equal(reads, 2);
+});
+
+void test("a replacement revision reads the original again even with identical message IDs", async () => {
+  const f = fixture();
+  const controller = f.controller();
+  await controller.open("session", target, facts);
+  controller.cancel("session");
+  const message = { ...cursor.message, historyRevision: 4 };
+  const availableThrough = { ...facts.availableThrough, message };
+  const read = f.client.getMessageContent;
+  f.client.getMessageContent = async (id, from) => ({
+    ...(await read(id, from)),
+    text: "replacement",
+    next: availableThrough,
+    availableThrough,
+  });
+  await controller.open(
+    "session",
+    { ...target, historyRevision: 4 },
+    {
+      ...facts,
+      from: { ...cursor, message },
+      availableThrough,
+    },
+  );
+  assert.equal(f.read().messageEdit?.text, "replacement");
+});
+
+void test("a large original is never truncated to fit the reopen cache", async () => {
+  const f = fixture();
+  const controller = f.controller();
+  const read = f.client.getMessageContent;
+  const text = "x".repeat(64 * 1024) + "雪🙂";
+  let reads = 0;
+  f.client.getMessageContent = async (id, from) => {
+    reads++;
+    return { ...(await read(id, from)), text };
+  };
+  await controller.open("session", target, facts);
+  controller.cancel("session");
+  await controller.open("session", target, facts);
+  assert.equal(f.read().messageEdit?.text, text);
+  assert.equal(reads, 2);
 });
 
 void test("a failed second page leaves no partial draft to save or restore", async () => {

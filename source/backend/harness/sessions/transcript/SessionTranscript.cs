@@ -23,7 +23,11 @@ public sealed class SessionTranscript {
 
   public Task<MessageContentPage> ReadContentAsync(
       MessageContentCursor cursor, CancellationToken cancellation = default) =>
-      ReadUnderLockAsync(() => store.Content.Read(sessionId, cursor), cancellation);
+      ReadContentAsync(cursor, forEdit: false, cancellation);
+
+  internal Task<MessageContentPage> ReadContentAsync(
+      MessageContentCursor cursor, bool forEdit, CancellationToken cancellation) =>
+      ReadUnderLockAsync(() => store.Content.Read(sessionId, cursor, forEdit), cancellation);
 
   internal Task<DataContent?> ReadUserImageAsync(Guid imageId, CancellationToken cancellation = default) =>
       ReadUnderLockAsync(() => store.UserImages.Read(sessionId, imageId), cancellation);

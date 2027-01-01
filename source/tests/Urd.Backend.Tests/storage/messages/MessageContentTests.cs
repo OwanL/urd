@@ -29,12 +29,28 @@ public sealed class MessageContentTests {
     Assert.Equal(new(execution.Assistant, 1, 1), first.Next);
     Assert.True(first.HasMore);
     Assert.True(first.FinalOutputCommitted);
+    Assert.Equal(first, store.Content.Read(execution.Identity.SessionId, first.From, forEdit: true));
 
     MessageContentPage remainder = store.Content.Read(execution.Identity.SessionId, first.Next);
     Assert.Equal(secondSegment[1..], remainder.Text);
     Assert.Equal(firstSegment + secondSegment, first.Text + remainder.Text);
     Assert.Equal(new(execution.Assistant, 2, 0), remainder.Next);
     Assert.False(remainder.HasMore);
+  }
+
+  [Fact]
+  public void EditReadsStayBoundedAndResumeBeforeASplitScalar() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    string prefix = new('a', 64 * 1024 - 1);
+    TestExecution execution = StartExecution(store, prefix + "🙂tail");
+    Guid id = execution.Identity.SessionId;
+    MessageContentPage first = store.Content.Read(id, new(execution.User, 0, 0), forEdit: true);
+    Assert.Equal(prefix, first.Text);
+    Assert.True(first.HasMore);
+    MessageContentPage tail = store.Content.Read(id, first.Next, forEdit: true);
+    Assert.Equal("🙂tail", tail.Text);
+    Assert.False(tail.HasMore);
   }
 
   [Fact]

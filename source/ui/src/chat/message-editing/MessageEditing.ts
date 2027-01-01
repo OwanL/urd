@@ -6,6 +6,8 @@ import type {
   MessageEditSubmission,
 } from "../../sessions/inputs/MessageEdit.ts";
 import type {
+  MessageContentCursor,
+  MessageContentPage,
   TranscriptEntryRef,
   TranscriptTextFacts,
   UserImage,
@@ -29,6 +31,8 @@ export type MessageEditClient = Pick<
 
 // Owns inline drafts and their submission journals independently of transcript row lifetimes.
 export class MessageEditing {
+  // Keep only the last complete original for reopening after Cancel, never draft text.
+  private lastRead?: { id: string; facts: TranscriptTextFacts; text: string };
   private readonly reads = new Map<string, AbortController>();
   private readonly accepted = new WeakSet<MessageEditSubmission>();
   private readonly receipts: ReceiptRequests;
@@ -64,53 +68,69 @@ export class MessageEditing {
       !this.access.canPersist()
     )
       return;
+    const last = this.lastRead;
+    const original =
+      facts?.isClosed &&
+      last?.id === id &&
+      sameCursor(last.facts.from, facts.from) &&
+      sameCursor(last.facts.availableThrough, facts.availableThrough) &&
+      facts.from.message.executionId === target.executionId &&
+      facts.from.message.messageId === target.entryId &&
+      facts.from.message.historyRevision === target.historyRevision
+        ? last.text
+        : undefined;
     if (
       !this.access.updateChat(id, (previous) => ({
         ...previous,
         messageEdit: {
           target,
-          text: "",
+          text: original ?? "",
           images: [...images],
-          status: facts ? "loading" : "editing",
+          status: facts && original === undefined ? "loading" : "editing",
           error: null,
         },
       }))
     )
       return;
-    if (!facts) return;
+    if (!facts || original !== undefined) return;
     const controller = new AbortController();
     this.reads.set(id, controller);
     try {
       let cursor = facts.from;
       const pieces: string[] = [];
-      while (true) {
-        const page = await this.client.getMessageContent(id, cursor, controller.signal);
+      let page: MessageContentPage;
+      do {
+        page = await this.client.getMessageContent(id, cursor, controller.signal, "edit");
         controller.signal.throwIfAborted();
-        if (
-          page.from.segmentIndex !== cursor.segmentIndex ||
-          page.from.utf8Offset !== cursor.utf8Offset ||
-          page.from.message.executionId !== cursor.message.executionId ||
-          page.from.message.messageId !== cursor.message.messageId ||
-          page.from.message.role !== cursor.message.role ||
-          page.from.message.historyRevision !== cursor.message.historyRevision
-        )
-          throw new Error("Message cursor did not match.");
+        if (!sameCursor(page.from, cursor)) throw new Error("Message cursor did not match.");
         pieces.push(page.text);
-        if (!page.hasMore) break;
         if (
+          page.hasMore &&
           page.next.segmentIndex === cursor.segmentIndex &&
           page.next.utf8Offset === cursor.utf8Offset
         )
           throw new Error("Message content did not advance.");
         cursor = page.next;
-      }
+      } while (page.hasMore);
+      const text = pieces.join("");
+      if (
+        text.length <= 64 * 1024 &&
+        facts.isClosed &&
+        facts.from.message.role === "user" &&
+        facts.from.segmentIndex === 0 &&
+        facts.from.utf8Offset === 0 &&
+        page.isClosed &&
+        sameCursor(page.next, facts.availableThrough) &&
+        sameCursor(page.availableThrough, facts.availableThrough)
+      )
+        this.lastRead = { id, facts, text };
       this.access.updateChat(id, (previous) =>
         previous.messageEdit?.target === target
           ? {
               ...previous,
               messageEdit: {
                 ...previous.messageEdit,
-                text: pieces.join(""),
+                text,
                 status: "editing",
                 error: null,
               },
@@ -315,6 +335,17 @@ export class MessageEditing {
       };
     });
   }
+}
+
+function sameCursor(left: MessageContentCursor, right: MessageContentCursor): boolean {
+  return (
+    left.segmentIndex === right.segmentIndex &&
+    left.utf8Offset === right.utf8Offset &&
+    left.message.executionId === right.message.executionId &&
+    left.message.messageId === right.message.messageId &&
+    left.message.role === right.message.role &&
+    left.message.historyRevision === right.message.historyRevision
+  );
 }
 
 function description(cause: unknown): string {

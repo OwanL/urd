@@ -36,6 +36,14 @@ void test("a failed edit read replaces loading with the error and keeps the orig
   const status = page.getByRole("status");
   try {
     await page.getByRole("button", { name: "Edit message" }).press("Enter");
+    const loading = page.locator('.message-editor-actions[aria-busy="true"]');
+    assert.equal(
+      await loading.evaluate((node) => {
+        for (const motion of node.getAnimations()) motion.currentTime = 0;
+        return getComputedStyle(node).visibility;
+      }),
+      "visible",
+    );
     await status.filter({ hasText: "Loading message" }).waitFor();
   } finally {
     release.resolve();

@@ -2,7 +2,7 @@ import "../../controls/selector.css";
 import type { TargetedKeyboardEvent } from "preact";
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
-import { isOptionNavigationKey, nextOptionIndex } from "../../controls/OptionNavigation.ts";
+import { isOptionNavigationKey, nextOptionIndex } from "../../controls/input/OptionNavigation.ts";
 import { Popover, scrollOptionIntoView } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";

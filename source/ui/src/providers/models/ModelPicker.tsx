@@ -1,5 +1,6 @@
 import type { JSX, TargetedKeyboardEvent } from "preact";
 import {
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -9,7 +10,8 @@ import {
   useState,
 } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
-import { nextOptionIndex } from "../../controls/OptionNavigation.ts";
+import { usesTouchInput } from "../../controls/input/TouchInput.ts";
+import { nextOptionIndex } from "../../controls/input/OptionNavigation.ts";
 import { Popover, scrollOptionIntoView } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { PreferencesContext } from "../../preferences/usePreferences.ts";
@@ -76,14 +78,14 @@ export function ModelPicker({
   const touchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const suppressClick = useRef(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
-  const [open, setOpen] = useState(false);
+  const [openMode, setOpenMode] = useState<"search" | "browse" | null>(null);
   const [query, setQuery] = useState("");
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [context, setContext] = useState<ModelContext | null>(null);
   const [details, setDetails] = useState<ModelDetailsTarget | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
-  const expanded = open && !disabled;
+  const expanded = openMode !== null && !disabled;
   const explicitDetails = details !== null && !details.fromHover;
 
   const orderedModels = useMemo(
@@ -144,19 +146,19 @@ export function ModelPicker({
     clearTimeout(touchTimer.current);
     clearDetails();
     setContext(null);
-    setOpen(false);
+    setOpenMode(null);
     if (returnFocus) trigger.current?.focus({ preventScroll: true });
   }
 
-  function show() {
+  function show(fromTouch = false) {
     if (disabled) return;
+    setOpenMode(fromTouch ? "browse" : "search");
     clearDetails();
     setQuery("");
     setActiveKey(modelKey);
     setContext(null);
     setShowHidden(false);
     setSaveFailed(false);
-    setOpen(true);
   }
 
   function choose(key: string) {
@@ -165,16 +167,23 @@ export function ModelPicker({
     onModelChange(key);
   }
 
-  function showContext(model: ModelPickerOption, row: HTMLDivElement) {
+  function showContext(model: ModelPickerOption, row: HTMLDivElement, fromTouch = false) {
+    setOpenMode(fromTouch ? "browse" : "search");
     clearDetails();
     if (!hiddenKeys.has(hiddenModelKey(model))) setActiveKey(model.key);
     setContext({ key: model.key, anchor: { current: row } });
   }
 
-  function closeContext(returnFocus: boolean) {
-    setContext(null);
-    if (returnFocus) search.current?.focus({ preventScroll: true });
-  }
+  const closeContext = useCallback(
+    (returnFocus: boolean) => {
+      setContext(null);
+      if (!returnFocus) return;
+      const target =
+        openMode === "search" ? search.current : document.getElementById(`${id}-popover`);
+      target?.focus({ preventScroll: true });
+    },
+    [openMode, id],
+  );
 
   function clearDetails() {
     hoveredRow.current = null;
@@ -266,7 +275,7 @@ export function ModelPicker({
         const row = event.currentTarget;
         touchTimer.current = setTimeout(() => {
           suppressClick.current = true;
-          showContext(model, row);
+          showContext(model, row, true);
         }, 500);
       },
       onPointerUp: () => clearTimeout(touchTimer.current),
@@ -274,7 +283,7 @@ export function ModelPicker({
       onContextMenu: (event) => {
         event.preventDefault();
         clearTimeout(touchTimer.current);
-        showContext(model, event.currentTarget);
+        showContext(model, event.currentTarget, usesTouchInput(event));
       },
       onKeyDown: (event) => {
         if (!hidden || (event.key !== "Enter" && event.key !== " ")) return;
@@ -377,7 +386,7 @@ export function ModelPicker({
     clearTimeout(touchTimer.current);
     clearDetails();
     setContext(null);
-    setOpen(false);
+    setOpenMode(null);
   }, [disabled]);
 
   useLayoutEffect(() => {
@@ -387,9 +396,8 @@ export function ModelPicker({
 
   useLayoutEffect(() => {
     if (!expanded || !context || (contextModel && context.anchor.current.isConnected)) return;
-    setContext(null);
-    search.current?.focus({ preventScroll: true });
-  }, [expanded, context, contextModel, hiddenKeys]);
+    closeContext(true);
+  }, [expanded, context, contextModel, hiddenKeys, closeContext]);
 
   useLayoutEffect(() => {
     if (details && (!detailsModel || !details.anchor.current.isConnected)) clearDetails();
@@ -415,7 +423,7 @@ export function ModelPicker({
           aria-haspopup="dialog"
           aria-expanded={expanded}
           aria-controls={expanded ? `${id}-popover` : undefined}
-          onClick={() => (expanded ? close(false) : show())}
+          onClick={(event) => (expanded ? close(false) : show(usesTouchInput(event)))}
         >
           <span class="model-picker-label" ref={label}>
             {triggerLabel}
@@ -426,7 +434,7 @@ export function ModelPicker({
       {expanded && (
         <Popover
           anchor={trigger}
-          initialFocus={search}
+          {...(openMode === "search" ? { initialFocus: search } : {})}
           onClose={() => close(false)}
           placement="above"
           class="model-picker-popover"

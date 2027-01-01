@@ -505,6 +505,11 @@ void test("the composer follows the keyboard without losing the draft or transcr
   assert.equal(await input.inputValue(), draft);
   assert.ok(await input.evaluate((el) => el === document.activeElement));
 
+  await transcript.tap({ position: { x: 8, y: 20 } });
+  assert.ok(!(await focused(input)), "tapping the conversation dismisses the keyboard");
+  assert.equal(await input.inputValue(), draft);
+  assert.deepEqual(await readingPoint(), anchor);
+
   // The top-layer chat list should fill the panned visual viewport below the header.
   await setVisualViewport(420, 80, 1);
   await page.getByRole("button", { name: "Open sessions" }).tap();
@@ -605,6 +610,34 @@ void test("desktop keeps the full tab strip unless the window is narrow and phon
   assert.ok(await focused(row));
   await page.keyboard.press("Escape");
   assert.ok(await focused(launcher));
+});
+
+void test("tapping a tablet tab opens questions for reading, not typing", async (t) => {
+  const first = chatId(1);
+  const waiting = chatId(2);
+  const host = await startMembershipHost(t, [first, waiting]);
+  host.status(waiting, "waiting", true);
+  const { page, url } = await host.view(first, { mobile: true });
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.route(`**/api/sessions/${waiting}/user-questions`, (route) =>
+    route.fulfill({
+      json: [{ id: "question", askingSessionId: waiting, question: "Continue?", answers: ["Yes"] }],
+    }),
+  );
+  await page.goto(url);
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await composer.tap();
+  await page.keyboard.insertText("Unsent");
+  await page.locator(`#tab-${waiting}`).tap();
+  const other = page.getByRole("button", { name: "Other answer" });
+  await other.waitFor();
+  assert.equal(await other.getAttribute("aria-expanded"), "false");
+  assert.equal(await page.locator("textarea:focus").count(), 0);
+  await other.tap();
+  assert.ok(await focused(page.getByRole("textbox", { name: "Custom answer" })));
+  await page.locator(`#tab-${first}`).tap();
+  assert.equal(await composer.inputValue(), "Unsent");
+  assert.ok(!(await focused(composer)));
 });
 
 void test("compact sessions list orders chats, preserves metrics and exposes chat actions", async (t) => {
@@ -758,7 +791,7 @@ void test("compact sessions list orders chats, preserves metrics and exposes cha
   const composer = page.getByRole("textbox", { name: "Message" });
   await page.getByRole("region", { name: "Chat 6" }).waitFor();
   assert.equal(await heading.innerText(), "Chat 6");
-  assert.ok(await focused(composer));
+  assert.ok(await focused(toggle), "tapping a session opens it for reading");
   await toggle.tap();
   assert.equal(await runningRow.getAttribute("aria-current"), "true");
   await plus.tap();

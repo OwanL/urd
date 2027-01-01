@@ -170,6 +170,10 @@
 }
 
 @media (pointer: coarse) {
+  .user-question-form textarea {
+    font-size: 16px;
+  }
+
   .user-questions button:not(.icon-button, .browser-link) {
     min-height: 40px;
   }

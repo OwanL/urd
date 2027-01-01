@@ -1,5 +1,6 @@
 import type { RefObject } from "preact";
 import { Icon } from "../../controls/Icon.tsx";
+import { usesTouchInput } from "../../controls/input/TouchInput.ts";
 import type { UserImage } from "../../sessions/transcript/Messages.ts";
 import { StoredUserImage } from "./StoredUserImage.tsx";
 import type { ImageUploads } from "./useImageUploads.ts";
@@ -29,7 +30,9 @@ export function DraftImagePreviews({
   readOnly?: boolean;
   local?: boolean;
 }) {
-  const restoreFocus = () => input.current?.focus({ preventScroll: true });
+  function restoreFocus(event: MouseEvent) {
+    if (!usesTouchInput(event)) input.current?.focus({ preventScroll: true });
+  }
   const error = uploads.pasteError || uploads.images.find((image) => image.error)?.error;
   const cards = [
     ...images.map((image) => ({ id: image.imageId, image, pending: undefined })),
@@ -65,8 +68,8 @@ export function DraftImagePreviews({
                   type="button"
                   class="draft-image-remove"
                   aria-label={`Remove image ${index + 1}`}
-                  onClick={() => {
-                    restoreFocus();
+                  onClick={(event) => {
+                    restoreFocus(event);
                     if (pending) uploads.remove(id);
                     else {
                       onRemove(id);
@@ -82,8 +85,8 @@ export function DraftImagePreviews({
                   type="button"
                   class="draft-image-retry"
                   aria-label={`Retry image ${index + 1}`}
-                  onClick={() => {
-                    restoreFocus();
+                  onClick={(event) => {
+                    restoreFocus(event);
                     uploads.retry?.(id);
                   }}
                 >

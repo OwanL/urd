@@ -54,7 +54,7 @@ interface ChatStatusDisplayProps {
   providerWait: ReturnType<typeof providerWaitRows>;
   providerResponseWarning: boolean;
   pauses: readonly SessionPause[];
-  onResumePaused: (() => void) | undefined;
+  onResumePaused: ((event: MouseEvent) => void) | undefined;
   continuationStatus: "sending" | "uncertain" | null;
   editStatus: MessageEditDraft | null;
   canPersist: boolean;

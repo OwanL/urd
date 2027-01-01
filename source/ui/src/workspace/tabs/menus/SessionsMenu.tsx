@@ -28,7 +28,7 @@ interface SessionsMenuProps extends Omit<
   initialFocus: RefObject<HTMLButtonElement | null>;
   rows?: RefObject<HTMLDivElement | null>;
   metricsStore?: WorkingSessionMetricsStore | undefined;
-  onOpen(id: string): void;
+  onOpen(id: string, event: MouseEvent): void;
 }
 
 // Keep the list open and focus a title, never another destructive action.
@@ -96,9 +96,9 @@ export function SessionsMenu({
                   cancelLongPress();
                   if (actionsId !== id) onActions(id, event.currentTarget);
                 }}
-                onClick={() => {
+                onClick={(event) => {
                   // A touch release after a long press may still produce a click.
-                  if (actionsId !== id) onOpen(id);
+                  if (actionsId !== id) onOpen(id, event);
                 }}
               >
                 <span class="sessions-menu-label">

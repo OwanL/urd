@@ -257,7 +257,7 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
   });
 
-  void test("tapping Send keeps a focused mobile composer ready for the next message", async (t) => {
+  void test("tapping Send dismisses the mobile keyboard", async (t) => {
     const page = await composerActions.newPage(t, { hasTouch: true, isMobile: true });
     await page.goto(await composerActions.url());
     const input = page.getByRole("textbox", { name: "Message" });
@@ -265,7 +265,7 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     await page.keyboard.insertText("Hello");
     await page.getByRole("button", { name: "Send" }).tap();
     assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["send"]);
-    assert.equal(await focused(input), true);
+    assert.equal(await focused(input), false);
   });
 
   void test("the first line stays inside the composer as it grows", async (t) => {

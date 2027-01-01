@@ -8,6 +8,10 @@ Choose a model and send text or images. Send a follow-up to steer work in progre
 select **Stop**. When the agent opens a page, select the globe beside the composer to
 [join the live browser](browser.md#handoff). Enter secrets on the page, not in chat.
 
+On a phone, tapping an existing chat or opening the model list leaves the keyboard closed.
+Tap **New chat**, a text field or **Other…** to start typing. Sending a message or answering
+a question dismisses the keyboard. Tap the conversation to put it away without losing your draft.
+
 - **Snooze** keeps a chat for later. Reopening it doesn’t replay its tools.
 - **Close** on an idle chat permanently deletes its conversation and tool history.
   Closing the browser or quitting Urd doesn’t delete chats.

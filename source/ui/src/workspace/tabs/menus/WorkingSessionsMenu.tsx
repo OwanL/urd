@@ -30,8 +30,8 @@ export function WorkingSessionsMenu({
   mode: WorkingSessionsMode;
   setMode(mode: WorkingSessionsMode): void;
   canHover: boolean;
-  onCycle?(): void;
-  onOpen(id: string): void;
+  onCycle?(event: MouseEvent): void;
+  onOpen(id: string, event: MouseEvent): void;
   focusFallback(): void;
 }) {
   const backgroundCount = tabs.length;
@@ -93,9 +93,9 @@ export function WorkingSessionsMenu({
               enter(event, open ? undefined : () => setMode("hover"));
           }}
           onPointerLeave={pointerLeave}
-          onClick={() => {
+          onClick={(event) => {
             close();
-            onCycle?.();
+            onCycle?.(event);
           }}
           onKeyDown={(event) => {
             if (event.key !== "ArrowDown") return;
@@ -123,9 +123,9 @@ export function WorkingSessionsMenu({
           onPointerEnter={cancel}
           onPointerLeave={pointerLeave}
           onClose={close}
-          onOpen={(id) => {
+          onOpen={(id, event) => {
             close();
-            onOpen(id);
+            onOpen(id, event);
           }}
         />
       )}

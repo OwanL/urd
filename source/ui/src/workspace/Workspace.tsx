@@ -11,6 +11,7 @@ import { BuildBanner } from "../build-management/BuildBanner.tsx";
 import { BuildsClient } from "../build-management/BuildsClient.ts";
 import { useBuilds } from "../build-management/useBuilds.ts";
 import { IconButton } from "../controls/IconButton.tsx";
+import { restoreTextFocus } from "../controls/input/TouchInput.ts";
 import { Settings, useWarmProfileTools } from "../preferences/ProfileToolsLoader.tsx";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
 import { noProviderHealth, providerWarningVisible } from "../providers/ProviderHealth.ts";
@@ -416,8 +417,7 @@ export function Workspace({
     (id: string, node: HTMLTextAreaElement | null) => {
       if (id !== promotedId || !node) return;
       settleComposerHeight(node, spareHeight);
-      if (outgoingFocus && document.activeElement === document.body)
-        node.focus({ preventScroll: true });
+      if (outgoingFocus && document.activeElement === document.body) restoreTextFocus(node);
     },
     [promotedId, spareHeight, outgoingFocus],
   );

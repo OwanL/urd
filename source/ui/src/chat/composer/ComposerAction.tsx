@@ -34,7 +34,7 @@ interface ComposerActionProps extends ComposerButton {
   activityEnabled: boolean;
   activityClient: SessionClient | null;
   activitySessionId: string | null;
-  onActivate(): void;
+  onActivate(event: MouseEvent): void;
 }
 
 export function ComposerAction({
@@ -152,7 +152,7 @@ export function ComposerAction({
           onPointerLeave={closeAfterGap}
           onPointerDown={(event) => {
             pressedAction.current = actionIdentity;
-            // Tapping Send shouldn't dismiss the keyboard between messages.
+            // Don't move the button mid-gesture. Dismiss the keyboard only on submission.
             if (
               action === "send" &&
               event.pointerType === "touch" &&
@@ -179,13 +179,13 @@ export function ComposerAction({
             window.clearTimeout(enterTimer.current);
             setOpen(true);
           }}
-          onClick={() => {
+          onClick={(event) => {
             const pressed = pressedAction.current;
             pressedAction.current = undefined;
             if (available) close();
             // A press must not change action or target a different control on release.
             if (action !== null && (pressed === undefined || pressed === actionIdentity))
-              onActivate();
+              onActivate(event);
           }}
         >
           <ComposerActionGlyph idle={state === "idle"} />

@@ -342,7 +342,11 @@
 }
 
 @media (pointer: coarse) {
-  .model-picker-search,
+  .model-picker-search {
+    font-size: 16px;
+    min-height: 38px;
+  }
+
   .model-picker-option,
   .model-picker-hidden-row,
   .model-picker-disclosure {

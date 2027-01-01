@@ -145,6 +145,27 @@ void describe("user questions", { concurrency: false }, () => {
     assert.equal(await page.evaluate(() => window.questionFixture.lastAnswer), "Choice A");
   });
 
+  void test("tapping an answer doesn't open the mobile keyboard, but keyboard activation restores focus", async (t) => {
+    const page = await openFixture(t, {
+      viewport: { width: 390, height: 640 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    await show(page, [short]);
+    await page.getByRole("button", { name: "Yes" }).tap();
+    await page.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
+    assert.equal(await page.locator("textarea:focus").count(), 0);
+
+    await show(page, [short]);
+    await page.getByRole("button", { name: "Yes" }).press("Enter");
+    await page.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
+    assert.ok(
+      await page
+        .getByRole("textbox", { name: "Message" })
+        .evaluate((input) => input === document.activeElement),
+    );
+  });
+
   void test("renders Markdown in the pending question and context", async () => {
     const page = await openFixture();
     await show(page, [

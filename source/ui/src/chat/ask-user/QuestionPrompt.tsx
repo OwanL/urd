@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
+import { usesTouchInput } from "../../controls/input/TouchInput.ts";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
-import { useTextComposition } from "../useTextComposition.ts";
+import { useTextComposition } from "../../controls/input/useTextComposition.ts";
 import type { ViewportActivity } from "../transcript/viewport/ViewportActivity.ts";
 import { QuestionMarkdown } from "./QuestionMarkdown.tsx";
 
@@ -12,7 +13,7 @@ interface QuestionPromptProps {
   focusOnMount: boolean;
   disabled: boolean;
   onDraft: (text: string) => void;
-  onAnswer: (answer: string) => void;
+  onAnswer: (answer: string, fromTouch: boolean) => void;
 }
 
 export function QuestionPrompt({
@@ -36,7 +37,7 @@ export function QuestionPrompt({
   const canSubmit = !disabled && Boolean(draft.trim());
 
   function submitDraft() {
-    if (canSubmit) onAnswer(draft);
+    if (canSubmit) onAnswer(draft, usesTouchInput());
   }
 
   useLayoutEffect(() => {
@@ -85,7 +86,7 @@ export function QuestionPrompt({
                 key={option}
                 type="button"
                 disabled={disabled}
-                onClick={() => onAnswer(option)}
+                onClick={(event) => onAnswer(option, usesTouchInput(event))}
               >
                 <QuestionMarkdown text={option} blocks={question.answersMarkdown?.[index]} inline />
               </button>

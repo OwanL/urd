@@ -1,8 +1,9 @@
 import "../../controls/selector.css";
 import type { ComponentChildren, RefObject, TargetedKeyboardEvent } from "preact";
 import { useCallback, useMemo } from "preact/hooks";
-import { useTextComposition } from "../useTextComposition.ts";
+import { useTextComposition } from "../../controls/input/useTextComposition.ts";
 import { Icon } from "../../controls/Icon.tsx";
+import { usesTouchInput, restoreTextFocus } from "../../controls/input/TouchInput.ts";
 import { ComposerAction, type ComposerButton, type ComposerRun } from "./ComposerAction.tsx";
 import { composerSubmissionState } from "./ComposerSubmission.ts";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
@@ -98,7 +99,7 @@ export function Composer({
   subagentProviders,
   indicators,
 }: ComposerProps) {
-  const focusInput = useCallback(() => input.current?.focus({ preventScroll: true }), [input]);
+  const focusInput = useCallback(() => restoreTextFocus(input.current), [input]);
   const { isComposing, ...compositionEvents } = useTextComposition();
   // Close an open effort menu if the session, model or saved provider binding changes.
   const reasoningKey = useMemo(
@@ -125,7 +126,8 @@ export function Composer({
     ((!stopping && !starting) || (queueDraft && submission.action === "send"));
   const submissionLabel =
     queueDraft && submission.label === "Send" ? "Queue message" : submission.label;
-  function submit() {
+  function submit(event?: MouseEvent) {
+    if (usesTouchInput(event)) input.current?.blur();
     if (submission.action === "send") onSend();
     else if (submission.action === "continue") onContinue();
   }

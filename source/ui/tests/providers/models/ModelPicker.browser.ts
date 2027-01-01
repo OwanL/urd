@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, beforeEach, afterEach, test, type TestContext } from "node:test";
+import { describe, test, type TestContext } from "node:test";
 import type { BrowserContext, Locator, Page } from "playwright";
 import { afterPaint } from "../../support/AfterPaint.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
@@ -31,6 +31,30 @@ const snapshot = () => ({
   maxSubagentDepth: 4,
   hiddenModels,
 });
+async function setup(t: TestContext, mobile = false) {
+  hiddenModels = [];
+  saves = [];
+  failSave = false;
+  context = await fixture.newContext(
+    t,
+    mobile
+      ? { viewport: { width: 390, height: 640 }, isMobile: true, hasTouch: true }
+      : { viewport: { width: 900, height: 600 } },
+  );
+  context.setDefaultTimeout(10_000);
+  await context.route("**/api/preferences**", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: snapshot() });
+    const change = route.request().postDataJSON() as { models: ModelId[]; hidden: boolean };
+    saves.push(change);
+    if (failSave) return route.fulfill({ status: 500, json: { error: "save failed" } });
+    for (const item of change.models) {
+      hiddenModels = hiddenModels.filter((existing) => !sameModel(existing, item));
+      if (change.hidden) hiddenModels.push(item);
+    }
+    return route.fulfill({ json: snapshot() });
+  });
+  page = await context.newPage();
+}
 const saveHidden = async (action: () => Promise<unknown>) => {
   const response = page.waitForResponse(
     (r) => r.url().endsWith("/api/preferences/hidden-models") && r.request().method() === "POST",
@@ -40,6 +64,12 @@ const saveHidden = async (action: () => Promise<unknown>) => {
 };
 
 const url = (query = "") => fixture.url(query);
+async function longPress(row: Locator) {
+  const pointer = { pointerType: "touch", pointerId: 1, button: 0, clientX: 20, clientY: 20 };
+  await row.dispatchEvent("pointerdown", pointer);
+  await page.clock.fastForward(500);
+  await row.dispatchEvent("pointerup", pointer);
+}
 const trigger = () => page.getByRole("button", { name: "Model: Choose model" });
 const search = () => page.getByRole("combobox", { name: "Search models" });
 const selection = () => page.getByRole("status", { name: "Selected model" });
@@ -74,27 +104,49 @@ async function assertDetailsBeside(row: Locator) {
 }
 
 void describe("model picker", { concurrency: false }, () => {
-  beforeEach(async (t) => {
-    hiddenModels = [];
-    saves = [];
-    failSave = false;
-    context = await fixture.newContext(t as TestContext, { viewport: { width: 900, height: 600 } });
-    context.setDefaultTimeout(10_000);
-    await context.route("**/api/preferences**", async (route) => {
-      if (route.request().method() === "GET") return route.fulfill({ json: snapshot() });
-      const change = route.request().postDataJSON() as { models: ModelId[]; hidden: boolean };
-      saves.push(change);
-      if (failSave) return route.fulfill({ status: 500, json: { error: "save failed" } });
-      for (const item of change.models) {
-        hiddenModels = hiddenModels.filter((existing) => !sameModel(existing, item));
-        if (change.hidden) hiddenModels.push(item);
-      }
-      return route.fulfill({ json: snapshot() });
-    });
-    page = await context.newPage();
+  void test("touch opens for browsing, mouse and keyboard open for search", async (t) => {
+    await setup(t, true);
+    await page.goto(await url());
+    await trigger().tap();
+    assert.ok(await focused(page.locator(".model-picker-popover")));
+    assert.equal(await search().evaluate((input) => getComputedStyle(input).fontSize), "16px");
+    await search().tap();
+    await page.keyboard.insertText("Model");
+    assert.equal(await search().inputValue(), "Model");
+
+    await page.keyboard.press("Escape");
+    await trigger().tap();
+    await page.keyboard.press("Tab");
+    assert.ok(await focused(search()));
+    await page.keyboard.press("Escape");
+    await trigger().click();
+    assert.ok(await focused(search()));
+    await page.keyboard.press("Escape");
+    await trigger().press("Enter");
+    assert.ok(await focused(search()));
   });
-  afterEach(async () => context.close());
-  void test("arrow keys don't open the picker and Home and End edit the search", async () => {
+  void test("touch context return and hide/unhide don't refocus search", async (t) => {
+    await setup(t, true);
+    await page.clock.install();
+    await page.goto(await url());
+    await trigger().tap();
+    const row = model(/Model C/);
+    const surface = page.locator(".model-picker-popover");
+    await search().tap();
+    await longPress(row);
+    await page.keyboard.press("Escape");
+    assert.ok(await focused(surface));
+
+    await longPress(row);
+    await saveHidden(() => hide().tap());
+    assert.ok(await focused(surface));
+    await hidden().tap();
+    await longPress(page.locator(".model-picker-hidden-row"));
+    await saveHidden(() => page.getByRole("menuitem", { name: "Unhide", exact: true }).tap());
+    assert.ok(await focused(surface));
+  });
+  void test("arrow keys don't open the picker and Home and End edit the search", async (t) => {
+    await setup(t);
     await page.goto(await url());
     await trigger().press("ArrowDown");
     assert.equal(await search().count(), 0);
@@ -105,7 +157,8 @@ void describe("model picker", { concurrency: false }, () => {
     await page.keyboard.insertText("Another");
     assert.equal(await search().inputValue(), "Another");
   });
-  void test("keyboard details follow the active row up and to its right on narrow screens", async () => {
+  void test("keyboard details follow the active row up and to its right on narrow screens", async (t) => {
+    await setup(t);
     await page.goto(await url("?many-models"));
     // Keep the list open through resizes, as when rotating a phone.
     await page.addStyleTag({ content: ".model-picker { position: fixed; bottom: 12px; }" });
@@ -131,7 +184,8 @@ void describe("model picker", { concurrency: false }, () => {
       assert.equal(await focused(search()), true);
     }
   });
-  void test("details stay reachable when resizing from desktop to narrow while hovering", async () => {
+  void test("details stay reachable when resizing from desktop to narrow while hovering", async (t) => {
+    await setup(t);
     await page.clock.install();
     await page.goto(await url("?many-models"));
     await trigger().click();
@@ -147,7 +201,8 @@ void describe("model picker", { concurrency: false }, () => {
     await page.clock.fastForward(1_000);
     assert.ok(await details.isVisible(), "entering the card must cancel hover dismissal");
   });
-  void test("hides one connection's model, synchronizes tabs and restores after reload", async () => {
+  void test("hides one connection's model, synchronizes tabs and restores after reload", async (t) => {
+    await setup(t);
     await page.goto(await url("?second-picker"));
     await trigger().click();
     await model(/Model A, Provider Two/).click();
@@ -227,7 +282,8 @@ void describe("model picker", { concurrency: false }, () => {
     await model(/Model A, Provider One/, otherTab).waitFor();
   });
 
-  void test("retains selected models and closes interactions when the picker locks", async () => {
+  void test("retains selected models and closes interactions when the picker locks", async (t) => {
+    await setup(t);
     await page.goto(await url("?catalog-error"));
     await trigger().click();
     assert.equal(await page.getByText("Catalog unavailable").isVisible(), true);
@@ -251,7 +307,8 @@ void describe("model picker", { concurrency: false }, () => {
     assert.equal(await selection().textContent(), "two/model-c");
   });
 
-  void test("failed saves do not change hidden membership", async () => {
+  void test("failed saves do not change hidden membership", async (t) => {
+    await setup(t);
     failSave = true;
     await page.goto(await url());
     await trigger().click();

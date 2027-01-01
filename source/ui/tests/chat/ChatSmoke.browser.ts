@@ -252,6 +252,43 @@ void test(
   },
 );
 
+void test("a phone keeps the keyboard closed after first Send and an edit", async (t) => {
+  const host = await getHost();
+  const context = await chromium.newContext(t, {
+    viewport: { width: 390, height: 750 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const workspace = { ...emptyWorkspace(), lastSelection: host.llmSelection };
+  const page = await host.browserPage(context, await host.create(), async (tab) => {
+    await tab.addInitScript(
+      (json) => sessionStorage.setItem("urd.workspace.v1", json),
+      encodeWorkspace(workspace),
+    );
+  });
+  const input = page.getByRole("textbox", { name: "Message" });
+  await page.getByRole("button", { name: "New chat", exact: true }).tap();
+  assert.ok(await input.evaluate((node) => node === document.activeElement));
+  await page.keyboard.insertText("First prompt");
+  const reply = (text: string) =>
+    host.model.enqueue(
+      { text },
+      (request) => request.tools?.some((tool) => tool.function?.name === "write") === true,
+    );
+  reply("First response");
+  await page.getByRole("button", { name: "Send", exact: true }).tap();
+  await visibleTranscriptText(page, "First response");
+  assert.equal(await page.locator("textarea:focus").count(), 0);
+
+  await page.getByText("First prompt", { exact: true }).tap();
+  const edit = page.getByRole("textbox", { name: "Edit message" });
+  await edit.fill("Edited prompt");
+  reply("Edited response");
+  await page.getByRole("button", { name: "Send edited message" }).tap();
+  await visibleTranscriptText(page, "Edited response");
+  assert.equal(await page.locator("textarea:focus").count(), 0);
+});
+
 void test(
   "an existing chat shows the prompt before dispatch and hands it to history only once",
   { timeout: 20_000 },

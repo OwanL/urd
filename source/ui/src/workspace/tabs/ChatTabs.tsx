@@ -9,6 +9,7 @@ import type { ModelOption } from "../../providers/models/ModelOptions.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import { IconButton } from "../../controls/IconButton.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
+import { usesTouchInput } from "../../controls/input/TouchInput.ts";
 import { isBusySessionStatus, type PendingQuestionStatus } from "../activity/SessionActivity.ts";
 import { ChatSwitcher } from "./ChatSwitcher.tsx";
 import { PinnedTabAvatar } from "./PinnedTabAvatar.tsx";
@@ -47,7 +48,7 @@ export interface ChatTabsProps {
   emptyFocusTarget: RefObject<HTMLButtonElement | null>;
   onOpen(id: string, focus?: "composer" | "tab"): void;
   workingTabId?: string | null;
-  onOpenWorkingTab?(id: string): boolean;
+  onOpenWorkingTab?(id: string, focus: "composer" | "tab"): boolean;
   canArrange: boolean;
   onTogglePin(id: string): boolean;
   onClose(id: string): Promise<CloseTally | void>;
@@ -295,12 +296,13 @@ function ChatTabBar({
     if (!compact) requestAnimationFrame(restoreTabFocus);
   }
 
-  function openWorkingTab(id: string, focus: "tab" | "launcher") {
+  function openWorkingTab(id: string, focus: "tab" | "launcher", event: MouseEvent) {
+    const target = usesTouchInput(event) ? "tab" : "composer";
     if (onOpenWorkingTab) {
-      const watching = onOpenWorkingTab(id);
+      const watching = onOpenWorkingTab(id, target);
       tabFocusRequest.current = watching && focus === "tab" ? id : null;
     } else {
-      onOpen(id);
+      onOpen(id, target);
       if (focus === "tab") focusTab(id);
     }
     workingToggle.current?.focus({ preventScroll: true });
@@ -467,14 +469,14 @@ function ChatTabBar({
           }
         }}
         onDragStart={(event) => event.preventDefault()}
-        onClick={() => {
+        onClick={(event) => {
           if (attached && cycleTarget) {
             setWorkingMenu(null);
-            openWorkingTab(cycleTarget, "tab");
+            openWorkingTab(cycleTarget, "tab", event);
             return;
           }
           tabFocusRequest.current = null;
-          onOpen(id);
+          onOpen(id, usesTouchInput(event) ? "tab" : "composer");
         }}
         onContextMenu={(event) => {
           if (dragging) return;
@@ -702,8 +704,10 @@ function ChatTabBar({
           mode={workingMenu}
           setMode={setWorkingMenu}
           canHover={!dragging && !context}
-          {...(cycleTarget && { onCycle: () => openWorkingTab(cycleTarget, "launcher") })}
-          onOpen={(id) => openWorkingTab(id, "tab")}
+          {...(cycleTarget && {
+            onCycle: (event) => openWorkingTab(cycleTarget, "launcher", event),
+          })}
+          onOpen={(id, event) => openWorkingTab(id, "tab", event)}
           focusFallback={restoreTabFocus}
         />
       </div>

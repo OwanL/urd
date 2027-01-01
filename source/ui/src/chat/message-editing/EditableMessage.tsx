@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useCallback, useContext, useLayoutEffect, useRef } from "preact/hooks";
+import { usesTouchInput } from "../../controls/input/TouchInput.ts";
 import type { MessageEditDraft } from "../../sessions/inputs/MessageEdit.ts";
 import type {
   TranscriptEntryRef,
@@ -7,7 +8,7 @@ import type {
   UserImage,
 } from "../../sessions/transcript/Messages.ts";
 import { submissionTextError } from "../../sessions/inputs/UserMessageSubmission.ts";
-import { useTextComposition } from "../useTextComposition.ts";
+import { useTextComposition } from "../../controls/input/useTextComposition.ts";
 import { DraftImagePreviews } from "../user-images/DraftImagePreviews.tsx";
 import { imageLimitError, imageModelError, maxUserImages } from "../user-images/ImagePaste.ts";
 import { MessageEditingContext, type MessageEditingContextValue } from "./MessageEditingContext.ts";
@@ -196,11 +197,14 @@ export function InlineMessageEditor({
     if (onReady) onReady(editor.current, input.current);
     else focusEditText(input.current);
   }, [editing, onReady]);
-  const send = () => {
+  const send = (event?: MouseEvent) => {
     if (!canSend || context.uploads.pending()) return;
+    const fromTouch = usesTouchInput(event);
+    if (fromTouch) input.current?.blur();
     const element = editor.current;
     const panel = element?.closest<HTMLElement>("[data-chat-session]");
     void context.controller.save(context.sessionId, context.selection).then(() => {
+      if (fromTouch) return;
       requestAnimationFrame(() => {
         if (
           element &&

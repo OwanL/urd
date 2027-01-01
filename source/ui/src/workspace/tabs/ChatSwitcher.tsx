@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useId, useLayoutEffect, useRef } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import { IconButton } from "../../controls/IconButton.tsx";
+import { usesTouchInput } from "../../controls/input/TouchInput.ts";
 import { isBusySessionStatus, sessionStatusLabels } from "../../sessions/SessionStatus.ts";
 import type { ChatTab, ChatTabsProps } from "./ChatTabs.tsx";
 import { SessionsMenu } from "./menus/SessionsMenu.tsx";
@@ -128,10 +129,10 @@ export function ChatSwitcher({
                 isBusySessionStatus(tab.status),
             }))}
             onClose={() => setOpen(false)}
-            onOpen={(id) => {
+            onOpen={(id, event) => {
               setOpen(false);
               trigger.current?.focus({ preventScroll: true });
-              onOpen(id);
+              onOpen(id, usesTouchInput(event) ? "tab" : "composer");
             }}
           >
             {children}

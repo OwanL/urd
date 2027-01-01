@@ -22,6 +22,7 @@ import { usePromptQueue } from "./prompt-queue/usePromptQueue.ts";
 import { canEnqueuePrompt, deriveChatStatus, rateLimitRetryTime } from "./activity/ChatStatus.ts";
 import { ChatStatusDisplay } from "./activity/ChatStatusDisplay.tsx";
 import { quietPhase, runActivity } from "./activity/RunActivity.ts";
+import { usesTouchInput } from "../controls/input/TouchInput.ts";
 import { WarningRow } from "../controls/WarningRow.tsx";
 import { EmptyChatOverview } from "./EmptyChatOverview.tsx";
 import type { ResponseStatusContext } from "./prepass/PrepassRows.tsx";
@@ -446,8 +447,8 @@ export function Chat({
     executionPaused &&
     canResume &&
     (hasComposerImages || composer.draft.trim() || indicatorSnapshot?.stopAction === "interrupt")
-      ? () => {
-          composerInput.current?.focus({ preventScroll: true });
+      ? (event: MouseEvent) => {
+          if (!usesTouchInput(event)) composerInput.current?.focus({ preventScroll: true });
           if (!workingDirectoryGate.current && snapshot)
             void commands.continueSession(sessionId, snapshot, state.canContinue, defaultSelection);
         }

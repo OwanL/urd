@@ -1,6 +1,6 @@
 import type { ComponentChildren, RefObject, TargetedKeyboardEvent } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
-import { isOptionNavigationKey, nextOptionIndex } from "./OptionNavigation.ts";
+import { isOptionNavigationKey, nextOptionIndex } from "./input/OptionNavigation.ts";
 import { placePopover } from "./PopoverGeometry.ts";
 import type { PopoverPlacement } from "./PopoverGeometry.ts";
 import "./overlays.css";

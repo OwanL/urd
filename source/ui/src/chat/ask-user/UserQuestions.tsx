@@ -159,7 +159,7 @@ export function UserQuestions({
     setSelected(next.id);
   };
 
-  async function answer(value: string) {
+  async function answer(value: string, fromTouch: boolean) {
     if (!question || !connected || sendingGate.current || !value.trim() || value.length > 8000)
       return;
     const questionId = question.id;
@@ -176,7 +176,7 @@ export function UserQuestions({
       const stillSelected = currentQuestionId.current === questionId;
       if (stillSelected && panel.current?.contains(document.activeElement)) {
         if (questions.length > 1) panel.current.focus({ preventScroll: true });
-        else {
+        else if (!fromTouch) {
           const chat = panel.current.closest<HTMLElement>("[data-chat-session]");
           if (chat && !chat.hidden)
             chat
@@ -259,7 +259,7 @@ export function UserQuestions({
                   updateDraft(draftKey, text);
                   setDraftVersion((version) => version + 1);
                 }}
-                onAnswer={(text) => void answer(text)}
+                onAnswer={(text, fromTouch) => void answer(text, fromTouch)}
               />
               {questions.length > 1 && (
                 <div class="user-question-pages">

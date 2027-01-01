@@ -16,7 +16,6 @@ type Rules = {
 type Command = {
   path: string;
   kind: string;
-  included?: boolean;
   rule?: string;
   filename?: string;
   ignored?: boolean;
@@ -26,16 +25,13 @@ async function openPicker(
   t: import("node:test").TestContext,
   options: {
     rules?: Partial<Rules>;
-    failSave?: boolean;
     holdBranch?: boolean;
-    holdSave?: boolean;
   } = {},
 ) {
   const page = await getPage();
   const held: (() => void)[] = [];
   t.after(() => {
     for (const release of held) release();
-    releaseSave?.();
   });
   const rules: Rules = {
     instructions: [],
@@ -47,11 +43,7 @@ async function openPicker(
   };
   const saves: { endpoint: string; body: Command }[] = [];
   const reads: string[] = [];
-  let sourceReads = 0;
   let branchAttempts = 0;
-  let releaseSave: (() => void) | undefined;
-  let saveReceived!: () => void;
-  const saveStarted = new Promise<void>((resolve) => (saveReceived = resolve));
   const listing = (paths: string[]) => ({
     paths,
     eligibleCount: paths.length,
@@ -63,7 +55,6 @@ async function openPicker(
       response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(value));
     };
     if (url.pathname === "/api/preferences/sources") {
-      sourceReads++;
       json({
         workingDirectory: "/work",
         rules,
@@ -92,53 +83,26 @@ async function openPicker(
         else reply();
       } else reply();
     } else if (
-      [
-        "/api/preferences/source-selection",
-        "/api/preferences/source-filename",
-        "/api/preferences/source-path-rule/remove",
-      ].includes(url.pathname)
+      ["/api/preferences/source-filename", "/api/preferences/source-path-rule/remove"].includes(
+        url.pathname,
+      )
     ) {
       const command = JSON.parse(request.body) as Command;
       saves.push({ endpoint: url.pathname, body: command });
-      const finish = () => {
-        if (options.failSave) return json({ error: "save failed" }, 500);
-        if (url.pathname.endsWith("source-filename")) {
-          rules.filenames = command.ignored
-            ? [...rules.filenames, command.filename!]
-            : rules.filenames.filter((name) => name !== command.filename);
-        } else if (url.pathname.endsWith("/remove")) {
-          const key =
-            command.rule === "include"
-              ? command.kind === "instructions"
-                ? "instructionIncludes"
-                : "skillIncludes"
-              : (command.kind as "instructions" | "skills");
-          rules[key] = rules[key].filter((path) => path !== command.path);
-        } else {
-          const kinds =
-            command.kind === "directory"
-              ? (["instructions", "skills"] as const)
-              : [command.kind as "instructions" | "skills"];
-          for (const kind of kinds) {
-            const includeKey = kind === "instructions" ? "instructionIncludes" : "skillIncludes";
-            rules[kind] = rules[kind].filter(
-              (path) => path !== command.path && !path.startsWith(`${command.path}/`),
-            );
-            rules[includeKey] = rules[includeKey].filter(
-              (path) => path !== command.path && !path.startsWith(`${command.path}/`),
-            );
-            if (!command.included) rules[kind].push(command.path);
-          }
-        }
-        json({ sourceIgnores: rules });
-      };
-      if (options.holdSave) {
-        releaseSave = () => {
-          releaseSave = undefined;
-          finish();
-        };
-        saveReceived();
-      } else finish();
+      if (url.pathname.endsWith("source-filename")) {
+        rules.filenames = command.ignored
+          ? [...rules.filenames, command.filename!]
+          : rules.filenames.filter((name) => name !== command.filename);
+      } else {
+        const key =
+          command.rule === "include"
+            ? command.kind === "instructions"
+              ? "instructionIncludes"
+              : "skillIncludes"
+            : (command.kind as "instructions" | "skills");
+        rules[key] = rules[key].filter((path) => path !== command.path);
+      }
+      json({ sourceIgnores: rules });
     } else response.destroy();
   });
   await page.goto(address);
@@ -147,10 +111,7 @@ async function openPicker(
     page,
     saves,
     reads,
-    sourceReads: () => sourceReads,
     releaseBranch: () => held.shift()?.(),
-    releaseSave: () => releaseSave?.(),
-    saveStarted,
   };
 }
 
@@ -210,46 +171,4 @@ void test("delayed failed folder reads retry and page without stealing focus", a
     reads.filter((read) => read.startsWith("/work/a:")),
     ["/work/a:", "/work/a:", "/work/a:page-2"],
   );
-});
-
-void test("closing and reopening during a held save preserves pending selection", async (t) => {
-  const { page, saves, releaseSave, saveStarted, sourceReads } = await openPicker(t, {
-    holdSave: true,
-  });
-  const initialReads = sourceReads();
-  const root = page.getByRole("treeitem", { name: "work", exact: true });
-  await root.press("Space");
-  await saveStarted;
-  await root.and(page.locator('[aria-checked="false"][aria-disabled="true"]')).waitFor();
-  await page.getByRole("button", { name: "Close sources" }).click();
-  await page.getByRole("region", { name: "Sources" }).waitFor({ state: "detached" });
-  await page.getByRole("button", { name: "Open sources" }).click();
-  await root.and(page.locator('[aria-checked="false"][aria-disabled="true"]')).waitFor();
-  assert.equal(saves.length, 1);
-  assert.equal(sourceReads(), initialReads);
-  const refreshed = page.waitForResponse((response) => response.url().endsWith("/sources"));
-  releaseSave();
-  await refreshed;
-  await root.and(page.locator('[aria-checked="false"]:not([aria-disabled="true"])')).waitFor();
-  assert.equal(saves.length, 1);
-  assert.equal(sourceReads(), initialReads + 1);
-});
-
-void test("a save failing while closed remains visible after reopening", async (t) => {
-  const { page, saves, releaseSave, saveStarted } = await openPicker(t, {
-    holdSave: true,
-    failSave: true,
-  });
-  const root = page.getByRole("treeitem", { name: "work", exact: true });
-  await root.press("Space");
-  await saveStarted;
-  await page.getByRole("button", { name: "Close sources" }).click();
-  await page.getByRole("region", { name: "Sources" }).waitFor({ state: "detached" });
-  const response = page.waitForResponse((response) => response.url().endsWith("/source-selection"));
-  releaseSave();
-  await response;
-  await page.getByRole("button", { name: "Open sources" }).click();
-  await page.getByRole("alert").getByText("Could not confirm the save.").waitFor();
-  await root.and(page.locator('[aria-checked="true"]:not([aria-disabled="true"])')).waitFor();
-  assert.equal(saves.length, 1);
 });

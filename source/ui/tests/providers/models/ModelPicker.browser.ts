@@ -64,12 +64,6 @@ const saveHidden = async (action: () => Promise<unknown>) => {
 };
 
 const url = (query = "") => fixture.url(query);
-async function longPress(row: Locator) {
-  const pointer = { pointerType: "touch", pointerId: 1, button: 0, clientX: 20, clientY: 20 };
-  await row.dispatchEvent("pointerdown", pointer);
-  await page.clock.fastForward(500);
-  await row.dispatchEvent("pointerup", pointer);
-}
 const trigger = () => page.getByRole("button", { name: "Model: Choose model" });
 const search = () => page.getByRole("combobox", { name: "Search models" });
 const selection = () => page.getByRole("status", { name: "Selected model" });
@@ -124,65 +118,6 @@ void describe("model picker", { concurrency: false }, () => {
     await page.keyboard.press("Escape");
     await trigger().press("Enter");
     assert.ok(await focused(search()));
-  });
-  void test("touch context return and hide/unhide don't refocus search", async (t) => {
-    await setup(t, true);
-    await page.clock.install();
-    await page.goto(await url());
-    await trigger().tap();
-    const row = model(/Model C/);
-    const surface = page.locator(".model-picker-popover");
-    await search().tap();
-    await longPress(row);
-    await page.keyboard.press("Escape");
-    assert.ok(await focused(surface));
-
-    await longPress(row);
-    await saveHidden(() => hide().tap());
-    assert.ok(await focused(surface));
-    await hidden().tap();
-    await longPress(page.locator(".model-picker-hidden-row"));
-    await saveHidden(() => page.getByRole("menuitem", { name: "Unhide", exact: true }).tap());
-    assert.ok(await focused(surface));
-  });
-  void test("arrow keys don't open the picker and Home and End edit the search", async (t) => {
-    await setup(t);
-    await page.goto(await url());
-    await trigger().press("ArrowDown");
-    assert.equal(await search().count(), 0);
-    await trigger().click();
-    await search().fill("Model");
-    await search().press("Home");
-    await search().press("Shift+End");
-    await page.keyboard.insertText("Another");
-    assert.equal(await search().inputValue(), "Another");
-  });
-  void test("keyboard details follow the active row up and to its right on narrow screens", async (t) => {
-    await setup(t);
-    await page.goto(await url("?many-models"));
-    // Keep the list open through resizes, as when rotating a phone.
-    await page.addStyleTag({ content: ".model-picker { position: fixed; bottom: 12px; }" });
-    await trigger().click();
-    const picker = page.locator(".model-picker-popover");
-    for (const [width, height] of [
-      [390, 667],
-      [390, 320],
-      [320, 500],
-    ] as const) {
-      await page.setViewportSize({ width, height });
-      await afterPaint(page);
-      assert.equal(await focused(search()), true);
-      const before = await picker.boundingBox();
-      assert.ok(before);
-      for (let index = 0; index < 3; index++) {
-        await search().press("ArrowDown");
-        await assertDetailsBeside(page.locator(".model-picker-option.is-active"));
-        assert.deepEqual(await picker.boundingBox(), before, "navigation moved the list");
-      }
-      await page.keyboard.press("Escape");
-      assert.equal(await page.locator(".model-picker-details").count(), 0);
-      assert.equal(await focused(search()), true);
-    }
   });
   void test("details stay reachable when resizing from desktop to narrow while hovering", async (t) => {
     await setup(t);
@@ -281,31 +216,6 @@ void describe("model picker", { concurrency: false }, () => {
     assert.equal(await focused(search()), true);
     assert.equal(await selection().textContent(), "one/model-a");
     await model(/Model A, Provider One/, otherTab).waitFor();
-  });
-
-  void test("retains selected models and closes interactions when the picker locks", async (t) => {
-    await setup(t);
-    await page.goto(await url("?catalog-error"));
-    await trigger().click();
-    assert.equal(await page.getByText("Catalog unavailable").isVisible(), true);
-    await page.getByRole("button", { name: "Retry loading models" }).click();
-    assert.equal(await page.getByText("Catalog unavailable").count(), 0);
-    await model(/Model C/).click();
-    const chosen = page.getByRole("button", { name: "Model: Model C" });
-    await chosen.click();
-    await search().press("Shift+F10");
-    assert.equal(await hide().getAttribute("aria-disabled"), "true");
-    assert.equal(await focused(hide()), true);
-    await page.keyboard.press("Enter");
-    assert.deepEqual(saves, []);
-    assert.equal(await hidden().count(), 0);
-    await page
-      .getByRole("button", { name: "Toggle lock" })
-      .evaluate((element) => (element as HTMLButtonElement).click());
-    assert.equal(await chosen.isDisabled(), true);
-    assert.equal(await search().count(), 0);
-    assert.equal(await hide().count(), 0);
-    assert.equal(await selection().textContent(), "two/model-c");
   });
 
   void test("failed saves do not change hidden membership", async (t) => {

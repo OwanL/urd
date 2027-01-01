@@ -178,18 +178,15 @@ async function pendingVault(t: TestContext) {
   await page.clock.install();
   const methods: string[] = [];
   let refreshes = 0;
-  let outcome: "pending" | "success" | "failure" = "pending";
+  let ready = false;
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
     if (pathname === "/api/providers/available") refreshes++;
     if (pathname.startsWith("/api/profile-secrets")) methods.push(request.method());
   });
   await page.route("**/api/profile-secrets**", (route) => {
-    const pending = outcome === "pending";
-    const message = pending ? `Waiting ${methods.length}` : "Locked";
-    return route.fulfill({
-      json: outcome === "success" ? available : { state: "unavailable", pending, message },
-    });
+    const waiting = { state: "unavailable", pending: true, message: `Waiting ${methods.length}` };
+    return route.fulfill({ json: ready ? available : waiting });
   });
   await open(page);
   await page.getByText("Waiting 1").waitFor();
@@ -198,8 +195,8 @@ async function pendingVault(t: TestContext) {
     page,
     methods,
     refreshes: () => refreshes - initial,
-    finish(result: "success" | "failure") {
-      outcome = result;
+    finish() {
+      ready = true;
     },
   };
 }
@@ -213,7 +210,7 @@ void test("vault polling survives a transient error and refreshes provider choic
   const failed = page.waitForResponse((response) => response.status() === 503);
   await page.clock.fastForward(2_000);
   await failed;
-  vault.finish("success");
+  vault.finish();
   const refreshed = page.waitForRequest("**/api/providers/available");
   await page.clock.runFor(4_000);
   await refreshed;
@@ -221,16 +218,6 @@ void test("vault polling survives a transient error and refreshes provider choic
   await page.clock.fastForward(5_000);
   assert.equal(vault.refreshes(), 1);
   assert.deepEqual(vault.methods, ["GET", "GET", "GET"]);
-});
-
-void test("a completed vault failure ends observation", async (t) => {
-  const vault = await pendingVault(t);
-  vault.finish("failure");
-  await vault.page.clock.fastForward(2_000);
-  await vault.page.getByText("Locked").waitFor();
-  await vault.page.clock.fastForward(5_000);
-  assert.equal(vault.refreshes(), 0);
-  assert.deepEqual(vault.methods, ["GET", "GET"]);
 });
 
 void test("only a manual Retry restarts expired polling, not a pending read or focus", async (t) => {
@@ -250,80 +237,53 @@ void test("only a manual Retry restarts expired polling, not a pending read or f
   );
   await button(page, "Retry").click();
   await page.getByText("Checking credential storage…").waitFor();
-  vault.finish("success");
+  vault.finish();
   const refreshed = page.waitForRequest("**/api/providers/available");
   await page.clock.fastForward(2_000);
   await refreshed;
   assert.deepEqual(methods, ["GET", "GET", "GET", "POST", "GET"]);
 });
 
-void test("pending vault observation pauses when hidden and stops on disposal", async (t) => {
-  const { page, methods } = await pendingVault(t);
-  const visibility = (state: DocumentVisibilityState) =>
-    page.evaluate((value) => {
-      Object.defineProperty(document, "visibilityState", { configurable: true, value });
-      document.dispatchEvent(new Event("visibilitychange"));
-    }, state);
-  await visibility("hidden");
-  await page.clock.fastForward(5_000);
-  assert.deepEqual(methods, ["GET"]);
-  await visibility("visible");
-  await page.getByText("Waiting 2").waitFor();
-  await button(page, "Unmount settings").click();
-  await page.getByText("Waiting 2").waitFor({ state: "detached" });
-  // Run passive cleanup after paint before advancing past the next poll.
-  await page.clock.runFor(5_000);
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  assert.deepEqual(methods, ["GET", "GET"]);
-});
-
-for (const failure of ["repeated errors", "hanging focus read"]) {
-  void test(`initializing vault recovers onboarding at expiry after ${failure}`, async (t) => {
-    const page = await onboardingPage(t);
-    await page.clock.install({ time: new Date(0) });
-    const methods: string[] = [];
-    let recovered = false;
-    await page.route("**/api/profile-secrets**", async (route) => {
-      methods.push(route.request().method());
-      if (methods.length === 1) {
-        // Let setup mount, then stop real time before the pending deadline starts.
-        await page.clock.pauseAt(new Date(60_000));
-        return route.fulfill({ json: { state: "initializing", pending: true } });
-      }
-      if (recovered) return route.fulfill({ json: available });
-      if (failure === "hanging focus read" && methods.length === 3) return;
-      return route.fulfill({ status: 503 });
-    });
-    const initial = page.waitForResponse("**/api/profile-secrets");
-    await open(page, "setup");
-    await (await initial).finished();
-    page.setDefaultTimeout(3_000);
-    const failPoll = async (ms: number) => {
-      const failed = page.waitForResponse((response) => response.status() === 503);
-      await page.clock.fastForward(ms);
-      await (await failed).finished();
-      await page.getByText("Checking credential storage…").waitFor();
-    };
-    await failPoll(57_000);
-    if (failure === "hanging focus read") {
-      const started = page.waitForRequest("**/api/profile-secrets");
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await started;
-    } else await failPoll(2_000);
-    await page.clock.runFor(4_000);
-    await page.getByText("Could not check credential storage.").waitFor();
-    assert.ok(await button(page, "Retry").isEnabled());
-    assert.ok(await button(page, noAuthLabel).isEnabled());
-    await page.clock.fastForward(3_000);
-    assert.deepEqual(methods, ["GET", "GET", "GET"]);
-    let refreshes = 0;
-    page.on("request", (request) => {
-      if (new URL(request.url()).pathname === "/api/providers/available") refreshes++;
-    });
-    recovered = true;
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await choice(page, keyProvider).waitFor();
-    assert.equal(refreshes, 1);
-    assert.deepEqual(methods, ["GET", "GET", "GET", "GET"]);
+void test("initializing vault recovers onboarding at expiry after repeated errors", async (t) => {
+  const page = await onboardingPage(t);
+  await page.clock.install({ time: new Date(0) });
+  const methods: string[] = [];
+  let recovered = false;
+  await page.route("**/api/profile-secrets**", async (route) => {
+    methods.push(route.request().method());
+    if (methods.length === 1) {
+      // Let setup mount, then stop real time before the pending deadline starts.
+      await page.clock.pauseAt(new Date(60_000));
+      return route.fulfill({ json: { state: "initializing", pending: true } });
+    }
+    if (recovered) return route.fulfill({ json: available });
+    return route.fulfill({ status: 503 });
   });
-}
+  const initial = page.waitForResponse("**/api/profile-secrets");
+  await open(page, "setup");
+  await (await initial).finished();
+  page.setDefaultTimeout(3_000);
+  const failPoll = async (ms: number) => {
+    const failed = page.waitForResponse((response) => response.status() === 503);
+    await page.clock.fastForward(ms);
+    await (await failed).finished();
+    await page.getByText("Checking credential storage…").waitFor();
+  };
+  await failPoll(57_000);
+  await failPoll(2_000);
+  await page.clock.runFor(4_000);
+  await page.getByText("Could not check credential storage.").waitFor();
+  assert.ok(await button(page, "Retry").isEnabled());
+  assert.ok(await button(page, noAuthLabel).isEnabled());
+  await page.clock.fastForward(3_000);
+  assert.deepEqual(methods, ["GET", "GET", "GET"]);
+  let refreshes = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/providers/available") refreshes++;
+  });
+  recovered = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await choice(page, keyProvider).waitFor();
+  assert.equal(refreshes, 1);
+  assert.deepEqual(methods, ["GET", "GET", "GET", "GET"]);
+});

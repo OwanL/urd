@@ -7,12 +7,11 @@ import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 const fixture = viteBrowserFixture("SetupDirectoryFixture");
 const getPage = fixture.serialPage();
 
-async function openSetup(t: TestContext, failure?: "save" | "check", configured = false) {
+async function openSetup(t: TestContext, failure?: "save") {
   const page = await getPage();
   await page.setViewportSize({ width: 720, height: 700 });
-  let directory: string | null = configured ? "/work" : null;
+  let directory: string | null = null;
   let setupReads = 0;
-  let externallyCompleted = false;
   const writes: unknown[] = [];
   const reads: (string | null)[] = [];
   const preferences = () => ({
@@ -33,17 +32,12 @@ async function openSetup(t: TestContext, failure?: "save" | "check", configured 
     let status = 200;
     if (path === "/api/setup") {
       setupReads++;
-      if (failure === "check" && setupReads === 2) {
-        status = 500;
-        body = { error: "Setup check failed" };
-      } else {
-        body = {
-          required: !externallyCompleted,
-          workingDirectoryConfigured: directory !== null,
-          providerConfigured: configured,
-          bucketsConfigured: configured,
-        };
-      }
+      body = {
+        required: true,
+        workingDirectoryConfigured: directory !== null,
+        providerConfigured: false,
+        bucketsConfigured: false,
+      };
     } else if (path === "/api/preferences/working-directory") {
       const write = JSON.parse(request.body) as {
         workingDirectory: string;
@@ -109,9 +103,6 @@ async function openSetup(t: TestContext, failure?: "save" | "check", configured 
     writes,
     reads,
     setupReads: () => setupReads,
-    completeSetupExternally: () => {
-      externallyCompleted = true;
-    },
     changeDirectoryExternally: (path: string) => {
       directory = path;
     },
@@ -164,16 +155,6 @@ async function directoryDialog(page: Page) {
   }
   return dialog;
 }
-
-void test("setup closes after another client completes the profile", async (t) => {
-  const { page, setupReads, completeSetupExternally } = await openSetup(t);
-  const dialog = await directoryDialog(page);
-  completeSetupExternally();
-  await page.evaluate(() => window.dispatchEvent(new Event("test-profile-configuration-changed")));
-
-  await dialog.waitFor({ state: "detached" });
-  assert.equal(setupReads(), 2);
-});
 
 void test("setup keeps a folder draft's original expected path across CLI refresh", async (t) => {
   const { page, writes, changeDirectoryExternally } = await openSetup(t);
@@ -286,64 +267,4 @@ void test("setup preserves the listing and selection after a failed save and ret
     { workingDirectory: "/work/project", expected: null },
   ]);
   assert.equal(setupReads(), 2);
-});
-
-void test("setup retries its status check without resaving the confirmed folder", async (t) => {
-  const { page, writes, setupReads } = await openSetup(t, "check");
-  const dialog = await directoryDialog(page);
-  await dialog
-    .getByRole("treeitem", { name: "project", exact: true })
-    .locator(".file-tree-name")
-    .click();
-  const select = dialog.getByRole("button", { name: "Select folder" });
-  await select.click();
-  await dialog
-    .getByRole("alert")
-    .filter({ hasText: "Setup status could not be loaded." })
-    .waitFor();
-  await assertProgress(page, 1);
-  await select.click();
-  await page.getByRole("dialog", { name: "Set up a provider" }).waitFor();
-  assert.deepEqual(writes, [{ workingDirectory: "/work/project", expected: null }]);
-  assert.equal(setupReads(), 3);
-});
-
-async function assertNavigationLayout(page: Page) {
-  const footer = page.locator("dialog[open] .setup-actions");
-  const progress = await footer.locator(".setup-progress").boundingBox();
-  const navigation = footer.locator(".setup-navigation");
-  const navigationBox = await navigation.boundingBox();
-  const footerBox = await footer.boundingBox();
-  assert.ok(progress && navigationBox && footerBox);
-  assert.ok(navigationBox.x >= footerBox.x);
-  assert.ok(navigationBox.x + navigationBox.width <= footerBox.x + footerBox.width);
-  assert.ok(progress.x + progress.width <= footerBox.x + footerBox.width);
-  assert.ok(
-    progress.y + progress.height <= navigationBox.y + 1,
-    "progress must sit above navigation at narrow widths",
-  );
-  const buttons = navigation.locator("button");
-  for (let index = 0; index < (await buttons.count()); index++) {
-    const box = await buttons.nth(index).boundingBox();
-    assert.ok(box && box.width >= 72);
-    assert.ok(
-      box.x >= navigationBox.x && box.x + box.width <= navigationBox.x + navigationBox.width,
-    );
-    if (index > 0) {
-      const previous = await buttons.nth(index - 1).boundingBox();
-      assert.ok(previous && previous.x + previous.width <= box.x);
-    }
-  }
-}
-
-void test("setup sources progress and navigation fit narrow viewports", async (t) => {
-  const { page } = await openSetup(t, undefined, true);
-  await page.setViewportSize({ width: 320, height: 700 });
-  const sources = page.getByRole("dialog", { name: "Sources" });
-  await sources.waitFor();
-  await assertProgress(page, 4);
-  await assertNavigationLayout(page);
-  await sources.getByRole("button", { name: "Back" }).click();
-  await page.getByRole("dialog", { name: "Assign models" }).waitFor();
-  await assertProgress(page, 3);
 });

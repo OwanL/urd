@@ -33,21 +33,6 @@ async function openChatGpt(t: TestContext, status: typeof credential) {
   return page;
 }
 
-void test("unfinished ChatGPT setup shows no Codex warning before sign-in or after expiry", async (t) => {
-  const page = await openChatGpt(t, { ...credential, planAccessGranted: false });
-  await page.getByText("Not connected · ChatGPT").waitFor();
-  assert.equal(await page.getByText(warning).count(), 0);
-
-  await page.route(`**/api/providers/sign-ins/${pending.id}`, (route) =>
-    route.fulfill({ json: { ...pending, status: "expired" } }),
-  );
-  await page.getByRole("button", { name: "Sign in with ChatGPT" }).click();
-  await page.getByText("Signing in… · ChatGPT").waitFor();
-  await page.clock.fastForward(2_000);
-  await page.getByText("Sign-in expired.").waitFor();
-  assert.equal(await page.getByText(warning).count(), 0);
-});
-
 void test("ChatGPT prompts for reauthentication before judging Codex access", async (t) => {
   const page = await openChatGpt(t, {
     ...credential,

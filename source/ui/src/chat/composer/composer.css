@@ -85,7 +85,7 @@
   align-items: center;
 }
 .composer-selections {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   padding-inline-end: 8px;
 }
@@ -159,11 +159,10 @@
   gap: 4px;
 }
 .composer-accounting {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  width: max-content;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
 }
 .composer-accounting .session-usage-control {
   padding-inline: 5px;
@@ -171,15 +170,24 @@
   font-size: var(--font-size-secondary);
 }
 .session-indicators {
+  position: relative;
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
+  justify-content: flex-end;
+}
+.session-indicators > div {
+  display: flex;
   flex: none;
+  align-items: center;
+  width: max-content;
 }
-.session-indicator-item {
-  display: contents;
-}
-.session-indicator-name {
-  display: none;
+/* Keep full widths measurable without taking space or extending the page. */
+.session-indicators > [inert] {
+  position: absolute;
+  inset-inline-end: 0;
+  visibility: hidden;
 }
 .session-indicator {
   min-height: 30px;
@@ -217,8 +225,7 @@
   --detail-card-field-columns: max-content minmax(0, 1fr);
   --detail-card-value-align: start;
 }
-.composer-subagent-providers,
-.composer-overflow {
+.composer-subagent-providers {
   flex: none;
 }
 .composer-subagent-trigger {
@@ -266,36 +273,6 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-.composer-overflow-popover {
-  width: 240px;
-  padding: 8px;
-}
-.composer-overflow-popover .composer-accounting {
-  flex-direction: column;
-  align-items: stretch;
-  width: 100%;
-  gap: 0;
-}
-.composer-overflow-popover .session-indicator-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 36px;
-  padding-left: 6px;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-.composer-overflow-popover .session-indicators {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-  margin: 0;
-}
-.composer-overflow-popover .session-indicator-name {
-  display: inline;
 }
 .composer .composer-action {
   border-radius: var(--radius-7);
@@ -367,10 +344,6 @@
   }
 }
 
-.session-context-group {
-  display: flex;
-  align-items: center;
-}
 .prompt-cache-warning-button {
   display: grid;
   place-items: center;

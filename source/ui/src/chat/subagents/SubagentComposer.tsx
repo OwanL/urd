@@ -40,8 +40,6 @@ export function SubagentComposer({
         disabled
       />
       <ComposerControls
-        selectionLayoutKey={`${model}:${effort}`}
-        focusFallback={focusPanel}
         selections={
           <>
             {model && (
@@ -76,6 +74,7 @@ export function SubagentComposer({
         }
         indicators={
           <SessionIndicators
+            focusFallback={focusPanel}
             contextUsage={snapshot?.contextUsage ?? null}
             contextWindow={snapshot?.contextWindow ?? null}
             workingTime={snapshot?.workingTime ?? null}

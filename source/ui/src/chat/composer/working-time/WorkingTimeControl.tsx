@@ -38,32 +38,27 @@ export function WorkingTimeControl({
   const duration = formatWorkingTime(total);
   const value = incomplete ? `≥${duration}` : duration;
   return (
-    <div class="session-indicator-item" data-accounting-item="time">
-      <span class="session-indicator-name" aria-hidden="true">
-        Time
-      </span>
-      <HoverPopover
-        label={`Agent working time: ${duration}${incomplete ? ", incomplete" : ""}`}
-        surfaceLabel="Working time breakdown"
-        class="session-indicator working-time-control"
-        surfaceClass="working-time-popover detail-card detail-card-text"
-        placement="above-end"
-        enabled={visible}
-        content={
-          <WorkingTimePopover
-            client={agentTimeClient}
-            sessionId={sessionId}
-            busy={busy}
-            time={time}
-            value={value}
-            total={total}
-            fenced={fenced}
-            incomplete={incomplete}
-          />
-        }
-      >
-        {value}
-      </HoverPopover>
-    </div>
+    <HoverPopover
+      label={`Agent working time: ${duration}${incomplete ? ", incomplete" : ""}`}
+      surfaceLabel="Working time breakdown"
+      class="session-indicator working-time-control"
+      surfaceClass="working-time-popover detail-card detail-card-text"
+      placement="above-end"
+      enabled={visible}
+      content={
+        <WorkingTimePopover
+          client={agentTimeClient}
+          sessionId={sessionId}
+          busy={busy}
+          time={time}
+          value={value}
+          total={total}
+          fenced={fenced}
+          incomplete={incomplete}
+        />
+      }
+    >
+      {value}
+    </HoverPopover>
   );
 }

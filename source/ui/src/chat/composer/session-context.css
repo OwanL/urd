@@ -33,7 +33,7 @@
 
   .session-context-indicator.has-compaction-action:is(:hover, :focus-visible)
     .session-context-action {
-    visibility: visible;
+    visibility: inherit;
   }
 }
 
@@ -46,6 +46,6 @@
   .session-context-indicator.has-compaction-action .session-context-value,
   .session-context-indicator.has-compaction-action .session-context-action {
     grid-area: auto;
-    visibility: visible;
+    visibility: inherit;
   }
 }

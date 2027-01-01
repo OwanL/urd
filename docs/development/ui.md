@@ -158,8 +158,9 @@ removed without stopping work. Claimed input shows **Preparing** until the [send
 the [preview](server.md#session-commands-and-reads) isn't committed history. Keep recovery actions
 tied to the exact operation.
 
-The [Context control](../../source/ui/src/chat/composer/SessionIndicators.tsx) reveals **Compact** on
-hover or focus. It's also under **More** when space is tight. Use **Cancel** for a queued
+Fit [session indicators](../../source/ui/src/chat/composer/SessionIndicators.tsx) inline in priority
+order: cost, context, then working time. Skip any that don’t fit. Context reveals **Compact**
+on hover or focus, or shows it beside the count on touch. Use **Cancel** for a queued
 compaction, **Stop** once it starts. Read queued and running states from the snapshot, not
 just the [operation receipt](server.md#manual-compaction). Keep the draft intact. A successful
 compaction adds **History compacted** with an on-demand summary; don't add a marker or retry

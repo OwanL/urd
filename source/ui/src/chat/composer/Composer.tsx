@@ -1,9 +1,9 @@
 import "../../controls/selector.css";
 import type { ComponentChildren, RefObject, TargetedKeyboardEvent } from "preact";
-import { useCallback, useMemo, useRef } from "preact/hooks";
+import { useMemo, useRef } from "preact/hooks";
 import { useTextComposition } from "../../controls/input/useTextComposition.ts";
 import { Icon } from "../../controls/Icon.tsx";
-import { usesTouchInput, restoreTextFocus } from "../../controls/input/TouchInput.ts";
+import { usesTouchInput } from "../../controls/input/TouchInput.ts";
 import { ComposerAction, type ComposerButton, type ComposerRun } from "./ComposerAction.tsx";
 import { composerSubmissionState } from "./ComposerSubmission.ts";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
@@ -99,7 +99,6 @@ export function Composer({
   subagentProviders,
   indicators,
 }: ComposerProps) {
-  const focusInput = useCallback(() => restoreTextFocus(input.current), [input]);
   const { isComposing, ...compositionEvents } = useTextComposition();
   const shiftEnter = useRef(false);
   // Close an open effort menu if the session, model or saved provider binding changes.
@@ -201,8 +200,6 @@ export function Composer({
         {...compositionEvents}
       />
       <ComposerControls
-        selectionLayoutKey={`${modelLabel}:${reasoningEffort}:${hasProviders}`}
-        focusFallback={focusInput}
         indicators={indicators}
         selections={
           <>

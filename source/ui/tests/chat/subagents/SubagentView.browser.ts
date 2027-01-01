@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
+import { afterPaint } from "../../support/AfterPaint.ts";
+import { focused } from "../../support/ChromeControlsSupport.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 
 const fixture = viteBrowserFixture("SubagentViewFixture");
@@ -72,7 +74,7 @@ async function openChild(page: Page) {
   return { state, usageReads, cacheReads };
 }
 
-void test("the read-only subagent view follows child metrics and keeps focus through overflow", async (t) => {
+void test("the read-only subagent view fits child metrics by priority and preserves focus", async (t) => {
   const page = await fixture.newPage(t, { viewport: wide });
   page.setDefaultTimeout(5_000);
   await page.clock.install();
@@ -81,8 +83,10 @@ void test("the read-only subagent view follows child metrics and keeps focus thr
   assert.ok(await composer.isDisabled());
   assert.ok(await page.getByRole("button", { name: "Send", exact: true }).isDisabled());
   await page.getByText(modelId, { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Agent working time: 12s" }).waitFor();
-  await page.getByRole("button", { name: "Session API-equivalent cost: $0.42" }).waitFor();
+  const time = page.getByRole("button", { name: "Agent working time: 12s" });
+  const cost = page.getByRole("button", { name: "Session API-equivalent cost: $0.42" });
+  await time.waitFor();
+  await cost.waitFor();
   const context = page.getByRole("button", { name: "Context window: 4k/128k", exact: true });
   await page.getByRole("button", { name: "Low prompt cache reuse" }).click();
   await page
@@ -102,16 +106,28 @@ void test("the read-only subagent view follows child metrics and keeps focus thr
     "warning and context details reuse the child cache summary",
   );
 
+  const panel = page.getByRole("region", { name: "Subagent session details" });
+  const row = panel.locator(".composer-controls");
+  const fit = async (width: number, ...visible: Locator[]) => {
+    await row.evaluate((element, width) => (element.style.width = `${width}px`), width);
+    await afterPaint(page);
+    for (const item of [cost, context, time])
+      assert.equal(await item.isVisible(), visible.includes(item), `${item} at ${width}px`);
+  };
+  await time.click();
+  const breakdown = page.getByRole("dialog", { name: "Working time breakdown" });
+  await breakdown.waitFor();
+  await fit(300, cost, context);
+  assert.equal(await breakdown.count(), 0);
+  assert.ok(await focused(panel));
   await context.focus();
-  await page.setViewportSize({ ...wide, width: 180 });
-  const more = page.getByRole("button", { name: "More options" });
-  assert.ok(await more.evaluate((button) => button.matches(":focus")));
-  await more.click();
-  const details = page.getByRole("dialog", { name: "Session details" });
-  await details.getByRole("button", { name: "Context window: 4k/128k", exact: true }).focus();
-  await page.setViewportSize(wide);
-  await details.waitFor({ state: "detached" });
-  assert.ok(await context.evaluate((button) => button.matches(":focus")));
+  await fit(240, cost, time);
+  assert.ok(await focused(panel));
+  await fit(205, cost);
+  await fit(150);
+  assert.equal(await panel.getByRole("button", { name: "More options" }).count(), 0);
+  await fit(500, cost, context, time);
+  assert.ok(await focused(panel));
 
   state.live = false;
   await page.clock.fastForward(1_000);

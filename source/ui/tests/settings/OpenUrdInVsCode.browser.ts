@@ -6,11 +6,12 @@ import { chatId, startMembershipHost } from "../workspace/WorkspaceMembershipHos
 
 const endpoint = "**/api/hosting/vscode";
 
-void test("Open in VS Code checks availability on each visit and retries on failure", async (t) => {
+void test("Open in VS Code checks each visit, hides failures and retries safely", async (t) => {
   const host = await startMembershipHost(t, [chatId(1)]);
   const { page, url } = await host.view(chatId(1));
   const methods: string[] = [];
   const postBodies: string[] = [];
+  let capabilityReads = 0;
   const firstPostStarted = deferred<void>();
   const releaseFirstPost = deferred<void>();
   t.after(() => releaseFirstPost.resolve());
@@ -23,7 +24,12 @@ void test("Open in VS Code checks availability on each visit and retries on fail
   await page.route(endpoint, async (route) => {
     const request = route.request();
     methods.push(request.method());
-    if (request.method() === "GET") return route.fulfill({ json: { available: true } });
+    if (request.method() === "GET") {
+      capabilityReads++;
+      if (capabilityReads === 4)
+        return route.fulfill({ status: 503, json: { error: "Not supported here." } });
+      return route.fulfill({ json: { available: capabilityReads < 3 } });
+    }
 
     postBodies.push(request.postData() ?? "");
     if (postBodies.length === 1) {
@@ -93,37 +99,22 @@ void test("Open in VS Code checks availability on each visit and retries on fail
   assert.equal(await openRow.isDisabled(), false);
   assert.deepEqual(methods, ["GET", "GET", "POST", "POST"]);
   assert.deepEqual(postBodies, ["{}", "{}"]);
-});
 
-void test("unavailable and failed VS Code capability reads stay hidden", async (t) => {
-  const host = await startMembershipHost(t, []);
-
-  const { page, url } = await host.view("");
-  await page.goto(url);
-  const open = page.getByRole("button", { name: "Open in VS Code" });
-  for (const [name, response] of [
-    ["available", { status: 200, json: { available: true } }],
-    ["unavailable", { status: 200, json: { available: false } }],
-    ["failed", { status: 503, json: { error: "Not supported here." } }],
-  ] as const) {
-    await page.route(endpoint, (route) => route.fulfill(response), { times: 1 });
-    const read = page.waitForResponse(
+  const readCapability = async () => {
+    const response = page.waitForResponse(
       (candidate) =>
         candidate.url().endsWith("/api/hosting/vscode") && candidate.request().method() === "GET",
     );
-    if (name === "available")
-      await page.getByRole("button", { name: "Settings", exact: true }).click();
-    else {
-      await page.getByRole("tab", { name: "Providers" }).click();
-      await page.getByRole("tab", { name: "General" }).click();
-    }
-    await (await read).finished();
-    if (name === "available") await open.waitFor();
-    else {
-      await afterPaint(page);
-      assert.equal(await open.count(), 0, name);
-    }
-  }
+    await page.getByRole("tab", { name: "Providers" }).click();
+    await page.getByRole("tab", { name: "General" }).click();
+    await (await response).finished();
+    await afterPaint(page);
+  };
+  await readCapability();
+  assert.equal(await open.count(), 0, "unavailable VS Code stays hidden");
+  await readCapability();
+  assert.equal(await open.count(), 0, "failed capability reads stay hidden");
+  assert.deepEqual(methods, ["GET", "GET", "POST", "POST", "GET", "GET"]);
 });
 
 void test("VS Code availability is not queried from an iframe or LAN origin", async (t) => {

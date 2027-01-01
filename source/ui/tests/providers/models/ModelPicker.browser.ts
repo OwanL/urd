@@ -137,7 +137,7 @@ void describe("model picker", { concurrency: false }, () => {
     await page.clock.fastForward(1_000);
     assert.ok(await details.isVisible(), "entering the card must cancel hover dismissal");
   });
-  void test("hides one connection's model, synchronizes tabs and restores after reload", async (t) => {
+  void test("hides one connection's model, synchronizes tabs, restores it and rejects failed saves", async (t) => {
     await setup(t);
     await page.goto(await url("?second-picker"));
     await trigger().click();
@@ -215,19 +215,14 @@ void describe("model picker", { concurrency: false }, () => {
     await model(/Model A, Provider One/).waitFor();
     assert.equal(await focused(search()), true);
     assert.equal(await selection().textContent(), "one/model-a");
-    await model(/Model A, Provider One/, otherTab).waitFor();
-  });
-
-  void test("failed saves do not change hidden membership", async (t) => {
-    await setup(t);
+    await search().fill("Model C");
     failSave = true;
-    await page.goto(await url());
-    await trigger().click();
     await model(/Model C/).click({ button: "right" });
     await saveHidden(() => hide().click());
     await page.getByText("Could not save hidden models.").waitFor();
     assert.equal(await model(/Model C/).isVisible(), true);
     assert.equal(await hidden().count(), 0);
     assert.deepEqual(hiddenModels, []);
+    await model(/Model A, Provider One/, otherTab).waitFor();
   });
 });

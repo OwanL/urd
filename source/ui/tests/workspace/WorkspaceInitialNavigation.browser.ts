@@ -109,13 +109,14 @@ void test(
     list.release();
     await newChatPane.waitFor();
 
-    const fresh = await host.view(chatId(1));
-    const freshUrl = new URL(fresh.url);
+    const freshUrl = new URL(url);
     freshUrl.hash = "";
-    const freshList = host.holdNextList(fresh.view);
-    await fresh.page.goto(freshUrl.href);
+    freshUrl.searchParams.set("fixture-case", "fresh");
+    await page.evaluate(() => sessionStorage.clear());
+    const freshList = host.holdNextList(view);
+    await page.goto(freshUrl.href);
     await freshList.started;
-    assert.equal(await fresh.page.locator('#chat-view[aria-label="New chat"]').count(), 1);
+    assert.equal(await page.locator('#chat-view[aria-label="New chat"]').count(), 1);
     freshList.release();
   },
 );

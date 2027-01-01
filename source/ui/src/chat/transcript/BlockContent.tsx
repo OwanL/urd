@@ -25,7 +25,8 @@ import type { SubagentRowPresentation } from "./tool-calls/subagents/SubagentPre
 import { toolRowStatus, type ToolRowLabel } from "./tool-calls/ToolRowPresentation.ts";
 import { TranscriptImage } from "./images/TranscriptImage.tsx";
 import { TranscriptUserImages } from "./images/TranscriptUserImages.tsx";
-import { MarkdownContent, UserMarkdownBubble } from "./markdown/TranscriptMarkdown.tsx";
+import { MarkdownContent } from "./markdown/TranscriptMarkdown.tsx";
+import { UserMessageBubble } from "./UserMessageBubble.tsx";
 import { SubagentRow } from "./tool-calls/subagents/SubagentRow.tsx";
 import {
   LiveExecutionContext,
@@ -153,19 +154,8 @@ export const BlockContent = memo(function BlockContent({
         }}
       />
     );
-    const body =
-      block.markdown &&
-      (entry.kind === "user" && !descriptor.agentQuestion ? (
-        <UserMarkdownBubble first={first} last={last} markdown={block.markdown}>
-          {markdown}
-        </UserMarkdownBubble>
-      ) : (
-        <div class="message message-assistant">
-          <div class="markdown-renderer">{markdown}</div>
-        </div>
-      ));
-    const images = entry.kind === "user" && first ? (descriptor.images ?? []) : [];
-    const imagesView = images.length > 0 && (
+    const images = descriptor.images;
+    const attachments = first && !!images?.length && (
       <TranscriptUserImages
         images={images}
         sessionId={sessionId}
@@ -174,22 +164,31 @@ export const BlockContent = memo(function BlockContent({
         historyRevision={entry.historyRevision}
       />
     );
+    const body =
+      entry.kind === "user" && !descriptor.agentQuestion ? (
+        <UserMessageBubble
+          first={first}
+          last={last}
+          multiline={(block.markdown?.geometry.lineBreaks ?? 0) > 0}
+          images={attachments}
+        >
+          {markdown}
+        </UserMessageBubble>
+      ) : (
+        markdown && (
+          <div class="message message-assistant">
+            <div class="markdown-renderer">{markdown}</div>
+          </div>
+        )
+      );
     content = descriptor.agentQuestion ? (
       <AgentQuestionExchange senderTitle={descriptor.agentQuestion.senderTitle} body={body} />
     ) : editable ? (
-      <EditableMessage
-        entry={entry}
-        text={descriptor.text ?? undefined}
-        images={descriptor.images ?? []}
-      >
-        {imagesView}
+      <EditableMessage entry={entry} text={descriptor.text ?? undefined} images={images}>
         {body}
       </EditableMessage>
     ) : (
-      <>
-        {imagesView}
-        {body}
-      </>
+      body
     );
   } else if (block.kind === "compaction" && descriptor.compaction) {
     content = (

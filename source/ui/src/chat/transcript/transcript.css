@@ -54,9 +54,15 @@
 .transcript-user-images {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: 8px;
-  margin-bottom: 8px;
+}
+
+.transcript-user-images:only-child {
+  justify-content: flex-end;
+}
+
+.transcript-user-images + .transcript-markdown {
+  margin-top: 8px;
 }
 
 .transcript-user-images > img {

@@ -102,13 +102,10 @@ export function NewChat(props: NewChatProps) {
           {preview ? (
             <div class="transcript-messages">
               <SubmissionPreview submission={preview}>
-                {showImages && (
-                  <div class="message message-user transcript-user-images">
-                    {props.images.map(({ id, url }) => (
-                      <img key={id} src={url} alt="Attached image" />
-                    ))}
-                  </div>
-                )}
+                {showImages &&
+                  props.images.map(({ id, url }) => (
+                    <img key={id} src={url} alt="Attached image" />
+                  ))}
               </SubmissionPreview>
             </div>
           ) : (

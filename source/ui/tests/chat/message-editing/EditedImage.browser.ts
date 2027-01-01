@@ -63,11 +63,13 @@ for (const receipt of ["before history", "after reply", "after recovery"]) {
     const reply = host.model.enqueueHeld({ text: "New reply" });
     const reset = page.waitForRequest("**/api/events/*/transcript");
     const save = page.waitForRequest("**/message-edits");
+    const bubble = page.locator(".message-user:visible").filter({ hasText: "New prompt" });
     const preview = page.locator(".message-user canvas:visible");
     const sending = page.getByText("Sending edit…");
     async function checkPreview() {
       await afterPaint(page);
       assert.equal(await preview.count(), 1, "only the submitted image should be visible");
+      assert.equal(await bubble.locator("canvas").count(), 1, "keep the image inside its prompt");
       const pixel = await preview.evaluate((node) =>
         Array.from((node as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, 1, 1).data),
       );
@@ -111,7 +113,7 @@ for (const receipt of ["before history", "after reply", "after recovery"]) {
       history.resolve();
       image.resolve();
     }
-    await page.locator("[data-transcript] .transcript-image img").waitFor();
+    await bubble.getByAltText("Attached image").waitFor();
     assert.equal(await preview.count(), 0);
   });
 }

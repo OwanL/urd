@@ -31,6 +31,9 @@ function history(count: number): TranscriptWindow {
 const preview = "Could we stop for lunch?\nSomewhere quiet.";
 const params = new URLSearchParams(location.search);
 const split = params.has("split");
+const images = params.has("images")
+  ? ["one", "two"].map((imageId) => ({ imageId, width: 120, height: 80 }))
+  : [];
 const messageBlocks = (split ? preview.split("\n") : [preview]).map((text, order) => {
   const { block } = textRowAndBlock(300, text, 300);
   const id = `${block.id}-${order}`;
@@ -47,7 +50,7 @@ const pending = snapshot({
 const client = {
   getPendingUserMessagePresentation: async () => ({
     markdown: split ? messageBlocks.map((block) => block.markdown) : [],
-    images: [],
+    images,
     truncated: !split,
   }),
 } as unknown as SessionClient;
@@ -82,6 +85,7 @@ function Fixture() {
                 entry: {
                   ...row.entry,
                   entry: { ...row.entry.entry, kind: "user" },
+                  images,
                   ...((!split || params.has("header")) && {
                     response: { modelId: "test", reasoningEffort: "", startedAt: null },
                   }),

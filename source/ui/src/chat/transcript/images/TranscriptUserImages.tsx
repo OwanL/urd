@@ -18,24 +18,19 @@ export function TranscriptUserImages({
   historyRevision?: number;
 }) {
   const preview = useContext(MessageEditingContext)?.preview;
-  if (!images.length) return null;
   const thumbnails =
     preview?.sessionId === sessionId &&
     preview.submissionId === submissionId &&
     preview.expectedHistoryRevision === historyRevision
       ? preview.thumbnails
       : null;
-  return (
-    <div class="message message-user transcript-user-images">
-      {images.map((image) => (
-        <TranscriptImage
-          key={image.imageId}
-          sessionId={sessionId}
-          source={{ kind: "user", ...image }}
-          thumbnail={thumbnails?.get(image.imageId)}
-          viewport={viewport}
-        />
-      ))}
-    </div>
-  );
+  return images.map((image) => (
+    <TranscriptImage
+      key={image.imageId}
+      sessionId={sessionId}
+      source={{ kind: "user", ...image }}
+      thumbnail={thumbnails?.get(image.imageId)}
+      viewport={viewport}
+    />
+  ));
 }

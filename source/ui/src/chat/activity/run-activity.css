@@ -56,12 +56,12 @@
   }
 
   .run-activity-time {
-    animation: activity-time 230ms ease-out;
+    animation: activity-fade-in 230ms ease-out;
   }
 
-  .run-activity[aria-hidden="true"] .run-activity-caption {
+  .run-activity[aria-hidden="true"] :is(.run-activity-caption, svg > g) {
     opacity: 0;
-    transition: opacity 110ms ease-in-out;
+    transition: opacity 80ms ease-in-out;
   }
 
   /* Tools and promoted inputs were already visible. Don't replay the wait
@@ -72,7 +72,8 @@
       [data-transcript-kind="tool"],
       [data-transcript-kind="toolCompletion"]
     ) {
-    animation: activity-arrival 240ms ease-out;
+    /* The row height already moves the answer into place. */
+    animation: activity-fade-in 135ms ease-out 65ms backwards;
   }
 
   /* Keep retracting the rail and its space, but never paint the old waiting
@@ -105,16 +106,8 @@
   }
 }
 
-@keyframes activity-time {
+@keyframes activity-fade-in {
   from {
     opacity: 0;
-  }
-}
-
-@keyframes activity-arrival {
-  from,
-  20% {
-    opacity: 0;
-    translate: 0 15px;
   }
 }

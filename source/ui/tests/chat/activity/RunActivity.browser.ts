@@ -85,6 +85,30 @@ void test("a draft interrupts the opening bend without a jump or a stale label",
   assert.equal(await page.locator("[data-wait-rail], [data-wait-leaving]").count(), 0);
 });
 
+void test("the wait sweep fades with its caption instead of floating over the reply", async () => {
+  const { page, line, stage } = await openTranscript("no-preference");
+  await stage("standalone");
+  await page.clock.runFor(900);
+  await stage("text");
+  assert.equal(await line.getAttribute("aria-hidden"), "true");
+  const handoff = await line.evaluate((node) => {
+    const row = document.querySelector(".transcript-block:has(.message-assistant)")!;
+    for (const animation of [...node.getAnimations({ subtree: true }), ...row.getAnimations()])
+      if (animation instanceof CSSTransition || animation instanceof CSSAnimation)
+        animation.currentTime = 100;
+    return {
+      caption: getComputedStyle(node.querySelector(".run-activity-caption")!).opacity,
+      sweep: getComputedStyle(node.querySelector("svg > g")!).opacity,
+      reply: Number(getComputedStyle(row).opacity),
+      translate: getComputedStyle(row).translate,
+    };
+  });
+  assert.equal(handoff.caption, "0");
+  assert.equal(handoff.sweep, "0");
+  assert.ok(handoff.reply > 0, "the disappearing label should not leave a blank beat");
+  assert.equal(handoff.translate, "none", "the reply should not slide up again as it fades in");
+});
+
 void test("queueing during a wait keeps the line attached to the work", async () => {
   const { page, line, stage } = await openTranscript("reduce");
   await page.clock.runFor(320);

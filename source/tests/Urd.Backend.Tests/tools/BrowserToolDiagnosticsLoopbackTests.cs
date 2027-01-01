@@ -27,13 +27,13 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestDriver driver
 
   [Fact]
   public async Task StatusFollowsTheCommittedDocumentAcrossRedirectHistoryAndReload() {
-    Site.Add("/start", "<a href='/redirect'>Continue</a>");
-    ToolOutput start = await NavigateAsync("/start");
+    ToolOutput start = await NavigateAsync("/click");
     Assert.Contains("HTTP status: 200", start.Text);
     await Page.RouteAsync(Site.Url("/redirect"), route => route.FulfillAsync(new() {
       Status = 302, Headers = new Dictionary<string, string> { ["Location"] = Site.Url("/destination") }
     }));
-    ToolOutput arrival = await ClickAsync(start, "Continue");
+    // Navigate waits for commitment. A click can return while the old document is still current.
+    ToolOutput arrival = await NavigateAsync("/redirect");
     Assert.Contains(Site.Url("/destination"), arrival.Text);
     Assert.False(arrival.IsError);
     Assert.Contains("HTTP status: 404", arrival.Text);

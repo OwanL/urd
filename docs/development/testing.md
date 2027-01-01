@@ -36,11 +36,12 @@ each server still has its own port and profile. The runner uses `bin/LocalTests/
 or a development server's normal output. Only these local builds
 omit the Git revision and disable Source Link to avoid rebuilds after commits.
 
-**`urd test` must finish in under 60 seconds.** The runner measures elapsed time from startup
+**`urd test` must finish in under 60 seconds.** Aim for about 45 seconds on repeat runs to
+leave room for rebuilds and timing variation. The runner measures elapsed time from startup
 through builds, checks, tests and cleanup, not the sum of parallel stages. It lets all jobs
 finish and fails at 60 seconds or more, even if every test passed. Check the slowest stage
-logs for individual timings. Replace wall-clock waits with controlled clocks, refactor costly
-setup and remove redundant or low-value tests while preserving distinct regression coverage.
+logs for individual timings. Prefer controlled clocks, cheaper setup and representative cases
+for each boundary below. Keep every test group in the full run, without skips.
 
 Warm the backend Chromium cache with a focused loopback run before timing. A green Linux
 run does not include Windows-only fixtures, public websites, real accounts, native desktop

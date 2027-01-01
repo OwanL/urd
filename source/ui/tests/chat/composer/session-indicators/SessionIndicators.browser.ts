@@ -49,6 +49,15 @@ void test("compaction states keep check and cancel on the indicator", async (t) 
   assert.equal(await output.innerText(), "Compactions: 2");
 });
 
+void test("only desktop shows working time even when all indicators fit", async (t) => {
+  for (const hasTouch of [false, true]) {
+    const page = await withoutWarning(t, hasTouch);
+    await page.getByRole("button", { name: /^Context window:/ }).waitFor();
+    const time = page.getByRole("button", { name: "Agent working time: 12s" });
+    assert.equal(await time.isVisible(), !hasTouch);
+  }
+});
+
 void test("hover reveals Compact without moving the context count", async (t) => {
   const page = await withoutWarning(t);
   const context = page.getByRole("button", {

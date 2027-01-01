@@ -89,6 +89,14 @@ export function SessionIndicators({
   compaction,
 }: SessionIndicatorsProps) {
   const layout = useIndicatorLayout(focusFallback);
+  const [query] = useState(() => window.matchMedia("(hover: none)"));
+  const [touch, setTouch] = useState(query.matches);
+  useLayoutEffect(() => {
+    const update = () => setTouch(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, [query]);
+
   const warning =
     usageActive && !promptCache.failed && !promptCache.refreshing
       ? promptCache.summary?.warning
@@ -97,15 +105,17 @@ export function SessionIndicators({
   return (
     <div class="session-indicators" ref={layout.row}>
       <div ref={layout.time} inert={!layout.visible.time}>
-        <WorkingTimeControl
-          time={workingTime}
-          active={active}
-          fenced={fenced}
-          visible={usageActive && layout.visible.time}
-          agentTimeClient={agentTimeClient}
-          sessionId={sessionId}
-          busy={usageBusy}
-        />
+        {!touch && (
+          <WorkingTimeControl
+            time={workingTime}
+            active={active}
+            fenced={fenced}
+            visible={usageActive && layout.visible.time}
+            agentTimeClient={agentTimeClient}
+            sessionId={sessionId}
+            busy={usageBusy}
+          />
+        )}
       </div>
       <div ref={layout.cost} inert={!layout.visible.cost}>
         <UsageControl
@@ -122,6 +132,7 @@ export function SessionIndicators({
         <SessionContextControl
           key={sessionId}
           context={contextMeter(contextUsage, contextWindow)}
+          touch={touch}
           visible={layout.visible.context && usageActive}
           promptCache={promptCache}
           compaction={compaction}

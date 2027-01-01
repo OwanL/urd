@@ -21,11 +21,13 @@ export interface ContextCompaction {
 
 export function SessionContextControl({
   context,
+  touch,
   visible,
   promptCache,
   compaction,
 }: {
   context: ReturnType<typeof contextMeter>;
+  touch: boolean;
   visible: boolean;
   promptCache: PromptCacheState;
   compaction: ContextCompaction | undefined;
@@ -33,13 +35,6 @@ export function SessionContextControl({
   const anchor = useRef<HTMLButtonElement>(null);
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [query] = useState(() => window.matchMedia("(hover: none)"));
-  const [touch, setTouch] = useState(query.matches);
-  useLayoutEffect(() => {
-    const update = () => setTouch(query.matches);
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, [query]);
   useLayoutEffect(() => {
     if (!visible) setOpen(false);
   }, [visible]);

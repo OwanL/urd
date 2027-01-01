@@ -31,7 +31,7 @@ function Fixture() {
       <SessionIndicators
         contextUsage={{ usedTokens: 1000, source: "measured" }}
         contextWindow={128000}
-        workingTime={null}
+        workingTime={{ completedMilliseconds: 12_000, startedAt: null, hasUnknownDuration: false }}
         active
         fenced={false}
         sessionId={sessionId}

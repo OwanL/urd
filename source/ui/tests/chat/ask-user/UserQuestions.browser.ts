@@ -166,8 +166,21 @@ void describe("user questions", { concurrency: false }, () => {
     );
   });
 
-  void test("renders Markdown in the pending question and context", async () => {
+  void test("pending Markdown renders without making links inside choices interactive", async () => {
     const page = await openFixture();
+    const choice = "**bold** [link](https://example.com)";
+    const block = formatted("bold", "link")[0]!;
+    const linked: TranscriptMarkdown = {
+      ...block,
+      contexts: [
+        block.contexts[0]!,
+        block.contexts[1]!,
+        { kind: "link", sourceStart: 0, parent: 1, textStart: 1 },
+      ],
+      values: [
+        { context: 3, kind: "destination", text: "https://example.com", source: block.source },
+      ],
+    };
     await show(page, [
       {
         ...short,
@@ -175,16 +188,27 @@ void describe("user questions", { concurrency: false }, () => {
         questionMarkdown: formatted("bold", "code"),
         context: "Review **details** and `config`.",
         contextMarkdown: formatted("details", "config"),
+        answers: [choice],
+        answersMarkdown: [[linked]],
       },
     ]);
-    for (const [selector, bold, code] of [
-      [".user-question-text", "bold", "code"],
-      [".user-question-context", "details", "config"],
-    ]) {
-      const element = page.locator(selector!);
-      assert.equal(await element.locator("strong").textContent(), bold);
-      assert.equal(await element.locator("code").textContent(), code);
-    }
+    const button = page.getByRole("button", { name: /bold.*link/ });
+    await button.waitFor();
+    const formatting = (selector: string) =>
+      page.locator(selector).evaluate((el) => ({
+        bold: el.querySelector("strong")?.textContent,
+        code: el.querySelector("code")?.textContent,
+      }));
+    assert.deepEqual(await formatting(".user-question-text"), { bold: "bold", code: "code" });
+    assert.deepEqual(await formatting(".user-question-context"), {
+      bold: "details",
+      code: "config",
+    });
+    assert.equal(await button.locator("strong").textContent(), "bold");
+    assert.equal(await button.locator("a, button, [tabindex]").count(), 0);
+    await button.click();
+    await page.waitForFunction(() => window.questionFixture.lastAnswer !== undefined);
+    assert.equal(await page.evaluate(() => window.questionFixture.lastAnswer!), choice);
   });
 
   void test("pending context images use the managed route and uncaptured images stay unavailable", async (t) => {
@@ -269,31 +293,6 @@ void describe("user questions", { concurrency: false }, () => {
     assert.equal(await page.locator(".tool-artifact-choice strong").textContent(), "yes");
     await page.getByRole("button", { name: "Raw" }).click();
     assert.ok((await page.locator(".tool-inspection").textContent())?.includes("**bold**"));
-  });
-
-  void test("choice Markdown remains noninteractive and submits its original value", async () => {
-    const page = await openFixture();
-    const choice = "**bold** [link](https://example.com)";
-    const block = formatted("bold", "link")[0]!;
-    const linked: TranscriptMarkdown = {
-      ...block,
-      contexts: [
-        block.contexts[0]!,
-        block.contexts[1]!,
-        { kind: "link", sourceStart: 0, parent: 1, textStart: 1 },
-      ],
-      values: [
-        { context: 3, kind: "destination", text: "https://example.com", source: block.source },
-      ],
-    };
-    await show(page, [{ ...short, answers: [choice], answersMarkdown: [[linked]] }]);
-    const button = page.getByRole("button", { name: /bold.*link/ });
-    await button.waitFor();
-    assert.equal(await button.locator("strong").textContent(), "bold");
-    assert.equal(await button.locator("a, button, [tabindex]").count(), 0);
-    await button.click();
-    await page.waitForFunction(() => window.questionFixture.lastAnswer !== undefined);
-    assert.equal(await page.evaluate(() => window.questionFixture.lastAnswer!), choice);
   });
 
   void test("answering the last question returns focus to the composer without stealing later focus", async () => {

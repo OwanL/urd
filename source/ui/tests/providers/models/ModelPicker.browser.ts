@@ -189,7 +189,8 @@ void describe("model picker", { concurrency: false }, () => {
     await page.clock.install();
     await page.goto(await url("?many-models"));
     await trigger().click();
-    const row = page.locator(".model-picker-option").nth(2);
+    // The third row moves out from under a stationary pointer when the labels wrap.
+    const row = page.locator(".model-picker-option").nth(1);
     await row.hover();
     await page.clock.fastForward(500);
     const details = page.locator(".model-picker-details");

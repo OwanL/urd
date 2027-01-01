@@ -2,10 +2,28 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 import { focused } from "../../support/ChromeControlsSupport.ts";
+import { chatId, startMembershipHost } from "../WorkspaceMembershipHost.ts";
 
 const optimisticClose = viteBrowserFixture("OptimisticCloseFixture");
 
 void describe("Chat tabs", { concurrency: 3 }, () => {
+  void test("a pinned question at fractional zoom keeps the tab strip horizontal", async (t) => {
+    const pinned = chatId(1);
+    const host = await startMembershipHost(t, [pinned, chatId(2), chatId(3)]);
+    host.pin(pinned);
+    host.status(pinned, "waiting", true);
+    const { page, url } = await host.view(pinned);
+    await page.goto(url);
+    const strip = page.locator(".chat-tabs");
+    await strip.locator(".is-pinned .tab-question-marker").waitFor();
+    const overflow = await strip.evaluate(async (element) => {
+      document.documentElement.style.zoom = "1.25";
+      await document.fonts.ready;
+      return element.scrollHeight - element.clientHeight;
+    });
+    assert.equal(overflow, 0);
+  });
+
   void test("closing a chat moves focus immediately, restores drafts on rejection, and only announces confirmed closes", async (t) => {
     const page = await optimisticClose.newPage(t, { reducedMotion: "reduce" });
     await page.goto(await optimisticClose.url());

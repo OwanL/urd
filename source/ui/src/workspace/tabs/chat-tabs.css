@@ -12,6 +12,7 @@
   gap: 5px;
   min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--border-subtle) var(--surface-input);
 }
@@ -513,6 +514,7 @@
 .chat-tab.is-pinned .tab-question-marker {
   width: 13px;
   height: 13px;
+  overflow: clip;
   font-size: 12px;
 }
 

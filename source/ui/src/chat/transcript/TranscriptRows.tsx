@@ -7,6 +7,7 @@ import type { TranscriptWindow } from "../../sessions/transcript/TranscriptProto
 import type { ResponseStatusContext } from "../prepass/PrepassRows.tsx";
 import { subagentPresentation } from "./tool-calls/subagents/SubagentPresentation.ts";
 import { presentToolDraft } from "./tool-calls/ToolDraftPresentation.ts";
+import { followsTable } from "./markdown/StreamingMarkdown.ts";
 import { BlockContent } from "./BlockContent.tsx";
 import {
   mountedEditorOrder,
@@ -106,6 +107,7 @@ export const TranscriptRows = memo(function TranscriptRows({
       >
         <BlockContent
           {...item}
+          followsTable={item.last && followsTable(items[index - 1]?.block, block)}
           draftLabel={draft ? presentToolDraft(draft) : undefined}
           editable={editable}
           subagent={subagents.get(row.entryOrder)}

@@ -40,6 +40,7 @@ export const BlockContent = memo(function BlockContent({
   row,
   first,
   last,
+  followsTable = false,
   editable,
   subagent,
   joinsPrevious = row.entry.tool?.batchedWithPrevious ?? false,
@@ -56,6 +57,7 @@ export const BlockContent = memo(function BlockContent({
   row: TranscriptRow;
   first: boolean;
   last: boolean;
+  followsTable?: boolean;
   editable: boolean;
   subagent?: SubagentRowPresentation | undefined;
   joinsPrevious?: boolean;
@@ -133,6 +135,10 @@ export const BlockContent = memo(function BlockContent({
     const markdown = block.markdown && (
       <MarkdownContent
         markdown={block.markdown}
+        liveAssistant={
+          last && descriptor.text?.from.message.role === "assistant" && !descriptor.text.isClosed
+        }
+        followsTable={followsTable}
         browserLinks={entry.kind === "text" ? "message" : undefined}
         renderImage={(key, alt, canOpen) => {
           const image = row.managedImages.find((item) => item.key === key);

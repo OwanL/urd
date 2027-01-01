@@ -39,3 +39,21 @@ void test("one code fence scrolls horizontally as a unit without moving the next
   await afterPaint(page);
   assert.deepEqual(await offsets(), [40, 40, 0]);
 });
+
+void test("an unclosed inline-code span is projected only while assistant text streams", async (t) => {
+  const host = await getHost();
+  const session = await host.create();
+  const page = await host.browserPage(
+    await chromium.newContext(t, { viewport: { width: 760, height: 900 } }),
+    session,
+  );
+  // Intentionally omit the closing tick. The final parser must restore the literal.
+  const text = "Set `URD_DEFAULT_WORKSPACE_DIRECTORY";
+  const run = await host.run(session, "Show the variable", { text, chunkSize: 3, delayMs: 70 });
+  const reply = page.locator(".message-assistant").last();
+  const code = reply.locator('code[data-kind="inlineCode"]');
+  await code.filter({ hasText: "URD" }).waitFor();
+  await waitForRun(host.client, session, run);
+  await code.waitFor({ state: "detached" });
+  assert.equal(await reply.locator(".transcript-markdown").textContent(), text);
+});

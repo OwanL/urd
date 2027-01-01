@@ -8,19 +8,28 @@ import type {
 } from "../../../sessions/transcript/TranscriptProtocol.ts";
 import { BrowserLink, browserPageId, type BrowserLinkSource } from "../../browser/BrowserLink.tsx";
 import { markdownScroll } from "./MarkdownScroll.ts";
+import { streamingMarkdown } from "./StreamingMarkdown.ts";
+import { streamingTableColumnsRef } from "./StreamingTableColumns.ts";
 import { transcriptMarkdownValue } from "./TranscriptMarkdownModel.ts";
 import "../../../markdown-rendering/markdown-renderer.css";
 import "./markdown.css";
 
 function renderTranscriptMarkdown({
-  markdown,
+  markdown: source,
+  liveAssistant = false,
+  followsTable = false,
   browserLinks,
   renderImage,
 }: {
   markdown: TranscriptMarkdown;
+  liveAssistant?: boolean;
+  followsTable?: boolean;
   browserLinks?: BrowserLinkSource | undefined;
   renderImage: (key: string | undefined, alt: string, canOpen: boolean) => ComponentChildren;
 }) {
+  const projected = liveAssistant ? streamingMarkdown(source, followsTable) : source;
+  if (!projected) return null;
+  const markdown = projected;
   const children = new Map<number, number[]>();
   const pieces = new Map<number, number[]>();
   markdown.contexts.forEach((context, index) => {
@@ -174,7 +183,8 @@ function renderTranscriptMarkdown({
         return <div {...attributes}>{content()}</div>;
       case "html":
         return <div {...attributes}>{content()}</div>;
-      case "table":
+      case "table": {
+        const activeTable = liveAssistant && children.get(0)?.at(-1) === id;
         return (
           <div
             className="markdown-renderer-table"
@@ -183,11 +193,19 @@ function renderTranscriptMarkdown({
             role="region"
             aria-label="Table"
           >
-            <table {...attributes} style={{ "--table-columns": c.detail }}>
+            <table
+              {...attributes}
+              ref={streamingTableColumnsRef(
+                activeTable,
+                `${markdown.identity.entryId}/table/${c.sourceStart}`,
+              )}
+              style={{ "--table-columns": c.detail }}
+            >
               <tbody>{content()}</tbody>
             </table>
           </div>
         );
+      }
       case "row": {
         const table = c.parent ? context(c.parent) : undefined;
         const columns = Math.max(1, table?.detail ?? 1);
@@ -231,6 +249,8 @@ function renderTranscriptMarkdown({
 export const MarkdownContent = memo(
   renderTranscriptMarkdown,
   (prior, next) =>
+    prior.liveAssistant === next.liveAssistant &&
+    prior.followsTable === next.followsTable &&
     prior.markdown === next.markdown &&
     prior.browserLinks === next.browserLinks &&
     // Plain markup can be promoted from staging without rebuilding its tree. Images

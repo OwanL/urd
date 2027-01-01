@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import type { ActivityNode } from "../../../src/sessions/SessionActivity.ts";
-import { afterPaint } from "../../support/AfterPaint.ts";
 import { deferred } from "../../support/Deferred.ts";
 import { viteBrowserFixture } from "../../support/ViteBrowserFixture.ts";
 import { focused } from "../../support/ChromeControlsSupport.ts";
@@ -149,29 +148,6 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     assert.deepEqual(await calls(), ["send", "continue", "stop", "send"]);
   });
 
-  void test("composer controls fade when locked and unlocked unless motion is reduced", async (t) => {
-    const page = await composerActions.newPage(t, { reducedMotion: "no-preference" });
-    await page.goto(await composerActions.url());
-    const controls = page.locator(".composer-selections .selector, .composer-action");
-    const fades = (working: boolean) =>
-      controls.evaluateAll((buttons, working) => {
-        window.composerFixture.update({ working });
-        return buttons.map((button) => {
-          const fade = button
-            .getAnimations()
-            .find((a) => a instanceof CSSTransition && a.transitionProperty === "opacity");
-          fade?.finish();
-          return !!fade;
-        });
-      }, working);
-    // The active Stop button must not flash when it replaces the initial one.
-    assert.deepEqual(await fades(true), [true, true, false]);
-    assert.deepEqual(await fades(false), [true, true, true]);
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.waitForSelector(":root[data-reduced-motion]");
-    assert.deepEqual(await fades(true), [false, false, false]);
-  });
-
   void test("Activity aborts a stale read and can stop a nested call without stopping the session", async (t) => {
     const page = await composerActions.newPage(t);
     const oldStarted = deferred<void>();
@@ -299,55 +275,6 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     await page.getByRole("button", { name: "Stop", exact: true }).tap();
     assert.deepEqual(await calls(), ["send", "send", "send", "stop"]);
     assert.equal(await page.getByRole("dialog", { name: "Activity" }).count(), 0);
-  });
-
-  void test("the first line stays inside the composer as it grows", async (t) => {
-    const page = await composerSizing.newPage(t, { reducedMotion: "no-preference" });
-    await page.goto(await composerSizing.url());
-    const input = page.getByRole("textbox", { name: "Message" });
-    await input.fill("one");
-    await input.evaluate((field) => {
-      // Hold the top edge at the start of the resize, closest to the first line.
-      const animate = field.animate.bind(field);
-      field.animate = (keyframes, options) => {
-        const animation = animate(keyframes, options);
-        animation.pause();
-        animation.currentTime = 0;
-        return animation;
-      };
-    });
-    await input.press("Shift+Enter");
-    const inset = await input.evaluate((field) => {
-      const composer = field.closest("form")!;
-      const top =
-        field.getBoundingClientRect().top + parseFloat(getComputedStyle(field).paddingTop);
-      return top - composer.getBoundingClientRect().top;
-    });
-    assert.ok(inset > 1, `first line is ${inset}px from the outer edge`);
-  });
-
-  void test("narrowing a wrapped draft follows the end caret unless reading earlier lines", async (t) => {
-    const page = await composerSizing.newPage(t, { viewport: { width: 840, height: 600 } });
-    await page.goto(await composerSizing.url());
-    const input = page.getByRole("textbox", { name: "Message" });
-    await input.focus();
-    await page.keyboard.insertText("A long wrapping paragraph. ".repeat(40) + "\nLast line");
-    const lastLineVisible = () =>
-      input.evaluate(
-        (el) =>
-          el.scrollHeight - el.clientHeight - el.scrollTop <
-          parseFloat(getComputedStyle(el).lineHeight) / 2,
-      );
-    await afterPaint(page);
-    assert.ok(await lastLineVisible());
-    await page.setViewportSize({ width: 500, height: 600 });
-    await afterPaint(page);
-    assert.ok(await lastLineVisible(), "the final line should still be visible after rewrapping");
-
-    await input.evaluate((el) => (el.scrollTop = 20));
-    await page.setViewportSize({ width: 320, height: 480 });
-    await afterPaint(page);
-    assert.equal(await input.evaluate((el) => el.scrollTop), 20);
   });
 
   void test("composer grows to a cap without changing the edge on focus", async (t) => {

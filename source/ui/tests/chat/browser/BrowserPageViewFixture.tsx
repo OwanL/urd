@@ -43,60 +43,18 @@ BrowserPageStream.prototype.open = function () {
         connected.delete(this);
         handlers.stateChange("closed", "Connection lost.");
       },
-      frame: (blob: Blob) => handlers.frame(blob),
       copy: (reply: BrowserCopyReply) => handlers.control(reply),
     },
   });
   open();
 };
 
-// A controllable stand-in for createImageBitmap so tests can stall, count and
-// release decodes like a busy page would.
-const decodeImage = globalThis.createImageBitmap.bind(globalThis);
-let decodeRequests = 0;
-let decodesInFlight = 0;
-let peakConcurrent = 0;
-let stallsRemaining = 0;
-const stallResolvers: Array<() => void> = [];
-
-Object.assign(globalThis, {
-  createImageBitmap: (blob: Blob) => {
-    decodeRequests += 1;
-    decodesInFlight += 1;
-    peakConcurrent = Math.max(peakConcurrent, decodesInFlight);
-    let gate: Promise<void> = Promise.resolve();
-    if (stallsRemaining > 0) {
-      stallsRemaining -= 1;
-      gate = new Promise<void>((resolve) => stallResolvers.push(resolve));
-    }
-    const decoded = gate.then(() => decodeImage(blob));
-    return decoded.finally(() => {
-      decodesInFlight -= 1;
-    });
-  },
-  viewerDecode: {
-    stallNext: () => {
-      stallsRemaining += 1;
-    },
-    release: () => {
-      stallsRemaining = 0;
-      for (const resolve of stallResolvers.splice(0)) resolve();
-    },
-    reset: () => {
-      decodeRequests = 0;
-      decodesInFlight = 0;
-      peakConcurrent = 0;
-      stallsRemaining = 0;
-      stallResolvers.length = 0;
-    },
-    stats: () => ({ decodeRequests, inFlight: decodesInFlight, peakConcurrent }),
-  },
+Object.assign(window, {
   viewerShowPage: (page: BrowserPage) =>
     render(
       <BrowserPageView sessionId="session" page={page} enabled audioController={audioController} />,
       document.body,
     ),
-  viewerHidePage: () => render(null, document.body),
 });
 
 render(

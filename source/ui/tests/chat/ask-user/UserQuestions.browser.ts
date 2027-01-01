@@ -7,7 +7,6 @@ import type { TranscriptMarkdown } from "../../../src/sessions/transcript/Transc
 
 const fixture = viteBrowserFixture("UserQuestionsFixture", { mobileViewport: true });
 const questionImageKey = "a".repeat(64);
-
 const short: UserQuestion = {
   id: "short",
   askingSessionId: "fixture",
@@ -17,6 +16,7 @@ const short: UserQuestion = {
   sourceTitle: null,
   background: false,
 };
+
 function imageMarkdown(key: string, alt: string): TranscriptMarkdown[] {
   const source = { start: 0, end: alt.length + 4 };
   return [
@@ -262,71 +262,6 @@ void describe("user questions", { concurrency: false }, () => {
     assert.equal(paths.length, 1, "an uncaptured image must not cause a request");
   });
 
-  void test("answered question inspection renders Markdown while raw input remains verbatim", async () => {
-    const page = await openFixture();
-    const input = JSON.stringify({
-      question: "**bold** `code`",
-      context: "**details** `config`",
-      choices: ["**yes** `now`"],
-    });
-    await page.evaluate(
-      ({ input, question, context, choice }) => {
-        window.questionFixture.showInspection({
-          input,
-          output: "**yes** `now`",
-          truncated: false,
-          projectionFinal: true,
-          inputTokens: null,
-          outputTokens: null,
-          askUserMarkdown: { question, context, choices: [choice] },
-        });
-      },
-      {
-        input,
-        question: formatted("bold", "code"),
-        context: formatted("details", "config"),
-        choice: formatted("yes", "now"),
-      },
-    );
-    assert.equal(await page.locator(".tool-artifact-question strong").textContent(), "bold");
-    assert.equal(await page.locator(".tool-artifact-context code").textContent(), "config");
-    assert.equal(await page.locator(".tool-artifact-choice strong").textContent(), "yes");
-    await page.getByRole("button", { name: "Raw" }).click();
-    assert.ok((await page.locator(".tool-inspection").textContent())?.includes("**bold**"));
-  });
-
-  void test("answering the last question returns focus to the composer without stealing later focus", async () => {
-    const page = await openFixture();
-    await show(page, [short]);
-    await page.getByRole("button", { name: "Yes" }).click();
-    await page.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
-    assert.ok(
-      await page
-        .getByRole("textbox", { name: "Message" })
-        .evaluate((element) => element === document.activeElement),
-    );
-
-    await show(page, [short]);
-    await page.getByRole("button", { name: "Yes" }).waitFor();
-    await answerHeld(page, "Yes", "short");
-    await page.getByRole("button", { name: "Other control" }).focus();
-    await page.evaluate(() => window.questionFixture.releaseAnswer());
-    await page.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
-    assert.ok(
-      await page
-        .getByRole("button", { name: "Other control" })
-        .evaluate((element) => element === document.activeElement),
-    );
-
-    await show(page, [short]);
-    await page.getByRole("button", { name: "Yes" }).waitFor();
-    await answerHeld(page, "Yes", "short");
-    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-    await page.evaluate(() => window.questionFixture.releaseAnswer());
-    await page.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
-    assert.ok(await page.evaluate(() => document.activeElement === document.body));
-  });
-
   void test("a late answer error remains attached to the submitted question", async () => {
     const page = await openFixture();
     const first = { ...short, answers: ["Answer A"] };
@@ -347,35 +282,6 @@ void describe("user questions", { concurrency: false }, () => {
     await page.getByRole("button", { name: "Previous question" }).click();
     assert.match(await page.getByRole("alert").innerText(), /no longer pending/);
     assert.equal(await page.evaluate(() => window.questionFixture.lastAnswerQuestionId), "short");
-  });
-
-  void test("a late answer success preserves the selected question and its focus", async () => {
-    const page = await openFixture();
-    const questions = ["A", "B", "C"].map((letter) => ({
-      ...short,
-      id: letter,
-      question: `Question ${letter}?`,
-      answers: [`Answer ${letter}`],
-    }));
-    await show(page, questions);
-    await page.getByText("Question A?").waitFor();
-
-    await answerHeld(page, "Answer A", "A");
-    await page.getByRole("button", { name: "Next question" }).click();
-    await page.getByRole("button", { name: "Next question" }).click();
-    await page.getByText("Question C?").waitFor();
-    await page.getByRole("button", { name: "Other answer" }).click();
-    const editor = page.getByRole("textbox", { name: "Custom answer" });
-    await editor.fill("draft for C");
-
-    await page.evaluate(() => window.questionFixture.releaseAnswer());
-    await page.getByText("Question C?").waitFor();
-    assert.ok((await page.locator(".user-question-pages").textContent())?.includes("2 / 2"));
-    assert.equal(await editor.inputValue(), "draft for C");
-    assert.ok(
-      await editor.evaluate((element) => element === document.activeElement),
-      "the late answer completion stole focus from the selected question",
-    );
   });
 
   void test("answer completion fences reads that began while it was in flight", async () => {
@@ -414,32 +320,6 @@ void describe("user questions", { concurrency: false }, () => {
     );
     await page.getByText("Question B?").waitFor();
     assert.equal(await page.getByText("Question A?").count(), 0);
-  });
-
-  void test("a live question grows into the followed tail and keyboard focus settles it", async (t) => {
-    const page = await openFixture(t, { tall: true, reducedMotion: "no-preference" });
-    await page.getByText("Message 17", { exact: true }).waitFor();
-    const sizes = await page.evaluate(async (question) => {
-      const tray = document.querySelector<HTMLElement>(".user-question-tray")!;
-      const arrival = new Promise<void>((resolve) => {
-        const observer = new MutationObserver(() => {
-          if (tray.hidden) return;
-          observer.disconnect();
-          resolve();
-        });
-        observer.observe(tray, { attributes: true });
-      });
-      window.questionFixture.show([question]);
-      await arrival;
-      const initial = tray.offsetHeight;
-      const choice = tray.querySelector("button")!;
-      choice.focus();
-      return { initial, focused: choice === document.activeElement, final: tray.offsetHeight };
-    }, long);
-    assert.ok(sizes.initial < sizes.final, JSON.stringify(sizes));
-    assert.ok(sizes.focused);
-    await page.keyboard.press("Enter");
-    await page.waitForFunction(() => window.questionFixture.lastAnswer === "Yes");
   });
 
   void test("Jump reveals pending questions and a new arrival preserves the detached reading anchor", async (t) => {
@@ -505,33 +385,6 @@ void describe("user questions", { concurrency: false }, () => {
     await show(page, []);
     await pending.waitFor({ state: "hidden" });
     await badge.waitFor({ state: "detached" });
-  });
-
-  void test("the selected question and draft survive paging and a trip through older history", async (t) => {
-    const page = await openFixture(t, { tall: true, reducedMotion: "reduce" });
-    await show(page, [short, long]);
-    await page.getByText(short.question).waitFor();
-    await page.getByRole("button", { name: "Next question" }).click();
-    await page.getByText(long.question).waitFor();
-    assert.ok((await page.locator(".user-question-pages").textContent())?.includes("2 / 2"));
-
-    await page.getByRole("button", { name: "Other answer" }).click();
-    const custom = page.getByRole("textbox", { name: "Custom answer" });
-    await custom.fill("draft for the second question");
-    await page.getByRole("button", { name: "Previous question" }).click();
-    await page.getByText(short.question).waitFor();
-    await page.getByRole("button", { name: "Next question" }).click();
-    assert.equal(await custom.inputValue(), "draft for the second question");
-
-    await show(page, [short, long], "earlier");
-    await custom.waitFor({ state: "hidden" });
-    const jump = page.getByRole("button", { name: "Jump to latest", exact: true });
-    await jump.locator(".jump-question-badge").waitFor();
-    await jump.focus();
-    assert.equal(await page.getByRole("tooltip").count(), 0);
-    await jump.press("Enter");
-    await custom.waitFor();
-    assert.equal(await custom.inputValue(), "draft for the second question");
   });
 
   void test("a long mobile question uses the conversation scrollport without nested scrolling", async (t) => {

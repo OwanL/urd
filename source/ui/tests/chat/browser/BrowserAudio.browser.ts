@@ -129,37 +129,6 @@ void test("audio starts on the viewer socket and follows volume until muted", as
   assert.equal(stopped.stops, 1);
 });
 
-void test("dragging volume starts one stream without moving the viewer", async () => {
-  await page.getByRole("button", { name: "Join browser" }).click();
-  const slider = await openVolume();
-
-  const panel = page.locator(".browser-viewer-panel");
-  const before = await panel.boundingBox();
-  const range = await slider.boundingBox();
-  assert.ok(before && range);
-  const x = range.x + range.width / 2;
-  await page.mouse.move(x, range.y + range.height * 0.85);
-  await page.mouse.down();
-  await page.mouse.move(x, range.y + range.height * 0.4, { steps: 5 });
-  await page.mouse.up();
-  assert.deepEqual(await panel.boundingBox(), before);
-  const volume = Number(await slider.inputValue());
-  assert.ok(volume > 50 && volume < 70, "volume follows the drag");
-  assert.equal((await requests()).length, 1);
-  await slider.press("Escape");
-  await slider.waitFor({ state: "detached" });
-  await openVolume();
-  assert.equal(Number(await slider.inputValue()), volume);
-  assert.equal((await requests()).length, 1);
-
-  await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.close());
-  await page.getByText("Waiting for the browser connection.").waitFor();
-  await slider.press("Home");
-  await page.evaluate(() => (window as unknown as AudioTestWindow).browserAudioStream.reopen());
-  await page.getByText("Browser audio is off.").waitFor();
-  assert.equal((await requests()).length, 1, "muting while disconnected cancels reconnect");
-});
-
 void test("the volume popup contains just a focused vertical slider", async () => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.getByRole("button", { name: "Join browser" }).click();

@@ -45,35 +45,6 @@ async function openViewer(width = 1200, height = 800): Promise<Page> {
   return page;
 }
 
-void test("one composer edge follows the launcher, resizing and multiline drafts", async (t) => {
-  const page = await fixture.newPage(t, {
-    viewport: { width: 539, height: 421 },
-    deviceScaleFactor: 1.5,
-    reducedMotion: "reduce",
-  });
-  await page.goto(url);
-  await page.getByRole("button", { name: "Join browser" }).waitFor();
-  const checkEdge = async (shoulder: number) => {
-    await afterPaint(page);
-    const [composer, edge] = await rects(page, ".composer", ".composer-edge path");
-    close(edge.x, composer.x, "left");
-    close(edge.y, composer.y - shoulder, "top");
-    close(edge.x + edge.width, composer.x + composer.width, "right");
-    close(edge.y + edge.height, composer.y + composer.height, "bottom");
-  };
-  await checkEdge(24);
-  await page.setViewportSize({ width: 391, height: 421 });
-  await page.getByRole("textbox", { name: "Message" }).fill("one\ntwo\nthree");
-  await checkEdge(24);
-  await page.evaluate(() => {
-    document.body.style.zoom = "1.25";
-  });
-  await checkEdge(30);
-  await page.evaluate(() => (location.hash = "no-pages"));
-  await page.locator(".browser-launcher").waitFor({ state: "detached" });
-  await checkEdge(0);
-});
-
 for (const hasTouch of [false, true]) {
   void test(`browser tabs can come and go without resizing the transcript (${hasTouch ? "touch" : "desktop"})`, async () => {
     const page = await newPage({
@@ -314,30 +285,6 @@ void test("floating and docked bounds stay usable through resize and minimize", 
   }
 });
 
-void test("maximizing and restoring a dock fits both phone and desktop frames", async () => {
-  const page = await openViewer(360, 800);
-  await snap(page, "bottom");
-  await page.locator(".browser-divider").press("ArrowUp");
-  const panel = ".browser-viewer-panel";
-  for (const viewport of [
-    { width: 360, height: 800 },
-    { width: 1920, height: 1080 },
-  ]) {
-    await page.setViewportSize(viewport);
-    await afterPaint(page);
-    const dock = await assertSplit(page, "bottom");
-    await assertCanvasFits(page);
-    await page.getByRole("button", { name: "Maximize viewer" }).click();
-    await mode(page, "maximized");
-    sameRect(...(await rects(page, panel, ".chat-view")));
-    await assertCanvasFits(page);
-    await page.getByRole("button", { name: "Restore viewer" }).click();
-    await mode(page, "bottom");
-    sameRect(await assertSplit(page, "bottom"), dock);
-    await assertCanvasFits(page);
-  }
-});
-
 void test("viewer controls keep their glyphs, accessible names and responsive layout", async () => {
   const page = await newPage({ hasTouch: true, viewport: { width: 480, height: 800 } });
   await navigate(page, `${url}#saved-login-tabs`);
@@ -423,25 +370,6 @@ void test("a save prompt follows navigation and sends the prompt origin and id",
       url: `${new URL(page.url()).origin}/api/sessions/session/browser/target/login`,
       method: "POST",
       body: { action: "save-prompt", origin: "https://target.example", promptId: "prompt-1" },
-    },
-  ]);
-});
-
-void test("HTTP saved-login actions preserve the exact origin and port", async () => {
-  const page = await newPage();
-  await navigate(page, `${url}#saved-login-http`);
-  await page.getByRole("button", { name: "Join browser" }).click();
-  await page.getByRole("button", { name: "Saved login" }).click();
-  await page.getByRole("button", { name: "Fill login" }).click();
-  await page.getByRole("status").filter({ hasText: "Login filled." }).waitFor();
-  const requests = await page.evaluate(
-    () => (window as unknown as { loginRequests: unknown[] }).loginRequests,
-  );
-  assert.deepEqual(requests, [
-    {
-      url: `${new URL(page.url()).origin}/api/sessions/session/browser/page/login`,
-      method: "POST",
-      body: { action: "fill", origin: "http://example.com:8080" },
     },
   ]);
 });

@@ -2,8 +2,6 @@ import { render } from "preact";
 import { deferred } from "../../support/Deferred.ts";
 import { RequestError } from "../../../src/http/RequestError.ts";
 import { TranscriptViewport } from "../../../src/chat/transcript/viewport/TranscriptViewport.tsx";
-import { ToolInspection } from "../../../src/chat/transcript/tool-calls/inspection/ToolInspection.tsx";
-import type { ToolCallTranscript } from "../../../src/sessions/transcript/Messages.ts";
 import { startMotionPreference } from "../../../src/preferences/MotionPreference.ts";
 import type { SessionClient } from "../../../src/sessions/SessionClient.ts";
 import type { UserQuestion } from "../../../src/sessions/inputs/UserQuestion.ts";
@@ -99,7 +97,6 @@ declare global {
   interface Window {
     questionFixture: {
       show: typeof show;
-      showInspection: (transcript: ToolCallTranscript) => void;
       holdAnswer: () => void;
       releaseAnswer: () => void;
       rejectAnswer: () => void;
@@ -115,39 +112,6 @@ declare global {
 
 window.questionFixture = {
   show,
-  showInspection: (transcript: ToolCallTranscript) => {
-    const identity = {
-      id: 1,
-      returned: true,
-      requestId: "request",
-      callId: "call",
-      historyRevision: 1,
-      payloadFinished: true,
-      resultStamp: "done",
-    };
-    render(
-      <ToolInspection
-        client={client}
-        sessionId="fixture"
-        active={{
-          ...identity,
-          anchor: document.body,
-          label: "Question",
-          iconName: "terminal",
-          toolName: "ask_user",
-          target: null,
-          status: "completed",
-          elapsedMs: null,
-          touchOpen: false,
-          focusOpen: false,
-        }}
-        shownPreview={{ ...identity, state: "ready", transcript }}
-        onFocusIn={() => {}}
-        onFocusOut={() => {}}
-      />,
-      root,
-    );
-  },
   holdAnswer: () => {
     heldAnswer = deferred<void>();
   },

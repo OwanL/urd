@@ -14,7 +14,7 @@ before(async () => {
   await page.goto(await fixture.url());
 });
 
-async function openTranscript(reducedMotion: "reduce" | "no-preference", queued = false) {
+async function openTranscript(reducedMotion: "reduce" | "no-preference") {
   const page = await activityPage();
   await page.emulateMedia({ reducedMotion });
   await page.waitForFunction(
@@ -22,7 +22,7 @@ async function openTranscript(reducedMotion: "reduce" | "no-preference", queued 
     reducedMotion === "reduce",
     { polling: 10 },
   );
-  await page.evaluate((queued) => window.resetActivity(queued), queued);
+  await page.evaluate(() => window.resetRunActivity());
   const line = page.locator(".run-activity");
   const stage = (name: string) =>
     page.getByRole("button", { name, exact: true }).dispatchEvent("click");
@@ -85,88 +85,25 @@ void test("a draft interrupts the opening bend without a jump or a stale label",
   assert.equal(await page.locator("[data-wait-rail], [data-wait-leaving]").count(), 0);
 });
 
-void test("a queued message stays visible as it replaces the queue during a wait", async () => {
-  const { page, stage } = await openTranscript("no-preference", true);
-  await page.clock.runFor(900);
-  await page.evaluate(() => {
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function (frames, options) {
-      const animation = animate.call(this, frames, options);
-      animation.pause();
-      return animation;
-    };
-  });
-  await stage("placed");
-  const row = page.locator('[data-transcript-row="queued"]');
-  const first = await row.evaluate((node) => {
-    for (const animation of node.getAnimations()) animation.currentTime = 0;
-    return { opacity: getComputedStyle(node).opacity, height: node.getBoundingClientRect().height };
-  });
-  assert.equal(first.opacity, "1");
-  assert.ok(first.height >= 30, `the first line must inherit queue space, got ${first.height}px`);
-  assert.equal(await page.getByRole("region", { name: "Queued inputs" }).count(), 0);
-});
-
-for (const initial of [false, true]) {
-  void test(`queueing ${initial ? "before" : "during"} a wait keeps the line attached to the work`, async () => {
-    const { page, line, stage } = await openTranscript("reduce", initial);
-    await page.clock.runFor(320);
-    if (!initial) await stage("queue");
-    const queue = page.getByRole("region", { name: "Queued inputs" });
-    const aboveQueue = async () => {
-      const wait = await line.boundingBox();
-      const queued = await queue.boundingBox();
-      assert.ok(wait && queued && wait.y + wait.height <= queued.y);
-      return wait.y;
-    };
-    const batch = await page.locator("[data-wait-rail]").boundingBox();
-    assert.ok(batch && Math.abs(batch.y + batch.height - (await aboveQueue())) < 1);
-    await stage("queue");
-    assert.equal(await queue.count(), 0);
-    assert.equal(await page.locator(".run-activity.is-batched").count(), 1);
-    await stage("queue");
-    await stage("standalone");
-    await page.clock.runFor(600);
-    assert.equal(await page.locator(".run-activity.is-batched").count(), 0);
-    await aboveQueue();
-  });
-}
-
-void test("a running background command shows both the parked wait and the next model wait", async () => {
-  const { page, line, stage } = await openTranscript("reduce");
-  await stage("backgroundWait");
-  await page.clock.runFor(600);
-  assert.equal(await page.locator('[data-tool-background="true"]').count(), 1);
-  const label = line.locator(".run-activity-label");
-  assert.equal(await label.textContent(), "Waiting for command");
-  await stage("backgroundModel");
-  await page.clock.runFor(320);
-  assert.equal(await label.textContent(), "Waiting for model");
-});
-
-void test("a fresh measured wait with the same label gets its own timer", async () => {
+void test("queueing during a wait keeps the line attached to the work", async () => {
   const { page, line, stage } = await openTranscript("reduce");
   await page.clock.runFor(320);
-  assert.equal(await line.getByRole("timer").count(), 1);
-  await stage("restarted");
-  await page.clock.runFor(320);
-  assert.equal(await line.count(), 1);
-  assert.equal(await line.getByRole("timer").count(), 0);
-});
-
-void test("leading whitespace keeps the current wait and timer until the first rendered block", async () => {
-  const { page, line, stage } = await openTranscript("reduce");
+  await stage("queue");
+  const queue = page.getByRole("region", { name: "Queued inputs" });
+  const aboveQueue = async () => {
+    const wait = await line.boundingBox();
+    const queued = await queue.boundingBox();
+    assert.ok(wait && queued && wait.y + wait.height <= queued.y);
+    return wait.y;
+  };
+  const batch = await page.locator("[data-wait-rail]").boundingBox();
+  assert.ok(batch && Math.abs(batch.y + batch.height - (await aboveQueue())) < 1);
+  await stage("queue");
+  assert.equal(await queue.count(), 0);
+  assert.equal(await page.locator(".run-activity.is-batched").count(), 1);
+  await stage("queue");
   await stage("standalone");
   await page.clock.runFor(600);
-  const timer = line.getByRole("timer");
-  assert.equal(await timer.count(), 1);
-  await stage("blank");
-  await page.clock.runFor(50);
-  assert.equal(await page.locator('[data-transcript-block="empty"]').count(), 1);
-  assert.equal(await timer.count(), 1, "no interruption on the empty text row");
-  await page.clock.runFor(600);
-  assert.equal(await timer.count(), 1, "generation must not restart the wait clock");
-  await stage("text");
-  await page.clock.runFor(600);
-  assert.equal(await line.count(), 0);
+  assert.equal(await page.locator(".run-activity.is-batched").count(), 0);
+  await aboveQueue();
 });

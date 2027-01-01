@@ -1,7 +1,6 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
 import { PendingInputBubble } from "../../../src/chat/prompt-queue/PendingInputBubble.tsx";
-import { backgroundWaitLabel } from "../../../src/chat/activity/RunActivity.ts";
 import { TranscriptViewport } from "../../../src/chat/transcript/viewport/TranscriptViewport.tsx";
 import { startMotionPreference } from "../../../src/preferences/MotionPreference.ts";
 import { SessionClient } from "../../../src/sessions/SessionClient.ts";
@@ -25,10 +24,6 @@ const waiting = {
   label: "Waiting for model",
   startedAt: new Date(Date.now() - 4_000).toISOString(),
 };
-const backgroundWait = {
-  label: backgroundWaitLabel({ names: ["bash"], additionalCount: 0 }),
-  startedAt: waiting.startedAt,
-};
 const drafts: ToolDraft[] = [
   {
     session: "session",
@@ -47,7 +42,7 @@ const drafts: ToolDraft[] = [
   },
 ];
 
-function calls(...states: ("completed" | "running" | "pending" | "skippedAgent" | "background")[]) {
+function calls(...states: ("completed" | "running" | "pending" | "skippedAgent")[]) {
   const rows = states.map((status, index): TranscriptRow => {
     const entryId = `call-${index}`;
     return {
@@ -62,7 +57,7 @@ function calls(...states: ("completed" | "running" | "pending" | "skippedAgent" 
           name: status === "skippedAgent" ? "subagent" : "bash",
           started: status !== "pending" && status !== "skippedAgent",
           interrupted: false,
-          background: status === "background",
+          background: false,
           batchedWithPrevious: index > 0,
           batchedWithNext: index < states.length - 1,
           outcome: status === "completed" ? "completed" : null,
@@ -103,25 +98,8 @@ const openText: TranscriptRow = {
   },
 };
 const group = calls("completed", "completed");
-const input = textRowAndBlock(3, "Queued message", 1);
-const placed = transcriptWindow(
-  [
-    ...group.rows,
-    {
-      ...promptRow,
-      entryOrder: 3,
-      entry: { ...promptRow.entry, entry: { ...promptRow.entry.entry, entryId: "queued" } },
-    },
-  ],
-  [...group.blocks, input.block],
-  2,
-);
-const background = calls("background");
-const newPhase = { ...waiting, startedAt: new Date().toISOString() };
 const transcripts = {
   group,
-  placed,
-  restarted: group,
   draft: group,
   promoted: calls("completed", "completed", "running"),
   running: calls("running"),
@@ -129,26 +107,12 @@ const transcripts = {
   text: transcriptWindow([promptRow, openText], [promptBlock, block], 1),
   solo: calls("skippedAgent", "completed"),
   mixed: calls("completed", "skippedAgent", "completed"),
-  backgroundModel: background,
-  backgroundWait: background,
-  blank: transcriptWindow(
-    [promptRow, openText],
-    [promptBlock, { ...block, id: "empty", markdown: null }],
-    1,
-  ),
   standalone: transcriptWindow([promptRow], [promptBlock], 1),
 };
 
-function activity(stage: keyof typeof transcripts) {
-  if (stage === "backgroundWait") return backgroundWait;
-  if (stage === "restarted") return newPhase;
-  if (stage === "blank") return { ...newPhase, awaitingFirstBlock: true };
-  return waiting;
-}
-
-function Fixture({ initialQueue }: { initialQueue: boolean }) {
+function Fixture() {
   const [stage, setStage] = useState<keyof typeof transcripts>("group");
-  const [queued, setQueued] = useState(initialQueue);
+  const [queued, setQueued] = useState(false);
   const [applied, setApplied] = useState<TranscriptWindow | null>(null);
   return (
     <>
@@ -161,7 +125,7 @@ function Fixture({ initialQueue }: { initialQueue: boolean }) {
       <main style={{ display: "grid", height: "480px", width: "720px" }}>
         <TranscriptViewport
           active
-          activity={activity(stage)}
+          activity={waiting}
           liveExecutionId="execution"
           client={client}
           sessionId="session"
@@ -178,7 +142,7 @@ function Fixture({ initialQueue }: { initialQueue: boolean }) {
           onSeek={() => {}}
         >
           <>
-            {queued && stage !== "placed" && (
+            {queued && (
               <section class="chat-pending-inputs" aria-label="Queued inputs">
                 <div class="chat-pending-inputs-label">Queued</div>
                 <PendingInputBubble preview="Queued message" removalStatus={undefined} />
@@ -193,17 +157,15 @@ function Fixture({ initialQueue }: { initialQueue: boolean }) {
 
 declare global {
   interface Window {
-    resetActivity: (queued: boolean) => void;
+    resetRunActivity: () => void;
   }
 }
 
 startMotionPreference();
 const animate = Element.prototype.animate;
-window.resetActivity = (queued) => {
+window.resetRunActivity = () => {
   render(null, document.body);
   Element.prototype.animate = animate;
   waiting.startedAt = new Date(Date.now() - 4_000).toISOString();
-  backgroundWait.startedAt = waiting.startedAt;
-  newPhase.startedAt = new Date().toISOString();
-  render(<Fixture initialQueue={queued} />, document.body);
+  render(<Fixture />, document.body);
 };

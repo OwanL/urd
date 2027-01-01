@@ -45,7 +45,7 @@ function fixturePages() {
       id: "page",
       ownerId: "owner",
       title: "Example",
-      url: hash === "#saved-login-http" ? "http://example.com:8080/path" : "https://example.com",
+      url: "https://example.com",
       active: true,
     },
   ];

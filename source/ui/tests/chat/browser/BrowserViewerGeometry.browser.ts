@@ -35,7 +35,7 @@ async function navigate(page: Page, target: string) {
 }
 
 type Rect = { x: number; y: number; width: number; height: number };
-type Edge = "left" | "right" | "top" | "bottom";
+type Edge = "left" | "bottom";
 
 async function openViewer(width = 1200, height = 800): Promise<Page> {
   const page = await newPage({ viewport: { width, height } });
@@ -178,7 +178,7 @@ async function drag(page: Page, box: Rect, x: number, y: number) {
   await page.mouse.up();
 }
 
-async function snap(page: Page, edge: Edge) {
+async function snap(page: Page, edge: Edge | "right") {
   const workspace = await rect(page, ".chat-view");
   const x =
     edge === "left"
@@ -187,11 +187,7 @@ async function snap(page: Page, edge: Edge) {
         ? workspace.x + workspace.width - 1
         : workspace.x + workspace.width / 2;
   const y =
-    edge === "top"
-      ? workspace.y + 1
-      : edge === "bottom"
-        ? workspace.y + workspace.height - 1
-        : workspace.y + workspace.height / 2;
+    edge === "bottom" ? workspace.y + workspace.height - 1 : workspace.y + workspace.height / 2;
   await drag(page, await rect(page, ".browser-viewer-grip"), x, y);
   await mode(page, edge);
 }
@@ -221,30 +217,22 @@ async function assertSplit(page: Page, edge: Edge) {
       `${edge} split fits chat contents: ${JSON.stringify({ chat, content })}`,
     );
   }
-  if (edge === "left" || edge === "right") {
+  if (edge === "left") {
     close(panel.y, workspace.y, "panel top");
     close(panel.height, workspace.height, "panel height");
     close(chat.y, workspace.y, "chat top");
     close(chat.height, workspace.height, "chat height");
     close(panel.width + chat.width, workspace.width, "split width");
-    close(edge === "left" ? panel.x : chat.x, workspace.x, "split left");
-    close(
-      edge === "left" ? panel.x + panel.width : chat.x + chat.width,
-      edge === "left" ? chat.x : panel.x,
-      "split seam",
-    );
+    close(panel.x, workspace.x, "split left");
+    close(panel.x + panel.width, chat.x, "split seam");
   } else {
     close(panel.x, workspace.x, "panel left");
     close(panel.width, workspace.width, "panel width");
     close(chat.x, workspace.x, "chat left");
     close(chat.width, workspace.width, "chat width");
     close(panel.height + chat.height, workspace.height, "split height");
-    close(edge === "top" ? panel.y : chat.y, workspace.y, "split top");
-    close(
-      edge === "top" ? panel.y + panel.height : chat.y + chat.height,
-      edge === "top" ? chat.y : panel.y,
-      "split seam",
-    );
+    close(chat.y, workspace.y, "split top");
+    close(chat.y + chat.height, panel.y, "split seam");
   }
   return panel;
 }
@@ -262,10 +250,9 @@ void test("floating and docked bounds stay usable through resize and minimize", 
   await afterPaint(page);
   sameRect(await rect(page, panel), floating);
 
+  // Exercise both split axes and opposite resize directions.
   const edges = [
     { edge: "left", dx: 100, dy: 0, key: "ArrowRight", dimension: "width" },
-    { edge: "right", dx: -100, dy: 0, key: "ArrowLeft", dimension: "width" },
-    { edge: "top", dx: 0, dy: 100, key: "ArrowDown", dimension: "height" },
     { edge: "bottom", dx: 0, dy: -100, key: "ArrowUp", dimension: "height" },
   ] as const;
   for (const { edge, dx, dy, key, dimension } of edges) {

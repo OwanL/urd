@@ -257,15 +257,45 @@ void describe("Composer controls", { concurrency: 3 }, () => {
     assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
   });
 
-  void test("tapping Send dismisses the mobile keyboard", async (t) => {
+  void test("mobile keyboard Send queues a follow-up while the composer still offers Stop", async (t) => {
     const page = await composerActions.newPage(t, { hasTouch: true, isMobile: true });
     await page.goto(await composerActions.url());
     const input = page.getByRole("textbox", { name: "Message" });
+    const calls = () => page.evaluate(() => window.composerFixture.calls());
+    assert.equal(await input.getAttribute("enterkeyhint"), "send");
     await input.tap();
     await page.keyboard.insertText("Hello");
     await page.getByRole("button", { name: "Send" }).tap();
-    assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["send"]);
+    assert.deepEqual(await calls(), ["send"]);
     assert.equal(await focused(input), false);
+
+    await page.evaluate(() =>
+      window.composerFixture.update({ working: true, queueDraft: true, text: "" }),
+    );
+    await input.tap();
+    await page.keyboard.insertText("Follow\nup");
+    assert.equal(await input.inputValue(), "Follow\nup");
+    assert.equal(await page.locator(".composer-action").getAttribute("aria-label"), "Stop");
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await calls(), ["send", "send"]);
+    assert.equal(await focused(input), false);
+
+    await input.fill("Another");
+    await input.press("Shift+Enter");
+    assert.equal(await input.inputValue(), "Another\n");
+    // Some software keyboards request a line break without an Enter keydown.
+    const lineBreak = () =>
+      input.evaluate((field) =>
+        field.dispatchEvent(
+          new InputEvent("beforeinput", { inputType: "insertLineBreak", cancelable: true }),
+        ),
+      );
+    await input.dispatchEvent("compositionstart");
+    assert.equal(await lineBreak(), true);
+    await input.dispatchEvent("compositionend");
+    assert.equal(await lineBreak(), false);
+    assert.equal(await focused(input), false);
+    assert.deepEqual(await calls(), ["send", "send", "send"]);
   });
 
   void test("the first line stays inside the composer as it grows", async (t) => {

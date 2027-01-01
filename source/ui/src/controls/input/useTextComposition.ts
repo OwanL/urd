@@ -10,8 +10,10 @@ export function useTextComposition() {
     onCompositionEnd() {
       composing.current = false;
     },
-    isComposing(event: KeyboardEvent) {
-      return composing.current || event.isComposing || event.keyCode === 229;
+    isComposing(event: KeyboardEvent | InputEvent) {
+      return (
+        composing.current || event.isComposing || ("keyCode" in event && event.keyCode === 229)
+      );
     },
   };
 }

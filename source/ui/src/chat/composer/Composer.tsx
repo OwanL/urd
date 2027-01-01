@@ -1,6 +1,6 @@
 import "../../controls/selector.css";
 import type { ComponentChildren, RefObject, TargetedKeyboardEvent } from "preact";
-import { useCallback, useMemo } from "preact/hooks";
+import { useCallback, useMemo, useRef } from "preact/hooks";
 import { useTextComposition } from "../../controls/input/useTextComposition.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import { usesTouchInput, restoreTextFocus } from "../../controls/input/TouchInput.ts";
@@ -101,6 +101,7 @@ export function Composer({
 }: ComposerProps) {
   const focusInput = useCallback(() => restoreTextFocus(input.current), [input]);
   const { isComposing, ...compositionEvents } = useTextComposition();
+  const shiftEnter = useRef(false);
   // Close an open effort menu if the session, model or saved provider binding changes.
   const reasoningKey = useMemo(
     () =>
@@ -156,7 +157,9 @@ export function Composer({
   useComposerSizing(input, text);
 
   function send(event: TargetedKeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== "Enter" || event.shiftKey || isComposing(event)) return;
+    if (event.key !== "Enter") return;
+    shiftEnter.current = event.shiftKey;
+    if (event.shiftKey || isComposing(event)) return;
     event.preventDefault();
     // Answering a question can return focus here before Enter is released.
     if (!event.repeat && canSubmit) submit();
@@ -178,12 +181,23 @@ export function Composer({
         class="composer-input"
         ref={input}
         aria-label="Message"
+        enterkeyhint="send"
         placeholder="Ask Urd"
         rows={1}
         value={text}
         readOnly={readOnly}
         onInput={(event) => onTextChange(event.currentTarget.value)}
         onKeyDown={send}
+        onKeyUp={() => {
+          shiftEnter.current = false;
+        }}
+        onBeforeInput={(event) => {
+          // Some software keyboards request a line break without an Enter keydown.
+          if (event.inputType !== "insertLineBreak" || !event.cancelable) return;
+          if (shiftEnter.current || isComposing(event) || !usesTouchInput()) return;
+          event.preventDefault();
+          if (canSubmit) submit();
+        }}
         {...compositionEvents}
       />
       <ComposerControls

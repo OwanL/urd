@@ -9,8 +9,10 @@ select **Stop**. When the agent opens a page, select the globe beside the compos
 [join the live browser](browser.md#handoff). Enter secrets on the page, not in chat.
 
 On a phone, tapping an existing chat or opening the model list leaves the keyboard closed.
-Tap **New chat**, a text field or **Other…** to start typing. Sending a message or answering
-a question dismisses the keyboard. Tap the conversation to put it away without losing your draft.
+Tap **New chat**, a text field or **Other…** to start typing. In the composer, the keyboard’s
+**Send** key (sometimes labelled **Return**) sends instead of adding a line. Use it to send a
+follow-up while the composer button still shows **Stop**. Sending a message or answering a
+question dismisses the keyboard. Tap the conversation to put it away without losing your draft.
 
 - **Snooze** keeps a chat for later. Reopening it doesn’t replay its tools.
 - **Close** on an idle chat permanently deletes its conversation and tool history.

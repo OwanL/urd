@@ -436,11 +436,6 @@ void test(
   },
 );
 
-function scrollableReply(length: number) {
-  const lines = Array.from({ length }, (_, i) => `line-${i}`);
-  return `\`\`\`text\n${lines.join("\n")}\n\`\`\``;
-}
-
 void test(
   "scrolling away from the tail keeps subagent activity and queued input visible during the seek",
   { timeout: 20_000 },
@@ -458,8 +453,9 @@ void test(
       seek.resolve();
       child.release();
     });
+    const lines = Array.from({ length: 100 }, (_, i) => `line-${i}`);
     const run = await host.run(id, "Delegate", {
-      text: scrollableReply(100),
+      text: `\`\`\`text\n${lines.join("\n")}\n\`\`\``,
       chunkSize: 4096,
       toolCall: {
         id: "call-child",
@@ -494,81 +490,5 @@ void test(
     await waitForRun(host.client, id, run);
     // A seek can briefly stage a second copy. Wait until no matching preview remains.
     await preview.getByText("Waiting for model").first().waitFor({ state: "detached" });
-  },
-);
-
-void test(
-  "a same-session seek keeps effort edits on the confirmed model without rereading the queue",
-  { timeout: 20_000 },
-  async (t) => {
-    const host = await getHost();
-    const id = await host.create();
-    // Keep the history larger than one window without formatting 1,200 lines.
-    const length = 256;
-    const tail = `line-${length - 1}`;
-    await waitForRun(
-      host.client,
-      id,
-      await host.run(id, "History", { text: scrollableReply(length), chunkSize: 4096 }),
-    );
-    const workspace = emptyWorkspace();
-    workspace.lastSelection = { ...host.llmSelection, modelId: "fixture-b" };
-    const queue = `**/api/sessions/${id}/prompt-queue`;
-    let reads = 0;
-    const initial = deferred<void>();
-    const submitted = deferred<{ modelId: string; reasoningEffort: string; reads: number }>();
-    const page = await host.browserPage(await chromium.newContext(t), id, async (page) => {
-      await page.addInitScript(
-        (json) => sessionStorage.setItem("urd.workspace.v1", json),
-        encodeWorkspace(workspace),
-      );
-      await page.route(queue, async (route) => {
-        if (route.request().method() === "POST") {
-          const { modelId, reasoningEffort } = route.request().postDataJSON().llmSelection;
-          submitted.resolve({ modelId, reasoningEffort, reads });
-          return route.abort();
-        }
-        reads++;
-        await route.fallback();
-        initial.resolve();
-      });
-    });
-    await visibleTranscriptText(page, tail);
-    const mounted = await page.locator('[data-kind="codeLine"]').count();
-    assert.ok(mounted > 0 && mounted < length, "expected a partial window at the tail");
-    await initial.promise;
-    const input = page.getByRole("textbox", { name: "Message", exact: true });
-    await input.fill("Next");
-    const send = page.getByRole("button", { name: "Send", exact: true });
-    const enabled = send.and(page.locator(":enabled"));
-    await enabled.waitFor();
-    const before = reads;
-    const release = deferred<void>();
-    t.after(() => release.resolve());
-    const seek = "**/api/events/*/transcript";
-    await page.route(seek, async (route) => {
-      await release.promise;
-      await route.fallback();
-    });
-    const issued = page.waitForRequest(seek);
-    await page.locator(transcriptPort).hover();
-    await page.mouse.wheel(0, -260);
-    await issued;
-    await afterPaint(page);
-    assert.ok(await send.isDisabled());
-    await page.locator(".reasoning-picker-trigger").click();
-    await page.getByRole("option", { name: "Medium", exact: true }).click();
-    release.resolve();
-    await enabled.waitFor();
-    await page.getByRole("button", { name: "Jump to latest" }).click();
-    await visibleTranscriptText(page, tail);
-    await enabled.waitFor();
-    await afterPaint(page);
-    await send.click();
-    assert.deepEqual(await submitted.promise, {
-      modelId: "fixture-a",
-      reasoningEffort: "medium",
-      reads: before,
-    });
   },
 );

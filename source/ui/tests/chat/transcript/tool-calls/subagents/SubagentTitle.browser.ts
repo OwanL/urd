@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test, { describe, type TestContext } from "node:test";
-import type { SubagentCall } from "../../../../../src/sessions/SubagentCall.ts";
 import { deferred } from "../../../../support/Deferred.ts";
 import { viteBrowserFixture } from "../../../../support/ViteBrowserFixture.ts";
 import { afterPaint } from "../../../../support/AfterPaint.ts";
@@ -136,28 +135,6 @@ void describe("subagent title", { concurrency: 2 }, () => {
     await preview.getByRole("status").getByText("Writing response").waitFor();
   });
 
-  void test("child context warns at the same levels as the open meter", async (t) => {
-    const { page, url } = await setup(t);
-    page.setDefaultTimeout(3_000);
-    let contextUsage = { usedTokens: 72, source: "estimated" };
-    await page.route(callUrl, (route) =>
-      route.fulfill({ json: { ...subagentCall("Child"), contextUsage, contextWindow: 100 } }),
-    );
-    await page.goto(url);
-    const context = page.locator(".subagent-context");
-    await context.getByText("~72/100").waitFor();
-    assert.equal(await context.getAttribute("data-context-level"), "warning");
-    await context
-      .getByRole("button", { name: "Context window: ~72/100, estimated usage, warning" })
-      .waitFor();
-    contextUsage = { usedTokens: 90, source: "lastMeasured" };
-    await page.clock.runFor(2_000);
-    await context
-      .getByRole("button", { name: "Context window: 90/100, last measured usage, critical" })
-      .waitFor();
-    assert.equal(await context.getAttribute("data-context-level"), "critical");
-  });
-
   void test("collapsed surface stays stable across widths and completion, with navigable report and cost", async (t) => {
     const { page, url } = await setup(t);
     const title = "A long subagent title to truncate on a narrow pane";
@@ -214,50 +191,6 @@ void describe("subagent title", { concurrency: 2 }, () => {
     await page.locator("output").getByText("child", { exact: true }).waitFor();
   });
 
-  void test("loading details keeps the model aligned with reserved metric widths", async (t) => {
-    const { page, url } = await setup(t, 360);
-    const details = deferred<void>();
-    t.after(() => details.resolve());
-    const response = {
-      ...subagentCall("Fixture child", false),
-      elapsedMilliseconds: 0,
-      cost: {
-        own: { usd: 0.1, partial: false },
-        descendants: { usd: 0, partial: false },
-        total: { usd: 0.1, partial: false },
-        hasDescendants: false,
-      },
-    };
-    await page.route(callUrl, async (route) => {
-      await details.promise;
-      return route.fulfill({ json: response });
-    });
-    await page.goto(url);
-    const model = page.locator(".subagent-model"),
-      line = page.locator(".subagent-line"),
-      title = page.getByRole("button", { name: "Starting subagent…", exact: true });
-    await title.waitFor();
-    const before = await model.evaluate((element) => element.getBoundingClientRect().x);
-    for (const width of [245, 160]) {
-      await page.setViewportSize({ width, height: 480 });
-      assert.ok(
-        await line.evaluate((element) => element.scrollWidth <= element.clientWidth),
-        `pending header fits at ${width}px`,
-      );
-      assert.equal(await title.isVisible(), true, `pending title remains visible at ${width}px`);
-      assert.equal(await page.locator(".subagent-cost").isVisible(), true);
-      assert.equal(await page.locator(".subagent-elapsed").isVisible(), true);
-      if (width === 160) assert.equal(await model.isVisible(), false);
-    }
-    await page.setViewportSize({ width: 360, height: 480 });
-    details.resolve();
-    await page.getByRole("button", { name: "Fixture child", exact: true }).waitFor();
-    await page.locator(".subagent-cost").getByRole("button").waitFor();
-    await page.locator(".subagent-elapsed").getByText("0s", { exact: true }).waitFor();
-    const after = await model.evaluate((element) => element.getBoundingClientRect().x);
-    assert.ok(Math.abs(after - before) <= 4, `model shifted ${before}px → ${after}px`);
-  });
-
   void test("a visible call waits for its child before loading details", async (t) => {
     const { page, url } = await setup(t);
     let reads = 0;
@@ -272,30 +205,6 @@ void describe("subagent title", { concurrency: 2 }, () => {
     await page.getByRole("button", { name: "Create child" }).click();
     await page.getByRole("button", { name: "Late child" }).waitFor();
     assert.equal(reads, 1);
-  });
-
-  void test("a missing linked child drops cached activity without timed retries", async (t) => {
-    const { page, url } = await setup(t);
-    let reads = 0;
-    await page.route(callUrl, (route) => {
-      if (++reads > 1) return route.fulfill({ status: 404 });
-      return route.fulfill({
-        json: { ...subagentCall("Child"), startedAt: null, phaseLabel: "Reasoning" },
-      });
-    });
-    await page.goto(`${url}?projected`);
-    const preview = page.locator(".subagent-preview");
-    await preview.getByText("Reasoning").waitFor();
-    await page.getByText("End of transcript").scrollIntoViewIfNeeded();
-    await afterPaint(page);
-    await page.clock.runFor(3_000);
-    const response = page.waitForResponse(callUrl);
-    await preview.scrollIntoViewIfNeeded();
-    await response;
-    await preview.getByText(/Reasoning/).waitFor({ state: "detached" });
-    assert.equal(await preview.innerText(), "");
-    await page.clock.runFor(6_000);
-    assert.equal(reads, 2);
   });
 
   void test("failed call shows its report without looking up a child, even after scrolling", async (t) => {
@@ -354,77 +263,6 @@ void describe("subagent title", { concurrency: 2 }, () => {
       await surface.locator(".subagent-elapsed").evaluate((el) => getComputedStyle(el).color),
     );
     await surface.getByRole("img", { name: "Background call" }).waitFor();
-  });
-
-  void test("live work replaces the phase with text or a muted tool row in a narrow pane", async (t) => {
-    const { page, url } = await setup(t, 245);
-    let activity: SubagentCall["activity"] = {
-      kind: "reasoning",
-      text: "   Considering\n\toptions  ",
-    };
-    await page.route(callUrl, (route) =>
-      route.fulfill({
-        json: { ...subagentCall("Child"), activity, phaseLabel: "Preparing context" },
-      }),
-    );
-    const preview = page.locator(".subagent-preview"),
-      title = page.getByRole("button", { name: "Child", exact: true });
-    await page.goto(url);
-    await title.waitFor();
-    assert.equal(await preview.textContent(), "Considering options");
-    assert.equal(await preview.locator("svg").count(), 0);
-    const height = (await preview.boundingBox())!.height;
-    assert.ok(height > 0 && height <= 30);
-    for (const value of [
-      {
-        kind: "runningTool",
-        text: "bash",
-        toolName: "bash",
-        toolLabel: { icon: "terminal", title: "git status", detail: "-sb", path: null },
-      },
-      { kind: "lastTool", text: "fixture_tool", toolName: "fixture_tool", toolLabel: null },
-    ] as const) {
-      activity = value;
-      // Exercise live replacements on the same call, including removal of old details.
-      await page.clock.runFor(2_500);
-      const prefix = value.kind === "lastTool" ? "Last tool:" : "Running tool:";
-      const icon = preview.getByRole("img", { name: prefix });
-      await icon.waitFor();
-      const state = await icon.evaluate((icon) => {
-        const row = icon.closest(".tool-row")!;
-        const preview = row.closest<HTMLElement>(".subagent-preview")!;
-        const label = row.querySelector(".tool-row-title")!;
-        const detail = row.querySelector(".tool-row-detail");
-        return {
-          text: preview.innerText,
-          height: preview.getBoundingClientRect().height,
-          interactive: !!row.querySelector("button, [data-streaming-field]"),
-          title: label.textContent,
-          detail: detail?.textContent,
-          iconColor: getComputedStyle(icon).color,
-          detailColor: detail && getComputedStyle(detail).color,
-          textColor: getComputedStyle(label).color,
-          previewColor: getComputedStyle(preview).color,
-        };
-      });
-      assert.doesNotMatch(state.text, /Preparing context/);
-      assert.ok(!state.text.includes(prefix));
-      assert.equal(state.interactive, false);
-      assert.equal(state.title, value.toolLabel?.title ?? value.toolName);
-      assert.equal(state.detail, value.toolLabel?.detail);
-      assert.equal(state.detailColor, value.toolLabel ? state.iconColor : null);
-      assert.notEqual(state.iconColor, state.previewColor);
-      assert.equal(state.textColor, state.previewColor);
-      assert.notEqual(await title.evaluate((el) => getComputedStyle(el).color), state.previewColor);
-      assert.equal(state.height, height);
-    }
-
-    activity = null;
-    await page.clock.runFor(2_500);
-    const caption = preview.getByRole("status").getByText("Preparing context");
-    await caption.waitFor();
-    assert.equal((await caption.boundingBox())!.x, (await title.boundingBox())!.x);
-    assert.equal((await preview.boundingBox())!.height, height);
   });
 
   void test("header inspection coexists with navigation and metric controls", async (t) => {

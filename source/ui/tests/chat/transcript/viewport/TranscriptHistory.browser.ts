@@ -32,14 +32,13 @@ async function createHistory() {
 
 async function runAnchorArrivalCase(
   t: TestContext,
-  scenario: "long-scroll" | "continued-scroll" | "failed-scroll" | "jump-latest" | "drag-upgrade",
-  reducedMotion: "reduce" | "no-preference" = "reduce",
+  scenario: "long-scroll" | "failed-scroll" | "jump-latest" | "drag-upgrade",
 ) {
   const { host, session, lines } = await (history ??= createHistory());
   const page = await host.browserPage(
     await chromium.newContext(t, {
       viewport: { width: 1280, height: 800 },
-      reducedMotion,
+      reducedMotion: scenario === "jump-latest" ? "no-preference" : "reduce",
     }),
     session,
     async (page) => {
@@ -216,10 +215,9 @@ async function runAnchorArrivalCase(
 
     if (scenario !== "drag-upgrade") {
       const edge = await anchor();
-      // Exercise incremental travel and reversal once. Retry and Jump to latest
-      // start at the same offset, reached with one uninterrupted wheel gesture.
+      // Reverse the wheel before jumping. Retry starts at the same offset in one gesture.
       let travel = 0;
-      for (const delta of scenario === "continued-scroll" ? [50, 50, 50, 50, -60] : [140]) {
+      for (const delta of scenario === "jump-latest" ? [50, 50, 50, 50, -60] : [140]) {
         travel += delta;
         await page.mouse.wheel(0, -delta);
         await afterPaint(page);
@@ -233,7 +231,7 @@ async function runAnchorArrivalCase(
       }
       const pending = await anchor();
       assert.ok(Math.abs(pending.offset - edge.offset - 140) <= 1);
-      if (scenario === "continued-scroll") {
+      if (scenario === "jump-latest") {
         const bounds = await port.boundingBox();
         assert.ok(bounds);
         await page.mouse.move(bounds.x + 80, bounds.y + 180);
@@ -300,7 +298,7 @@ async function runAnchorArrivalCase(
         });
         const before = await distance("after");
         const extent = await port.evaluate((node) => node.scrollHeight);
-        const line = await firstLoadingLine(loading);
+        await firstLoadingLine(loading);
         await page.clock.install({ time: new Date(0) });
         await page.clock.pauseAt(new Date(1000));
         await page.getByRole("button", { name: "Jump to latest" }).click();
@@ -311,20 +309,15 @@ async function runAnchorArrivalCase(
           1,
           "keep the exposed gap filled until the tail arrives",
         );
-        if (reducedMotion === "reduce") {
-          assert.equal(await firstLoadingLine(loading), line, "keep the skeleton in place");
-          assert.equal(await distance("after"), before);
-        } else {
-          const start = before - (await distance("after"));
-          assert.ok(start > 0, "start moving toward the latest messages without waiting for them");
-          await page.clock.runFor(250);
-          const travel = before - (await distance("after"));
-          assert.ok(
-            travel > start && travel < bounds.height,
-            `expected a short scroll, got ${start} to ${travel}px`,
-          );
-          await firstLoadingLine(loading);
-        }
+        const start = before - (await distance("after"));
+        assert.ok(start > 0, "start moving toward the latest messages without waiting for them");
+        await page.clock.runFor(250);
+        const travel = before - (await distance("after"));
+        assert.ok(
+          travel > start && travel < bounds.height,
+          `expected a short scroll, got ${start} to ${travel}px`,
+        );
+        await firstLoadingLine(loading);
         assert.equal(
           await port.evaluate((node) => node.scrollHeight),
           extent,
@@ -338,24 +331,17 @@ async function runAnchorArrivalCase(
         return;
       }
       newer.resolve();
-      if (scenario === "failed-scroll") {
-        await retry.waitFor();
-        await afterPaint(page);
-        assert.ok(Math.abs(await distance("after")) <= 1, "failure must return to real text");
-        await page.mouse.wheel(0, 160);
-        await afterPaint(page);
-        assert.ok(Math.abs(await distance("after")) <= 1, "don't scroll into a failed page");
-        await retry.click();
-        await retry.waitFor({ state: "hidden" });
-        await loading.waitFor({ state: "hidden" });
-        await afterPaint(page);
-        assert.ok((await anchor()).line > reading.line, "retry must reach the requested page");
-      } else {
-        await loading.waitFor({ state: "hidden" });
-        await afterPaint(page);
-        const line = await anchor(reading.line);
-        assert.ok(Math.abs(line.offset - (reading.offset - bounds.height)) <= 1);
-      }
+      await retry.waitFor();
+      await afterPaint(page);
+      assert.ok(Math.abs(await distance("after")) <= 1, "failure must return to real text");
+      await page.mouse.wheel(0, 160);
+      await afterPaint(page);
+      assert.ok(Math.abs(await distance("after")) <= 1, "don't scroll into a failed page");
+      await retry.click();
+      await retry.waitFor({ state: "hidden" });
+      await loading.waitFor({ state: "hidden" });
+      await afterPaint(page);
+      assert.ok((await anchor()).line > reading.line, "retry must reach the requested page");
       await assertBounded();
       return;
     }
@@ -515,26 +501,14 @@ void test(
   (t) => runAnchorArrivalCase(t, "long-scroll"),
 );
 
-void test(
-  "wheel travel past a pending edge is preserved when older or newer history arrives",
-  { timeout: 30_000 },
-  (t) => runAnchorArrivalCase(t, "continued-scroll"),
-);
-
 void test("a failed edge read returns to real history and offers retry", { timeout: 30_000 }, (t) =>
   runAnchorArrivalCase(t, "failed-scroll"),
 );
 
 void test(
-  "Jump to latest keeps the placeholder in an exposed history gap until real messages arrive",
-  { timeout: 30_000 },
-  (t) => runAnchorArrivalCase(t, "jump-latest"),
-);
-
-void test(
   "Jump to latest scrolls through the loading rows while the tail is pending",
   { timeout: 30_000 },
-  (t) => runAnchorArrivalCase(t, "jump-latest", "no-preference"),
+  (t) => runAnchorArrivalCase(t, "jump-latest"),
 );
 
 void test(

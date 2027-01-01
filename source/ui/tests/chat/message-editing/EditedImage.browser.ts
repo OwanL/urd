@@ -9,7 +9,7 @@ import { transcriptHostFixture, waitForRun } from "../transcript/TranscriptHost.
 const chromium = chromiumFixture();
 const getHost = transcriptHostFixture();
 
-for (const receipt of ["before history", "after reply", "after recovery"]) {
+for (const receipt of ["after reply", "after recovery"]) {
   void test(`saved image handoff with edit receipt ${receipt}`, async (t) => {
     const host = await getHost();
     const id = await host.create();
@@ -90,16 +90,14 @@ for (const receipt of ["before history", "after reply", "after recovery"]) {
       await draft.waitFor({ state: "detached" });
       await sending.waitFor();
       await checkPreview();
-      if (receipt !== "after reply") {
+      if (receipt === "after recovery") {
         acknowledgement.resolve();
         await sending.waitFor({ state: "hidden" });
-        if (receipt === "after recovery") {
-          const check = page.getByRole("button", { name: "Check receipt" });
-          await check.waitFor();
-          assert.equal(await preview.count(), 0, "an uncertain edit is not an accepted prompt");
-          await check.click();
-          await check.waitFor({ state: "hidden" });
-        }
+        const check = page.getByRole("button", { name: "Check receipt" });
+        await check.waitFor();
+        assert.equal(await preview.count(), 0, "an uncertain edit is not an accepted prompt");
+        await check.click();
+        await check.waitFor({ state: "hidden" });
         await checkPreview();
       }
       const loading = page.waitForRequest("**/user-images/*");

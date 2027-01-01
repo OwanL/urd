@@ -26,7 +26,7 @@ public sealed class ContextStampExecutionTests {
       3 => ToolBatch(token, Probe(tool)),
       _ => Complete(token)
     });
-    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    await using var fixture = new ExecutionFixture(client, tools: [tool], withWorkspace: false);
     Guid first = await fixture.StartExecutionAsync("go");
     await AssertExecutionOutcomeAsync(fixture.Session, first, ExecutionOutcome.Completed);
     Guid second = await fixture.StartExecutionAsync("again");
@@ -49,7 +49,7 @@ public sealed class ContextStampExecutionTests {
       3 => ToolBatch(token, Probe(tool)),
       _ => Complete(token)
     });
-    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    await using var fixture = new ExecutionFixture(client, tools: [tool], withWorkspace: false);
 
     Guid first = await fixture.StartExecutionAsync("first question");
     await AssertExecutionOutcomeAsync(fixture.Session, first, ExecutionOutcome.Completed);
@@ -80,7 +80,7 @@ public sealed class ContextStampExecutionTests {
       4 => ToolBatch(token, Probe(tool)),
       _ => Complete(token)
     });
-    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    await using var fixture = new ExecutionFixture(client, tools: [tool], withWorkspace: false);
 
     Guid first = await fixture.StartExecutionAsync("first question");
     await AssertExecutionOutcomeAsync(fixture.Session, first, ExecutionOutcome.Completed);
@@ -124,7 +124,7 @@ public sealed class ContextStampExecutionTests {
         FinishReason = ChatFinishReason.Stop
       });
     });
-    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    await using var fixture = new ExecutionFixture(client, tools: [tool], withWorkspace: false);
     string history = new('o', 100_000);
     Guid first = await fixture.StartExecutionAsync(history);
     await AssertExecutionOutcomeAsync(fixture.Session, first, ExecutionOutcome.Completed);

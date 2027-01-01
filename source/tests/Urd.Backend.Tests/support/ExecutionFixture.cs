@@ -26,8 +26,8 @@ internal sealed class ExecutionFixture : IAsyncDisposable {
   // the fixture owns the manager's shutdown and disposal. Caller-owned storage survives fixture
   // disposal for reopen and recovery tests.
   internal ExecutionFixture(ScriptedChatClient client, IReadOnlyList<AgentTool> tools,
-      Func<UrdStore, ProviderManager?>? providers = null, TemporaryDatabase? database = null)
-      : this(client, new ToolCatalog(tools), providers, withWorkspace: true, database: database) { }
+      Func<UrdStore, ProviderManager?>? providers = null, TemporaryDatabase? database = null, bool withWorkspace = true)
+      : this(client, new ToolCatalog(tools), providers, withWorkspace, database) { }
 
   private ExecutionFixture(ScriptedChatClient client, ToolCatalog tools,
       Func<UrdStore, ProviderManager?>? providers, bool withWorkspace, TemporaryDatabase? database = null) {

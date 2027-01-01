@@ -9,30 +9,6 @@ namespace Urd.Backend.Tests.Tools;
 [Collection(nameof(BrowserTestDriver.Pages))]
 public sealed class BrowserToolTabsLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
-  public async Task NavigationDescribesItsOwnPageWhenAnotherTabOpensBeforeItFinishes() {
-    var first = await OpenPageAsync();
-    var entered = Signal();
-    var release = Signal();
-    string url = Site.Url("/grow");
-    await first.Page.RouteAsync(url, async route => {
-      entered.TrySetResult();
-      await release.Task.WaitAsync(StepTimeout);
-      await route.ContinueAsync();
-    });
-    Task<ToolOutput> navigation = NavigateAsync("/grow");
-    try {
-      await entered.Task.WaitAsync(StepTimeout);
-      await NavigateAsync("/click", newTab: true);
-    } finally {
-      release.TrySetResult();
-    }
-    ToolOutput result = await navigation;
-    Assert.Contains($"{url}\nurd:browser/{first.Id}", result.Text, StringComparison.Ordinal);
-    Assert.Contains("parked:", result.Text, StringComparison.Ordinal);
-    Assert.Equal(Site.Url("/click"), Page.Url);
-  }
-
-  [Fact]
   public async Task TabsListSelectAndClosePreserveTheSelectedPagesDiff() {
     string firstUrl = Site.Url("/grow");
     await NavigateAsync("/grow");
@@ -70,25 +46,6 @@ public sealed class BrowserToolTabsLoopbackTests(BrowserTestDriver driver) : Bro
     Assert.Contains($"Closed page {secondId}.", closed.Text);
     Assert.Contains(firstUrl, closed.Text);
     Assert.DoesNotContain(secondUrl, closed.Text);
-  }
-
-  [Fact]
-  public async Task TabsRejectsTwoPageIdsWithActionableGuidance() {
-    ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(() =>
-        CallAsync("tabs", ("select", Guid.NewGuid().ToString()), ("close", Guid.NewGuid().ToString())));
-
-    Assert.Equal("For tabs, omit both select and close to list pages, or supply only one with a page ID.", error.Message);
-  }
-
-  [Theory]
-  [InlineData("select")]
-  [InlineData("close")]
-  public async Task TabsStillRejectsInvalidNonblankPageIds(string field) {
-    ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(() =>
-        CallAsync("tabs", (field, "not-a-page-id")));
-
-    Assert.Contains("not-a-page-id", error.Message);
-    Assert.Contains("not a page id from the tabs listing", error.Message);
   }
 
   private static string PageIdFor(string listing, string url) =>

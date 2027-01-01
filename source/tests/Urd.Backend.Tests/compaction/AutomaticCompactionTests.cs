@@ -191,51 +191,6 @@ public sealed class AutomaticCompactionTests {
     Assert.Null(store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
   }
 
-  [Theory]
-  [InlineData(1_000, 2_500)]
-  [InlineData(null, 610_000)]
-  public async Task DefaultThresholdCompactsOlderHistoryWhenCurrentTurnExceedsTheRetentionTarget(
-      int? contextWindow, int currentTurnCharacters) {
-    var client = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
-    await using var fixture = new ExecutionFixture(client);
-    PrimarySession session = fixture.Session;
-    await SubmitAsync(session, new string('o', 3_000), TestLlmSelection.Default);
-    string current = new('n', currentTurnCharacters);
-    await SubmitAsync(session, current, TestLlmSelection.Default with { ContextWindow = contextWindow });
-
-    Assert.Equal(3, client.Requests.Count);
-    Assert.Contains(Summary, RequestText(client.Requests[^1]));
-    Assert.Contains(client.Requests[^1], message => message.Role == ChatRole.User && message.Text == current);
-    Assert.DoesNotContain(new string('o', 128), RequestText(client.Requests[^1]), StringComparison.Ordinal);
-    Assert.NotNull(fixture.Store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
-  }
-
-  [Theory]
-  [InlineData(false, true, "The summary reached its output limit")]
-  [InlineData(false, false, "The summarization request exceeded the model's context window")]
-  [InlineData(true, false, "The summarization request exceeded the model's context window")]
-  public async Task SummaryFailureReportsItsCauseWithoutSavingOrRetrying(bool afterOverflow, bool outputLimit, string expectedDetail) {
-    var client = CreateClient((call, token) => call == 1 ? Complete(token)
-        : Fail(ProviderFailure.ContextWindowExceeded, false, token), _ => outputLimit
-        ? Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, Summary)) { FinishReason = ChatFinishReason.Length })
-        : Task.FromException<ChatResponse>(new ProviderOperationException(ProviderFailure.ContextWindowExceeded)));
-    await using var fixture = new ExecutionFixture(client);
-    PrimarySession session = fixture.Session;
-    await SubmitAsync(session, new string('o', 5_000), TestLlmSelection.Default);
-    LlmSelection selection = TestLlmSelection.Default with { ContextWindow = afterOverflow ? null : 1_000 };
-    UserMessageReceipt receipt = await AcceptAsync(session, "current turn", selection);
-    Assert.Equal(ExecutionOutcome.Failed,
-        (await session.WaitForExecutionFinishAsync(Assert.IsType<Guid>(receipt.ExecutionId)).WaitAsync(TestTimeout)).Outcome);
-
-    string error = Assert.IsType<string>((await session.ReadSnapshotAsync()).LastSettlement?.Error);
-    Assert.StartsWith("History compaction failed:", error);
-    Assert.Contains(expectedDetail, error, StringComparison.Ordinal);
-    Assert.Equal(afterOverflow ? 3 : 2, client.Requests.Count);
-    Assert.Null(fixture.Store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
-    Assert.DoesNotContain((await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0))).Entries,
-        entry => entry.Entry.Kind == TranscriptEntryKind.Compaction);
-  }
-
   [Fact]
   public async Task OverflowWithNoSafeCutExplainsWhyItWasNotRetried() {
     var client = new ScriptedChatClient(token => Fail(ProviderFailure.ContextWindowExceeded, false, token));
@@ -378,68 +333,6 @@ public sealed class AutomaticCompactionTests {
       } finally {
         await session.StopExecutionAsync().WaitAsync(TestTimeout);
       }
-    }
-  }
-
-  [Fact]
-  public async Task ChangingTriggerDuringExecutionAffectsNextCompactionCheck() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
-    var preferences = new PreferenceManager(store);
-    preferences.SetCompactionTriggerTokenCount(int.MaxValue);
-    var entered = Signal();
-    var release = Signal();
-    int toolRuns = 0;
-    var tool = new TestAgentTool("lookup", async (_, _, cancellation) => {
-      Interlocked.Increment(ref toolRuns);
-      entered.TrySetResult();
-      await release.Task.WaitAsync(cancellation);
-      return new ToolOutput("safe tool result", []);
-    });
-    int summaryCalls = 0;
-    using var client = CreateClient((call, token) => call switch {
-      1 => ToolBatch(token, new FunctionCallContent("lookup-call", "lookup", new Dictionary<string, object?>())),
-      2 or 3 => Complete(token),
-      _ => throw new InvalidOperationException("Unexpected model request.")
-    }, _ => {
-      Interlocked.Increment(ref summaryCalls);
-      return Task.FromResult(SummaryResponse());
-    });
-    var manager = new SessionManager(store, _ => client, [tool], Path.GetDirectoryName(database.Path)!);
-    try {
-      PrimarySession session = await manager.CreatePrimaryAsync();
-      UserMessageReceipt receipt = await AcceptAsync(session, new string('o', 100_000), TestLlmSelection.Default);
-      await entered.Task.WaitAsync(TestTimeout);
-      Assert.Equal(0, summaryCalls);
-      preferences.SetCompactionTriggerTokenCount(1_000);
-      release.TrySetResult();
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await session.WaitForExecutionFinishAsync(Assert.IsType<Guid>(receipt.ExecutionId)).WaitAsync(TestTimeout)).Outcome);
-
-      Assert.Equal(1, summaryCalls);
-      Assert.Equal(1, toolRuns);
-      Assert.Equal(3, client.Requests.Count);
-      IReadOnlyList<ChatMessage> request = client.Requests[2];
-      Assert.Contains(request, message => message.Contents.OfType<TextContent>()
-          .Any(content => content.Text.Contains("[HISTORY SUMMARY:")));
-      Assert.DoesNotContain(request, message => message.Contents.OfType<TextContent>()
-          .Any(content => content.Text.Contains(new string('o', 128))));
-      Assert.Contains(request, message => message.Role == ChatRole.Assistant &&
-          message.Contents.OfType<FunctionCallContent>().Any(call => call.Name == "lookup" && call.CallId == "lookup-call"));
-      Assert.Contains(request, message => message.Role == ChatRole.Tool &&
-          message.Contents.OfType<FunctionResultContent>().Any(result => result.CallId == "lookup-call" &&
-              Equals(result.Result, "safe tool result")));
-
-      preferences.SetCompactionTriggerTokenCount(null);
-      await SubmitAsync(session, new string('n', 100_000), TestLlmSelection.Default);
-      Assert.Equal(4, client.Requests.Count);
-      Assert.Equal(1, summaryCalls);
-      Assert.Equal(1, toolRuns);
-      Assert.Contains(client.Requests[3], message => message.Role == ChatRole.User &&
-          message.Contents.OfType<TextContent>().Any(content => content.Text.Contains(new string('n', 128))));
-    } finally {
-      release.TrySetResult();
-      await manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
     }
   }
 

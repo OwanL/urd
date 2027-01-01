@@ -84,24 +84,6 @@ public sealed class BuildHostTests {
   }
 
   [Fact]
-  public async Task SwitchCrashRecordsLogAndRestoresDatabase() {
-    if (OperatingSystem.IsWindows()) return;
-    using var fixture = new HostFixture();
-    fixture.Build("old", "if [ ! -e \"$URD_HOST_STATE.switched\" ]; then touch \"$URD_HOST_STATE.switched\"; while [ ! -e \"$URD_HOST_STATE.continue\" ]; do sleep 0.02; done; exit 42; fi; exit 0");
-    fixture.Build("candidate", "echo candidate-crashed >&2; exit 7");
-    fixture.InitialState();
-    Task<int> host = BuildHost.RunAsync(fixture.Options);
-    await fixture.ReleaseTrialAsync();
-    Assert.Equal(0, await host.WaitAsync(TimeSpan.FromSeconds(10)));
-    var state = fixture.Store.Read();
-    Assert.Equal("Candidate exited with code 7 during trial", state.LastOutcome?.Reason);
-    Assert.Contains("candidate-crashed", state.LastOutcome?.StartupLogTail);
-    Assert.Equal(36, fixture.DatabaseVersion());
-    Assert.False(File.Exists(fixture.Database + "-wal"));
-    Assert.False(File.Exists(fixture.Database + "-shm"));
-  }
-
-  [Fact]
   public async Task ConfirmationTimeoutStopsCandidateAndRestartsPreviousBuild() {
     if (OperatingSystem.IsWindows()) return;
     using var fixture = new HostFixture();
@@ -149,6 +131,7 @@ public sealed class BuildHostTests {
   public async Task ReadyCandidateCanBeConfirmed() {
     if (OperatingSystem.IsWindows()) return;
     using var fixture = new HostFixture();
+    await File.WriteAllTextAsync(fixture.Cookies, "[{\"name\":\"sid\",\"value\":\"before\"}]");
     // Deliver the original child's buffered ready line after publication of the pending switch.
     fixture.Build("old", """
         [ ! -e "$URD_HOST_STATE.switched" ] || exit 0
@@ -164,6 +147,7 @@ public sealed class BuildHostTests {
     for (int i = 0; i < 200 && fixture.Store.Read().ActiveTrial?.Phase != BuildHostProtocol.AwaitingConfirmation; i++)
       await Task.Delay(10);
     var pending = fixture.Store.Read();
+    Assert.True(File.Exists(fixture.CookieBackup));
     fixture.Store.Update(state => state.ActiveTrial?.Phase == BuildHostProtocol.AwaitingConfirmation
         ? state with { ActiveTrial = state.ActiveTrial with { Phase = BuildHostProtocol.Confirmed } } : state);
     await fixture.ReleaseConfirmedAsync();
@@ -177,10 +161,11 @@ public sealed class BuildHostTests {
     Assert.Null(result.ActiveTrial);
     Assert.Equal("promoted", result.LastOutcome?.Status);
     Assert.False(File.Exists(fixture.Backup));
+    Assert.False(File.Exists(fixture.CookieBackup));
   }
 
   [Fact]
-  public async Task SwitchCrashRestoresExistingCookieSidecarBytesAndPermissions() {
+  public async Task SwitchCrashRecordsLogAndRestoresDatabaseAndCookies() {
     if (OperatingSystem.IsWindows()) return;
     using var fixture = new HostFixture();
     byte[] originalCookies = "[{\"name\":\"sid\",\"value\":\"legacy\"}]"u8.ToArray();
@@ -188,12 +173,17 @@ public sealed class BuildHostTests {
     string staging = fixture.Cookies + ".old.staging";
     await File.WriteAllTextAsync(staging, "transient-stage");
     fixture.Build("old", "if [ ! -e \"$URD_HOST_STATE.switched\" ]; then touch \"$URD_HOST_STATE.switched\"; while [ ! -e \"$URD_HOST_STATE.continue\" ]; do sleep 0.02; done; exit 42; fi; exit 0");
-    fixture.Build("candidate", $"printf 'urd-secret-v1:encrypted' > \"{fixture.Cookies}\"; exit 7");
+    fixture.Build("candidate", $"echo candidate-crashed >&2; printf 'urd-secret-v1:encrypted' > \"{fixture.Cookies}\"; exit 7");
     fixture.InitialState();
     Task<int> host = BuildHost.RunAsync(fixture.Options);
     await fixture.ReleaseTrialAsync();
     Assert.Equal(0, await host.WaitAsync(TimeSpan.FromSeconds(10)));
+    var state = fixture.Store.Read();
+    Assert.Equal("Candidate exited with code 7 during trial", state.LastOutcome?.Reason);
+    Assert.Contains("candidate-crashed", state.LastOutcome?.StartupLogTail);
     Assert.Equal(36, fixture.DatabaseVersion());
+    Assert.False(File.Exists(fixture.Database + "-wal"));
+    Assert.False(File.Exists(fixture.Database + "-shm"));
     Assert.Equal(originalCookies, await File.ReadAllBytesAsync(fixture.Cookies));
     Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(fixture.Cookies));
     Assert.Equal("transient-stage", await File.ReadAllTextAsync(staging));
@@ -214,27 +204,6 @@ public sealed class BuildHostTests {
     Assert.Equal(0, await host.WaitAsync(TimeSpan.FromSeconds(10)));
     Assert.Equal(36, fixture.DatabaseVersion());
     Assert.False(File.Exists(fixture.Cookies));
-    Assert.False(File.Exists(fixture.CookieBackup));
-  }
-
-  [Fact]
-  public async Task ReadyCandidateConfirmationDeletesCookieBackup() {
-    if (OperatingSystem.IsWindows()) return;
-    using var fixture = new HostFixture();
-    await File.WriteAllTextAsync(fixture.Cookies, "[{\"name\":\"sid\",\"value\":\"before\"}]");
-    fixture.Build("old", "if [ ! -e \"$URD_HOST_STATE.switched\" ]; then touch \"$URD_HOST_STATE.switched\"; while [ ! -e \"$URD_HOST_STATE.continue\" ]; do sleep 0.02; done; exit 42; fi; exit 0");
-    fixture.Build("candidate", "echo '{\"event\":\"urd-ready\"}'; while [ ! -e \"$URD_HOST_STATE.confirmed\" ]; do sleep 0.02; done; exit 0");
-    fixture.InitialState();
-    Task<int> host = BuildHost.RunAsync(fixture.Options);
-    await fixture.ReleaseTrialAsync();
-    for (int i = 0; i < 200 && fixture.Store.Read().ActiveTrial?.Phase != BuildHostProtocol.AwaitingConfirmation; i++)
-      await Task.Delay(10);
-    Assert.True(File.Exists(fixture.CookieBackup));
-    fixture.Store.Update(state => state.ActiveTrial?.Phase == BuildHostProtocol.AwaitingConfirmation
-        ? state with { ActiveTrial = state.ActiveTrial with { Phase = BuildHostProtocol.Confirmed } } : state);
-    await fixture.ReleaseConfirmedAsync();
-    Assert.Equal(0, await host.WaitAsync(TimeSpan.FromSeconds(10)));
-    Assert.False(File.Exists(fixture.Backup));
     Assert.False(File.Exists(fixture.CookieBackup));
   }
 
@@ -381,7 +350,7 @@ public sealed class BuildHostTests {
       using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
       connection.Open();
       using var command = connection.CreateCommand();
-      command.CommandText = $"CREATE TABLE example (value INTEGER); PRAGMA user_version = {version};";
+      command.CommandText = $"BEGIN; CREATE TABLE example (value INTEGER); PRAGMA user_version = {version}; COMMIT;";
       command.ExecuteNonQuery();
     }
 

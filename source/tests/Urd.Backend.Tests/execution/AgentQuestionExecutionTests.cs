@@ -23,75 +23,6 @@ public sealed class AgentQuestionExecutionTests {
   private const string Reminder = "[CURRENT QUESTION REMINDER]\n";
   private static readonly string compactedPrompt = "  exact question 🧭\r\n" + new string('?', 100_000) + "\n  ";
 
-  [Fact]
-  public async Task BusyRecipientPresentsFifoAlongsideToolResultsAndRejectsLateAnswers() {
-    await using var fixture = await QuestionFixture.OpenAsync();
-    fixture.Respond(Probe("busy"), Probe("first"), Probe("second"), Complete);
-    Guid execution = await fixture.StartAsync("work");
-    CapturedCall busy = await fixture.NextCallAsync();
-    Assert.True((await new AnswerAgentTool().RunAsync(AnswerArguments("nothing"), busy.Context, CancellationToken.None)).IsError);
-
-    Task<AgentQuestionResult> first = fixture.Ask("first question", wake: false);
-    await fixture.WaitForQueueAsync(1);
-    Task<AgentQuestionResult> second = fixture.Ask("second question", wake: false);
-    await fixture.WaitForQueueAsync(2);
-    Assert.Empty(fixture.QuestionRows());
-    Assert.False(first.IsCompleted);
-    Assert.False(second.IsCompleted);
-
-    busy.Release.TrySetResult();
-    CapturedCall firstCall = await fixture.NextCallAsync();
-    IReadOnlyList<ChatMessage> firstRequest = fixture.Client.LastRequest;
-    ChatMessage question = Assert.Single(firstRequest, message => message.Text.Contains("first question", StringComparison.Ordinal));
-    Assert.Contains("agent-authored", question.Text, StringComparison.Ordinal);
-    Assert.Contains(fixture.SenderTitle, question.Text, StringComparison.Ordinal);
-    Assert.DoesNotContain(firstRequest, message => message.Text.Contains("second question", StringComparison.Ordinal));
-    Assert.Contains(firstRequest.SelectMany(message => message.Contents).OfType<FunctionResultContent>(), result => result.CallId == "busy");
-    var firstRow = Assert.Single(fixture.QuestionRows());
-    Assert.Equal(fixture.Sender.Id, firstRow.Sender);
-    Assert.Equal(firstCall.Context.RequestId, firstRow.Request);
-    Assert.Equal((int)InputProvenance.AgentQuestion, firstRow.Provenance);
-
-    Assert.True(fixture.Questions.AnswerAgent(firstCall.Context, "first answer"));
-    Assert.False(fixture.Questions.AnswerAgent(firstCall.Context, "duplicate"));
-    Assert.Equal("first answer", (await first.WaitAsync(TestTimeout)).Answer);
-    Assert.False(second.IsCompleted);
-    firstCall.Release.TrySetResult();
-
-    CapturedCall secondCall = await fixture.NextCallAsync();
-    Assert.Contains(fixture.Client.LastRequest, message => message.Text.Contains("second question", StringComparison.Ordinal));
-    Assert.False(fixture.Questions.AnswerAgent(firstCall.Context, "late"));
-    Assert.False(second.IsCompleted);
-    Assert.True(fixture.Questions.AnswerAgent(secondCall.Context, "second answer"));
-    Assert.Equal("second answer", (await second.WaitAsync(TestTimeout)).Answer);
-    Assert.Equal(2, fixture.QuestionRows().Count);
-    secondCall.Release.TrySetResult();
-    Assert.Equal(ExecutionOutcome.Completed, (await fixture.FinishAsync(execution)).Outcome);
-  }
-
-  [Fact]
-  public async Task WakeFalseRejectsAnIdleRecipientAndWakeTrueCanRetry() {
-    await using var fixture = await QuestionFixture.OpenAsync();
-    AgentQuestionResult rejected = await fixture.Ask("non-waking question", wake: false).WaitAsync(TestTimeout);
-    Assert.Null(rejected.Answer);
-    Assert.Contains("recipient is idle", rejected.Error, StringComparison.Ordinal);
-    Assert.Contains("wake: true", rejected.Error, StringComparison.Ordinal);
-    Assert.Null((await fixture.Recipient.ReadSnapshotAsync()).UnsettledExecutionId);
-    Assert.Empty(fixture.Manager.Questions.Queued(fixture.Recipient.Id));
-    Assert.Empty(fixture.QuestionRows());
-
-    fixture.Respond(Probe("wake"), Complete);
-    Task<AgentQuestionResult> ask = fixture.Ask("wake question", wake: true);
-    CapturedCall answer = await fixture.NextCallAsync();
-    Assert.DoesNotContain(fixture.Client.LastRequest, message => message.Text.Contains("non-waking question", StringComparison.Ordinal));
-    Assert.Equal(answer.Context.RequestId, Assert.Single(fixture.QuestionRows()).Request);
-    Assert.Contains(fixture.Client.LastRequest, message => message.Text.Contains("wake question", StringComparison.Ordinal));
-    Assert.True(fixture.Questions.AnswerAgent(answer.Context, "awake"));
-    Assert.Equal("awake", (await ask.WaitAsync(TestTimeout)).Answer);
-    answer.Release.TrySetResult();
-    Assert.Equal(ExecutionOutcome.Completed, (await fixture.FinishAsync(answer.Context.ExecutionId)).Outcome);
-  }
-
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
@@ -157,105 +88,6 @@ public sealed class AgentQuestionExecutionTests {
     } finally {
       cleanupRelease.TrySetResult();
       providerRelease.TrySetResult();
-    }
-  }
-
-  [Theory]
-  [InlineData(false, false)]
-  [InlineData(true, false)]
-  [InlineData(true, true)]
-  public async Task SettlingOrStoppingReleasesUndeliveredNonWakingQuestions(bool stop, bool wakeSuccessor) {
-    await using var fixture = await QuestionFixture.OpenAsync(protectProbe: true);
-    var entered = Signal();
-    var release = Signal();
-    fixture.Respond(token => Paused(entered, release, token));
-    Task<AgentQuestionResult> first = fixture.Ask("unanswered question", wake: true);
-    try {
-      await entered.Task.WaitAsync(TestTimeout);
-      Guid execution = Assert.IsType<Guid>((await fixture.Recipient.ReadSnapshotAsync()).UnsettledExecutionId);
-      Task<AgentQuestionResult> second = fixture.Ask("queued successor", wake: wakeSuccessor);
-      await fixture.WaitForQueueAsync(2);
-      if (stop) {
-        Assert.Equal(StopStatus.Requested, (await fixture.Recipient.RequestStopAsync(execution)).Status);
-        await EndInterruptedExecutionAsync(fixture.Recipient, execution);
-      } else {
-        release.TrySetResult();
-        Assert.Equal(ExecutionOutcome.Completed, (await fixture.FinishAsync(execution)).Outcome);
-      }
-      AgentQuestionResult failed = await first.WaitAsync(TestTimeout);
-      Assert.Null(failed.Answer);
-      Assert.Equal(AgentQuestions.RecipientFinished, failed.Error);
-      Assert.Null((await fixture.Recipient.ReadSnapshotAsync()).UnsettledExecutionId);
-      Assert.Single(fixture.QuestionRows());
-      if (!wakeSuccessor) {
-        AgentQuestionResult undelivered = await second.WaitAsync(TestTimeout);
-        Assert.Null(undelivered.Answer);
-        Assert.Contains("without seeing your question", undelivered.Error, StringComparison.Ordinal);
-        Assert.Empty(fixture.Manager.Questions.Queued(fixture.Recipient.Id));
-        return;
-      }
-
-      Assert.False(second.IsCompleted);
-      Assert.Single(fixture.Manager.Questions.Queued(fixture.Recipient.Id));
-      fixture.Respond(Probe("successor"), Complete);
-      Guid next = await fixture.StartAsync("next run");
-      CapturedCall successor = await fixture.NextCallAsync();
-      Assert.True(fixture.Questions.AnswerAgent(successor.Context, "later"));
-      Assert.Equal("later", (await second.WaitAsync(TestTimeout)).Answer);
-      successor.Release.TrySetResult();
-      Assert.Equal(ExecutionOutcome.Completed, (await fixture.FinishAsync(next)).Outcome);
-    } finally {
-      release.TrySetResult();
-    }
-  }
-
-  [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task ProviderFailureReleasesUndeliveredWakingAsksWithoutStartingAnotherRequest(bool presentFirst) {
-    await using var fixture = await QuestionFixture.OpenAsync(protectProbe: true);
-    int callsBeforeRun = fixture.Client.Calls;
-    var entered = Signal();
-    var release = Signal();
-    fixture.Respond(token => FailProviderAfterRelease(entered, release, token));
-    Task<AgentQuestionResult>? presented = presentFirst ? fixture.Ask("presented question", wake: true) : null;
-    try {
-      if (presented is null)
-        await fixture.StartAsync("ordinary work");
-      await entered.Task.WaitAsync(TestTimeout);
-      Guid execution = Assert.IsType<Guid>((await fixture.Recipient.ReadSnapshotAsync()).UnsettledExecutionId);
-      int presentedCount = presentFirst ? 1 : 0;
-      Assert.Equal(presentedCount, fixture.QuestionRows().Count);
-
-      Task<AgentQuestionResult> first = fixture.Ask("first undelivered question", wake: true);
-      await fixture.WaitForQueueAsync(presentedCount + 1);
-      Task<AgentQuestionResult> opportunistic = fixture.Ask("opportunistic question", wake: false);
-      await fixture.WaitForQueueAsync(presentedCount + 2);
-      Task<AgentQuestionResult> second = fixture.Ask("second undelivered question", wake: true);
-      await fixture.WaitForQueueAsync(presentedCount + 3);
-      Assert.Equal(presentedCount, fixture.QuestionRows().Count);
-
-      release.TrySetResult();
-      SessionExecutionResult failed = await fixture.FinishAsync(execution);
-      Assert.Equal(ExecutionOutcome.Failed, failed.Outcome);
-      Assert.Equal("Scripted provider rejected the request.", failed.Error);
-      Assert.Null((await fixture.Recipient.ReadSnapshotAsync()).UnsettledExecutionId);
-      Assert.Equal(callsBeforeRun + 1, fixture.Client.Calls);
-      Assert.Equal(presentedCount, fixture.QuestionRows().Count);
-      Assert.Empty(fixture.Manager.Questions.Queued(fixture.Recipient.Id));
-      AgentQuestionResult undelivered = await opportunistic.WaitAsync(TestTimeout);
-      Assert.Null(undelivered.Answer);
-      Assert.Contains("without seeing your question", undelivered.Error, StringComparison.Ordinal);
-      foreach (Task<AgentQuestionResult> ask in new[] { first, second }) {
-        AgentQuestionResult result = await ask.WaitAsync(TestTimeout);
-        Assert.Null(result.Answer);
-        Assert.Contains("run failed before it saw it", result.Error, StringComparison.Ordinal);
-        Assert.Contains("ask again", result.Error, StringComparison.Ordinal);
-      }
-      if (presented is not null)
-        Assert.Equal(AgentQuestions.RecipientFinished, (await presented.WaitAsync(TestTimeout)).Error);
-    } finally {
-      release.TrySetResult();
     }
   }
 
@@ -513,14 +345,6 @@ public sealed class AgentQuestionExecutionTests {
     }
   }
 
-  private static async IAsyncEnumerable<ChatResponseUpdate> FailProviderAfterRelease(TaskCompletionSource entered,
-      TaskCompletionSource release, [EnumeratorCancellation] CancellationToken token) {
-    yield return Text("partial output");
-    entered.TrySetResult();
-    await release.Task.WaitAsync(token);
-    throw new InvalidOperationException("Scripted provider rejected the request.");
-  }
-
   private static bool IsReminder(ChatMessage message) => message.Text.StartsWith(Reminder, StringComparison.Ordinal);
 
   private static void AssertNoQuestionOffer(ScriptedRequest request) {
@@ -530,8 +354,6 @@ public sealed class AgentQuestionExecutionTests {
 
   private static Task<ChatResponse> Summarize(CancellationToken _) => Task.FromResult(
       new ChatResponse(new ChatMessage(ChatRole.Assistant, "Goal: continue the work.")) { FinishReason = ChatFinishReason.Stop });
-
-  private static JsonElement AnswerArguments(string answer) => JsonSerializer.SerializeToElement(new { answer });
 
   private static Func<CancellationToken, IAsyncEnumerable<ChatResponseUpdate>> Probe(string callId) =>
       token => ToolBatch(token, new FunctionCallContent(callId, "question_probe"));

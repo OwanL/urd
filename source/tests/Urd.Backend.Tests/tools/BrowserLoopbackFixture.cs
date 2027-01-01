@@ -46,17 +46,6 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime {
       <button onclick="alert('blocked')">Warn</button>
       </body></html>
       """);
-    Site.Add("/prompt", """
-      <!doctype html><html><body>
-      <button onclick="document.getElementById('out').textContent = prompt('Name?', 'dflt') || 'none'">Ask</button>
-      <div id="out">idle</div>
-      </body></html>
-      """);
-    Site.Add("/alert-load", """
-      <!doctype html><html><body>
-      <script>alert('on load')</script><p>arrived</p>
-      </body></html>
-      """);
     Site.Add("/leaver", """
       <!doctype html><html><body>
       <button id="stay">Stay</button>
@@ -80,39 +69,11 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime {
       <div id="out">initial</div>
       </body></html>
       """);
-    Site.Add("/many-change", """
-      <!doctype html><html><body>
-      <button onclick="for (let i = 1; i <= 6; i++) document.getElementById('row-' + i).textContent = 'Updated row ' + i + ': ' + 'changed '.repeat(12)">Change most</button>
-      <script>
-        for (let row = 1; row <= 8; row++) {
-          const button = document.createElement('button');
-          button.id = `row-${row}`;
-          button.textContent = `${row <= 6 ? 'Initial' : 'Stable'} row ${row}: ${'original '.repeat(12).trim()}`;
-          document.body.append(button);
-        }
-      </script>
-      </body></html>
-      """);
     Site.Add("/reload", """
       <!doctype html><html><body>
       <ul><li>Venus</li><li>Earth</li><li>Mars</li></ul><button onclick="location.reload()">Reload</button>
       <button onclick="document.getElementById('out').textContent = 'marked'">Mark</button>
       <div id="out">blank</div>
-      </body></html>
-      """);
-    Site.Add("/reorder", """
-      <!doctype html><html><body>
-      <p>An unchanged astronomy note: the objects are shown in their current order below.</p>
-      <p>Observatories track the position and motion of these planets over many years.</p>
-      <p>The list can be sorted without changing the surrounding page or opening a new tab.</p>
-      <p>Choose a planet to see its name, or move the first item to the end of the list.</p>
-      <ul id="list">
-        <li><button onclick="document.getElementById('out').textContent += 'Mercury'">Mercury</button></li>
-        <li><button onclick="document.getElementById('out').textContent += 'Venus'">Venus</button></li>
-        <li><button onclick="document.getElementById('out').textContent += 'Earth'">Earth</button></li>
-      </ul>
-      <button onclick="document.getElementById('list').appendChild(document.getElementById('list').firstElementChild)">Move</button>
-      <div id="out"></div>
       </body></html>
       """);
     Site.Add("/stale", """

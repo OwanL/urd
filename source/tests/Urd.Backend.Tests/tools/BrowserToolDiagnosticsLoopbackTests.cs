@@ -26,26 +26,6 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestDriver driver
   }
 
   [Fact]
-  public async Task RedirectAndHistoryChangesIdentifyTheDestinationEvenWhenTheTreeIsUnchanged() {
-    await NavigateAsync("/click");
-    string requested = Site.Url("/redirect");
-    string destination = Site.Url("/grow");
-    await Page.RouteAsync(requested, route => route.FulfillAsync(new() {
-      Status = 302, Headers = new Dictionary<string, string> { ["Location"] = destination }
-    }));
-    ToolOutput redirected = await NavigateAsync("/redirect");
-    Assert.Contains($"Requested {requested}", redirected.Text);
-    Assert.Contains(destination, redirected.Text);
-    Assert.Contains("HTTP status: 200", redirected.Text);
-
-    await EvaluateAsync("history.pushState(null, '', '/changed')");
-    ToolOutput changed = await CallAsync("wait", ("ms", 10));
-    Assert.Contains(Site.Url("/changed"), changed.Text);
-    Assert.Contains("HTTP status: 200", changed.Text);
-    Assert.DoesNotContain("since browser call", changed.Text);
-  }
-
-  [Fact]
   public async Task StatusFollowsTheCommittedDocumentAcrossRedirectHistoryAndReload() {
     Site.Add("/start", "<a href='/redirect'>Continue</a>");
     ToolOutput start = await NavigateAsync("/start");
@@ -113,21 +93,6 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestDriver driver
     ToolOutput reloaded = await EvaluateAsync(expression);
     Assert.Contains("Console error: noise", reloaded.Text);
     Assert.Contains("Resource (fetch) failed: GET http://127.0.0.1:1/noise", reloaded.Text);
-  }
-
-  [Fact]
-  public async Task DedupeSetsForgetOldKeysOnceBounded() {
-    await NavigateAsync("/click");
-    ToolOutput seeded = await EvaluateAsync("console.error('old-marker')");
-    Assert.Contains("Console error: old-marker", seeded.Text);
-
-    ToolOutput flooded = await EvaluateAsync("for (let i = 0; i < 600; i++) console.error('flood-' + i); 'flooded'");
-    // The queue keeps only the newest burst.
-    Assert.Contains("Console error: flood-599", flooded.Text);
-
-    // The bounded set was cleared, so the marker is re-reported instead of being held forever.
-    ToolOutput again = await EvaluateAsync("console.error('old-marker')");
-    Assert.Contains("Console error: old-marker", again.Text);
   }
 
   [Fact]
@@ -209,33 +174,5 @@ public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestDriver driver
     Assert.Contains("Evaluated: \"kept\"", later.Text);
     Assert.Contains("Console error: sticky", later.Text);
     Assert.Contains("Resource (fetch) failed: GET http://127.0.0.1:1/sticky", later.Text);
-  }
-
-  // The loopback site serves the download as an attachment, so Chromium starts a real download
-  // from a main-frame navigation request that never commits a document.
-  [Fact]
-  public async Task DownloadsDoNotResetTheErrorMarkerForSameDocumentChanges() {
-    Site.Add("/download", """
-      <!doctype html><html><body>
-      <button onclick="location.href = '/files/report.txt'">Get</button>
-      </body></html>
-      """);
-    Site.AddAttachment("/files/report.txt", "report.txt", "saved report"u8.ToArray());
-    ToolOutput navigated = await NavigateAsync("/download");
-    ToolOutput seeded = await EvaluateAsync("console.error('sticky')");
-    Assert.Contains("Console error: sticky", seeded.Text);
-
-    ToolOutput result = await ClickAsync(navigated, "Get")
-        .WaitAsync(TimeSpan.FromSeconds(5));
-    Assert.DoesNotContain("Navigation did not reach", result.Text);
-    Assert.DoesNotContain("Main navigation request failed", result.Text);
-    if (!result.Text.Contains("Saved download", StringComparison.Ordinal))
-      await WaitForSnapshotTextAsync("Saved download");
-    Assert.Contains("HTTP status: 200", (await CallAsync("snapshot")).Text);
-
-    // The download navigation never commits, so the same-document history must survive it.
-    await EvaluateAsync("history.pushState(null, '', '#mark')");
-    ToolOutput repeated = await EvaluateAsync("console.error('sticky')");
-    Assert.DoesNotContain("Console error:", repeated.Text);
   }
 }

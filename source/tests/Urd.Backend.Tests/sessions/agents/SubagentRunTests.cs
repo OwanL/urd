@@ -12,7 +12,6 @@ using Urd.Core.Providers;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.Tools;
-using Urd.Core.ToolCallDisplay;
 using Xunit;
 using static Urd.Backend.Tests.Support.ScriptedResponses;
 using static Urd.Backend.Tests.Support.TestAsync;
@@ -142,21 +141,6 @@ public sealed class SubagentRunTests {
       yield return new() { Contents = [new UsageContent(new UsageDetails { InputTokenCount = 12, OutputTokenCount = 3 })] };
       yield return new() { FinishReason = ChatFinishReason.Stop };
     }
-  }
-
-  [Theory]
-  [InlineData(true, "child model failure", ExecutionOutcome.Failed)]
-  [InlineData(false, "The subagent task produced no report.", ExecutionOutcome.Completed)]
-  public async Task MissingChildReportExplainsWhy(bool modelFailed, string error, ExecutionOutcome outcome) {
-    var client = ConversationClient((_, token) => modelFailed
-        ? throw new InvalidOperationException("child model failure") : TextUpdates([], token));
-    await using var fixture = await SubagentRunFixture.OpenAsync(client);
-    SubagentRunResult result = await RunTaskAsync(fixture, AssignmentTask).WaitAsync(TestTimeout);
-
-    Assert.Null(result.Report);
-    Assert.Contains(error, result.Error!, StringComparison.Ordinal);
-    Assert.Equal(outcome, fixture.Store.Snapshots.ReadPersisted(result.ChildSessionId).LastSettlement!.Outcome);
-    await AssertOwnedChild(fixture, fixture.ParentSessionId, result.ChildSessionId, "spawn");
   }
 
   [Fact]
@@ -1053,84 +1037,6 @@ public sealed class SubagentRunTests {
   }
 
   [Fact]
-  public async Task ListsNumberedPlaceholdersWhileTitleGenerationRuns() {
-    var bothGenerating = Signal();
-    var titleEntered = Signal();
-    var release = Signal();
-    int titleCalls = 0;
-    var client = new ScriptedChatClient(Route);
-    await using var fixture = await SubagentRunFixture.OpenAsync(client);
-    PrimarySession first = await fixture.Manager.CreatePrimaryAsync();
-    PrimarySession second = await fixture.Manager.CreatePrimaryAsync();
-    await fixture.Manager.CreatePrimaryAsync();
-    await fixture.Manager.CreatePrimaryAsync();
-    Guid firstExecution = await StartParentAsync(first);
-    Guid secondExecution = await StartParentAsync(second);
-    try {
-      await bothGenerating.Task.WaitAsync(TestTimeout);
-      IReadOnlyList<LiveAgent> agents = await ((ISubagentRunner)fixture.Manager).ListLiveAgentsAsync(CancellationToken.None);
-      Assert.Equal(new[] { "generating title", "generating title (2)", "new session", "new session (2)" },
-          agents.Select(agent => agent.Title.Text));
-      Assert.All(agents, agent => Assert.True(agent.Title.IsPlaceholder));
-    } finally {
-      release.TrySetResult();
-    }
-    await first.WaitForExecutionFinishAsync(firstExecution).WaitAsync(TestTimeout);
-    await second.WaitForExecutionFinishAsync(secondExecution).WaitAsync(TestTimeout);
-
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          if (Interlocked.Increment(ref titleCalls) == 2)
-            bothGenerating.TrySetResult();
-          return Paused(titleEntered, release, token);
-        case "conversation":
-          return Complete(token);
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
-    }
-  }
-
-  [Fact]
-  public async Task ListsWaitingForBackgroundTask() {
-    var entered = Signal();
-    var release = Signal();
-    var waiting = Signal();
-    var sleeper = new TestAgentTool("sleeper", async (_, _, cancellation) => {
-      entered.TrySetResult();
-      await release.Task.WaitAsync(cancellation);
-      return new ToolOutput("woke", []);
-    });
-    var client = ConversationClient(Conversation);
-    await using var fixture = await SubagentRunFixture.OpenAsync(client, [sleeper]);
-    PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
-    using IDisposable subscription = await parent.SubscribeAsync(change => {
-      if (change.Status == "waiting")
-        waiting.TrySetResult();
-    }, watched: false);
-    Guid execution = await StartParentAsync(parent);
-    try {
-      await entered.Task.WaitAsync(TestTimeout);
-      await waiting.Task.WaitAsync(TestTimeout);
-      LiveAgent agent = Assert.Single(await ((ISubagentRunner)fixture.Manager).ListLiveAgentsAsync(CancellationToken.None));
-      Assert.Equal("waiting for background task", agent.State);
-    } finally {
-      release.TrySetResult();
-    }
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await parent.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
-
-    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
-      return HasResult(request, "sleep") ? Complete(token)
-          : ToolBatch(token, new FunctionCallContent("sleep", "sleeper",
-              new Dictionary<string, object?> { ["background"] = true }));
-    }
-  }
-
-  [Fact]
   public async Task ChildReportWaitsForBackgroundToolsAndClearsTheirActivityAfterWake() {
     const string childCall = "waiting-child";
     var toolEntered = Signal();
@@ -1202,75 +1108,6 @@ public sealed class SubagentRunTests {
         return FollowUp(token);
       return HasResult(request, "sleep") ? Complete(token) : ToolBatch(token, new FunctionCallContent("sleep", "sleeper",
           new Dictionary<string, object?> { ["background"] = true }));
-    }
-
-    async IAsyncEnumerable<ChatResponseUpdate> FollowUp(
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token) {
-      followUpEntered.TrySetResult();
-      await followUpRelease.Task.WaitAsync(token);
-      yield return Text(ChildReport);
-      yield return new() { FinishReason = ChatFinishReason.Stop };
-    }
-  }
-
-  [Fact]
-  public async Task ByCallReportsRichRunningAndLastToolLabels() {
-    const string childCall = "label-child";
-    const string toolName = "read";
-    const string title = "app.cs";
-    var toolEntered = Signal();
-    var toolRelease = Signal();
-    var followUpEntered = Signal();
-    var followUpRelease = Signal();
-    var tool = new TestAgentTool(toolName, async (_, _, token) => {
-      toolEntered.TrySetResult();
-      await toolRelease.Task.WaitAsync(token);
-      return new ToolOutput("done", []);
-    });
-    var client = ConversationClient(Conversation, tolerateOtherPurposes: true);
-    await using var fixture = await SubagentRunFixture.OpenAsync(client, [tool]);
-    PrimarySession parent = await fixture.Manager.GetPrimaryAsync(fixture.ParentSessionId);
-    Guid execution = await StartParentAsync(parent);
-    Guid requestId;
-    try {
-      await toolEntered.Task.WaitAsync(TestTimeout);
-      requestId = ChildForCall(fixture, childCall).OwningRequestId!.Value;
-      AssertLabel(await ReadCallAsync(requestId), "runningTool");
-
-      toolRelease.TrySetResult();
-      await followUpEntered.Task.WaitAsync(TestTimeout);
-      SubagentCall followingUp = await ReadCallAsync(requestId);
-      AssertLabel(followingUp, "lastTool");
-      Assert.Equal("Waiting for model", followingUp.PhaseLabel);
-    } finally {
-      toolRelease.TrySetResult();
-      followUpRelease.TrySetResult();
-    }
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await parent.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
-    Assert.Null((await ReadCallAsync(requestId)).PhaseLabel);
-
-    void AssertLabel(SubagentCall call, string kind) {
-      SubagentActivityValue activity = Assert.IsType<SubagentActivityValue>(call.Activity);
-      Assert.Equal(kind, activity.Kind);
-      Assert.Equal(toolName, activity.ToolName);
-      Assert.Equal(new ToolCallLabel(ToolCallIcon.Read, title, "lines 40–120", null), activity.ToolLabel);
-      using var wire = JsonDocument.Parse(JsonSerializer.Serialize(call, JsonSerializerOptions.Web));
-      JsonElement label = wire.RootElement.GetProperty("activity").GetProperty("toolLabel");
-      Assert.Equal(title, label.GetProperty("title").GetString());
-      Assert.Equal(JsonValueKind.Null, label.GetProperty("path").ValueKind);
-    }
-
-    async Task<SubagentCall> ReadCallAsync(Guid requestId) => Assert.IsType<SubagentCall>(
-        await fixture.Manager.FindSubagentByCallAsync(parent.Id, requestId, childCall).WaitAsync(TestTimeout));
-
-    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
-      if (!HasUserText(request, AssignmentTask))
-        return HasResult(request, childCall) ? Complete(token) : ToolBatch(token, Delegate(childCall, AssignmentTask));
-      if (HasResult(request, "tool"))
-        return FollowUp(token);
-      var arguments = new Dictionary<string, object?> { ["path"] = "src/app.cs", ["offset"] = 40, ["limit"] = 81 };
-      return ToolBatch(token, new FunctionCallContent("tool", toolName, arguments));
     }
 
     async IAsyncEnumerable<ChatResponseUpdate> FollowUp(

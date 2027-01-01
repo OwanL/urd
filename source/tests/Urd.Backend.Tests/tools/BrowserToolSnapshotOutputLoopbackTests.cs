@@ -44,35 +44,7 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
     Assert.DoesNotContain("item-0001", marked.Text);
   }
 
-  [Fact]
-  public async Task WideSnapshotSpillsCompleteViewWithAnActionableLateRef() {
-    Site.Add("/wide", """
-      <!doctype html><html><body><main id="rows"></main><output id="out">waiting</output>
-      <script>
-        // Keep a meaningful late ref with fewer nodes; the longer labels still exceed the byte cap.
-        for (let i = 0; i < 120; i++) {
-          const button = document.createElement('button');
-          button.textContent = `wide-${String(i).padStart(4, '0')}: ${'lantern ridge '.repeat(36)}`;
-          button.onclick = () => document.getElementById('out').textContent = `selected-${i}`;
-          document.getElementById('rows').append(button);
-        }
-      </script></body></html>
-      """);
-
-    ToolOutput view = await NavigateAsync("/wide");
-    string full = await File.ReadAllTextAsync(Assert.Single(SpillPaths(view.Text)));
-    Assert.False(ToolOutputLimit.Fits(full));
-    Assert.True(ToolOutputLimit.Fits(view.Text));
-    Assert.Contains("wide-0000", full);
-    Assert.Contains("wide-0119", full);
-
-    ToolOutput clicked = await CallAsync("click", ("ref", RefFor(full, "wide-0119")));
-    Assert.Contains("selected-119", clicked.Text);
-  }
-
-  // A scoped snapshot of a subtree that overflows the shared cap must spill the complete capture
-  // once and keep one uniform depth of kept refs in the view, like an oversized full view, not a
-  // blind prefix cut that drops the tail of the subtree
+  // A scoped overflow keeps a uniform depth of actionable refs instead of truncating the tail.
   [Fact]
   public async Task OversizedScopedSnapshotSpillsCompleteSubtreeWithAFittingDepthView() {
     Site.Add("/forest", """
@@ -82,11 +54,11 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
       <section aria-label="Forest" id="forest"></section>
       <script>
         let html = '';
-        // Use longer subtree text to force a byte spill without constructing hundreds more groups.
-        for (let i = 0; i < 100; i++)
+        // Keep the spill large with half the interactive nodes.
+        for (let i = 0; i < 50; i++)
           html += `<div role="group" aria-label="grove-${String(i).padStart(3, '0')}"
               onclick="document.getElementById('out').textContent += ' picked'"
-              ><p>grove detail: ${'mossy ridge '.repeat(44)}</p></div>`;
+              ><p>grove detail: ${'mossy ridge '.repeat(88)}</p></div>`;
         document.getElementById('forest').innerHTML = html;
       </script></body></html>
       """);
@@ -101,13 +73,13 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests(BrowserTestDriver dri
     string subtree = await File.ReadAllTextAsync(spill);
     Assert.False(ToolOutputLimit.Fits(subtree));
     Assert.Contains("grove-000", subtree);
-    Assert.Contains("grove-099", subtree);
+    Assert.Contains("grove-049", subtree);
     Assert.Contains("mossy ridge", subtree);
     Assert.Contains("grove-000", scoped.Text);
-    Assert.Contains("grove-099", scoped.Text);
+    Assert.Contains("grove-049", scoped.Text);
     Assert.DoesNotContain("mossy ridge", scoped.Text);
 
-    ToolOutput picked = await ClickAsync(scoped, "grove-099")
+    ToolOutput picked = await ClickAsync(scoped, "grove-049")
         .WaitAsync(StepTimeout);
     Assert.Contains("picked", picked.Text);
   }

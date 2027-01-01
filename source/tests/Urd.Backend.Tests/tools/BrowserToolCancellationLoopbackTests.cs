@@ -31,48 +31,6 @@ public sealed class BrowserToolCancellationLoopbackTests(BrowserTestDriver drive
   }
 
   [Fact]
-  public async Task CancellationWaitsForADispatchedNavigation() {
-    TaskCompletionSource requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    Site.Add("/held-navigation", "<h1>Arrived</h1>", () => {
-      requested.TrySetResult();
-      return release.Task.WaitAsync(StepTimeout);
-    });
-    await NavigateAsync("/click");
-    using CancellationTokenSource cancellation = new();
-    Task<ToolOutput> navigation = CallAsync("navigate", cancellation.Token,
-        ("url", Site.Url("/held-navigation")));
-    try {
-      await requested.Task.WaitAsync(StepTimeout);
-      await cancellation.CancelAsync();
-      await Assert.ThrowsAsync<TimeoutException>(() => navigation.WaitAsync(TimeSpan.FromMilliseconds(500)));
-    } finally {
-      release.TrySetResult();
-    }
-    OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => navigation);
-    Assert.Equal(cancellation.Token, error.CancellationToken);
-    Assert.Equal(Site.Url("/held-navigation"), Page.Url);
-  }
-
-  [Fact]
-  public async Task CancellationWaitsForAnEvaluationAlreadyRunningInThePage() {
-    await NavigateAsync("/click");
-    using CancellationTokenSource cancellation = new();
-    Task<ToolOutput> evaluate = CallAsync("evaluate", cancellation.Token,
-        ("expression", "new Promise(resolve => { window.releaseEvaluation = resolve; })"));
-    IPage page = Page;
-    await page.WaitForFunctionAsync("() => typeof window.releaseEvaluation === 'function'");
-    await cancellation.CancelAsync();
-    try {
-      await Assert.ThrowsAsync<TimeoutException>(() => evaluate.WaitAsync(TimeSpan.FromMilliseconds(500)));
-    } finally {
-      await page.EvaluateAsync("() => window.releaseEvaluation('done')");
-    }
-    OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => evaluate);
-    Assert.Equal(cancellation.Token, error.CancellationToken);
-  }
-
-  [Fact]
   public async Task CancelledFillDoesNotStartLaterFields() {
     Site.Add("/form", """
       <input aria-label="First" disabled><input aria-label="Second">

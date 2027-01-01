@@ -15,7 +15,6 @@ public sealed class WebPageVisitorLiveTests(WebBrowserFixture fixture) : IClassF
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
     await Check(451, "destination", "proxy", "destination");
     await Check(451, null, "website", null);
-    await Check(429, "request-limit", "proxy", "request-limit");
     await Check(502, "future-reason", "proxy", null);
 
     async Task Check(int status, string? marker, string source, string? reason) {

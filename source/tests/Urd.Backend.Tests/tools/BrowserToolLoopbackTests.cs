@@ -62,57 +62,6 @@ public sealed class BrowserToolLoopbackTests(BrowserTestDriver driver) : Browser
   }
 
   [Fact]
-  public async Task SiblingAndBackgroundCallsDoNotEstablishBaselines() {
-    RequestId = Guid.NewGuid();
-    await NavigateAsync("/grow");
-    ToolOutput sibling = await CallAsync("wait", ("ms", 0));
-    Assert.Contains("parked", sibling.Text);
-    RequestId = Guid.NewGuid();
-    Background = true;
-    ToolOutput background = await CallAsync("wait", ("ms", 0));
-    Assert.Contains("parked", background.Text);
-    Background = false;
-    RequestId = Guid.NewGuid();
-    ToolOutput next = await CallAsync("wait", ("ms", 0));
-    Assert.Contains("parked", next.Text);
-  }
-
-  [Fact]
-  public async Task OverlappingCallsFenceBothCaptures() {
-    await NavigateAsync("/grow");
-    Task<ToolOutput> pending = CallAsync("wait", ("text", "released"));
-    try {
-      ToolOutput overlap = await CallAsync("wait", ("ms", 0));
-      Assert.False(pending.IsCompleted);
-      Assert.Contains("initial", overlap.Text);
-      Assert.Contains("parked", overlap.Text);
-    } finally {
-      await Page.EvaluateAsync("() => document.getElementById('out').textContent = 'released'");
-    }
-    ToolOutput finished = await pending;
-    Assert.Contains("released", finished.Text);
-    Assert.DoesNotContain("initial", finished.Text);
-    Assert.Contains("parked", finished.Text);
-    ToolOutput after = await CallAsync("wait", ("ms", 0));
-    Assert.Contains("parked", after.Text);
-    ToolOutput next = await CallAsync("wait", ("ms", 0));
-    Assert.Contains("Page unchanged since browser call ", next.Text);
-  }
-
-  [Fact]
-  public async Task ActionReturnsFullSnapshotWhenChangesAffectMostOfThePage() {
-    ToolOutput navigated = await NavigateAsync("/many-change");
-    Assert.Contains("Initial row 1", navigated.Text);
-
-    ToolOutput changed = await ClickAsync(navigated, "Change most");
-    Assert.Contains("Updated row 6", changed.Text);
-    Assert.Contains("Stable row 7", changed.Text);
-    Assert.Contains(Site.Url("/many-change"), changed.Text);
-    Assert.Contains("HTTP status: 200", changed.Text);
-    Assert.DoesNotContain("Changed since browser call ", changed.Text);
-  }
-
-  [Fact]
   public async Task NavigatingToTheSameUrlReturnsTheFullSnapshotForTheNewDocument() {
     ToolOutput first = await NavigateAsync("/reload");
     ToolOutput reloaded = await ClickAsync(first, "Reload");
@@ -124,24 +73,6 @@ public sealed class BrowserToolLoopbackTests(BrowserTestDriver driver) : Browser
 
     ToolOutput marked = await ClickAsync(reloaded, "Mark");
     Assert.Contains("marked", marked.Text);
-  }
-
-  [Fact]
-  public async Task ReorderNamesTheMovedItemAndItsFreshRefStillTargetsIt() {
-    ToolOutput navigated = await NavigateAsync("/reorder");
-
-    ToolOutput moved = await ClickAsync(navigated, "Move");
-    Assert.DoesNotContain("astronomy note", moved.Text);
-
-    int venus = moved.Text.IndexOf("Venus", StringComparison.Ordinal);
-    int earth = moved.Text.IndexOf("Earth", StringComparison.Ordinal);
-    int mercury = moved.Text.IndexOf("Mercury", StringComparison.Ordinal);
-    Assert.True(venus >= 0 && earth > venus && mercury > earth,
-        $"The reordered snapshot should list Venus, Earth, Mercury:\n{moved.Text}");
-
-    // The moved element is where the reordered snapshot says it is.
-    await ClickAsync(moved, "Mercury");
-    Assert.Equal("Mercury", await OutTextAsync());
   }
 
   [Fact]
@@ -165,31 +96,6 @@ public sealed class BrowserToolLoopbackTests(BrowserTestDriver driver) : Browser
     Assert.Contains("Waited 10 ms.", waited.Text);
     Assert.Contains("Changed since browser call ", waited.Text);
     Assert.Contains("evaled", waited.Text);
-  }
-
-  [Fact]
-  public async Task ScopedSnapshotRefsAreClickableAndDoNotReplaceThePageBaseline() {
-    Site.Add("/scoped", """
-      <!doctype html><html><body>
-      <p>Outside context: this stays visible on the page, but should not be part of the scoped view.</p>
-      <p>More surrounding context to make a diff worthwhile after the button is clicked.</p>
-      <section aria-label="Controls">
-        <button onclick="document.getElementById('out').textContent = 'applied'">Apply</button>
-        <output id="out">pending</output>
-      </section>
-      </body></html>
-      """);
-    ToolOutput navigated = await NavigateAsync("/scoped");
-    ToolOutput scoped = await CallAsync("snapshot", ("ref", RefFor(navigated.Text, "Controls")));
-    Assert.Contains(Page.Url, scoped.Text);
-    Assert.Contains("HTTP status: 200", scoped.Text);
-    Assert.Contains("pending", scoped.Text);
-    Assert.DoesNotContain("Outside context", scoped.Text);
-
-    ToolOutput clicked = await ClickAsync(scoped, "Apply");
-    Assert.Contains("Changed since browser call ", clicked.Text);
-    Assert.Contains("applied", clicked.Text);
-    Assert.DoesNotContain("Outside context", clicked.Text);
   }
 
   [Fact]

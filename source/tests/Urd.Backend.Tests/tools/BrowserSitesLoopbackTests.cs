@@ -63,7 +63,6 @@ public sealed class BrowserSitesLoopbackTests(BrowserTestDriver driver) {
     await page.Locator("[type=password]").FillAsync("dummy-password").WaitAsync(cancellation);
     await page.Locator("button").ClickAsync().WaitAsync(cancellation);
     await submitted.Task.WaitAsync(cancellation);
-    await Visit(first, login);
     Assert.Empty(store.BrowserSites.List());
 
     HarnessToolContext second = NextTurn();

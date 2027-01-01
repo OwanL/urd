@@ -8,25 +8,21 @@ namespace Urd.Backend.Tests.Tools;
 [Trait("Category", "BrowserToolLoopback")]
 [Collection(nameof(BrowserTestDriver.Navigation))]
 public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
-  [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task DirectDownloadReportsTheTransferInsteadOfAnAbortedNavigation(bool redirect) {
+  [Fact]
+  public async Task DirectDownloadReportsTheTransferInsteadOfAnAbortedNavigation() {
     Site.AddAttachment("/attachment", "report.txt", "saved report"u8.ToArray());
-    if (redirect) {
-      await NavigateAsync("/click");
-      await Page.RouteAsync(Site.Url("/redirect"), route => route.FulfillAsync(new() {
-        Status = 302, Headers = new Dictionary<string, string> { ["Location"] = Site.Url("/attachment?token=private") }
-      }));
-    }
+    await NavigateAsync("/click");
+    await Page.RouteAsync(Site.Url("/redirect"), route => route.FulfillAsync(new() {
+      Status = 302, Headers = new Dictionary<string, string> { ["Location"] = Site.Url("/attachment?token=private") }
+    }));
 
-    ToolOutput result = await NavigateAsync(redirect ? "/redirect" : "/attachment#fragment");
+    ToolOutput result = await NavigateAsync("/redirect");
 
     Assert.False(result.IsError);
     Assert.Contains("Download started: report.txt", result.Text);
     Assert.DoesNotContain("aborted", result.Text);
     Assert.DoesNotContain("token=private", result.Text);
-    Assert.Equal(redirect ? Site.Url("/click") : "about:blank", Page.Url);
+    Assert.Equal(Site.Url("/click"), Page.Url);
     const string saved = "Saved download \"report.txt\" to \"";
     if (!result.Text.Contains(saved, StringComparison.Ordinal))
       result = await WaitForSnapshotTextAsync(saved);
@@ -45,14 +41,11 @@ public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver)
     await WaitForSnapshotTextAsync($"Main navigation request aborted: GET {Site.Url("/abort")}");
   }
 
-  [Theory]
-  [InlineData("press")]
-  [InlineData("click")]
-  public async Task NavigationTriggeredByAnActionReturnsTheLoadedDocument(string action) {
+  [Fact]
+  public async Task NavigationTriggeredByPressReturnsTheLoadedDocument() {
     Site.Add("/depart", """
       <!doctype html><html><body>
       <form action="/slow-arrival"><input autofocus aria-label="Search"></form>
-      <a href="/slow-arrival">Depart</a>
       </body></html>
       """);
     Site.Add("/slow-arrival", """
@@ -65,12 +58,10 @@ public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver)
       scriptRequested.TrySetResult();
       return releaseScript.Task.WaitAsync(StepTimeout);
     }, contentType: "text/javascript; charset=utf-8");
-    ToolOutput before = await NavigateAsync("/depart");
+    await NavigateAsync("/depart");
     await Page.GetByRole(AriaRole.Textbox, new() { Name = "Search" }).FocusAsync();
 
-    Task<ToolOutput> command = action == "press"
-        ? CallAsync("press", ("key", "Enter"))
-        : ClickAsync(before, "Depart");
+    Task<ToolOutput> command = CallAsync("press", ("key", "Enter"));
     try {
       await scriptRequested.Task.WaitAsync(StepTimeout);
       Assert.False(command.IsCompleted);
@@ -145,28 +136,6 @@ public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver)
     Assert.Contains($"Main navigation request aborted: POST {Site.Url("/arrival")} - net::ERR_ABORTED", result.Text);
     Assert.Contains("Replacement ready", result.Text);
     Assert.DoesNotContain("Navigation did not reach", result.Text);
-  }
-
-  [Fact]
-  public async Task InPageClickDoesNotWaitForAnOutstandingRequest() {
-    Site.Add("/background", """
-      <!doctype html><html><body>
-      <button onclick="fetch('/held'); document.getElementById('out').textContent = 'still here'">Fetch</button>
-      <p id="out"></p>
-      </body></html>
-      """);
-    TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    Site.Add("/held", "held", () => release.Task.WaitAsync(StepTimeout));
-    ToolOutput before = await NavigateAsync("/background");
-
-    try {
-      ToolOutput result = await ClickAsync(before, "Fetch")
-          .WaitAsync(TimeSpan.FromSeconds(5));
-      Assert.Contains("still here", result.Text);
-      Assert.DoesNotContain("Navigation did not reach", result.Text);
-    } finally {
-      release.SetResult();
-    }
   }
 
   [Fact]

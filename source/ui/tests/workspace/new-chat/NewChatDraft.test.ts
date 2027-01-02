@@ -530,6 +530,23 @@ void test("a saved refusal unlocks the draft and the corrected Send reuses the p
   assert.deepEqual(env.accepted[0]?.submission.llmSelection, changedModel);
 });
 
+void test("a resolved directory on a prepared chat cannot strand the draft or silently redirect Send", async () => {
+  const saved = savedSend("preparing", []);
+  const env = fixture(saved);
+  env.client.getSnapshot = async (sessionId) =>
+    snapshot({ sessionId, historyRevision: 0, workingDirectory: "/physical" });
+  env.client.setWorkingDirectory = async () => "/moved";
+  const draft = env.draft();
+  await draft.retry();
+  assert.equal(env.submitted.length, 0);
+  assert.equal(draft.editable, true);
+  assert.equal(draft.view.state.text, "hello");
+  assert.match(draft.view.status.message!, /\/moved/);
+  draft.selectDirectory("/moved");
+  await draft.send(model, { ...settings, workingDirectory: "/moved" });
+  assert.equal(env.accepted[0]?.sessionId, "chat");
+});
+
 void test("interrupting a held upload preserves the draft and never submits the abandoned Send", async () => {
   const env = fixture();
   const draft = env.draft();

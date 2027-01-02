@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Urd.Core.Execution;
 using Urd.Core.Compaction;
 using Urd.Core.Sessions;
+using Urd.Core.Preferences;
 using static Urd.Server.HttpRouteHelpers;
 
 namespace Urd.Server;
@@ -18,6 +19,7 @@ internal static class SessionRoutes {
         (_, failure) => failure switch {
           UserMessageConflictException or HistoryRevisionConflictException => Results.Conflict(),
           InvalidSubmissionException => Results.BadRequest(),
+          LinkedDirectoryException => Results.BadRequest(new { error = failure.Message }),
           _ => null
         });
     routes.MapGet("", (Delegate)((HttpContext http) => ListAsync(http, sessions)));

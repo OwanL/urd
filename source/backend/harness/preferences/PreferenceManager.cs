@@ -41,12 +41,12 @@ public sealed class PreferenceManager {
   }
 
   public void SetWorkingDirectory(string? path, ExpectedPreference<string?>? expected = null) {
-    string? normalized = path is null ? null : NormalizeWorkingDirectory(path);
+    var selection = path is null ? null : WorkingDirectorySelection.Open(path);
     store.Preferences.Update(preferences => {
       expected?.Check(preferences.SavedWorkingDirectory);
-      return preferences with { SavedWorkingDirectory = normalized };
+      return preferences with { SavedWorkingDirectory = selection?.CheckRules(preferences) };
     });
-    if (normalized is not null)
+    if (selection is not null)
       store.WarmInstructionResources();
   }
 

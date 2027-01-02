@@ -106,7 +106,7 @@ public sealed record SourceIgnoreRules {
 
   private static string FullPath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
-  private static bool IsAtOrBelow(string path, string root) => path.StartsWith(root, pathComparison) &&
+  internal static bool IsAtOrBelow(string path, string root) => path.StartsWith(root, pathComparison) &&
       (path.Length == root.Length || Path.EndsInDirectorySeparator(root) ||
        path[root.Length] == Path.DirectorySeparatorChar);
 

@@ -12,10 +12,7 @@ public sealed class InstructionResourceCatalogTests : IDisposable {
   private string Database => Path.Combine(temporary, "catalog.sqlite");
 
   public InstructionResourceCatalogTests() {
-    string baseDirectory = Path.GetTempPath();
-    if (OperatingSystem.IsMacOS() && baseDirectory.StartsWith("/var/", StringComparison.Ordinal))
-      baseDirectory = "/private" + baseDirectory;
-    temporary = Path.Combine(baseDirectory, $"urd-catalog-{Guid.NewGuid():N}");
+    temporary = Path.Combine(TestDirectories.Temp, $"urd-catalog-{Guid.NewGuid():N}");
     Directory.CreateDirectory(Project);
   }
 

@@ -124,11 +124,11 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   internal async Task<PrimarySession> CreatePrimaryAsync(string? directory) {
     if (directory is not null && !toolCatalog.ProvidesWorkingDirectory)
       throw new ArgumentException("Working directories are unavailable.", nameof(directory));
-    string? requested = directory is null ? null : PreferenceManager.NormalizeWorkingDirectory(directory);
+    var requested = directory is null ? null : WorkingDirectorySelection.Open(directory);
     PrimarySession session = await registry.RunOpenAsync(() => {
       // Session defaults are captured once; later preference changes apply to new sessions.
       UserPreferences defaults = preferences.Read(fallbackWorkingDirectory);
-      string? workingDirectory = toolCatalog.ProvidesWorkingDirectory ? requested ?? defaults.WorkingDirectory : null;
+      string? workingDirectory = toolCatalog.ProvidesWorkingDirectory ? requested?.CheckRules(defaults) ?? defaults.WorkingDirectory : null;
       SessionRecord record = store.Sessions.CreatePrimary(Guid.NewGuid(), workingDirectory, defaults.SubagentProviderConnectionIds);
       return registry.TrackPrimary(CreateSession(record));
     });

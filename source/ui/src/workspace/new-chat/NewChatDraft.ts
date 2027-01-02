@@ -410,8 +410,9 @@ export class NewChatDraft {
         preparation.confirmed ||
         preparation.original.workingDirectory !== attempt.settings.workingDirectory ||
         !sameProviders(preparation.original.connectionIds, attempt.settings.connectionIds)
-      )
-        await this.applySettings(sessionId, attempt.settings, run);
+      ) {
+        if (!(await this.applySettings(sessionId, attempt.settings, run))) return;
+      }
       if (this.running !== run) return;
       for (const { id, blob } of images) {
         await this.access.images.upload(sessionId, id, blob!, readDeadline(run, 30_000));
@@ -438,13 +439,13 @@ export class NewChatDraft {
     sessionId: string,
     settings: SessionPreparation,
     run: FirstSendRun,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const signal = readDeadline(run, 10_000);
     const [snapshot, providers] = await Promise.all([
       this.client.getSnapshot(sessionId, signal),
       this.client.getSubagentProviders(sessionId, signal),
     ]);
-    if (this.running !== run) return;
+    if (this.running !== run) return false;
     if (
       snapshot.sessionId !== sessionId ||
       snapshot.historyRevision !== 0 ||
@@ -457,20 +458,26 @@ export class NewChatDraft {
       const saving = this.client.setWorkingDirectory(sessionId, workingDirectory);
       run.settingsWrite = saving;
       const saved = await saving;
-      if (this.running !== run) return;
+      if (this.running !== run) return false;
       delete run.settingsWrite;
-      if (saved !== workingDirectory)
-        throw new Error("The expected working directory was not confirmed.");
+      if (saved !== workingDirectory) {
+        this.reject(
+          `Working directory resolved to ${saved}. Select the physical directory before sending.`,
+          true,
+        );
+        return false;
+      }
     }
     if (changeProviders) {
       const saving = this.client.setSubagentProviders(sessionId, connectionIds);
       run.settingsWrite = saving;
       const saved = await saving;
-      if (this.running !== run) return;
+      if (this.running !== run) return false;
       delete run.settingsWrite;
       if (!sameProviders(saved.connectionIds, connectionIds))
         throw new Error("The expected subagent providers were not confirmed.");
     }
+    return true;
   }
 
   private async submit(

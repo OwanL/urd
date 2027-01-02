@@ -463,6 +463,19 @@ function ChatTabBar({
           tabFocusRequest.current = null;
           onOpen(id, usesTouchInput(event) ? "tab" : "composer");
         }}
+        onKeyDown={(event) => {
+          if (
+            event.key !== "F10" ||
+            !event.shiftKey ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            dragging
+          )
+            return;
+          event.preventDefault();
+          openTabMenu(id, event.currentTarget);
+        }}
         onContextMenu={(event) => {
           if (dragging) return;
           event.preventDefault();

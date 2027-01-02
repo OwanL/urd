@@ -54,6 +54,21 @@ void test("a real mouse drag selects to the edge but does not click when release
   assert.deepEqual(sent.at(-1), { type: "pointer", phase: "cancel" });
 });
 
+void test("select-all resolves the modifier on the browser host and preserves other chords", async () => {
+  for (const shortcut of ["Control+a", "Meta+a"]) {
+    await page.getByRole("application").focus();
+    await page.keyboard.press(shortcut);
+    assert.deepEqual(await commands(), [{ type: "key", key: "ControlOrMeta+a" }], shortcut);
+  }
+
+  await page.getByRole("application").focus();
+  await page.keyboard.press("Meta+Shift+a");
+  assert.deepEqual(await commands(), [{ type: "key", key: "Meta+Shift+a" }]);
+  await page.getByRole("application").focus();
+  await page.keyboard.press("Control+Alt+a");
+  assert.deepEqual(await commands(), [{ type: "key", key: "Control+Alt+a" }]);
+});
+
 void test("input bridge is read-only while disconnected and discards input", async () => {
   await commands();
   const input = page.getByLabel("Input for Example");
@@ -160,7 +175,7 @@ void test("a stale reply cannot overwrite the clipboard after input, focus chang
     previous.copy({ type: "copy", requestId, text: "previous tab selection" });
   }, switched);
   await page.getByRole("application").focus();
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   assert.deepEqual(await commands(), [{ type: "text", text: "current selection" }]);
   assert.equal(await page.getByLabel("Text to copy").count(), 0);
 });

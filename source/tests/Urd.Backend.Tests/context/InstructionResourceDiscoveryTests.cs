@@ -1,4 +1,5 @@
 using System.Text;
+using Urd.Backend.Tests.Support;
 using Urd.Core.Context;
 using Urd.Core.Preferences;
 using Xunit;
@@ -6,7 +7,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Context;
 
 public sealed class InstructionResourceDiscoveryTests : IDisposable {
-  private readonly string root = Path.Combine(Path.GetTempPath(), $"urd-resources-{Guid.NewGuid():N}");
+  private readonly string root = Path.Combine(TestDirectories.Temp, $"urd-resources-{Guid.NewGuid():N}");
   private readonly List<string> linkedDirectories = [];
   private string Project => Path.Combine(root, "project");
   private string Packaged => Path.Combine(root, "packaged");
@@ -335,17 +336,7 @@ public sealed class InstructionResourceDiscoveryTests : IDisposable {
           .Where(FdResourceScanner.IsResourcePath).ToArray()), (_, _, _) => null);
 
   private void CreateDirectoryLink(string link, string target) {
-    try {
-      Directory.CreateSymbolicLink(link, target);
-    } catch (Exception exception) when (OperatingSystem.IsWindows() && exception is IOException or UnauthorizedAccessException) {
-      using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe") {
-        UseShellExecute = false,
-        CreateNoWindow = true,
-        ArgumentList = { "/c", "mklink", "/J", link, target },
-      })!;
-      process.WaitForExit();
-      Assert.Equal(0, process.ExitCode);
-    }
+    TestDirectories.CreateLink(link, target);
     linkedDirectories.Add(link);
   }
 

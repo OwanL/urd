@@ -8,7 +8,7 @@ internal sealed class TemporaryDatabase : IDisposable {
   private readonly string directory;
 
   internal TemporaryDatabase(string directoryPrefix = "urd-identity-tests") {
-    directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"{directoryPrefix}-{Guid.NewGuid():N}");
+    directory = System.IO.Path.Combine(TestDirectories.Temp, $"{directoryPrefix}-{Guid.NewGuid():N}");
     Directory.CreateDirectory(directory);
     Path = System.IO.Path.Combine(directory, "urd.sqlite");
   }

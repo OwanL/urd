@@ -11,11 +11,12 @@ public sealed partial class SessionManager {
     string? requestedDirectory = workingDirectory is null ? null : PreferenceManager.NormalizeWorkingDirectoryPath(workingDirectory);
     Guid[]? providers = PreferenceManager.NormalizeSubagentProviders(connectionIds);
     return registry.RunOpenAsync(() => store.Sessions.PreparePrimary(sessionId, requestedDirectory, providers, () => {
-      string? path = requestedDirectory;
-      if (path is null && toolCatalog.ProvidesWorkingDirectory)
-        path = preferences.Read(fallbackWorkingDirectory).WorkingDirectory;
-      string? verifiedDirectory = path is null ? null : PreferenceManager.NormalizeWorkingDirectory(path);
-      return toolCatalog.ProvidesWorkingDirectory ? verifiedDirectory : null;
+      if (requestedDirectory is not null) {
+        var selection = WorkingDirectorySelection.Open(requestedDirectory);
+        return toolCatalog.ProvidesWorkingDirectory ? store.Preferences.WithCurrent(selection.CheckRules) : null;
+      }
+      string? path = toolCatalog.ProvidesWorkingDirectory ? preferences.Read(fallbackWorkingDirectory).WorkingDirectory : null;
+      return path is null ? null : PreferenceManager.NormalizeWorkingDirectory(path);
     }));
   }
 

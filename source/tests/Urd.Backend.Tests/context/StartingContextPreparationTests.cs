@@ -16,7 +16,7 @@ namespace Urd.Backend.Tests.Context;
 public sealed class StartingContextPreparationTests {
   [Fact]
   public async Task PreparationKeepsNestedScopedDocumentsAndUnionsRuntimeProtectedTools() {
-    string root = Path.Combine(Path.GetTempPath(), $"urd-context-{Guid.NewGuid():N}");
+    string root = Path.Combine(TestDirectories.Temp, $"urd-context-{Guid.NewGuid():N}");
     string project = Path.Combine(root, "project");
     string packaged = Path.Combine(root, "packaged");
     Directory.CreateDirectory(project);
@@ -87,7 +87,7 @@ public sealed class StartingContextPreparationTests {
   public async Task DuplicateSkillsArePrunedByPathAndProtectedPackagedSkillsSurviveOverride(
       bool protectProject, bool protectPackaged, bool keepProject, bool keepPackaged,
       bool expectProject, bool expectPackaged) {
-    string root = Path.Combine(Path.GetTempPath(), $"urd-context-{Guid.NewGuid():N}");
+    string root = Path.Combine(TestDirectories.Temp, $"urd-context-{Guid.NewGuid():N}");
     string project = Path.Combine(root, "project");
     string packaged = Path.Combine(root, "packaged");
     Directory.CreateDirectory(project);
@@ -142,7 +142,7 @@ public sealed class StartingContextPreparationTests {
 
   [Fact]
   public async Task IgnoredSourcesNeverReachTheSelectorOrStartingContextEvenWhenProtected() {
-    string root = Path.Combine(Path.GetTempPath(), $"urd-context-{Guid.NewGuid():N}");
+    string root = Path.Combine(TestDirectories.Temp, $"urd-context-{Guid.NewGuid():N}");
     string project = Path.Combine(root, "project");
     string packaged = Path.Combine(root, "packaged");
     try {
@@ -183,7 +183,7 @@ public sealed class StartingContextPreparationTests {
   [InlineData(false)]
   [InlineData(true)]
   public async Task MissingProtectedResourcesSurviveAnIncompleteCatalogWithoutWaiting(bool stale) {
-    string root = Path.Combine(Path.GetTempPath(), $"urd-context-{Guid.NewGuid():N}");
+    string root = Path.Combine(TestDirectories.Temp, $"urd-context-{Guid.NewGuid():N}");
     string project = Path.Combine(root, "project");
     string packaged = Path.Combine(root, "packaged");
     Directory.CreateDirectory(project);
@@ -266,7 +266,7 @@ public sealed class StartingContextPreparationTests {
   [InlineData(true, false)]
   [InlineData(true, true)]
   public async Task InheritedSelectionKeepsToolsAndInstructionsSeparateFromSkillPolicy(bool includeAll, bool recovering) {
-    string root = Path.Combine(Path.GetTempPath(), $"urd-context-{Guid.NewGuid():N}");
+    string root = Path.Combine(TestDirectories.Temp, $"urd-context-{Guid.NewGuid():N}");
     string project = Path.Combine(root, "project");
     string packaged = Path.Combine(root, "packaged");
     try {

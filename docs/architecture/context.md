@@ -48,6 +48,12 @@ authored guidance separate from user/project resources.
   paths relative to the skill directory unless the skill specifies another base. A selected project
   skill can shadow an unprotected packaged skill of the same name; protection uses stable paths,
   not display names.
+- **Linked directories:** normalize an explicit working directory lexically (including `..`), then
+  resolve links in that path once so tools and discovery use the same directory. Reject a selection
+  that would leave behind an ignore, include or protection rule on the requested path. Rules remain
+  path-based: use the resolved spelling for later rules, not another alias of the same directory.
+  Existing defaults and chats are not rewritten. Preparation retries compare the original request,
+  not the current link target. Discovery still rejects links in the project and revalidates opened files.
 - **Index:** a shared path-only SQLite catalog beside the session DB
   (`<DataRoot>/urd.sqlite.instructions.sqlite`) survives restart. Serve last-known paths while
   single-flight reconciliation works in the background; watch active roots incrementally. If

@@ -1,3 +1,4 @@
+using Urd.Backend.Tests.Support;
 using Urd.Core.Context;
 using Xunit;
 
@@ -19,7 +20,7 @@ public sealed class FdResourceScannerTests {
 
   [Fact]
   public async Task FindsHiddenResourcesButHonorsGitignoreWithoutAGitRepository() {
-    var root = Path.Combine(Path.GetTempPath(), $"urd-fd-{Guid.NewGuid():N}");
+    var root = Path.Combine(TestDirectories.Temp, $"urd-fd-{Guid.NewGuid():N}");
     try {
       Directory.CreateDirectory(Path.Combine(root, ".hidden"));
       Directory.CreateDirectory(Path.Combine(root, "output"));
@@ -44,7 +45,7 @@ public sealed class FdResourceScannerTests {
 
   [Fact]
   public async Task ExcludesOnlyMountPathsRelativeToTheScanRoot() {
-    var root = Path.Combine(Path.GetTempPath(), $"urd-fd-excludes-{Guid.NewGuid():N}");
+    var root = Path.Combine(TestDirectories.Temp, $"urd-fd-excludes-{Guid.NewGuid():N}");
     try {
       string[] directories = [
         Path.Combine(root, "proc"),
@@ -73,7 +74,7 @@ public sealed class FdResourceScannerTests {
 
   [Fact]
   public async Task PrunesJunkDirectoriesBelowTheRootButNotTheRootItself() {
-    var root = Path.Combine(Path.GetTempPath(), $"urd-fd-junk-{Guid.NewGuid():N}");
+    var root = Path.Combine(TestDirectories.Temp, $"urd-fd-junk-{Guid.NewGuid():N}");
     try {
       string inside = Path.Combine(root, "bin", "workspace");
       foreach (string directory in new[] {
@@ -100,12 +101,17 @@ public sealed class FdResourceScannerTests {
 
   [Fact]
   public void PrunesTheTempDirectoryOnlyBelowTheScanRoot() {
-    string temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+    string original = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+    CheckTempExclusion(original);
+    CheckTempExclusion(Path.TrimEndingDirectorySeparator(TestDirectories.Temp));
+  }
+
+  private static void CheckTempExclusion(string temp) {
     string parent = Path.GetDirectoryName(temp)!;
     var junk = new[] { "$recycle.bin", "node_modules", "bin", "obj" };
 
     var above = FdResourceScanner.ExclusionGlobs(parent);
-    Assert.Equal(5, above.Count);
+    Assert.InRange(above.Count, 5, 6); // Both spellings can be siblings.
     Assert.All(junk, name => Assert.Contains(name, above));
     Assert.Contains(Path.GetFileName(temp), above);
     Assert.True(FdResourceScanner.IsExcluded(Path.Combine(temp, "urd", "SKILL.md"), parent));

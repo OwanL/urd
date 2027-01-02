@@ -322,13 +322,14 @@ public abstract partial class SessionBase {
   }
 
   public async Task<string?> TryChangeWorkingDirectoryAsync(string path) {
-    string normalized = PreferenceManager.NormalizeWorkingDirectory(path);
+    var selection = WorkingDirectorySelection.Open(path);
     using (await sessionLock.AcquireAsync()) {
       ThrowIfClosed();
       SessionSnapshot snapshot = ReadCurrentSnapshot();
       if (!CanChangeWorkingDirectory(snapshot))
         return null;
 
+      string normalized = store.Preferences.WithCurrent(selection.CheckRules);
       WriteToStore(() => store.Sessions.SetWorkingDirectory(Id, normalized));
       WorkingDirectory = normalized;
       PublishChange();

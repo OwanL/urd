@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Urd.Core.Preferences;
+using Urd.Core.Tools;
 
 namespace Urd.Core.Context;
 
@@ -18,9 +19,20 @@ internal sealed class FdResourceScanner {
   // watcher pending-event limits: the recycle bin, package stores, build outputs and disposable
   // OS temp artifacts. A scan root at or inside one of these directories is still scanned.
   private static readonly string[] junkDirectories = ["$recycle.bin", "node_modules", "bin", "obj"];
-  private static readonly string tempDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
   private static readonly StringComparison nameComparison = OperatingSystem.IsWindows()
       ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+  private static readonly string[] tempDirectories = TempDirectories();
+
+  // TMPDIR can use a linked ancestor (notably /var on macOS). Keep the original exclusion too.
+  private static string[] TempDirectories() {
+    string temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+    try {
+      string resolved = ToolPaths.Resolve(temp, temp);
+      return temp.Equals(resolved, nameComparison) ? [temp] : [temp, resolved];
+    } catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or NotSupportedException) {
+      return [temp];
+    }
+  }
 
   internal static bool IsInstructionPath(string path) => instructionNames.Contains(Path.GetFileName(path));
   internal static bool IsSkillPath(string path) => Path.GetFileName(path).Equals("SKILL.md", StringComparison.OrdinalIgnoreCase);
@@ -30,23 +42,23 @@ internal sealed class FdResourceScanner {
   // a separator is anchored to the scan root, so a nested copy of the same path stays visible.
   internal static IReadOnlyList<string> ExclusionGlobs(string scanRoot) {
     string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scanRoot));
-    var globs = new List<string>(junkDirectories.Length + 1);
+    var globs = new List<string>(junkDirectories.Length + tempDirectories.Length);
     globs.AddRange(junkDirectories);
-    if (IsBelow(tempDirectory, root))
-      globs.Add(EscapeGlob(tempDirectory[root.Length..].TrimStart(Path.DirectorySeparatorChar).Replace('\\', '/')));
+    foreach (string temp in tempDirectories.Where(path => IsBelow(path, root)))
+      globs.Add(EscapeGlob(temp[root.Length..].TrimStart(Path.DirectorySeparatorChar).Replace('\\', '/')));
     return globs;
   }
 
   // True when a scan-root event lies below a directory pruned by ExclusionGlobs.
   internal static bool IsExcluded(string path, string scanRoot) {
     string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scanRoot));
-    string? tempAncestor = IsBelow(tempDirectory, root) ? tempDirectory : null;
+    foreach (string temp in tempDirectories) {
+      if (IsBelow(temp, root) && (path.Equals(temp, nameComparison) || IsBelow(path, temp)))
+        return true;
+    }
     for (string? ancestor = path; ancestor is not null && !string.Equals(ancestor, root, nameComparison);
         ancestor = Path.GetDirectoryName(ancestor)) {
       if (junkDirectories.Contains(Path.GetFileName(ancestor), StringComparer.OrdinalIgnoreCase))
-        return true;
-      if (tempAncestor is not null &&
-          (string.Equals(ancestor, tempAncestor, nameComparison) || IsBelow(ancestor, tempAncestor)))
         return true;
     }
     return false;

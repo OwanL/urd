@@ -199,7 +199,7 @@ printf '%s' "$URD_PORTABLE_START" > "$STUB_LOG.intent"
   });
 }
 
-test('Host.ps1 starts the selected server with exact supervisor settings', { skip: process.platform !== 'win32' }, t => {
+test('Host.ps1 boots first-run and state-selected custom builds without system Node', { skip: process.platform !== 'win32' }, t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'urd host '));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const builds = path.join(root, 'builds with spaces');
@@ -210,18 +210,33 @@ test('Host.ps1 starts the selected server with exact supervisor settings', { ski
   const runtime = path.join(app, '.playwright', 'node', 'win32_x64');
   fs.mkdirSync(runtime, { recursive: true });
   fs.copyFileSync(process.execPath, path.join(runtime, 'node.exe'));
-  const powershell = (...args) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args],
-    { cwd: app, encoding: 'utf8', timeout: 30000 });
-  const stub = powershell('-Command', `Add-Type -OutputAssembly (Join-Path $PWD 'Urd.Server.exe') -OutputType ConsoleApplication -TypeDefinition '
+  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const run = (cwd, env, ...args) => spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args],
+    { cwd, env, encoding: 'utf8', timeout: 30000 });
+  const stub = run(app, process.env, '-Command', `Add-Type -OutputAssembly (Join-Path $PWD 'Urd.Server.exe') -OutputType ConsoleApplication -TypeDefinition '
     public static class Stub {
       public static void Main(string[] args) {
         System.IO.File.WriteAllLines("args.txt", args);
       }
     }'`);
   assert.equal(stub.status, 0, stub.stderr);
-  const result = powershell('-File', path.join(__dirname, '..', 'Host.ps1'), '--standalone', '--builds-root', builds,
-    '--source-root', root, '--port', '12345', '--data-root', data, '--no-tray');
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(fs.readFileSync(path.join(app, 'args.txt'), 'utf8').trimEnd().split(/\r?\n/),
-    ['--host', '--standalone', '--builds-root', builds, '--source-root', root, '--port', '12345', '--data-root', data, '--no-tray']);
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
+  env.Path = path.join(root, 'empty');
+  fs.mkdirSync(env.Path);
+  const launch = directory => {
+    const result = run(directory, env, '-File', path.join(__dirname, '..', 'Host.ps1'), '--standalone', '--builds-root', builds,
+      '--source-root', root, '--port', '12345', '--data-root', data, '--no-tray');
+    assert.equal(result.status, 0, result.stderr);
+    const received = path.join(directory, 'args.txt');
+    assert.deepEqual(fs.readFileSync(received, 'utf8').trimEnd().split(/\r?\n/),
+      ['--host', '--standalone', '--builds-root', builds, '--source-root', root, '--port', '12345', '--data-root', data, '--no-tray']);
+    fs.unlinkSync(received);
+  };
+  launch(app);
+  const custom = path.join(builds, 'custom-build');
+  fs.renameSync(path.dirname(app), custom);
+  fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(path.join(data, 'host-state.json'), JSON.stringify({ currentBuildId: 'custom-build' }));
+  launch(path.join(custom, 'app'));
 });

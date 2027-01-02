@@ -55,10 +55,26 @@ void test("a real mouse drag selects to the edge but does not click when release
 });
 
 void test("select-all resolves the modifier on the browser host and preserves other chords", async () => {
-  for (const shortcut of ["Control+a", "Meta+a"]) {
-    await page.getByRole("application").focus();
-    await page.keyboard.press(shortcut);
-    assert.deepEqual(await commands(), [{ type: "key", key: "ControlOrMeta+a" }], shortcut);
+  await page.getByRole("application").focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  assert.deepEqual(await commands(), [{ type: "key", key: "ControlOrMeta+a" }]);
+
+  try {
+    for (const [platform, selectAll, literal] of [
+      ["MacIntel", "Meta+a", "Control+a"],
+      ["Win32", "Control+a", "Meta+a"],
+      ["Linux x86_64", "Control+a", "Meta+a"],
+    ] as const) {
+      await page.evaluate((value) => {
+        Object.defineProperty(navigator, "platform", { configurable: true, value });
+      }, platform);
+      await page.keyboard.press(selectAll);
+      assert.deepEqual(await commands(), [{ type: "key", key: "ControlOrMeta+a" }], platform);
+      await page.keyboard.press(literal);
+      assert.deepEqual(await commands(), [{ type: "key", key: literal }], platform);
+    }
+  } finally {
+    await page.evaluate(() => Reflect.deleteProperty(navigator, "platform"));
   }
 
   await page.getByRole("application").focus();

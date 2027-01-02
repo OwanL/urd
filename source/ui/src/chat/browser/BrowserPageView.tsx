@@ -31,6 +31,21 @@ const routedKeys = new Set([
   "PageDown",
 ]);
 
+function viewerKey(event: KeyboardEvent): string {
+  const modifiers = [
+    event.ctrlKey && "Control",
+    event.metaKey && "Meta",
+    event.altKey && "Alt",
+    event.shiftKey && "Shift",
+  ].filter(Boolean);
+  // Translate only the viewer's native select-all. On macOS Ctrl+A moves the caret.
+  if (event.key.toLowerCase() === "a" && modifiers.length === 1) {
+    const primary = /^(Mac|iPhone|iPad|iPod)/.test(navigator.platform) ? "Meta" : "Control";
+    if (modifiers[0] === primary) return "ControlOrMeta+a";
+  }
+  return [...modifiers, event.key].join("+");
+}
+
 function paintFrame(canvas: HTMLCanvasElement, bitmap: ImageBitmap): boolean {
   if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
   if (canvas.height !== bitmap.height) canvas.height = bitmap.height;
@@ -260,8 +275,6 @@ export function BrowserPageView({
     if (event.getModifierState("AltGraph")) return;
     const command = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
-    const selectAll =
-      command && key === "a" && !event.altKey && !event.shiftKey && event.ctrlKey !== event.metaKey;
     if (command && key === "c" && !event.altKey && !event.shiftKey) {
       event.preventDefault();
       if (event.isTrusted && !event.repeat && stream.current && textInput.current)
@@ -272,17 +285,8 @@ export function BrowserPageView({
     // local, except selection and modified navigation within the remote page.
     if (!routedKeys.has(event.key) && !(command && key === "a")) return;
     clearCopy();
-    // Let the remote browser host resolve select-all's platform modifier.
-    const modifiers = selectAll
-      ? ["ControlOrMeta"]
-      : [
-          event.ctrlKey && "Control",
-          event.metaKey && "Meta",
-          event.altKey && "Alt",
-          event.shiftKey && "Shift",
-        ].filter(Boolean);
     event.preventDefault();
-    stream.current?.send({ type: "key", key: [...modifiers, event.key].join("+") });
+    stream.current?.send({ type: "key", key: viewerKey(event) });
   };
 
   const sendInput = (input: HTMLTextAreaElement) => {

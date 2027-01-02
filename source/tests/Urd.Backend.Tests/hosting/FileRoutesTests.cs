@@ -60,13 +60,15 @@ public sealed class FileRoutesTests {
     string parent = Path.Combine(Path.GetDirectoryName(database.Path)!, "directory-pages");
     Directory.CreateDirectory(parent);
     var names = Enumerable.Range(0, 425).Select(i => $"match-{i:D3}").ToList();
-    if (!OperatingSystem.IsWindows()) {
+    // Only case-sensitive volumes can exercise the ordinal tie-break across pages.
+    Directory.CreateDirectory(Path.Combine(parent, "other"));
+    if (!Directory.Exists(Path.Combine(parent, "OTHER"))) {
       names.Add("MATCH-199");
       names.Add("Match-199");
       names.Remove("match-199");
-      names.Add("match-198\\\\page");
     }
-    names.Add("other");
+    if (!OperatingSystem.IsWindows())
+      names.Add("match-200\\\\page");
     foreach (string name in names)
       Directory.CreateDirectory(Path.Combine(parent, name));
 

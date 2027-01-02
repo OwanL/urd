@@ -57,9 +57,16 @@ public sealed class BuildBackupTests {
     using var store = TestStore.Open(database);
     string destination = database.Path + ".backup";
     Directory.CreateDirectory(destination);
-    Assert.ThrowsAny<IOException>(() => store.BackupTo(destination));
+    if (OperatingSystem.IsWindows())
+      Assert.Throws<UnauthorizedAccessException>(() => store.BackupTo(destination));
+    else
+      Assert.ThrowsAny<IOException>(() => store.BackupTo(destination));
     Assert.True(Directory.Exists(destination));
     Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(destination)!, Path.GetFileName(destination) + ".tmp.*"));
+
+    Directory.Delete(destination);
+    store.BackupTo(destination);
+    Assert.True(new FileInfo(destination).Length > 0);
   }
 
   [Fact]

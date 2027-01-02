@@ -9,7 +9,18 @@ void test("Live agents is keyboard accessible and keeps child metrics on one lin
   page.setDefaultTimeout(5_000);
   const tab = page.getByRole("tab", { name: "Parent chat" });
   await page.goto(await fixture.url());
-  await tab.press("Shift+F10");
+  await tab.focus();
+  const handled = await tab.evaluate((element) => {
+    const event = new KeyboardEvent("keydown", {
+      key: "F10",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    element.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  assert.equal(handled, true, "Shift+F10 is handled by the tab without a browser contextmenu");
   const actions = page.getByRole("menu", { name: "Parent chat actions" });
   assert.ok(await actions.getByRole("menuitem", { name: "Snooze…" }).isDisabled());
   await actions.getByRole("menuitem", { name: "Live agents" }).press("Enter");

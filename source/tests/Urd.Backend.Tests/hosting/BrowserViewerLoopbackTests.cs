@@ -293,7 +293,7 @@ public sealed class BrowserViewerLoopbackTests {
       }
       """);
     await page.FrameLocator("#embedded").Locator("textarea").FocusAsync();
-    await SendAsync("{\"type\":\"key\",\"key\":\"Control+a\"}");
+    await SendAsync("{\"type\":\"key\",\"key\":\"ControlOrMeta+a\"}");
     await ExpectCopyAsync(4, "one & two\nthree");
 
     string original = page.Url;

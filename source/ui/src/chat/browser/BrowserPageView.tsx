@@ -260,6 +260,8 @@ export function BrowserPageView({
     if (event.getModifierState("AltGraph")) return;
     const command = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
+    const selectAll =
+      command && key === "a" && !event.altKey && !event.shiftKey && event.ctrlKey !== event.metaKey;
     if (command && key === "c" && !event.altKey && !event.shiftKey) {
       event.preventDefault();
       if (event.isTrusted && !event.repeat && stream.current && textInput.current)
@@ -270,12 +272,15 @@ export function BrowserPageView({
     // local, except selection and modified navigation within the remote page.
     if (!routedKeys.has(event.key) && !(command && key === "a")) return;
     clearCopy();
-    const modifiers = [
-      event.ctrlKey && "Control",
-      event.metaKey && "Meta",
-      event.altKey && "Alt",
-      event.shiftKey && "Shift",
-    ].filter(Boolean);
+    // Let the remote browser host resolve select-all's platform modifier.
+    const modifiers = selectAll
+      ? ["ControlOrMeta"]
+      : [
+          event.ctrlKey && "Control",
+          event.metaKey && "Meta",
+          event.altKey && "Alt",
+          event.shiftKey && "Shift",
+        ].filter(Boolean);
     event.preventDefault();
     stream.current?.send({ type: "key", key: [...modifiers, event.key].join("+") });
   };

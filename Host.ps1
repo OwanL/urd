@@ -20,23 +20,27 @@ if ($forward -cnotcontains '--source-root') { $forward += '--source-root', $PSSc
 if ($forward -cnotcontains '--port') { $forward += '--port', '8765' }
 
 # Reuse Playwright's Node without following links or junctions into another tree.
-function Find-BundledNode {
-  foreach ($build in Get-ChildItem -LiteralPath $builds -Directory -Filter 'Urd-*') {
+function Find-BundledNode([string]$filter) {
+  $folders = 'app', 'app\wwwroot', 'app\.playwright', 'app\.playwright\node', 'app\.playwright\node\win32_x64'
+  $files = 'app\Urd.Server.exe', 'app\wwwroot\index.html', 'app\.playwright\node\win32_x64\node.exe'
+  foreach ($build in Get-ChildItem -LiteralPath $builds -Directory -Filter $filter) {
     if ($build.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+    if ($build.Name -ne $build.Name.Trim() -or $build.Name -match '^\.|\.$|\.\.|[\x00-\x1f\x7f-\x9f]') { continue }
     $valid = $true
-    foreach ($part in 'app', 'app\Urd.Server.exe', 'app\wwwroot', 'app\wwwroot\index.html',
-        'app\.playwright', 'app\.playwright\node', 'app\.playwright\node\win32_x64', 'app\.playwright\node\win32_x64\node.exe') {
+    foreach ($part in ($folders + $files)) {
       $entry = Get-Item -LiteralPath (Join-Path $build.FullName $part) -Force -ErrorAction SilentlyContinue
-      if (!$entry -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      if (!$entry -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entry.PSIsContainer -ne ($part -in $folders)) {
         $valid = $false
         break
       }
     }
-    if ($valid -and !$entry.PSIsContainer) { return $entry.FullName }
+    if ($valid) { return $entry.FullName }
   }
 }
 if (![IO.Directory]::Exists($builds)) { throw "No builds in $builds. Run urd build first." }
-$node = Find-BundledNode
+$node = Find-BundledNode 'Urd-*'
+# A saved build ID need not use the first-run prefix. Leave state validation and selection to host-bootstrap.
+if (!$node -and [IO.File]::Exists($state)) { $node = Find-BundledNode '*' }
 if (!$node) { $node = 'node.exe' }
 $encoding = [Console]::OutputEncoding
 try {

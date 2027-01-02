@@ -25,9 +25,9 @@ internal sealed class FdResourceScanner {
 
   // TMPDIR can use a linked ancestor (notably /var on macOS). Keep the original exclusion too.
   private static string[] TempDirectories() {
-    string temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+    string temp = ToolPaths.TempDirectory;
     try {
-      string resolved = ToolPaths.Resolve(temp, temp);
+      string resolved = ToolPaths.ResolveLinks(temp);
       return temp.Equals(resolved, nameComparison) ? [temp] : [temp, resolved];
     } catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or NotSupportedException) {
       return [temp];
@@ -38,14 +38,14 @@ internal sealed class FdResourceScanner {
   internal static bool IsSkillPath(string path) => Path.GetFileName(path).Equals("SKILL.md", StringComparison.OrdinalIgnoreCase);
   public static bool IsResourcePath(string path) => IsInstructionPath(path) || IsSkillPath(path);
 
-  // fd prunes unanchored globs against every entry name below the scan root; a glob containing
-  // a separator is anchored to the scan root, so a nested copy of the same path stays visible.
+  // Junk names apply at every depth. Anchor temp paths like mount exclusions, even for a direct
+  // child of the scan root, so a directory with the same name in another project stays visible.
   internal static IReadOnlyList<string> ExclusionGlobs(string scanRoot) {
     string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scanRoot));
     var globs = new List<string>(junkDirectories.Length + tempDirectories.Length);
     globs.AddRange(junkDirectories);
     foreach (string temp in tempDirectories.Where(path => IsBelow(path, root)))
-      globs.Add(EscapeGlob(temp[root.Length..].TrimStart(Path.DirectorySeparatorChar).Replace('\\', '/')));
+      globs.Add(AnchoredGlob(Path.GetRelativePath(root, temp).Replace(Path.DirectorySeparatorChar, '/')));
     return globs;
   }
 
@@ -79,8 +79,8 @@ internal sealed class FdResourceScanner {
       path.StartsWith(directory, comparison) &&
       (Path.EndsInDirectorySeparator(directory) || path[directory.Length] == Path.DirectorySeparatorChar);
 
-  private static string EscapeGlob(string path) {
-    var result = new StringBuilder(path.Length);
+  private static string AnchoredGlob(string path) {
+    var result = new StringBuilder(path.Length + 1).Append('/');
     foreach (char character in path) {
       if (character is '*' or '?' or '[' or ']' or '\\' or '{' or '}' or '!' or '#')
         result.Append('\\');
@@ -95,10 +95,8 @@ internal sealed class FdResourceScanner {
     var root = Path.GetFullPath(directory);
     if (!Directory.Exists(root))
       throw new DirectoryNotFoundException(root);
-    for (string? path = root; path is not null; path = Path.GetDirectoryName(path)) {
-      if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-        throw new IOException("The scan directory and its ancestors must not be symbolic links or junctions.");
-    }
+    if (!ToolPaths.IsPhysicalDirectory(root))
+      throw new IOException("The scan directory and its ancestors must not be symbolic links or junctions.");
 
     var paths = new List<string>();
     foreach (var scan in await PlanAsync(root, cancellation))
@@ -168,7 +166,7 @@ internal sealed class FdResourceScanner {
   }
 
   private static IEnumerable<string> ScanGlobs(ResourceMountPolicy.Scan scan) =>
-      scan.Excludes.Select(excluded => '/' + EscapeGlob(excluded)).Concat(ExclusionGlobs(scan.Root));
+      scan.Excludes.Select(AnchoredGlob).Concat(ExclusionGlobs(scan.Root));
 
   internal Task<string[]> ScanAsync(ResourceMountPolicy.Scan scan, CancellationToken cancellation, Action<string>? matched = null) =>
       ScanPathsAsync([scan.Root], ScanGlobs(scan), cancellation, matched);

@@ -1361,9 +1361,7 @@ public sealed class SubagentRunTests {
 
     private SubagentRunFixture(ScriptedChatClient client, IReadOnlyList<AgentTool>? tools) {
       store = TestStore.Open(database);
-      // The skill scanner rejects symlink ancestors, including macOS's /var temporary path.
-      string root = Path.GetDirectoryName(database.Path)!;
-      DatabaseDirectory = OperatingSystem.IsMacOS() ? ToolPaths.Resolve(root, root) : root;
+      DatabaseDirectory = Path.GetDirectoryName(database.Path)!;
       providers = new ProviderManager(store, () => new Uri("http://localhost:54321/api/providers/callback"),
           new ScriptedOpenAIHandler(BucketCatalog, "application/json"));
       Client = client;

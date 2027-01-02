@@ -16,13 +16,20 @@ public sealed class PendingQuestionImagesTests {
     string workspace = Directory.CreateDirectory(Path.Combine(directory, "workspace")).FullName;
     string path = Path.Combine(directory, "preview.png");
     File.WriteAllBytes(path, png);
-    if (!OperatingSystem.IsWindows())
-      File.CreateSymbolicLink(Path.Combine(workspace, "alias.png"), path);
-    string absolute = path.Replace('\\', '/').Replace(" ", "%20", StringComparison.Ordinal);
-    string context = $"![outside](../preview.png) ![alias](alias.png) ![preview]({absolute}) ![url](https://example.invalid/a.png)";
-    using var images = new PendingQuestionImages(new(1024), null);
-    var captured = images.Capture(context, workspace, CancellationToken.None);
-    Assert.Equal(MarkdownImageTarget.FromDestination(absolute)!.Key, Assert.Single(captured).Key);
+    if (!OperatingSystem.IsWindows()) {
+      string alias = Path.Combine(workspace, "alias.png");
+      File.CreateSymbolicLink(alias, path);
+      // An absolute path inside the workspace must not fall back to the wider temp allowance.
+      Assert.Null(MarkdownImageCapture.ForQuestion(alias, workspace, 1024, CancellationToken.None));
+    }
+    string temporary = Path.Combine(Path.GetTempPath(), Path.GetFileName(directory), "preview.png");
+    foreach (string file in new[] { path, temporary }.Distinct(StringComparer.Ordinal)) {
+      string absolute = file.Replace('\\', '/').Replace(" ", "%20", StringComparison.Ordinal);
+      string context = $"![outside](../preview.png) ![alias](alias.png) ![preview]({absolute}) ![url](https://example.invalid/a.png)";
+      using var images = new PendingQuestionImages(new(1024), null);
+      var captured = images.Capture(context, workspace, CancellationToken.None);
+      Assert.Equal(MarkdownImageTarget.FromDestination(absolute)!.Key, Assert.Single(captured).Key);
+    }
   }
 
   [Fact]

@@ -111,17 +111,20 @@ public sealed class FdResourceScannerTests {
     var junk = new[] { "$recycle.bin", "node_modules", "bin", "obj" };
 
     var above = FdResourceScanner.ExclusionGlobs(parent);
-    Assert.InRange(above.Count, 5, 6); // Both spellings can be siblings.
-    Assert.All(junk, name => Assert.Contains(name, above));
-    Assert.Contains(Path.GetFileName(temp), above);
+    Assert.All(junk, entry => Assert.Contains(entry, above));
+    string name = Path.GetFileName(temp);
+    Assert.Contains("/" + name, above.Select(System.Text.RegularExpressions.Regex.Unescape));
+    if (!junk.Contains(name, StringComparer.OrdinalIgnoreCase))
+      Assert.False(FdResourceScanner.IsExcluded(Path.Combine(parent, "other-project", name, "SKILL.md"), parent));
     Assert.True(FdResourceScanner.IsExcluded(Path.Combine(temp, "urd", "SKILL.md"), parent));
     Assert.True(FdResourceScanner.IsExcluded(temp, parent));
 
     foreach (string root in new[] { temp, Path.Combine(temp, "workspace") }) {
       var globs = FdResourceScanner.ExclusionGlobs(root);
-      Assert.Equal(4, globs.Count);
-      Assert.All(globs, glob => Assert.NotEqual(Path.GetFileName(temp), glob));
-      Assert.False(FdResourceScanner.IsExcluded(Path.Combine(temp, "workspace", "SKILL.md"), Path.Combine(temp, "workspace")));
+      // One temp spelling can be nested under the other. Never exclude the scan root itself.
+      Assert.All(junk, entry => Assert.Contains(entry, globs));
+      Assert.DoesNotContain("/.", globs);
+      Assert.False(FdResourceScanner.IsExcluded(Path.Combine(root, "SKILL.md"), root));
     }
 
     Assert.All(junk, name => Assert.True(

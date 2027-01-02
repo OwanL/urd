@@ -2,8 +2,12 @@ namespace Urd.Core.Tools;
 
 // Shared I/O paths and queue identities, including existing parents of new files.
 internal static class ToolPaths {
-  public static string Resolve(string path, string workingDirectory) {
-    string fullPath = ResolveLexically(path, workingDirectory);
+  internal static string TempDirectory => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+
+  public static string Resolve(string path, string workingDirectory) => ResolveLinks(ResolveLexically(path, workingDirectory));
+
+  // Resolve each component of an already normalized absolute path.
+  internal static string ResolveLinks(string fullPath) {
     string root = Path.GetPathRoot(fullPath)!;
     string resolved = root;
     foreach (string part in fullPath[root.Length..].Split(
@@ -15,6 +19,14 @@ internal static class ToolPaths {
         ? entry.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? candidate : candidate;
     }
     return resolved;
+  }
+
+  internal static bool IsPhysicalDirectory(string path) {
+    for (string? directory = path; directory is not null; directory = Path.GetDirectoryName(directory)) {
+      if ((File.GetAttributes(directory) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+        return false;
+    }
+    return true;
   }
 
   internal static string ResolveLexically(string path, string workingDirectory) {

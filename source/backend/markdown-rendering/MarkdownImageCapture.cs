@@ -32,9 +32,8 @@ internal static class MarkdownImageCapture {
         root = QuestionRoot(path, workingDirectory, Path.IsPathFullyQualified(destination));
         if (root is null)
           return null;
-        root = ToolPaths.Resolve(root, root);
       }
-      path = ToolPaths.Resolve(path, path);
+      path = ToolPaths.ResolveLinks(path);
       if (!IsLocal(path) || (root is not null && !Within(path, root)))
         return null;
       long length = new FileInfo(path).Length;
@@ -72,12 +71,18 @@ internal static class MarkdownImageCapture {
   // Relative references must stay in the workspace, even if it is itself a temporary directory.
   private static string? QuestionRoot(string path, string? workingDirectory, bool absolute) {
     if (workingDirectory is not null && Within(path, workingDirectory))
-      return workingDirectory;
+      return ToolPaths.Resolve(workingDirectory, workingDirectory);
     if (!absolute)
       return null;
-    // This is an allowlist boundary, not a destination for newly created files.
-    string temporary = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
-    return temporary != Path.GetPathRoot(temporary) && Within(path, temporary) ? temporary : null;
+
+    // Accept either spelling of TMPDIR, but always contain the opened file within its physical root.
+    string temporary = ToolPaths.TempDirectory;
+    if (!IsLocal(temporary) || temporary == Path.GetPathRoot(temporary))
+      return null;
+    string resolved = ToolPaths.ResolveLinks(temporary);
+    if (!IsLocal(resolved) || resolved == Path.GetPathRoot(resolved))
+      return null;
+    return Within(path, temporary) || Within(path, resolved) ? resolved : null;
   }
 
   private static bool Within(string path, string directory) {

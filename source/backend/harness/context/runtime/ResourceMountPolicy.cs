@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Urd.Core.Tools;
 
 namespace Urd.Core.Context;
 
@@ -97,12 +98,8 @@ internal static class ResourceMountPolicy {
       if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
         return false;
       string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-      if (!Directory.Exists(root))
+      if (!ToolPaths.IsPhysicalDirectory(root))
         return false;
-      for (string? path = root; path is not null; path = Path.GetDirectoryName(path)) {
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-          return false;
-      }
       var scans = OperatingSystem.IsLinux() ? Plan(root, File.ReadAllText("/proc/self/mountinfo")) : PlanMac(root, ReadMacMounts());
       return scans.Length == 1 && scans[0].Excludes.Length == 0;
     } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or System.ComponentModel.Win32Exception) {

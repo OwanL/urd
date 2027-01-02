@@ -5,7 +5,7 @@ namespace Urd.Backend.Tests.Support;
 
 internal static class TestDirectories {
   // The scanner deliberately rejects links, including macOS's /var ancestor of TMPDIR.
-  internal static string Temp { get; } = ToolPaths.Resolve(Path.GetTempPath(), Environment.CurrentDirectory);
+  internal static string Temp { get; } = ToolPaths.ResolveLinks(ToolPaths.TempDirectory);
 
   internal static void CreateLink(string link, string target) {
     try {

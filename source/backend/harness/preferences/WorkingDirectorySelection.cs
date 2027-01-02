@@ -7,11 +7,9 @@ internal sealed record WorkingDirectorySelection(string Requested, string Resolv
   internal static WorkingDirectorySelection Open(string path) {
     string requested = PreferenceManager.NormalizeWorkingDirectory(path);
     try {
-      string resolved = ToolPaths.Resolve(requested, requested);
-      for (string? directory = resolved; directory is not null; directory = Path.GetDirectoryName(directory)) {
-        if ((File.GetAttributes(directory) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-          throw new LinkedDirectoryException("Select the physical working directory, not a link or junction.");
-      }
+      string resolved = ToolPaths.ResolveLinks(requested);
+      if (!ToolPaths.IsPhysicalDirectory(resolved))
+        throw new LinkedDirectoryException("Select the physical working directory, not a link or junction.");
       return new(requested, resolved);
     } catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or NotSupportedException) {
       throw new LinkedDirectoryException("Could not resolve the working directory. Select the physical directory.", failure);
